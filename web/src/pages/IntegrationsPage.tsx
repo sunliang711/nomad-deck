@@ -1463,7 +1463,21 @@ export function IntegrationsPage() {
             disabled={Boolean(editingRole)}
             required
             value={roleForm.role_name}
-            onChange={(e) => setRoleForm({ ...roleForm, role_name: e.target.value })}
+            onChange={(e) => {
+              const roleName = e.target.value;
+              setRoleForm((prev) => {
+                const defaultMount = vaultMounts[0] || 'secret';
+                const previousDefaultPath = `${defaultMount}/apps/${prev.role_name.trim() || 'app'}`;
+                // 仅同步空路径或上一次的默认路径，保留用户自定义的内容。
+                const syncSecretPath = prev.policy_mode === 'explicit'
+                  && (!prev.secret_paths.trim() || prev.secret_paths === previousDefaultPath);
+                return {
+                  ...prev,
+                  role_name: roleName,
+                  secret_paths: syncSecretPath ? `${defaultMount}/apps/${roleName.trim() || 'app'}` : prev.secret_paths,
+                };
+              });
+            }}
           />
           <Select
             label={tr('授权方式（Policy 模式）', 'Policy Mode')}

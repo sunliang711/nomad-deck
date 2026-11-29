@@ -779,6 +779,8 @@ export function JobRuntimePanel({
                         <th className="px-3 py-2.5 font-medium">{tr('运行节点', 'Node')}</th>
                         <th className="px-3 py-2.5 font-medium">{tr('端口 (Ports)', 'Ports')}</th>
                         <th className="px-3 py-2.5 font-medium">{tr('状态 / Tasks', 'Status / Tasks')}</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">{tr('创建时间', 'Created At')}</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">{tr('修改时间', 'Modified At')}</th>
                         <th className="px-3 py-2.5 text-right font-medium">{tr('操作', 'Actions')}</th>
                       </tr>
                     </thead>
@@ -847,6 +849,15 @@ export function JobRuntimePanel({
                                 ))}
                               </div>
                             </td>
+                            {[a.CreateTime, a.ModifyTime].map((value, index) => {
+                              // Nomad 返回纳秒时间戳，转换为毫秒后按本地时间展示。
+                              const timestamp = Number(value);
+                              const date = new Date(timestamp / 1_000_000);
+                              const time = timestamp > 0 && !Number.isNaN(date.getTime()) ? fmtTime(date.toISOString(), locale) : '-';
+                              return (
+                                <td key={index} className="whitespace-nowrap px-3 py-2.5 text-slate-600 dark:text-slate-300">{time}</td>
+                              );
+                            })}
                             <td className="px-3 py-2.5 text-right">
                               <div className="flex flex-wrap items-center justify-end gap-1.5">
                                 <Button size="sm" onClick={() => void inspectAlloc(a, 'logs')}>
@@ -1039,23 +1050,6 @@ export function JobRuntimePanel({
           }
         >
           <div className="space-y-4 text-xs">
-            <dl className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950/40">
-              {[
-                { label: tr('创建时间', 'Created At'), value: selectedAlloc.CreateTime },
-                { label: tr('修改时间', 'Modified At'), value: selectedAlloc.ModifyTime },
-              ].map(({ label, value }) => {
-                // Nomad 返回纳秒时间戳，转换为毫秒后按本地时间展示。
-                const timestamp = Number(value);
-                const date = new Date(timestamp / 1_000_000);
-                const time = timestamp > 0 && !Number.isNaN(date.getTime()) ? fmtTime(date.toISOString(), locale) : '-';
-                return (
-                  <div key={label} className="space-y-1">
-                    <dt className="text-slate-500 dark:text-slate-400">{label}</dt>
-                    <dd className="font-medium text-slate-800 dark:text-slate-100">{time}</dd>
-                  </div>
-                );
-              })}
-            </dl>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <SectionTabs
                 variant="underline"

@@ -10,6 +10,7 @@ import {
   extractResourceSamples,
   formatChartPercent,
   formatMiB,
+  sortAllocationsByTimeDesc,
 } from '../src/lib/allocResourceChart.ts';
 
 describe('allocResourceChart', () => {
@@ -140,5 +141,25 @@ describe('allocResourceChart', () => {
     );
 
     assert.deepEqual(extractAllocPorts({}), []);
+  });
+
+  it('sorts allocations in reverse chronological order without mutating input', () => {
+    const input = [
+      { ID: 'a-old', CreateTime: 1_700_000_001_000_000_000, ModifyTime: 1_700_000_010_000_000_000, CreateIndex: 10 },
+      { ID: 'b-tie-older-mod', CreateTime: 1_700_000_005_000_000_000, ModifyTime: 1_700_000_005_000_000_000, CreateIndex: 12 },
+      { ID: 'c-newest', CreateTime: 1_700_000_009_000_000_000, ModifyTime: 1_700_000_009_000_000_000, CreateIndex: 20 },
+      { ID: 'd-tie-newer-mod', CreateTime: 1_700_000_005_000_000_000, ModifyTime: 1_700_000_007_000_000_000, CreateIndex: 11 },
+    ];
+    const snapshot = input.map((item) => item.ID);
+    const sorted = sortAllocationsByTimeDesc(input);
+    assert.deepEqual(
+      sorted.map((item) => item.ID),
+      ['c-newest', 'd-tie-newer-mod', 'b-tie-older-mod', 'a-old'],
+    );
+    assert.deepEqual(
+      input.map((item) => item.ID),
+      snapshot,
+    );
+    assert.deepEqual(sortAllocationsByTimeDesc(null), []);
   });
 });

@@ -219,3 +219,35 @@ export function formatMiB(mib: number): string {
   if (mib >= 10) return `${Math.round(mib)} MiB`;
   return `${mib.toFixed(1)} MiB`;
 }
+
+function allocTimestamp(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric)) return numeric;
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? parsed * 1_000_000 : 0;
+  }
+  return 0;
+}
+
+/**
+ * Sorts Nomad allocations in reverse chronological order (newest `CreateTime`
+ * first), falling back to `ModifyTime`, Raft indices, and `ID` on ties.
+ */
+export function sortAllocationsByTimeDesc<T extends Record<string, any>>(allocs: T[] | null | undefined): T[] {
+  if (!Array.isArray(allocs) || allocs.length <= 1) return Array.isArray(allocs) ? [...allocs] : [];
+  return [...allocs].sort((a, b) => {
+    const createDiff = allocTimestamp(b?.CreateTime) - allocTimestamp(a?.CreateTime);
+    if (createDiff !== 0) return createDiff;
+    const modifyDiff = allocTimestamp(b?.ModifyTime) - allocTimestamp(a?.ModifyTime);
+    if (modifyDiff !== 0) return modifyDiff;
+    const createIdxDiff = (Number(b?.CreateIndex) || 0) - (Number(a?.CreateIndex) || 0);
+    if (createIdxDiff !== 0) return createIdxDiff;
+    const modifyIdxDiff = (Number(b?.ModifyIndex) || 0) - (Number(a?.ModifyIndex) || 0);
+    if (modifyIdxDiff !== 0) return modifyIdxDiff;
+    return String(b?.ID || '').localeCompare(String(a?.ID || ''));
+  });
+}

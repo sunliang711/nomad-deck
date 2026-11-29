@@ -44,6 +44,7 @@ import {
   extractAllocPorts,
   extractResourceSamples,
   ResourceSample,
+  sortAllocationsByTimeDesc,
 } from '../lib/allocResourceChart';
 
 export interface JobRuntimeRef {
@@ -186,7 +187,7 @@ export function JobRuntimePanel({
         };
         setSelectedJob(enriched);
         setJobSummary(s);
-        setJobAllocs(allocs.data || allocs.allocations || []);
+        setJobAllocs(sortAllocationsByTimeDesc(allocs.data || allocs.allocations || []));
         setJobDeps(deps.data || deps.deployments || []);
         setJobEvals(evals.data || evals.evaluations || []);
         setRevisions(rev?.revisions || []);

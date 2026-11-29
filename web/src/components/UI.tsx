@@ -329,7 +329,7 @@ export function InfoTip({ text }: { text: string }) {
               left: pos.left,
               transform: pos.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
             }}
-            className="pointer-events-none z-[80] w-64 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-normal leading-relaxed text-slate-100 shadow-lg dark:border-slate-600 dark:bg-slate-800"
+            className="pointer-events-none z-[100] w-64 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-normal leading-relaxed text-slate-100 shadow-lg dark:border-slate-600 dark:bg-slate-800"
           >
             {text}
           </div>,
@@ -532,6 +532,7 @@ export function MaskedSecret({ value, label }: { value: string; label?: React.Re
 interface ParsedSelectOption {
   value: string;
   label: string;
+  tip?: string;
   disabled?: boolean;
   group?: string;
 }
@@ -563,6 +564,7 @@ function parseSelectChildren(nodes: React.ReactNode, group?: string): ParsedSele
       out.push({
         value: val,
         label: label || val,
+        tip: props.title ? String(props.title) : undefined,
         disabled: Boolean(props.disabled),
         group,
       });
@@ -940,6 +942,7 @@ export function Select({
                         }`}
                       >
                         <span className="min-w-0 flex-1 break-words leading-snug">{opt.label}</span>
+                        {opt.tip && <InfoTip text={opt.tip} />}
                         {isSelected && (
                           <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" aria-hidden="true" />
                         )}

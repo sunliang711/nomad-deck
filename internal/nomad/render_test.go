@@ -91,7 +91,7 @@ func TestRenderFiles(t *testing.T) {
 			!strings.Contains(names["40-telemetry.hcl"], `disable_hostname           = false`) {
 			t.Errorf("%s: telemetry fragment mismatch:\n%s", role, names["40-telemetry.hcl"])
 		}
-		if _, ok := names["35-ui.hcl"]; ok != IsServer(role) {
+		if _, ok := names["35-ui.hcl"]; !ok {
 			t.Errorf("%s: ui fragment presence wrong", role)
 		}
 		if !strings.Contains(names["30-tls.hcl"], GenerationDir(3)+"/tls/agent.pem") ||
@@ -112,6 +112,41 @@ func TestRenderFiles(t *testing.T) {
 	for _, want := range []string{ModulesLoadFile, SysctlFile, "br_netfilter", "net.bridge.bridge-nf-call-iptables = 1"} {
 		if !strings.Contains(cniScript, want) {
 			t.Errorf("CNIInstallScript missing %q", want)
+		}
+	}
+}
+
+func TestRenderUISettingsForAllRoles(t *testing.T) {
+	for _, role := range []string{RoleServer, RoleClient, RoleServerClient} {
+		for _, mode := range []struct {
+			name     string
+			disabled bool
+			enabled  string
+		}{
+			{name: "enabled", enabled: "enabled = true"},
+			{name: "disabled", disabled: true, enabled: "enabled = false"},
+		} {
+			t.Run(role+"/"+mode.name, func(t *testing.T) {
+				cfg := sampleConfig(role)
+				cfg.UI.Disabled = mode.disabled
+				cfg.UI.VaultUIURL = "https://vault.example.com:8200/ui"
+				files, err := RenderFiles(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ui string
+				for _, f := range files {
+					if f.Name == "35-ui.hcl" {
+						ui = string(f.Content)
+					}
+				}
+				// UI 开关、环境标签和 Vault 链接在所有角色上保持一致。
+				for _, want := range []string{mode.enabled, `text = "prod"`, `background_color = "red"`, `ui_url = "https://vault.example.com:8200/ui"`} {
+					if !strings.Contains(ui, want) {
+						t.Errorf("UI config missing %q:\n%s", want, ui)
+					}
+				}
+			})
 		}
 	}
 }

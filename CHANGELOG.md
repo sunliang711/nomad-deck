@@ -1,5 +1,13 @@
 # ChangeLog
 
+## [Unreleased]
+
+### Fixed
+- Nomad 纯 Client 节点显示管理员快捷登录入口，并应用集群 UI 开关、环境标签与 Vault 链接配置。
+
+### Changed
+- 故障重启策略的 delay、fail 选项各提供信息图标，说明超限后的等待、失败与重新调度行为。
+
 ## [v0.9.0] - 2026-11-28
 
 ### Changed

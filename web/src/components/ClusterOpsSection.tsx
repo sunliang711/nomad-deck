@@ -611,7 +611,7 @@ export function ClusterOpsSection({
                           <div className="font-medium text-slate-900 dark:text-slate-100">{n.name}</div>
                           <div className="flex flex-wrap items-center gap-2">
                             <ExternalUrlLink url={n.api_addr || n.advertise_addr} />
-                            {(isVault || (n.role !== 'client' && !cluster?.settings?.ui?.disabled)) &&
+                            {(isVault || !cluster?.settings?.ui?.disabled) &&
                               isAdmin &&
                               initialized &&
                               nodeInstalled &&

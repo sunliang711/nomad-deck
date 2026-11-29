@@ -267,7 +267,7 @@ func RenderTLS(c NodeConfig) string {
 	return b.String()
 }
 
-// RenderUI renders 35-ui.hcl (servers only).
+// RenderUI 为所有节点角色生成 35-ui.hcl。
 func RenderUI(c NodeConfig) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n", ManagedMark)
@@ -523,10 +523,8 @@ func RenderFiles(c NodeConfig) ([]GenerationFile, error) {
 	files := []GenerationFile{
 		{Name: "10-base.hcl", Content: []byte(RenderBase(c))},
 		{Name: "30-tls.hcl", Content: []byte(RenderTLS(c))},
+		{Name: "35-ui.hcl", Content: []byte(RenderUI(c))},
 		{Name: "40-telemetry.hcl", Content: []byte(RenderTelemetry(c))},
-	}
-	if IsServer(c.Role) {
-		files = append(files, GenerationFile{Name: "35-ui.hcl", Content: []byte(RenderUI(c))})
 	}
 	if IsClient(c.Role) {
 		for _, v := range c.HostVolumes {

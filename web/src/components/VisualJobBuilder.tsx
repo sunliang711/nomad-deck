@@ -1918,8 +1918,24 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 value={parseLiteralString(getAttrExpr(document, restartBlk.path, 'mode')) || 'delay'}
                 onChange={(e) => commit(setGroupRestart(document, gPath, true, { mode: e.target.value }))}
               >
-                <option value="delay">{tr('delay（延迟重试）', 'delay (retry after delay)')}</option>
-                <option value="fail">{tr('fail（停止重试）', 'fail (stop retrying)')}</option>
+                <option
+                  value="delay"
+                  title={tr(
+                    '在 interval 统计窗口内用完 attempts 次重启机会后，等待该窗口结束，再开始新一轮重启。等待的是统计窗口剩余时间，不是上方 delay 设置的单次重启间隔。',
+                    'After all restart attempts are exhausted within interval, wait until that window ends and start a new round. This wait is the remaining interval, not the delay between individual restarts.',
+                  )}
+                >
+                  {tr('delay（延迟重试）', 'delay (retry after delay)')}
+                </option>
+                <option
+                  value="fail"
+                  title={tr(
+                    '在 interval 统计窗口内用完 attempts 次重启机会后，将任务标记为失败，停止当前 Allocation 内的本地重启。是否创建新的 Allocation 重新运行，由 reschedule 策略决定；不等于永久停止整个 Job。',
+                    'After all restart attempts are exhausted within interval, mark the task failed and stop local restarts in the current allocation. The reschedule policy determines whether a replacement allocation runs; this does not permanently stop the whole job.',
+                  )}
+                >
+                  {tr('fail（停止重试）', 'fail (stop retrying)')}
+                </option>
               </Select>
             </div>
           )}

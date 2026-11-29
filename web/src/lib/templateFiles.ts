@@ -59,24 +59,53 @@ function taskMounts(doc: HCLDocument, taskPath: NodePath) {
 }
 
 export function nomadTemplatePath(destination: string | undefined) {
-  if (!destination || !/^(local|secrets)\//.test(destination) || /[$%{}\\:\r\n]/.test(destination)
+  if (!destination || !/^(local|secrets|alloc)\//.test(destination) || /[$%{}\\:\r\n]/.test(destination)
     || destination.split('/').some((part) => !part || part === '.' || part === '..')) return '';
   return `/${destination}`;
 }
 
+function normalizeRelativePath(value: string) {
+  const parts: string[] = [];
+  for (const part of value.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/');
+}
+
+function normalizeAbsolutePath(value: string) {
+  const normalized = normalizeRelativePath(value);
+  return `/${normalized}`;
+}
+
 export function templateFileMount(doc: HCLDocument, taskPath: NodePath, templatePath: NodePath) {
   const destination = parseLiteralString(getAttrExpr(doc, templatePath, 'destination'));
+  const normalizedDest = destination && !destination.startsWith('/') ? normalizeRelativePath(destination) : '';
   const { values, mounts } = taskMounts(doc, taskPath);
-  const direct = mounts.filter((mount) => mount.source === destination);
-  const inherited = mounts.filter((mount) => destination?.startsWith(`${mount.source.replace(/\/$/, '')}/`))
-    .sort((a, b) => b.source.length - a.source.length)[0];
-  const mount = direct[0] || inherited;
+  const direct = normalizedDest
+    ? mounts.filter((mount) => mount.source && !mount.source.startsWith('/') && normalizeRelativePath(mount.source) === normalizedDest)
+    : [];
+  const inherited = normalizedDest
+    ? mounts
+        .filter((mount) => mount.source && !mount.source.startsWith('/') && mount.target?.startsWith('/'))
+        .map((mount) => ({ mount, prefix: normalizeRelativePath(mount.source) }))
+        .filter(({ prefix }) => prefix === '' || normalizedDest.startsWith(`${prefix}/`))
+        .sort((a, b) => b.prefix.length - a.prefix.length)[0]
+    : undefined;
+  const mount = direct[0] || inherited?.mount;
   const shared = listChildBlocks(doc, taskPath, 'template').filter((tpl) => parseLiteralString(getAttrExpr(doc, tpl.path, 'destination')) === destination).length > 1;
+  const target = mount && mount.target
+    ? direct.length
+      ? (mount.target.startsWith('/') ? normalizeAbsolutePath(mount.target) : mount.target)
+      : normalizeAbsolutePath(`${mount.target}/${inherited!.prefix ? normalizedDest.slice(inherited!.prefix.length + 1) : normalizedDest}`)
+    : '';
   return {
-    editable: values !== undefined && values.every((value) => value.split(':').length >= 2 && value.split(':').length <= 3 && !/\$\{|%\{/.test(value))
-      && !shared && direct.length <= 1 && (!direct[0] || Boolean(direct[0].target)),
+    editable: values !== undefined && values.every((value) => {
+      const parts = value.split(':');
+      return parts.length >= 2 && parts.length <= 3 && Boolean(parts[0]) && parts[1].startsWith('/') && !/\$\{|%\{/.test(value);
+    }) && !shared && direct.length <= 1 && (!direct[0] || Boolean(direct[0].target)),
     inherited: direct.length === 0 && Boolean(inherited),
-    target: mount ? `${mount.target}${direct.length ? '' : `/${destination!.slice(mount.source.replace(/\/$/, '').length + 1)}`}` : '',
+    target,
     // 自动目录与额外挂载分别记录，避免编辑路径时意外新增 volumes。
     automaticTarget: nomadTemplatePath(destination),
     readOnly: mount?.options.split(',').includes('ro') ?? true,
@@ -152,7 +181,8 @@ export function saveTemplateFile(
   if (target !== undefined && (!current.editable || current.inherited)) {
     throw new Error(trText('该挂载由目录或原生表达式管理，请在存储中编辑。', 'Edit this directory or expression-based mount in Storage.'));
   }
-  if (current.inherited && current.mount && !destination.startsWith(`${current.mount.source.replace(/\/$/, '')}/`)) {
+  const inheritedPrefix = current.mount ? normalizeRelativePath(current.mount.source) : '';
+  if (current.inherited && current.mount && inheritedPrefix && !normalizeRelativePath(destination).startsWith(`${inheritedPrefix}/`)) {
     throw new Error(trText('新路径必须保留在已挂载的目录内；更换目录请先修改存储挂载。', 'Keep the destination inside the mounted directory, or update Storage first.'));
   }
   let next = doc;

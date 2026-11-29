@@ -8,6 +8,7 @@
 - 配置文件与密钥模板支持按文件切换、正文编辑、变更信号设置，以及渲染路径与 Docker 文件挂载联动。
 
 ### Fixed
+- 修复配置文件挂载与引用检查的多处解析和误报问题：支持 Nomad `alloc/` 自动目录与静态 Docker `mount` 块，避免外部 `volume_mount` 阻断检查；修正中段动态占位符、URL `#`、引号分隔符、Nginx 反引号、备用主配置、未挂载主配置、动态/紧贴启动参数、glob 跨目录匹配以及 OpenResty `set_by_lua_file` / `lua_package_path` / `*_by_lua_block` 的识别。
 - 配置文件检测识别 Nomad 自动提供的 local、secrets 目录，修正 Redis 配置与网关证书的“未挂载”误判；网关引用检查区分文件可访问路径与应用加载关系。
 - Nomad 纯 Client 节点显示管理员快捷登录入口，并应用集群 UI 开关、环境标签与 Vault 链接配置。
 

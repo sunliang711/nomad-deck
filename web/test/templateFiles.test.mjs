@@ -20,7 +20,7 @@ function fixture(expression) {
 
 test('Nomad 自动目录路径与额外挂载分离，保存或改名不会新增 volumes', () => {
   const { doc, taskPath, configPath, templatePath } = fixture();
-  for (const destination of ['local/app.conf', 'secrets/redis-auth.conf', 'secrets/cert.pem', 'secrets/cert.key']) {
+  for (const destination of ['local/app.conf', 'secrets/redis-auth.conf', 'secrets/cert.pem', 'secrets/cert.key', 'alloc/shared/app.conf']) {
     const changed = updateTaskTemplateBlock(doc, templatePath, { destination });
     const mounting = templateFileMount(changed, taskPath, templatePath);
     assert.equal(mounting.target, '');
@@ -170,7 +170,7 @@ test('新建文件拒绝重名、路径跳转与动态路径，失败不会留�
 });
 
 test('支持根目录、Caddy 目录和未挂载目录的新文件，不自动添加单文件挂载', () => {
-  const { doc, taskPath, configPath } = fixture('["local/caddy-sites:/etc/caddy/sites:ro"]');
+  const { doc, taskPath, configPath } = fixture('["local/caddy-sites/:/etc/caddy/sites/:ro"]');
   let next = addTemplateFileInDirectory(doc, taskPath, 'local/caddy-sites/', 'share.caddy');
   let added = listChildBlocks(next, taskPath, 'template').at(-1);
   assert.equal(templateFileMount(next, taskPath, added.path).target, '/etc/caddy/sites/share.caddy');

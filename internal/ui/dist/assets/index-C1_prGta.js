@@ -1623,7 +1623,7 @@ EOT
     }
   }
 }
-`},{id:"redis",label:"Redis + Vault 密钥",labelEn:"Redis + Vault Secrets",tags:["Docker","Vault","缓存"],tagsEn:["Docker","Vault","Cache"],desc:"通过 0600 内存密码文件安全注入 requirepass（支持体检面板一键补齐 Role 与密钥）",descEn:"Injects requirepass safely from a 0600 Vault tmpfs file (supports one-click Role & secret setup in preflight)",requires:[{kind:"driver",label:"Docker 驱动",labelEn:"Docker Driver"},{kind:"port",label:"端口 6379",labelEn:"Port 6379"},{kind:"vault",label:"Role: redis",labelEn:"Role: redis"},{kind:"vault",label:"KV: secret/apps/redis",labelEn:"KV: secret/apps/redis"}],secretHints:{password:{secret:!0,placeholder:"Redis 访问密码",placeholderEn:"Redis requirepass password"}},hcl:`job "redis" {
+`},{id:"redis",label:"Redis + Vault 密钥",labelEn:"Redis + Vault Secrets",tags:["Docker","Vault","缓存"],tagsEn:["Docker","Vault","Cache"],desc:"通过 0600 内存配置文件安全注入 requirepass（支持体检面板一键补齐 Role 与密钥）",descEn:"Injects requirepass safely from a 0600 Vault tmpfs config file (supports one-click Role & secret setup in preflight)",requires:[{kind:"driver",label:"Docker 驱动",labelEn:"Docker Driver"},{kind:"port",label:"端口 6379",labelEn:"Port 6379"},{kind:"vault",label:"Role: redis",labelEn:"Role: redis"},{kind:"vault",label:"KV: secret/apps/redis",labelEn:"KV: secret/apps/redis"}],secretHints:{password:{secret:!0,placeholder:"Redis 访问密码",placeholderEn:"Redis requirepass password"}},hcl:String.raw`job "redis" {
   datacenters = ["dc1"]
   type        = "service"
 
@@ -1642,25 +1642,18 @@ EOT
       sticky = true
     }
 
-    service {
-      name     = "redis"
-      port     = "redis"
-      provider = "nomad"
-      check {
-        name     = "tcp-redis"
-        type     = "tcp"
-        interval = "15s"
-        timeout  = "3s"
-      }
-    }
-
     task "redis" {
       driver = "docker"
       config {
         image      = "redis:7-alpine"
         ports      = ["redis"]
-        entrypoint = ["/bin/sh", "-c"]
-        args       = ["exec docker-entrypoint.sh redis-server --bind 0.0.0.0 --port 6379 --appendonly yes --requirepass \\"$(cat /secrets/redis-password)\\""]
+        args = [
+          "redis-server",
+          "--bind", "0.0.0.0",
+          "--port", "6379",
+          "--appendonly", "yes",
+          "--include", "/secrets/redis-auth.conf"
+        ]
       }
 
       vault {
@@ -1669,11 +1662,14 @@ EOT
       }
 
       template {
-        destination = "secrets/redis-password"
+        destination = "secrets/redis-auth.conf"
         perms       = "0600"
+        # 与官方 Alpine 镜像的 redis 用户匹配，允许读取 0600 配置文件。
+        uid         = 999
+        gid         = 1000
         change_mode = "restart"
         data        = <<-EOT
-{{ with secret "secret/data/apps/redis" }}{{ .Data.data.password }}{{ end }}
+{{ with secret "secret/data/apps/redis" }}requirepass "{{ .Data.data.password | replaceAll "\\" "\\\\" | replaceAll "\"" "\\\"" | replaceAll "\n" "\\n" | replaceAll "\r" "\\r" }}"{{ end }}
 EOT
       }
 
@@ -1681,6 +1677,23 @@ EOT
         cpu    = 150
         memory = 128
       }
+      service {
+        name         = "redis"
+        port         = "redis"
+        provider     = "nomad"
+        address_mode = "driver"
+        check {
+          type     = "tcp"
+          interval = "10s"
+          timeout  = "2s"
+        }
+      }
+    }
+    restart {
+      attempts = 3
+      interval = "10m"
+      delay    = "15s"
+      mode     = "fail"
     }
   }
 }

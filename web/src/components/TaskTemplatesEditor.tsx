@@ -134,9 +134,19 @@ function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTr
         <span>{tr('模板正文', 'Template body')}</span>
         {!content.editable && <Button size="sm" variant="ghost" onClick={() => onEditTree(path)}>{tr('在结构树编辑原生表达式', 'Edit raw expression in AST Tree')}</Button>}
       </div>
-      <CodeEditor value={content.text} height="420px" readOnly={readOnly || !content.editable} label={tr('模板正文编辑器', 'Template body editor')} onChange={(dataText) => {
-        if (dataText !== content.text) onChange(updateTaskTemplateBlock(document, path, { dataText }));
-      }} />
+      <CodeEditor
+        value={content.text}
+        height="420px"
+        readOnly={readOnly || !content.editable}
+        allowVim
+        label={tr('模板正文编辑器', 'Template body editor')}
+        onVimSave={() => {
+          toast.success(tr('模板正文已同步到草稿', 'Template body synced to draft'));
+        }}
+        onChange={(dataText) => {
+          if (dataText !== content.text) onChange(updateTaskTemplateBlock(document, path, { dataText }));
+        }}
+      />
     </div>
   );
 }

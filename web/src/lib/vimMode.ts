@@ -1,4 +1,5 @@
 export const VIM_MODE_STORAGE_KEY = 'nd_hcl_vim_mode';
+const VIM_PREF_EVENT = 'nd-vim-pref-change';
 
 export type VimModeState = 'normal' | 'insert' | 'visual' | 'visual-line' | 'visual-block' | 'replace';
 
@@ -14,10 +15,90 @@ export function saveVimPreference(enabled: boolean): void {
   try {
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(VIM_MODE_STORAGE_KEY, enabled ? '1' : '0');
+      window.dispatchEvent?.(new CustomEvent(VIM_PREF_EVENT, { detail: enabled }));
     }
   } catch {
     // Ignore storage errors in restricted environments.
   }
+}
+
+export function subscribeVimPreference(listener: (enabled: boolean) => void): () => void {
+  if (typeof window === 'undefined' || !window.addEventListener) return () => {};
+  const onEvent = (event: Event) => {
+    const custom = event as CustomEvent<boolean>;
+    if (typeof custom.detail === 'boolean') listener(custom.detail);
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === VIM_MODE_STORAGE_KEY) listener(event.newValue === '1');
+  };
+  window.addEventListener(VIM_PREF_EVENT, onEvent);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(VIM_PREF_EVENT, onEvent);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+const DIGIT_SHIFT_MAP: Record<string, string> = {
+  '0': ')',
+  '1': '!',
+  '2': '@',
+  '3': '#',
+  '4': '$',
+  '5': '%',
+  '6': '^',
+  '7': '&',
+  '8': '*',
+  '9': '(',
+};
+
+const PUNCTUATION_MAP: Record<string, [string, string]> = {
+  Minus: ['-', '_'],
+  Equal: ['=', '+'],
+  BracketLeft: ['[', '{'],
+  BracketRight: [']', '}'],
+  Backslash: ['\\', '|'],
+  Semicolon: [';', ':'],
+  Quote: ["'", '"'],
+  Backquote: ['`', '~'],
+  Comma: [',', '<'],
+  Period: ['.', '>'],
+  Slash: ['/', '?'],
+};
+
+const SPECIAL_CODE_MAP: Record<string, string> = {
+  Escape: 'Escape',
+  Enter: 'Enter',
+  NumpadEnter: 'Enter',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Space: ' ',
+  ArrowLeft: 'ArrowLeft',
+  ArrowRight: 'ArrowRight',
+  ArrowUp: 'ArrowUp',
+  ArrowDown: 'ArrowDown',
+  Home: 'Home',
+  End: 'End',
+};
+
+/**
+ * Maps a physical KeyboardEvent.code + shiftKey into a standard key value so
+ * Normal/Visual Vim commands (such as V, v, i, a, h/j/k/l, :, /) still work
+ * reliably when an IME (e.g. Chinese Pinyin) emits key="Process".
+ */
+export function resolvePhysicalKeyForVim(code: string, shiftKey: boolean): string | null {
+  if (!code) return null;
+  if (code.startsWith('Key') && code.length === 4) {
+    const letter = code[3];
+    return shiftKey ? letter.toUpperCase() : letter.toLowerCase();
+  }
+  if (code.startsWith('Digit') && code.length === 6) {
+    const digit = code[5];
+    return shiftKey ? (DIGIT_SHIFT_MAP[digit] ?? digit) : digit;
+  }
+  const punct = PUNCTUATION_MAP[code];
+  if (punct) return shiftKey ? punct[1] : punct[0];
+  return SPECIAL_CODE_MAP[code] ?? null;
 }
 
 export function resolveVimMode(mode?: string, subMode?: string): VimModeState {

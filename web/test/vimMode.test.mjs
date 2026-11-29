@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   loadVimPreference,
+  resolvePhysicalKeyForVim,
   resolveVimMode,
   saveVimPreference,
   VIM_CHEATSHEET,
@@ -55,4 +56,18 @@ test('VIM_CHEATSHEET documents requested core Vim commands and extended editing 
   for (const token of ['i / I', 'a / A', 'h j k l', 'w / b / e', 'd / dd / dw / D', 'v / V / Ctrl-v', '%', 'u / Ctrl-r / .', ':%s']) {
     assert.ok(allKeys.includes(token), `expected cheatsheet to include ${token}`);
   }
+});
+
+test('resolvePhysicalKeyForVim maps IME Process key codes to exact Vim keys including V', () => {
+  assert.equal(resolvePhysicalKeyForVim('KeyV', true), 'V');
+  assert.equal(resolvePhysicalKeyForVim('KeyV', false), 'v');
+  assert.equal(resolvePhysicalKeyForVim('KeyI', false), 'i');
+  assert.equal(resolvePhysicalKeyForVim('KeyA', true), 'A');
+  assert.equal(resolvePhysicalKeyForVim('Digit5', true), '%');
+  assert.equal(resolvePhysicalKeyForVim('Digit4', true), '$');
+  assert.equal(resolvePhysicalKeyForVim('Digit0', false), '0');
+  assert.equal(resolvePhysicalKeyForVim('Semicolon', true), ':');
+  assert.equal(resolvePhysicalKeyForVim('Slash', false), '/');
+  assert.equal(resolvePhysicalKeyForVim('Escape', false), 'Escape');
+  assert.equal(resolvePhysicalKeyForVim('ShiftLeft', true), null);
 });

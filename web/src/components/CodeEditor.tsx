@@ -1,11 +1,32 @@
-import { useEffect, useRef } from 'react';
-import { Compartment, EditorState } from '@codemirror/state';
-import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
+import { useEffect, useRef, useState } from 'react';
+import { Compartment, EditorState, Prec, RangeSetBuilder } from '@codemirror/state';
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+  drawSelection,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+} from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { Vim, getCM, vim } from '@replit/codemirror-vim';
+import { HelpCircle, Keyboard } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
-import { resolveVimMode, type VimModeState } from '../lib/vimMode';
+import {
+  loadVimPreference,
+  resolvePhysicalKeyForVim,
+  resolveVimMode,
+  saveVimPreference,
+  subscribeVimPreference,
+  VIM_CHEATSHEET,
+  vimModeBadgeMeta,
+  type VimModeState,
+} from '../lib/vimMode';
+import { Badge } from './UI';
 
 const vimSaveHandlers = new WeakMap<EditorView, () => void>();
 let vimExRegistered = false;
@@ -20,13 +41,96 @@ function ensureVimExCommands() {
   });
 }
 
+const visualLineDeco = Decoration.line({ class: 'cm-vim-visual-line' });
+
+// 为 Visual Line（V）模式补齐整行高亮（包含空行与单行选中）。
+const vimVisualLinePlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet = Decoration.none;
+
+    constructor(view: EditorView) {
+      this.decorations = this.build(view);
+    }
+
+    update(update: ViewUpdate) {
+      this.decorations = this.build(update.view);
+    }
+
+    build(view: EditorView): DecorationSet {
+      const cm = getCM(view) as any;
+      const vimState = cm?.state?.vim;
+      if (!vimState?.visualMode || !vimState.visualLine || !vimState.sel) {
+        return Decoration.none;
+      }
+      const doc = view.state.doc;
+      const startLine = Math.max(1, Math.min(vimState.sel.anchor.line, vimState.sel.head.line) + 1);
+      const endLine = Math.min(doc.lines, Math.max(vimState.sel.anchor.line, vimState.sel.head.line) + 1);
+      const builder = new RangeSetBuilder<Decoration>();
+      for (let lineNo = startLine; lineNo <= endLine; lineNo++) {
+        const from = doc.line(lineNo).from;
+        builder.add(from, from, visualLineDeco);
+      }
+      return builder.finish();
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
+
+// 在 Normal / Visual 模式下，若中文输入法把按键吞成 Process / 组合态（例如 Shift+V），
+// 直接按物理键位转交 Vim 处理，避免无法触发 V 或组合提交后二次切换退出 Visual Line。
+const vimImeNormalModeExtension = Prec.highest([
+  EditorView.domEventHandlers({
+    keydown(event, view) {
+      const cm = getCM(view) as any;
+      const vimState = cm?.state?.vim;
+      const vimPlugin = cm?.state?.vimPlugin;
+      if (!vimState || !vimPlugin || vimState.insertMode || cm.state.dialog) return false;
+      if (event.metaKey) return false;
+      const isImeEvent = event.key === 'Process' || event.key === 'Unidentified' || event.isComposing;
+      if (!isImeEvent) return false;
+      const resolvedKey = resolvePhysicalKeyForVim(event.code, event.shiftKey);
+      if (!resolvedKey) return false;
+      vimPlugin.useNextTextInput = false;
+      const syntheticEvent = {
+        key: resolvedKey,
+        code: event.code,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        preventDefault: () => event.preventDefault(),
+        stopPropagation: () => event.stopPropagation(),
+      };
+      event.preventDefault();
+      event.stopPropagation();
+      vimPlugin.handleKey(syntheticEvent, view);
+      return true;
+    },
+  }),
+  EditorView.inputHandler.of((view) => {
+    const cm = getCM(view) as any;
+    const vimState = cm?.state?.vim;
+    const vimPlugin = cm?.state?.vimPlugin;
+    if (vimState && !vimState.insertMode && !cm.state.dialog && !cm.curOp?.isVimOp && !vimPlugin?.useNextTextInput) {
+      // 阻止已被物理键位拦截的残留 IME 文本写入文档或二次触发 Vim 按键。
+      return true;
+    }
+    return false;
+  }),
+]);
+
+function buildVimExtensions(enabled: boolean) {
+  return enabled ? [vimImeNormalModeExtension, vim({ status: true }), vimVisualLinePlugin] : [];
+}
+
 export function CodeEditor({
   value,
   onChange,
   readOnly = false,
   height = '340px',
   label,
-  vimMode = false,
+  allowVim = false,
+  vimMode,
   onVimModeChange,
   onVimSave,
 }: {
@@ -35,12 +139,28 @@ export function CodeEditor({
   readOnly?: boolean;
   height?: string;
   label?: string;
+  allowVim?: boolean;
   vimMode?: boolean;
   onVimModeChange?: (mode: VimModeState) => void;
   onVimSave?: () => void;
 }) {
-  const { tr } = useI18n();
+  const { tr, locale } = useI18n();
   const resolvedLabel = label ?? tr('代码编辑器', 'Code editor');
+  const [internalVimEnabled, setInternalVimEnabled] = useState<boolean>(() => (allowVim ? loadVimPreference() : false));
+  const [internalVimState, setInternalVimState] = useState<VimModeState>('normal');
+  const [showVimHelp, setShowVimHelp] = useState(false);
+
+  useEffect(() => {
+    if (!allowVim) return;
+    setInternalVimEnabled(loadVimPreference());
+    return subscribeVimPreference((enabled) => {
+      setInternalVimEnabled(enabled);
+      if (!enabled) setShowVimHelp(false);
+    });
+  }, [allowVim]);
+
+  const effectiveVimMode = vimMode !== undefined ? vimMode : allowVim && internalVimEnabled;
+
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const vimCompartmentRef = useRef(new Compartment());
@@ -50,8 +170,8 @@ export function CodeEditor({
   onVimModeChangeRef.current = onVimModeChange;
   const onVimSaveRef = useRef(onVimSave);
   onVimSaveRef.current = onVimSave;
-  const vimModeRef = useRef(vimMode);
-  vimModeRef.current = vimMode;
+  const vimModeRef = useRef(effectiveVimMode);
+  vimModeRef.current = effectiveVimMode;
   const appliedVimRef = useRef<boolean | null>(null);
   const { theme } = useTheme();
 
@@ -85,6 +205,9 @@ export function CodeEditor({
         },
         '.cm-activeLine': {
           backgroundColor: isDark ? 'rgba(99, 102, 241, 0.08)' : 'rgba(99, 102, 241, 0.06)',
+        },
+        '.cm-vim-visual-line': {
+          backgroundColor: isDark ? 'rgba(99, 102, 241, 0.34) !important' : 'rgba(99, 102, 241, 0.22) !important',
         },
         '.cm-selectionBackground': {
           backgroundColor: isDark ? 'rgba(99, 102, 241, 0.35) !important' : 'rgba(99, 102, 241, 0.22) !important',
@@ -131,7 +254,7 @@ export function CodeEditor({
     const state = EditorState.create({
       doc: value,
       extensions: [
-        vimCompartmentRef.current.of(vimModeRef.current ? vim({ status: true }) : []),
+        vimCompartmentRef.current.of(buildVimExtensions(vimModeRef.current)),
         lineNumbers(),
         drawSelection(),
         highlightActiveLine(),
@@ -163,28 +286,32 @@ export function CodeEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    if (appliedVimRef.current !== vimMode) {
+    if (appliedVimRef.current !== effectiveVimMode) {
       view.dispatch({
-        effects: vimCompartmentRef.current.reconfigure(vimMode ? vim({ status: true }) : []),
+        effects: vimCompartmentRef.current.reconfigure(buildVimExtensions(effectiveVimMode)),
       });
-      appliedVimRef.current = vimMode;
-      if (vimMode) view.focus();
+      appliedVimRef.current = effectiveVimMode;
+      if (effectiveVimMode) view.focus();
     }
-    if (!vimMode) {
-      onVimModeChangeRef.current?.('normal');
+    const notify = (mode: VimModeState) => {
+      setInternalVimState(mode);
+      onVimModeChangeRef.current?.(mode);
+    };
+    if (!effectiveVimMode) {
+      notify('normal');
       return;
     }
     const cm = getCM(view);
     if (!cm) return;
     const handleModeChange = (event: { mode?: string; subMode?: string }) => {
-      onVimModeChangeRef.current?.(resolveVimMode(event.mode, event.subMode));
+      notify(resolveVimMode(event.mode, event.subMode));
     };
     cm.on('vim-mode-change', handleModeChange);
-    onVimModeChangeRef.current?.(resolveVimMode(cm.state?.vim?.mode));
+    notify(resolveVimMode(cm.state?.vim?.mode));
     return () => {
       cm.off('vim-mode-change', handleModeChange);
     };
-  }, [vimMode, readOnly, height, theme, resolvedLabel]);
+  }, [effectiveVimMode, readOnly, height, theme, resolvedLabel]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -195,5 +322,83 @@ export function CodeEditor({
     }
   }, [value]);
 
-  return <div ref={hostRef} className="w-full" />;
+  if (!allowVim) {
+    return <div ref={hostRef} className="w-full" />;
+  }
+
+  const modeMeta = vimModeBadgeMeta(internalVimState);
+
+  return (
+    <div className="w-full space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/60">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={effectiveVimMode}
+            onClick={() => {
+              const next = !effectiveVimMode;
+              setInternalVimEnabled(next);
+              saveVimPreference(next);
+              if (!next) setShowVimHelp(false);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+              effectiveVimMode
+                ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-700 dark:border-indigo-400/50 dark:bg-indigo-500/20 dark:text-indigo-200'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-slate-600'
+            }`}
+          >
+            <Keyboard className="h-3.5 w-3.5" />
+            <span>{tr('Vim 模式', 'Vim Mode')}</span>
+            <span className="font-mono text-[10px] opacity-80">{effectiveVimMode ? 'ON' : 'OFF'}</span>
+          </button>
+          {effectiveVimMode && <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>}
+          {effectiveVimMode && (
+            <span className="hidden text-[11px] text-slate-500 md:inline dark:text-slate-400">
+              {tr(
+                'i/a/o 插入 · h/j/k/l/w/b/% 移动 · d/c/y/p/u 编辑 · v/V 选择 · / 搜索',
+                'i/a/o insert · h/j/k/l/w/b/% move · d/c/y/p/u edit · v/V visual · / search',
+              )}
+            </span>
+          )}
+        </div>
+        {effectiveVimMode && (
+          <button
+            type="button"
+            aria-expanded={showVimHelp}
+            onClick={() => setShowVimHelp((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            <span>{showVimHelp ? tr('收起快捷键', 'Hide Shortcuts') : tr('Vim 快捷键', 'Vim Shortcuts')}</span>
+          </button>
+        )}
+      </div>
+      {effectiveVimMode && showVimHelp && (
+        <div
+          role="region"
+          aria-label={tr('Vim 快捷键速查', 'Vim shortcut reference')}
+          className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200/80 bg-white p-3 text-[11px] md:grid-cols-2 xl:grid-cols-4 dark:border-slate-800 dark:bg-slate-950/70"
+        >
+          {VIM_CHEATSHEET.map((group) => (
+            <div key={group.titleEn} className="space-y-1.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">
+                {locale === 'en' ? group.titleEn : group.titleZh}
+              </div>
+              <ul className="space-y-1">
+                {group.items.map((item) => (
+                  <li key={item.keys} className="flex items-start gap-2 text-slate-600 dark:text-slate-400">
+                    <code className="shrink-0 rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                      {item.keys}
+                    </code>
+                    <span className="leading-4">{locale === 'en' ? item.descEn : item.descZh}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+      <div ref={hostRef} className="w-full" />
+    </div>
+  );
 }

@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { getBlueprintNotes, getBlueprintRequires, STARTER_SAMPLES } from '../src/lib/jobBlueprints.ts';
 
@@ -91,5 +95,45 @@ test('STARTER_SAMPLES include all expected built-in blueprints with structured p
   for (const id of ['caddy', 'traefik', 'nginx-gateway', 'openresty-gateway', 'rabbitmq', 'rocketmq', 'prometheus', 'grafana', 'docker_registry']) {
     const bp = STARTER_SAMPLES.find((s) => s.id === id);
     assert.ok(bp?.hcl.includes('shutdown_delay'), `${id} with service block must define shutdown_delay`);
+  }
+});
+
+test('acme-cert-sync skips blank custom CA files and preserves TLS selection priority', () => {
+  const blueprint = STARTER_SAMPLES.find((s) => s.id === 'acme-cert-sync');
+  const tlsBlock = blueprint.hcl.match(/^CURL_TLS=""\n[\s\S]*?^fi$/m)?.[0];
+  assert.ok(tlsBlock, 'missing CA selection block');
+
+  const cases = [
+    { name: 'missing custom CA', custom: null, mounted: 'mounted-ca', expected: 'mounted' },
+    { name: 'empty custom CA', custom: '', mounted: 'mounted-ca', expected: 'mounted' },
+    { name: 'template trailing newline', custom: '\n', mounted: 'mounted-ca', expected: 'mounted' },
+    { name: 'whitespace custom CA', custom: ' \t\r\n', mounted: 'mounted-ca', expected: 'mounted' },
+    { name: 'custom CA takes priority', custom: 'custom-ca\n', mounted: 'mounted-ca', expected: 'custom' },
+    { name: 'no configured CA', custom: '\n', mounted: null, expected: '' },
+    { name: 'explicit skip verify', custom: 'custom-ca', mounted: 'mounted-ca', skip: 'true', expected: '-k' },
+  ];
+
+  for (const scenario of cases) {
+    const dir = mkdtempSync(join(tmpdir(), 'acme-ca-'));
+    try {
+      const customPath = join(dir, 'custom.crt');
+      const mountedPath = join(dir, 'mounted.crt');
+      if (scenario.custom !== null) writeFileSync(customPath, scenario.custom);
+      if (scenario.mounted !== null) writeFileSync(mountedPath, scenario.mounted);
+      // 执行模板中的真实 Shell 分支，仅将 CA 文件路径替换为隔离的临时文件。
+      const script = tlsBlock
+        .replaceAll('/secrets/vault-ca.crt', customPath)
+        .replaceAll('/etc/ssl/vault-ca.crt', mountedPath);
+      const result = spawnSync('/bin/sh', ['-eu', '-c', `${script}\nprintf '%s' "$CURL_TLS"`], {
+        encoding: 'utf8',
+        env: { ...process.env, VAULT_SKIP_VERIFY: scenario.skip ?? 'false' },
+      });
+      assert.equal(result.status, 0, `${scenario.name}: ${result.stderr}`);
+      const expected = scenario.expected === 'custom' ? `--cacert ${customPath}`
+        : scenario.expected === 'mounted' ? `--cacert ${mountedPath}` : scenario.expected;
+      assert.equal(result.stdout, expected, scenario.name);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });

@@ -1030,10 +1030,11 @@ esc_pem() {
 FULLCHAIN_JSON="$(esc_pem "$OUT_DIR/fullchain.pem")"
 PRIVKEY_JSON="$(esc_pem "$OUT_DIR/privkey.pem")"
 
+# 自定义 CA 仅含模板换行或空白时，回退到挂载的 CA。
 CURL_TLS=""
 if [ "$VAULT_SKIP_VERIFY" = "true" ]; then
   CURL_TLS="-k"
-elif [ -s /secrets/vault-ca.crt ]; then
+elif [ -s /secrets/vault-ca.crt ] && grep -q '[^[:space:]]' /secrets/vault-ca.crt; then
   CURL_TLS="--cacert /secrets/vault-ca.crt"
 elif [ -s /etc/ssl/vault-ca.crt ]; then
   CURL_TLS="--cacert /etc/ssl/vault-ca.crt"

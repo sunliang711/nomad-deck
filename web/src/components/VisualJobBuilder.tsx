@@ -108,6 +108,9 @@ import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, Modal, SectionTabs, Select, Switch } from './UI';
 import { CodeEditor } from './CodeEditor';
 import { TaskTemplatesEditor } from './TaskTemplatesEditor';
+import { TemplateDiagnostics } from './TemplateDiagnostics';
+import { templateMountRemovalImpact } from '../lib/templateDiagnostics';
+import { useConfirm } from './ConfirmDialog';
 import { HostVolumeCreateModal } from './HostVolumeCreateModal';
 import { BuilderQuickAddDialog, type QuickAddForm, type QuickAddValue } from './BuilderQuickAddDialog';
 
@@ -350,6 +353,7 @@ function StringListEditor({
   placeholder,
   disabled,
   onChange,
+  onRemove,
 }: {
   label: string;
   hint?: string;
@@ -357,6 +361,7 @@ function StringListEditor({
   placeholder?: string;
   disabled: boolean;
   onChange: (next: string[]) => void;
+  onRemove?: (index: number) => void;
 }) {
   const { tr } = useI18n();
   return (
@@ -394,7 +399,7 @@ function StringListEditor({
                 <button
                   type="button"
                   aria-label={tr(`删除第 ${idx + 1} 项`, `Delete item ${idx + 1}`)}
-                  onClick={() => onChange(items.filter((_, i) => i !== idx))}
+                  onClick={() => onRemove ? onRemove(idx) : onChange(items.filter((_, i) => i !== idx))}
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -448,6 +453,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
 ) {
   const { locale, isEn, tr } = useI18n();
   const toast = useToast();
+  const askConfirm = useConfirm();
   const [document, setDocument] = useState<HCLDocument | null>(null);
   const [schema, setSchema] = useState<BuilderSchema | null>(null);
   const [viewMode, setViewMode] = useState<'form' | 'tree'>('form');
@@ -2348,6 +2354,8 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
 
         {renderFormSections('task')}
 
+        {(taskSection === 'storage' || taskSection === 'secrets') && <TemplateDiagnostics document={document} taskPath={tPath} />}
+
         {/* 1. Identity & Driver */}
         <SectionBox hidden={taskSection !== 'base'} icon={<Container className="h-4 w-4" />} title={tr('任务标识与运行环境', 'Task Identity & Driver')}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2597,6 +2605,17 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               placeholder="local/data:/var/lib/data"
               items={dockerVolumes}
               disabled={readOnly || !editableDockerVolumes}
+              onRemove={async (index) => {
+                const next = dockerVolumes.filter((_, i) => i !== index);
+                const affected = templateMountRemovalImpact(document, tPath, next);
+                if (affected.length && !(await askConfirm(
+                  tr('删除此挂载后，下列模板文件将失去这些容器路径：', 'Removing this mount removes these container paths for the following templates:')
+                    + '\n' + affected.map((file) => `${file.destination} → ${file.targets.join(', ')}`).join('\n')
+                    + '\n\n' + tr('依赖这些路径的配置可能失效。模板文件仍会保留，确认删除挂载吗？', 'Configuration using these paths may stop working. Templates will be kept. Remove the mount?'),
+                  { title: tr('确认删除配置文件挂载', 'Remove configuration mount'), confirmText: tr('删除挂载', 'Remove mount'), danger: true },
+                ))) return;
+                commit(setTaskConfigAttr(document, tPath, 'volumes', next.length ? JSON.stringify(next) : null));
+              }}
               onChange={(next) =>
                 commit(
                   setTaskConfigAttr(

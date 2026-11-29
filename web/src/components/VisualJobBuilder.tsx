@@ -91,6 +91,7 @@ import {
   setJobPeriodic,
   setJobUpdateStrategy,
   setTaskConfigAttr,
+  setTaskDockerLogging,
   setTaskDriver,
   setTaskResources,
   setTaskVault,
@@ -2258,6 +2259,12 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     const dockerArgs = parseLiteralStringList(getAttrNode(cfgBody, 'args')?.expression) || [];
     const dockerForcePull = parseLiteralBool(getAttrNode(cfgBody, 'force_pull')?.expression) ?? false;
     const dockerPrivileged = parseLiteralBool(getAttrNode(cfgBody, 'privileged')?.expression) ?? false;
+    const dockerLogging = cfgBlk && findChildBlock(document, cfgBlk.path, 'logging');
+    const rawDockerLogging = getAttrNode(cfgBody, 'logging');
+    const loggingBody = dockerLogging?.node.body;
+    const loggingType = getAttrNode(loggingBody, 'type') || getAttrNode(loggingBody, 'driver');
+    const loggingConfig = dockerLogging && findChildBlock(document, dockerLogging.path, 'config');
+    const rawLoggingConfig = getAttrNode(loggingBody, 'config');
 
     const groupPorts = listGroupPorts(document, gPath);
     const groupVolumes = listChildBlocks(document, gPath, 'volume');
@@ -3182,6 +3189,72 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 </div>
               )}
             </div>
+          </SectionBox>
+        )}
+        {driver === 'docker' && (
+          <SectionBox
+            hidden={taskSection !== 'advanced'}
+            icon={<FileCode2 className="h-4 w-4" />}
+            title={tr('容器日志 (logging)', 'Container Logging (logging)')}
+            description={tr('新建 Docker 任务默认使用 json-file，保留 2 份日志，每份上限 1m。', 'New Docker tasks use json-file with 2 log files, up to 1m each.')}
+            actions={!rawDockerLogging && (
+              <Switch
+                label={tr('启用容器日志配置', 'Enable Container Logging Configuration')}
+                checked={Boolean(dockerLogging)}
+                disabled={readOnly}
+                onChange={(enabled) => commit(setTaskDockerLogging(document, tPath, enabled ? {} : null))}
+              />
+            )}
+          >
+            {rawDockerLogging ? (
+              <ValueEditor
+                node={rawDockerLogging}
+                field={{ name: 'logging', kind: 'expression' }}
+                choices={[]}
+                disabled={readOnly}
+                onChange={(value) => commit(setTaskConfigAttr(document, tPath, 'logging', value))}
+              />
+            ) : dockerLogging ? (
+              <div className="space-y-3">
+                <ValueEditor
+                  node={loggingType || { kind: 'attribute', name: 'type', expression: '""', leading: '\n' }}
+                  field={{ name: loggingType?.name || 'type', kind: 'string' }}
+                  choices={['json-file', 'local', 'journald', 'syslog', 'none']}
+                  disabled={readOnly}
+                  onChange={(value) => commit(setTaskDockerLogging(document, tPath, { type: value }))}
+                />
+                {rawLoggingConfig ? (
+                  <ValueEditor
+                    node={rawLoggingConfig}
+                    field={{ name: 'config', kind: 'expression' }}
+                    choices={[]}
+                    disabled={readOnly}
+                    onChange={(value) => commit(setAttrExpr(document, dockerLogging.path, 'config', value))}
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {(['max-file', 'max-size'] as const).map((name) => (
+                      <ValueEditor
+                        key={name}
+                        node={getAttrNode(loggingConfig?.node.body, name) || { kind: 'attribute', name, expression: '""', leading: '\n' }}
+                        field={{ name, kind: 'string' }}
+                        choices={[]}
+                        disabled={readOnly}
+                        onChange={(value) => commit(setTaskDockerLogging(document, tPath, name === 'max-file' ? { maxFile: value } : { maxSize: value }))}
+                      />
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>{tr('max-file / max-size 用于 json-file、local 驱动；其他日志参数可在结构树编辑。', 'max-file / max-size apply to json-file and local; edit other options in the AST tree.')}</span>
+                  <Button size="sm" variant="ghost" onClick={() => jumpToTreePath(dockerLogging.path)}>
+                    {tr('编辑完整日志配置', 'Edit Full Logging Configuration')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">{tr('未设置任务级日志配置，使用 Nomad Client / Docker 默认配置。', 'No task logging override; uses the Nomad Client / Docker defaults.')}</p>
+            )}
           </SectionBox>
         )}
         {taskSection === 'advanced' && driver !== 'docker' && !unhandled.length && (

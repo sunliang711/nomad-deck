@@ -13,6 +13,7 @@ import {
   declareAndBindTaskPort,
   declareAndMountTaskVolume,
   findJobPath,
+  findChildBlock,
   getAttrExpr,
   listChildBlocks,
   listGroupPorts,
@@ -24,6 +25,7 @@ import {
   setJobPeriodic,
   setJobUpdateStrategy,
   setTaskDriver,
+  setTaskDockerLogging,
   setTaskResources,
   setTaskVault,
   toggleTaskDockerPort,
@@ -67,10 +69,76 @@ test('addReadyGroup and addReadyTask scaffold valid docker tasks while preservin
   const tasks = listChildBlocks(doc1, groupPath, 'task');
   assert.equal(tasks.length, 1);
   assert.equal(getAttrExpr(doc1, tasks[0].path, 'driver'), '"docker"');
+  const config = findChildBlock(doc1, tasks[0].path, 'config');
+  const logging = findChildBlock(doc1, config.path, 'logging');
+  const logOptions = findChildBlock(doc1, logging.path, 'config');
+  assert.equal(getAttrExpr(doc1, logging.path, 'type'), '"json-file"');
+  assert.equal(getAttrExpr(doc1, logOptions.path, 'max-file'), '"2"');
+  assert.equal(getAttrExpr(doc1, logOptions.path, 'max-size'), '"1m"');
 
   const { document: doc2, path: task2Path } = addReadyTask(doc1, groupPath, { name: 'sidecar', image: 'busybox:latest', cpu: 50, memory: 64 });
   assert.equal(nodeAt(doc2, task2Path).labels[0], 'sidecar');
   assert.equal(listChildBlocks(doc2, groupPath, 'task').length, 2);
+  const execTask = addReadyTask(doc2, groupPath, { driver: 'exec' });
+  const execConfig = findChildBlock(execTask.document, execTask.path, 'config');
+  assert.equal(findChildBlock(execTask.document, execConfig.path, 'logging'), null);
+});
+
+test('日志设置只修改指定字段，并保留注释、自定义参数、驱动别名和原始文档', () => {
+  const { document, path: groupPath } = addReadyGroup(baseDoc(), [0]);
+  const taskPath = listChildBlocks(document, groupPath, 'task')[0].path;
+  const config = findChildBlock(document, taskPath, 'config');
+  const logging = findChildBlock(document, config.path, 'logging');
+  const options = findChildBlock(document, logging.path, 'config');
+  const type = nodeAt(document, logging.path).body.nodes[0];
+  type.name = 'driver';
+  type.leading = '\n# 保留驱动注释\n';
+  nodeAt(document, options.path).body.nodes.push({ kind: 'attribute', name: 'tag', expression: 'var.log_tag', leading: '\n# 保留自定义参数\n' });
+  const before = structuredClone(document);
+  const next = setTaskDockerLogging(document, taskPath, { type: '"local"', maxSize: '"5m"' });
+  assert.deepEqual(document, before);
+  assert.equal(getAttrExpr(next, logging.path, 'driver'), '"local"');
+  assert.equal(getAttrExpr(next, logging.path, 'type'), undefined);
+  assert.equal(nodeAt(next, logging.path).body.nodes[0].leading, type.leading);
+  assert.equal(getAttrExpr(next, options.path, 'max-file'), '"2"');
+  assert.equal(getAttrExpr(next, options.path, 'max-size'), '"5m"');
+  assert.deepEqual(nodeAt(next, options.path).body.nodes[2], nodeAt(document, options.path).body.nodes[2]);
+  const cleared = setTaskDockerLogging(next, taskPath, { maxFile: '""', maxSize: '""' });
+  assert.equal(getAttrExpr(cleared, options.path, 'max-file'), undefined);
+  assert.equal(getAttrExpr(cleared, options.path, 'max-size'), undefined);
+  assert.deepEqual(nodeAt(cleared, options.path).body.nodes[0], nodeAt(document, options.path).body.nodes[2]);
+});
+
+test('关闭日志只移除 logging，重新启用恢复默认配置且不重复创建块', () => {
+  const { document, path: groupPath } = addReadyGroup(baseDoc(), [0]);
+  const taskPath = listChildBlocks(document, groupPath, 'task')[0].path;
+  const config = findChildBlock(document, taskPath, 'config');
+  const disabled = setTaskDockerLogging(document, taskPath, null);
+  assert.equal(findChildBlock(disabled, config.path, 'logging'), null);
+  assert.equal(getAttrExpr(disabled, config.path, 'image'), '"nginx:alpine"');
+  assert.ok(findChildBlock(disabled, taskPath, 'resources'));
+  const enabled = setTaskDockerLogging(disabled, taskPath, {});
+  const again = setTaskDockerLogging(enabled, taskPath, {});
+  assert.equal(listChildBlocks(again, config.path, 'logging').length, 1);
+  const logging = findChildBlock(again, config.path, 'logging');
+  assert.equal(getAttrExpr(again, logging.path, 'type'), '"json-file"');
+  const options = findChildBlock(again, logging.path, 'config');
+  assert.equal(getAttrExpr(again, options.path, 'max-file'), '"2"');
+  assert.equal(getAttrExpr(again, options.path, 'max-size'), '"1m"');
+});
+
+test('原生日志对象表达式保持不变，不能被轮转字段操作覆盖', () => {
+  const { document, path: groupPath } = addReadyGroup(baseDoc(), [0]);
+  const taskPath = listChildBlocks(document, groupPath, 'task')[0].path;
+  const config = findChildBlock(document, taskPath, 'config');
+  const logging = findChildBlock(document, config.path, 'logging');
+  nodeAt(document, logging.path).body.nodes[1] = { kind: 'attribute', name: 'config', expression: '{ "max-file" = var.files, "max-size" = "1m" }', leading: '\n# 原生对象\n' };
+  const next = setTaskDockerLogging(document, taskPath, { type: '"json-file"', maxSize: '"2m"' });
+  assert.deepEqual(nodeAt(next, logging.path).body.nodes[1], nodeAt(document, logging.path).body.nodes[1]);
+  assert.equal(findChildBlock(next, logging.path, 'config'), null);
+  nodeAt(document, config.path).body.nodes[1] = { kind: 'attribute', name: 'logging', expression: 'var.logging', leading: '\n' };
+  assert.equal(setTaskDockerLogging(document, taskPath, {}), document);
+  assert.equal(setTaskDockerLogging(document, taskPath, null), document);
 });
 
 test('group ports, task docker port binding, resources, env, and driver switching mutate cleanly', () => {

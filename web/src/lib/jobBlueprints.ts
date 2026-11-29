@@ -109,6 +109,13 @@ export const STARTER_SAMPLES: JobBlueprint[] = [
     task "nginx" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image = "nginx:alpine"
         ports = ["http"]
       }
@@ -187,6 +194,13 @@ export const STARTER_SAMPLES: JobBlueprint[] = [
     task "caddy" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "caddy:2-alpine"
         ports   = ["http", "https"]
         volumes = [
@@ -309,6 +323,13 @@ EOT
     task "traefik" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "traefik:v3.2"
         ports   = ["web", "websecure", "admin"]
         volumes = [
@@ -473,6 +494,13 @@ EOT
     task "nginx" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "nginx:alpine"
         ports   = ["http", "https"]
         volumes = [
@@ -654,6 +682,13 @@ EOT
     task "openresty" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "openresty/openresty:alpine"
         ports   = ["http", "https"]
         volumes = [
@@ -888,6 +923,13 @@ EOT
     task "renew" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image      = "neilpang/acme.sh:latest"
         entrypoint = ["/bin/sh"]
         args       = ["/local/sync.sh"]
@@ -1078,6 +1120,13 @@ EOT
     task "postgres" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "postgres:17-bookworm"
         ports   = ["db"]
         volumes = ["local/pgdata:/var/lib/postgresql/data"]
@@ -1184,6 +1233,13 @@ EOT
     task "mysql" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "mysql:8.4"
         ports   = ["db"]
         volumes = ["local/mysql:/var/lib/mysql"]
@@ -1276,6 +1332,13 @@ EOT
     task "redis" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image      = "redis:7-alpine"
         ports      = ["redis"]
         args = [
@@ -1386,6 +1449,13 @@ EOT
     task "rabbitmq" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "rabbitmq:3.13-management-alpine"
         ports   = ["amqp", "mgmt"]
         volumes = ["local/rabbitmq:/var/lib/rabbitmq"]
@@ -1490,6 +1560,13 @@ EOT
       }
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "busybox:1.37.0"
         command = "/bin/sh"
         args    = ["-ec", "chown 3000:3000 /data && chmod 0750 /data"]
@@ -1504,6 +1581,13 @@ EOT
     task "namesrv" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "apache/rocketmq:5.3.1"
         ports   = ["namesrv"]
         command = "sh"
@@ -1523,6 +1607,13 @@ EOT
     task "broker" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "apache/rocketmq:5.3.1"
         ports   = ["vip", "broker", "fast"]
         command = "sh"
@@ -1625,6 +1716,13 @@ EOT
       }
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "busybox:1.37.0"
         command = "/bin/sh"
         args    = ["-ec", "chown 65534:65534 /data && chmod 0750 /data"]
@@ -1639,6 +1737,13 @@ EOT
     task "prometheus" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image = "prom/prometheus:v3.0.1"
         ports = ["http"]
         args  = [
@@ -1759,6 +1864,13 @@ EOT
       }
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "busybox:1.37.0"
         command = "/bin/sh"
         args    = ["-ec", "chown 472:0 /data && chmod 0750 /data"]
@@ -1773,6 +1885,13 @@ EOT
     task "grafana" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "grafana/grafana:11.4.0"
         ports   = ["http"]
         volumes = ["../alloc/data/grafana:/var/lib/grafana"]
@@ -1876,6 +1995,13 @@ EOT
     task "registry" {
       driver = "docker"
       config {
+        logging {
+          type = "json-file"
+          config {
+            max-file = "2"
+            max-size = "1m"
+          }
+        }
         image   = "registry:2"
         ports   = ["http"]
         volumes = ["local/registry:/var/lib/registry"]

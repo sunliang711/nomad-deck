@@ -215,6 +215,66 @@ export function removeNodeAtPath(doc: HCLDocument, path: NodePath): HCLDocument 
   });
 }
 
+export const DEFAULT_DOCKER_LOGGING = { type: 'json-file', maxFile: '2', maxSize: '1m' };
+
+function createDockerLoggingBlock(): HCLNode {
+  return {
+    kind: 'block', name: 'logging', labels: [], leading: '\n',
+    body: {
+      nodes: [
+        { kind: 'attribute', name: 'type', expression: JSON.stringify(DEFAULT_DOCKER_LOGGING.type), leading: '\n' },
+        {
+          kind: 'block', name: 'config', labels: [], leading: '\n',
+          body: {
+            nodes: [
+              { kind: 'attribute', name: 'max-file', expression: JSON.stringify(DEFAULT_DOCKER_LOGGING.maxFile), leading: '\n' },
+              { kind: 'attribute', name: 'max-size', expression: JSON.stringify(DEFAULT_DOCKER_LOGGING.maxSize), leading: '\n' },
+            ],
+            trailing: '\n',
+          },
+        },
+      ],
+      trailing: '\n',
+    },
+  };
+}
+
+export function setTaskDockerLogging(
+  doc: HCLDocument,
+  taskPath: NodePath,
+  patch: { type?: string; maxFile?: string; maxSize?: string } | null,
+): HCLDocument {
+  const cfg = findChildBlock(doc, taskPath, 'config');
+  if (getAttrNode(cfg?.node.body, 'logging')) return doc;
+  if (patch === null) {
+    const logging = cfg && findChildBlock(doc, cfg.path, 'logging');
+    return logging ? removeNodeAtPath(doc, logging.path) : doc;
+  }
+  return editDocument(doc, (draft) => {
+    const cfgBody = ensureChildBlockInDraft(draft, taskPath, 'config').body!;
+    let logging = cfgBody.nodes.find((node) => node.kind === 'block' && node.name === 'logging');
+    if (!logging) {
+      logging = createDockerLoggingBlock();
+      cfgBody.nodes.push(logging);
+    }
+    const body = logging.body!;
+    if (patch.type !== undefined) {
+      // 保留已有 driver 别名，避免同时生成 type 和 driver。
+      const key = getAttrNode(body, 'driver') && !getAttrNode(body, 'type') ? 'driver' : 'type';
+      upsertAttrInBody(body, key, patch.type);
+    }
+    if (patch.maxFile !== undefined || patch.maxSize !== undefined) {
+      // 对象表达式由原生编辑器维护，避免覆盖其中的动态字段和注释。
+      if (getAttrNode(body, 'config')) return;
+      const config = body.nodes.find((node) => node.kind === 'block' && node.name === 'config');
+      const options = config || { kind: 'block' as const, name: 'config', labels: [], leading: '\n', body: { nodes: [], trailing: '\n' } };
+      if (!config) body.nodes.push(options);
+      if (patch.maxFile !== undefined) upsertAttrInBody(options.body!, 'max-file', patch.maxFile === '""' ? null : patch.maxFile || null);
+      if (patch.maxSize !== undefined) upsertAttrInBody(options.body!, 'max-size', patch.maxSize === '""' ? null : patch.maxSize || null);
+    }
+  });
+}
+
 /**
  * Adds a ready-to-run Task block (docker driver + image + resources) inside a Group.
  */
@@ -231,7 +291,10 @@ export function addReadyTask(
 
   const configNodes: HCLNode[] =
     driver === 'docker'
-      ? [{ kind: 'attribute', name: 'image', expression: JSON.stringify(preset.image || 'nginx:alpine'), leading: '\n' }]
+      ? [
+          { kind: 'attribute', name: 'image', expression: JSON.stringify(preset.image || 'nginx:alpine'), leading: '\n' },
+          createDockerLoggingBlock(),
+        ]
       : [
           { kind: 'attribute', name: 'command', expression: '"/bin/sh"', leading: '\n' },
           { kind: 'attribute', name: 'args', expression: '["-c", "echo hello && sleep 3600"]', leading: '\n' },

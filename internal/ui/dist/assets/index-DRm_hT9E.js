@@ -1395,6 +1395,7 @@ EOT
         args       = ["/local/sync.sh"]
         volumes = [
           "local/acme-home:/acme.sh",
+          # Mount the Vault CA to verify HTTPS when uploading certificates to Vault.
           "/opt/nomad-deck/nomad/etc/nomad.d/tls/vault-ca.crt:/etc/ssl/vault-ca.crt:ro",
         ]
       }

@@ -65,10 +65,11 @@ function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTr
       <div className="rounded-lg border border-slate-200 p-3 space-y-3 dark:border-slate-700">
         {docker && !env && (
           <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-            <Badge tone={!mounting.editable ? 'amber' : mounting.target ? 'blue' : 'neutral'}>{!mounting.editable
+            <Badge tone={!mounting.editable ? 'amber' : mounting.target || mounting.automaticTarget ? 'blue' : 'neutral'}>{!mounting.editable
               ? tr('挂载关系需在存储中确认', 'Review mounts in Storage')
-              : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : tr('未挂载', 'Not mounted')}</Badge>
+              : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : mounting.automaticTarget ? tr('Nomad 自动提供', 'Provided by Nomad') : tr('路径待确认', 'Review path')}</Badge>
             {mounting.editable && mounting.mount && <p className="break-all font-mono">{mounting.mount.source} → {mounting.mount.target}</p>}
+            {mounting.automaticTarget && <p className="break-all font-mono">{destination} → {mounting.automaticTarget} ({tr('Nomad 自动目录', 'Nomad automatic directory')})</p>}
           </div>
         )}
         <Input
@@ -100,7 +101,9 @@ function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTr
                 ? tr('文件已通过目录挂载提供给容器，修改目录映射请前往「存储」。', 'This file is available through a directory mount. Edit the mapping in Storage.')
                 : tr('挂载包含原生表达式或多个映射，请在「存储」中编辑。', 'Mounts contain expressions or multiple mappings. Edit them in Storage.')}</p>
             )}
-            {canMount && <p className="text-[11px] text-slate-500">{tr('填写后同时更新「存储」中的容器挂载；留空可移除本文件的直接挂载。', 'Apply to update the container mount in Storage; leave blank to remove this file’s direct mount.')}</p>}
+            {canMount && <p className="text-[11px] text-slate-500">{mounting.automaticTarget
+              ? tr('Nomad 已提供上述自动目录路径，无需重复挂载。此处仅配置额外挂载；留空可移除本文件的直接挂载。', 'Nomad already provides the automatic directory path above. Only configure an additional mount here; leave blank to remove this file’s direct mount.')
+              : tr('填写后同时更新「存储」中的容器挂载；留空可移除本文件的直接挂载。', 'Apply to update the container mount in Storage; leave blank to remove this file’s direct mount.')}</p>}
           </>
         )}
         {!readOnly && (
@@ -208,7 +211,7 @@ export function TaskTemplatesEditor(props: Props) {
                   const mounting = templateFileMount(props.document, props.taskPath, file.path);
                   const label = file.destination || tr(`模板 #${file.index + 1}`, `Template #${file.index + 1}`);
                   return (
-                    <button key={file.path.join('.')} type="button" aria-label={`${label} ${env ? tr('环境变量', 'Env') : tr('文件', 'File')}`} title={mounting.editable && mounting.target && !env && docker ? `${label} → ${mounting.target}` : label} aria-pressed={file.index === index} onClick={() => {
+                    <button key={file.path.join('.')} type="button" aria-label={`${label} ${env ? tr('环境变量', 'Env') : tr('文件', 'File')}`} title={mounting.editable && (mounting.target || mounting.automaticTarget) && !env && docker ? `${label} → ${mounting.target || mounting.automaticTarget}` : label} aria-pressed={file.index === index} onClick={() => {
                       const next = beforeSwitch.current?.();
                       if (!next) return;
                       if (next !== props.document) props.onChange(next);
@@ -217,7 +220,7 @@ export function TaskTemplatesEditor(props: Props) {
                       <FileCode2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                       <span className="min-w-0 space-y-1">
                         <span className="block font-mono break-all">{label.split('/').at(-1)}</span>
-                        <Badge tone={env ? 'blue' : docker && !mounting.editable ? 'amber' : 'neutral'}>{env ? tr('环境变量', 'Env') : !docker ? tr('文件', 'File') : !mounting.editable ? tr('挂载待确认', 'Review mounts') : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : tr('未挂载', 'Not mounted')}</Badge>
+                        <Badge tone={env || (docker && mounting.automaticTarget && !mounting.target && mounting.editable) ? 'blue' : docker && !mounting.editable ? 'amber' : 'neutral'}>{env ? tr('环境变量', 'Env') : !docker ? tr('文件', 'File') : !mounting.editable ? tr('挂载待确认', 'Review mounts') : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : mounting.automaticTarget ? tr('Nomad 自动提供', 'Provided by Nomad') : tr('路径待确认', 'Review path')}</Badge>
                       </span>
                     </button>
                   );

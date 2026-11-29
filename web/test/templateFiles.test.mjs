@@ -5,7 +5,7 @@ import {
   addReadyGroup, addTaskTemplateBlock, findChildBlock, getAttrExpr, listChildBlocks,
   parseLiteralStringList, setAttrExpr, updateTaskTemplateBlock,
 } from '../src/lib/hclVisualModel.ts';
-import { addTemplateFileInDirectory, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount } from '../src/lib/templateFiles.ts';
+import { addTemplateFileInDirectory, nomadTemplatePath, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount } from '../src/lib/templateFiles.ts';
 
 function fixture(expression) {
   const base = { nodes: [{ kind: 'block', name: 'job', labels: ['gateway'], leading: '# 保留顶层注释\n', body: { nodes: [], trailing: '\n' } }], trailing: '\n' };
@@ -17,6 +17,27 @@ function fixture(expression) {
   const templatePath = listChildBlocks(doc, taskPath, 'template')[0].path;
   return { doc, taskPath, configPath, templatePath };
 }
+
+test('Nomad 自动目录路径与额外挂载分离，保存或改名不会新增 volumes', () => {
+  const { doc, taskPath, configPath, templatePath } = fixture();
+  for (const destination of ['local/app.conf', 'secrets/redis-auth.conf', 'secrets/cert.pem', 'secrets/cert.key']) {
+    const changed = updateTaskTemplateBlock(doc, templatePath, { destination });
+    const mounting = templateFileMount(changed, taskPath, templatePath);
+    assert.equal(mounting.target, '');
+    assert.equal(mounting.automaticTarget, `/${destination}`);
+    const saved = saveTemplateFile(changed, taskPath, templatePath, { destination, containerPath: mounting.target });
+    assert.equal(getAttrExpr(saved, configPath, 'volumes'), undefined);
+    const renamed = saveTemplateFile(changed, taskPath, templatePath, { destination: `${destination}.bak`, containerPath: '' });
+    assert.equal(getAttrExpr(renamed, configPath, 'volumes'), undefined);
+    assert.equal(templateFileMount(renamed, taskPath, templatePath).automaticTarget, `/${destination}.bak`);
+  }
+});
+
+test('不将动态路径、目录跳转或其它相对目录认作 Nomad 自动路径', () => {
+  for (const destination of [undefined, '', 'app.conf', '/secrets/cert.pem', 'local/../app.conf', 'secrets/./key', 'local/${var.path}', 'local//app.conf', 'local/a\\b', 'local/']) {
+    assert.equal(nomadTemplatePath(destination), '');
+  }
+});
 
 test('普通配置无需 Vault，应用路径与只读挂载一次完成并支持清除挂载', () => {
   const { doc, taskPath, configPath, templatePath } = fixture();

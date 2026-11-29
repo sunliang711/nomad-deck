@@ -29,7 +29,7 @@ test('删除共享目录挂载精确列出失去路径的文件，保留主配�
     { destination: 'local/gateway/proxy.conf', targets: ['/etc/nginx/nomad/proxy.conf'] },
   ]);
   const changed = setTaskConfigAttr(doc, taskPath, 'volumes', JSON.stringify(volumes));
-  assert.deepEqual(templateDiagnostics(changed, taskPath).map((check) => check.code), ['mount', 'mount']);
+  assert.deepEqual(templateDiagnostics(changed, taskPath).map((check) => check.code), ['unreferenced', 'unreferenced']);
   assert.deepEqual(doc, before);
   assert.deepEqual(templateDiagnostics(doc, taskPath), []);
 });
@@ -82,7 +82,7 @@ test('Caddy 相对 import 从当前文件解析，命名 snippet 不当作缺失
   assert.deepEqual(checks.map((check) => check.destination), ['local/gateway/sites/default.conf', 'local/gateway/proxy.conf', 'local/gateway/standby.caddy']);
   // 删除目录映射后，不能因同一文件也存在于 /local 就误判 /etc/caddy 的相对 import 仍有效。
   const removed = setTaskConfigAttr(doc, taskPath, 'volumes', '["local/Caddyfile:/etc/caddy/Caddyfile:ro"]');
-  assert.ok(templateDiagnostics(removed, taskPath).some((check) => check.destination.endsWith('/app.caddy') && check.code === 'mount'));
+  assert.ok(templateDiagnostics(removed, taskPath).some((check) => check.destination.endsWith('/app.caddy') && check.code === 'unreferenced'));
 });
 
 test('动态挂载、模板路径、正文或引用需人工确认，不误报确定未引用', () => {
@@ -143,7 +143,7 @@ test('glob 支持字符范围与问号，点号按字面匹配，secrets 文件�
 test('主配置直接挂载删除后也会提醒，不能因 /local 中存在文件就假定应用会读取', () => {
   const { doc, taskPath } = fixture();
   const changed = setTaskConfigAttr(doc, taskPath, 'volumes', '["local/gateway:/etc/nginx/nomad:ro"]');
-  assert.ok(templateDiagnostics(changed, taskPath).some((check) => check.code === 'mount' && check.destination === 'local/nginx.conf'));
+  assert.ok(templateDiagnostics(changed, taskPath).some((check) => check.code === 'unknown' && check.destination === 'local/nginx.conf'));
 });
 
 test('主配置使用 source 外部文件时不把未知正文当作空配置', () => {
@@ -158,4 +158,24 @@ test('仅有环境变量模板时不因持久卷出现配置文件提醒', () =>
   let changed = addTaskVolumeMount(doc, taskPath, { volume: 'data', destination: '/data' });
   for (const template of listChildBlocks(changed, taskPath, 'template')) changed = setAttrExpr(changed, template.path, 'env', 'true');
   assert.deepEqual(templateDiagnostics(changed, taskPath), []);
+});
+
+test('Redis 及其它应用的自动目录文件不要求 volumes，也不套用网关引用规则', () => {
+  const { doc, taskPath } = fixture({ volumes: [] });
+  let changed = doc;
+  const destinations = ['secrets/redis-auth.conf', 'local/redis.conf', 'local/redis-acl.conf'];
+  listChildBlocks(doc, taskPath, 'template').forEach((template, index) => {
+    changed = updateTaskTemplateBlock(changed, template.path, { destination: destinations[index] });
+  });
+  changed = setTaskConfigAttr(changed, taskPath, 'args', '["redis-server", "--include", "/secrets/redis-auth.conf"]');
+  assert.deepEqual(templateDiagnostics(changed, taskPath), []);
+  changed = addTaskTemplateBlock(changed, taskPath, { destination: 'config/custom.conf', data: 'custom' });
+  assert.deepEqual(templateDiagnostics(changed, taskPath).map((check) => [check.code, check.destination]), [['mount', 'config/custom.conf']]);
+});
+
+test('网关自动目录的证书、密钥与 conf 后缀的证书依赖均被识别且不解析正文', () => {
+  const { doc, taskPath } = fixture({ main: 'http { include /etc/nginx/nomad/sites/*.conf; ssl_certificate /secrets/cert.pem; ssl_certificate_key /secrets/cert.key; ssl_trusted_certificate /secrets/ca.conf; }', extra: [
+    ['secrets/cert.pem', 'certificate'], ['secrets/cert.key', 'private key'], ['secrets/ca.conf', 'include $not_a_config;'],
+  ] });
+  assert.deepEqual(templateDiagnostics(doc, taskPath), []);
 });

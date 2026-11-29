@@ -58,6 +58,12 @@ function taskMounts(doc: HCLDocument, taskPath: NodePath) {
   return { expression, values, mounts };
 }
 
+export function nomadTemplatePath(destination: string | undefined) {
+  if (!destination || !/^(local|secrets)\//.test(destination) || /[$%{}\\:\r\n]/.test(destination)
+    || destination.split('/').some((part) => !part || part === '.' || part === '..')) return '';
+  return `/${destination}`;
+}
+
 export function templateFileMount(doc: HCLDocument, taskPath: NodePath, templatePath: NodePath) {
   const destination = parseLiteralString(getAttrExpr(doc, templatePath, 'destination'));
   const { values, mounts } = taskMounts(doc, taskPath);
@@ -71,6 +77,8 @@ export function templateFileMount(doc: HCLDocument, taskPath: NodePath, template
       && !shared && direct.length <= 1 && (!direct[0] || Boolean(direct[0].target)),
     inherited: direct.length === 0 && Boolean(inherited),
     target: mount ? `${mount.target}${direct.length ? '' : `/${destination!.slice(mount.source.replace(/\/$/, '').length + 1)}`}` : '',
+    // 自动目录与额外挂载分别记录，避免编辑路径时意外新增 volumes。
+    automaticTarget: nomadTemplatePath(destination),
     readOnly: mount?.options.split(',').includes('ro') ?? true,
     mount,
   };

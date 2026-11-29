@@ -1,6 +1,7 @@
 import type { HCLDocument, NodePath } from './hclBuilder.ts';
 import { findChildBlock, getAttrExpr, listChildBlocks, parseLiteralBool, parseLiteralString, parseLiteralStringList, unwrapHeredocOrString } from './hclVisualModel.ts';
 import { trText } from './locale.ts';
+import { nomadTemplatePath } from './templateFiles.ts';
 
 interface FileInfo {
   path: NodePath;
@@ -57,7 +58,8 @@ function filesAndMounts(doc: HCLDocument, taskPath: NodePath, volumes?: string[]
       return source === prefix ? [normalize(to)] : source.startsWith(`${prefix}/`) ? [normalize(to + source.slice(prefix.length))] : [];
     });
     // Docker 任务可直接读取 Nomad 自动提供的目录，不要求重复添加 volumes。
-    const automatic = /^(local|secrets)\//.test(destination) ? [normalize(destination)] : [];
+    const automaticTarget = nomadTemplatePath(destination);
+    const automatic = automaticTarget ? [automaticTarget] : [];
     files.push({ path: template.path, destination, targets: [...new Set([...targets, ...automatic])], entryTargets: targets.length ? targets : automatic, mounted: targets.length > 0,
       content: getAttrExpr(doc, template.path, 'source') !== undefined
         ? { text: '', editable: false, marker: 'EOT', indented: false }
@@ -83,12 +85,15 @@ function tokens(text: string): string[] {
 }
 
 function references(text: string, caddy: boolean) {
-  const result: string[] = [];
+  const result: { path: string; traverse: boolean }[] = [];
   let statement: string[] = [];
   const flush = () => {
     const [name, argument] = statement;
     if (caddy ? name === 'import' : name === 'include' || /^\w+_by_lua_file$/.test(name)) {
-      result.push(argument || '${unresolved}');
+      result.push({ path: argument || '${unresolved}', traverse: name === 'include' || name === 'import' });
+    } else if (!caddy && /^(?:ssl_(?:certificate|certificate_key|client_certificate|trusted_certificate|dhparam)|proxy_ssl_(?:certificate|certificate_key|trusted_certificate))$/.test(name)) {
+      // 证书与密钥是文件依赖，不继续当作配置正文解析。
+      result.push({ path: argument || '${unresolved}', traverse: false });
     }
     statement = [];
   };
@@ -142,21 +147,26 @@ export function templateDiagnostics(doc: HCLDocument, taskPath: NodePath): Templ
       reached.add(file);
       if (!file.content.editable) { uncertain = true; continue; }
       for (const reference of references(file.content.text, caddy)) {
-        if (dynamic(reference)) { uncertain = true; continue; }
-        const pattern = normalize(reference.startsWith('/') ? reference : `${caddy ? directory(target) : prefix}/${reference}`);
+        if (dynamic(reference.path)) { uncertain = true; continue; }
+        const pattern = normalize(reference.path.startsWith('/') ? reference.path : `${caddy ? directory(target) : prefix}/${reference.path}`);
         for (const dependency of files) {
           for (const path of dependency.targets) {
-            if (matches(pattern, path)) queue.push({ file: dependency, target: path, prefix });
+            if (matches(pattern, path)) {
+              if (reference.traverse) queue.push({ file: dependency, target: path, prefix });
+              else reached.add(dependency);
+            }
           }
         }
       }
     }
   }
   for (const file of files) {
-    if (!unresolved && (rootsWithoutMount.has(file) || (!file.mounted && !reached.has(file) && !file.destination.startsWith('secrets/')))) {
-      diagnostics.push({ code: 'mount', destination: file.destination, detail: trText('未配置额外挂载，也未发现从主配置通过 Nomad 默认目录读取此文件；请补充挂载或确认读取路径。', 'No explicit mount or reference from the main config through Nomad directories was found. Add a mount or verify the read path.') });
+    if (!unresolved && !file.targets.length) {
+      diagnostics.push({ code: 'mount', destination: file.destination, detail: trText('未识别到额外挂载或 Nomad 自动目录路径，请确认容器内的读取路径。', 'No explicit mount or Nomad automatic directory path was identified. Verify the container read path.') });
+    } else if (!unresolved && rootsWithoutMount.has(file)) {
+      diagnostics.push({ code: 'unknown', destination: file.destination, detail: trText(`主配置可通过 ${file.targets.join('、')} 访问，但未确认应用从此路径读取；请检查启动参数或额外挂载。`, `The main config is available at ${file.targets.join(', ')}, but its use by the application is unconfirmed. Check startup arguments or explicit mounts.`) });
     } else if (roots.length && !reached.has(file) && /\.(conf|caddy|lua)$/.test(file.destination) && !uncertain) {
-      diagnostics.push({ code: 'unreferenced', destination: file.destination, detail: trText('文件已挂载，但未发现从主配置到此文件的 include / import 或 Lua 文件引用；若为备用文件可忽略。', 'The file is mounted, but no include / import or Lua file reference from the main config was found. Ignore this warning for standby files.') });
+      diagnostics.push({ code: 'unreferenced', destination: file.destination, detail: trText(`文件可通过 ${file.targets.join('、')} 访问，但未发现主配置引用；请检查引用路径或额外挂载，备用文件可忽略。`, `The file is available at ${file.targets.join(', ')}, but no reference from the main config was found. Check reference paths or explicit mounts; ignore for standby files.`) });
     }
   }
   if (uncertain) diagnostics.push({ code: 'unknown', destination: '', detail: trText('存在动态路径、挂载表达式、其它挂载方式或无法解析的模板，部分挂载与引用关系需人工确认。', 'Dynamic paths, mount expressions, other mount types, or unparsed templates require manual review of some mount and reference relationships.') });

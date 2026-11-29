@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowDown,
@@ -481,6 +481,9 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     host_volumes: {},
     host_networks: {},
   });
+  const updateHostVolumes = useCallback((hostVolumes: Record<string, string[]>) => {
+    setOptions((previous) => ({ ...previous, host_volumes: hostVolumes }));
+  }, []);
   const [vaultRoles, setVaultRoles] = useState<VaultRoleOption[]>([]);
   const [vaultIntegrations, setVaultIntegrations] = useState<VaultIntegrationOption[]>([]);
   const [createHostVol, setCreateHostVol] = useState<{ name: string; readOnly: boolean } | null>(null);
@@ -2253,7 +2256,10 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     const dockerPortList = parseLiteralStringList(dockerPortExpression);
     const dockerPorts = dockerPortList || [];
     const editableDockerPorts = dockerPortExpression === undefined || dockerPortList !== undefined;
-    const dockerVolumes = parseLiteralStringList(getAttrNode(cfgBody, 'volumes')?.expression) || [];
+    const dockerVolumeExpression = getAttrNode(cfgBody, 'volumes')?.expression;
+    const dockerVolumeList = parseLiteralStringList(dockerVolumeExpression);
+    const dockerVolumes = dockerVolumeList || [];
+    const editableDockerVolumes = dockerVolumeExpression === undefined || dockerVolumeList !== undefined;
     const dockerEntrypoint = parseLiteralStringList(getAttrNode(cfgBody, 'entrypoint')?.expression) || [];
     const dockerCommand = parseLiteralString(getAttrNode(cfgBody, 'command')?.expression) || '';
     const dockerArgs = parseLiteralStringList(getAttrNode(cfgBody, 'args')?.expression) || [];
@@ -2592,7 +2598,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               hint={tr('如 local/pgdata:/var/lib/postgresql/data', 'e.g. local/pgdata:/var/lib/postgresql/data')}
               placeholder="local/data:/var/lib/data"
               items={dockerVolumes}
-              disabled={readOnly}
+              disabled={readOnly || !editableDockerVolumes}
               onChange={(next) =>
                 commit(
                   setTaskConfigAttr(
@@ -2604,6 +2610,15 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 )
               }
             />
+            {!editableDockerVolumes && (
+              <div className="space-y-2 text-xs text-slate-500">
+                <p>{tr('当前 volumes 使用表达式，已保留原配置。请在结构树中编辑。', 'The volumes expression is preserved. Edit it in the AST tree.')}</p>
+                <pre className="whitespace-pre-wrap break-all font-mono">{dockerVolumeExpression}</pre>
+                <Button size="sm" variant="ghost" onClick={() => jumpToTreePath(cfgBlk!.path)}>
+                  {tr('在结构树编辑原生表达式', 'Edit raw expression in AST Tree')}
+                </Button>
+              </div>
+            )}
           </SectionBox>
         )}
 
@@ -2996,7 +3011,6 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     form: {
                       kind: 'volume',
                       volumes: groupVolumes.map((volume) => volume.label),
-                      hostVolumes: Object.keys(options.host_volumes || {}),
                     },
                     path: tPath,
                     groupPath: gPath,
@@ -4043,7 +4057,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
         <CodeEditor value={liveHcl} onChange={() => {}} readOnly height="calc(100dvh - 184px)" />
       </Modal>
 
-      {quickAdd && <BuilderQuickAddDialog form={quickAdd.form} onClose={() => setQuickAdd(null)} onSave={saveQuickAdd} />}
+      {quickAdd && <BuilderQuickAddDialog clusterId={clusterId} form={quickAdd.form} onHostVolumesLoaded={updateHostVolumes} onClose={() => setQuickAdd(null)} onSave={saveQuickAdd} />}
 
       <HostVolumeCreateModal
         open={Boolean(createHostVol)}

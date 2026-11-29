@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { apiGet } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { Button, ErrorAlert, Input, Modal, Select } from './UI';
 
 export type QuickAddForm =
   | { kind: 'port'; label: string; labels: string[] }
-  | { kind: 'volume'; volumes: string[]; hostVolumes: string[] }
+  | { kind: 'volume'; volumes: string[] }
   | { kind: 'service'; name: string; ports: string[]; canDeclarePort: boolean };
 
 export type QuickAddValue =
@@ -12,8 +13,10 @@ export type QuickAddValue =
   | { kind: 'volume'; name: string; type: 'host' | 'csi'; source: string; destination: string; readOnly: boolean }
   | { kind: 'service'; name: string; port: string; provider: string; addressMode: string; check: string; path: string; checkAddressMode: string; newPort?: { label: string; destination: number } };
 
-export function BuilderQuickAddDialog({ form, onClose, onSave }: {
+export function BuilderQuickAddDialog({ clusterId, form, onHostVolumesLoaded, onClose, onSave }: {
+  clusterId: string;
   form: QuickAddForm;
+  onHostVolumesLoaded: (volumes: Record<string, string[]>) => void;
   onClose: () => void;
   onSave: (value: QuickAddValue) => void;
 }) {
@@ -21,7 +24,12 @@ export function BuilderQuickAddDialog({ form, onClose, onSave }: {
   const [error, setError] = useState('');
   const [volume, setVolume] = useState(form.kind === 'volume' ? form.volumes[0] || '' : '');
   const [volumeType, setVolumeType] = useState<'host' | 'csi'>('host');
-  const [source, setSource] = useState(form.kind === 'volume' ? form.hostVolumes[0] || '' : '');
+  const [source, setSource] = useState('');
+  const [manualSource, setManualSource] = useState(false);
+  const [hostVolumes, setHostVolumes] = useState<string[]>([]);
+  const [volumesLoading, setVolumesLoading] = useState(false);
+  const [volumesError, setVolumesError] = useState('');
+  const [volumeRefresh, setVolumeRefresh] = useState(0);
   const [port, setPort] = useState(form.kind === 'service' ? form.ports[0] || '' : '');
   const [provider, setProvider] = useState('nomad');
   const [addressMode, setAddressMode] = useState('');
@@ -32,6 +40,28 @@ export function BuilderQuickAddDialog({ form, onClose, onSave }: {
   const title = form.kind === 'port' ? tr('声明并绑定端口', 'Declare and Bind Port')
     : form.kind === 'volume' ? tr('挂载持久卷', 'Mount Persistent Volume')
     : tr('注册服务', 'Register Service');
+
+  useEffect(() => {
+    if (form.kind !== 'volume') return;
+    let active = true;
+    setVolumesLoading(true);
+    setVolumesError('');
+    // 每次打开弹窗重新查询，避免沿用页面加载时的卷列表快照。
+    void apiGet<{ options?: { host_volumes?: Record<string, string[]> } }>(`/api/v1/nomad/${clusterId}/builder-options`)
+      .then((res) => {
+        if (!active) return;
+        const volumes = res.options?.host_volumes || {};
+        setHostVolumes(Object.keys(volumes).sort());
+        onHostVolumesLoaded(volumes);
+      })
+      .catch((ex) => {
+        if (active) setVolumesError(ex.message || tr('加载存储卷失败，请刷新重试。', 'Failed to load volumes. Refresh to retry.'));
+      })
+      .finally(() => {
+        if (active) setVolumesLoading(false);
+      });
+    return () => { active = false; };
+  }, [clusterId, form.kind, volumeRefresh, onHostVolumesLoaded]);
 
   const submit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -113,17 +143,33 @@ export function BuilderQuickAddDialog({ form, onClose, onSave }: {
                 <Select label={tr('卷类型', 'Volume Type')} value={volumeType} onChange={(e) => {
                   const type = e.target.value === 'csi' ? 'csi' : 'host';
                   setVolumeType(type);
-                  setSource(type === 'host' ? form.hostVolumes[0] || '' : '');
+                  setSource('');
+                  setManualSource(false);
                 }}>
                   <option value="host">Host Volume</option>
                   <option value="csi">CSI</option>
                 </Select>
-                <Input label={tr('已有存储卷来源', 'Existing Volume Source')} list={volumeType === 'host' ? 'builder-host-sources' : undefined} value={source} onChange={(e) => setSource(e.target.value)} required />
-                {volumeType === 'host' && (
-                  <datalist id="builder-host-sources">
-                    {form.hostVolumes.map((name) => <option key={name} value={name} />)}
-                  </datalist>
-                )}
+                {volumeType === 'host' ? (
+                  <div className="space-y-2">
+                    <div className="flex items-end gap-2">
+                      <div className="min-w-0 flex-1">
+                        <Select label={tr('已有存储卷来源', 'Existing Volume Source')} value={manualSource ? '__manual__' : source} disabled={volumesLoading} required onChange={(e) => {
+                          const manual = e.target.value === '__manual__';
+                          setManualSource(manual);
+                          setSource(manual ? '' : e.target.value);
+                        }}>
+                          <option value="">{volumesLoading ? tr('正在加载存储卷…', 'Loading volumes…') : tr('请选择存储卷', 'Select a volume')}</option>
+                          {Array.from(new Set([...hostVolumes, ...(!manualSource && source ? [source] : [])])).map((name) => <option key={name} value={name}>{name}</option>)}
+                          <option value="__manual__">{tr('手动输入来源名称', 'Enter source name manually')}</option>
+                        </Select>
+                      </div>
+                      <Button type="button" loading={volumesLoading} onClick={() => setVolumeRefresh((value) => value + 1)}>{tr('刷新存储卷', 'Refresh Volumes')}</Button>
+                    </div>
+                    <ErrorAlert message={volumesError} onClose={() => setVolumesError('')} />
+                    {!volumesLoading && !volumesError && hostVolumes.length === 0 && <p className="text-xs text-slate-500">{tr('当前集群没有已发现的 Host Volume，可手动输入来源名称。', 'No Host Volumes discovered in this cluster. You can enter a source name manually.')}</p>}
+                    {manualSource && <Input label={tr('存储卷来源名称', 'Volume Source Name')} value={source} onChange={(e) => setSource(e.target.value)} required />}
+                  </div>
+                ) : <Input label={tr('已有存储卷来源', 'Existing Volume Source')} value={source} onChange={(e) => setSource(e.target.value)} required />}
               </>
             )}
             <Input label={tr('容器挂载路径', 'Container Mount Path')} name="destination" defaultValue="/data" required />

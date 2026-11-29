@@ -51,11 +51,43 @@ export function parseLiteralBool(expression?: string): boolean | undefined {
 
 export function parseLiteralStringList(expression?: string): string[] | undefined {
   if (!expression) return undefined;
-  try {
-    const val = JSON.parse(expression);
-    if (Array.isArray(val) && val.every((item) => typeof item === 'string')) return val;
-  } catch {
-    // Dynamic HCL list expression.
+  let offset = 0;
+  // 只在字符串外跳过 HCL 注释，保留路径中的 #、// 和转义字符。
+  const skipTrivia = () => {
+    while (offset < expression.length) {
+      if (/\s/.test(expression[offset])) {
+        offset++;
+      } else if (expression[offset] === '#' || expression.startsWith('//', offset)) {
+        const end = expression.indexOf('\n', offset);
+        offset = end < 0 ? expression.length : end + 1;
+      } else if (expression.startsWith('/*', offset)) {
+        const end = expression.indexOf('*/', offset + 2);
+        if (end < 0) return false;
+        offset = end + 2;
+      } else {
+        break;
+      }
+    }
+    return true;
+  };
+  if (!skipTrivia() || expression[offset++] !== '[') return undefined;
+  const values: string[] = [];
+  while (skipTrivia()) {
+    if (expression[offset] === ']') {
+      offset++;
+      return skipTrivia() && offset === expression.length ? values : undefined;
+    }
+    const token = expression.slice(offset).match(/^"(?:[^"\\\r\n]|\\.)*"/);
+    if (!token) return undefined;
+    try {
+      values.push(JSON.parse(token[0]));
+    } catch {
+      return undefined;
+    }
+    offset += token[0].length;
+    if (!skipTrivia()) return undefined;
+    if (expression[offset] === ',') offset++;
+    else if (expression[offset] !== ']') return undefined;
   }
   return undefined;
 }

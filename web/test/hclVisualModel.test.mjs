@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nodeAt } from '../src/lib/hclBuilder.ts';
+import { STARTER_SAMPLES } from '../src/lib/jobBlueprints.ts';
 import {
   addGroupPort,
   addGroupService,
@@ -55,6 +56,38 @@ function baseDoc() {
     trailing: '\n',
   };
 }
+
+test('HCL 字符串列表支持注释和尾随逗号，并保留字符串中的标记及转义', () => {
+  const cases = [
+    ['[]', []],
+    ['["local/data:/data",]', ['local/data:/data']],
+    ['[\n# 数据目录\n"local/data:/data", // 行尾注释\n/* CA */ "/tls/ca.crt:/ca.crt:ro",\n]', ['local/data:/data', '/tls/ca.crt:/ca.crt:ro']],
+    ['["https://example.com/#data", "a/*b*/c", "a,]b"]', ['https://example.com/#data', 'a/*b*/c', 'a,]b']],
+    [String.raw`["a\\b", "a\"b", "\u4e2d",]`, ['a\\b', 'a"b', '中']],
+  ];
+  for (const [expression, expected] of cases) {
+    assert.deepEqual(parseLiteralStringList(expression), expected, expression);
+  }
+});
+
+test('HCL 动态列表与无法安全解析的表达式不能按空列表处理', () => {
+  for (const expression of [
+    undefined, '', 'var.volumes', 'concat(var.volumes, ["x"])',
+    '[var.volume]', '["x", var.volume]', '[1]', '[true]', '[null]',
+    '["a" "b"]', '["a",,]', '["a"] + ["b"]', '["a", /* incomplete',
+  ]) {
+    assert.equal(parseLiteralStringList(expression), undefined, expression);
+  }
+});
+
+test('ACME 模板的已有 Docker 挂载能够完整读取', () => {
+  const blueprint = STARTER_SAMPLES.find((sample) => sample.id === 'acme-cert-sync');
+  const expression = blueprint.hcl.match(/volumes\s*=\s*(\[[\s\S]*?\])/)[1];
+  assert.deepEqual(parseLiteralStringList(expression), [
+    'local/acme-home:/acme.sh',
+    '/opt/nomad-deck/nomad/etc/nomad.d/tls/vault-ca.crt:/etc/ssl/vault-ca.crt:ro',
+  ]);
+});
 
 test('addReadyGroup and addReadyTask scaffold valid docker tasks while preserving top comments', () => {
   const doc0 = baseDoc();

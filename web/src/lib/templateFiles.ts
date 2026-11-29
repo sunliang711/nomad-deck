@@ -1,5 +1,6 @@
 import type { HCLDocument, NodePath } from './hclBuilder.ts';
 import {
+  addTaskTemplateBlock,
   findChildBlock,
   getAttrExpr,
   listChildBlocks,
@@ -10,6 +11,34 @@ import {
   updateTaskTemplateBlock,
 } from './hclVisualModel.ts';
 import { trText } from './locale.ts';
+
+export function templateFileGroups(doc: HCLDocument, taskPath: NodePath) {
+  const groups = new Map<string | undefined, { path: NodePath; index: number; destination?: string }[]>();
+  listChildBlocks(doc, taskPath, 'template').forEach((tpl, index) => {
+    const destination = parseLiteralString(getAttrExpr(doc, tpl.path, 'destination'));
+    const directory = destination && !/\$\{|%\{/.test(destination)
+      ? destination.includes('/') ? destination.slice(0, destination.lastIndexOf('/')) : '.'
+      : undefined;
+    const files = groups.get(directory) || [];
+    files.push({ path: tpl.path, index, destination });
+    groups.set(directory, files);
+  });
+  return [...groups].map(([directory, files]) => ({ directory, files }))
+    .sort((left, right) => left.directory === undefined ? 1 : right.directory === undefined ? -1 : left.directory.localeCompare(right.directory));
+}
+
+export function addTemplateFileInDirectory(doc: HCLDocument, taskPath: NodePath, directory: string, filename: string): HCLDocument {
+  const name = filename.trim();
+  const parent = directory.trim();
+  if (!parent || !name || /[\\/:\r\n]/.test(name) || name === '.' || name === '..' || /\$\{|%\{|\\/.test(parent + name)) {
+    throw new Error(trText('请填写静态目录和单个文件名，文件名不能包含路径分隔符。', 'Enter a static directory and a single filename without path separators.'));
+  }
+  const destination = parent === '.' ? name : `${parent.replace(/\/$/, '')}/${name}`;
+  const next = addTaskTemplateBlock(doc, taskPath, { destination });
+  const template = listChildBlocks(next, taskPath, 'template').at(-1)!;
+  // 复用路径与重名校验，目录中的新文件直接使用已有目录挂载。
+  return saveTemplateFile(next, taskPath, template.path, { destination });
+}
 
 interface BindMount {
   index: number;

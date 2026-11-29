@@ -5,7 +5,7 @@ import {
   addReadyGroup, addTaskTemplateBlock, findChildBlock, getAttrExpr, listChildBlocks,
   parseLiteralStringList, setAttrExpr, updateTaskTemplateBlock,
 } from '../src/lib/hclVisualModel.ts';
-import { removeTemplateFile, saveTemplateFile, templateFileMount } from '../src/lib/templateFiles.ts';
+import { addTemplateFileInDirectory, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount } from '../src/lib/templateFiles.ts';
 
 function fixture(expression) {
   const base = { nodes: [{ kind: 'block', name: 'job', labels: ['gateway'], leading: '# 保留顶层注释\n', body: { nodes: [], trailing: '\n' } }], trailing: '\n' };
@@ -104,4 +104,61 @@ test('重复新增模板自动生成不同路径，signal 字段保留其它配�
   assert.equal(getAttrExpr(signal, templatePath, 'data'), getAttrExpr(doc, templatePath, 'data'));
   assert.equal(nodeAt(signal, templatePath).leading, before.leading);
   assert.equal(getAttrExpr(updateTaskTemplateBlock(signal, templatePath, { changeSignal: '' }), templatePath, 'change_signal'), undefined);
+});
+
+test('文件按渲染目录分组，保留原模板序号并单独显示路径表达式', () => {
+  const { doc, taskPath } = fixture();
+  let next = doc;
+  for (const destination of ['local/gateway/sites/default.conf', 'local/gateway/upstreams.conf', 'local/gateway/sites/share.conf', 'app.conf', 'secrets/app.env']) {
+    next = addTaskTemplateBlock(next, taskPath, { destination, env: destination.endsWith('.env') });
+  }
+  next = addTaskTemplateBlock(next, taskPath, { destination: 'local/dynamic.conf' });
+  next = setAttrExpr(next, listChildBlocks(next, taskPath, 'template').at(-1).path, 'destination', 'var.config_path');
+  next = addTaskTemplateBlock(next, taskPath, { destination: 'local/${var.name}.conf' });
+  const groups = templateFileGroups(next, taskPath);
+  assert.deepEqual(groups.map((group) => group.directory), ['.', 'local', 'local/gateway', 'local/gateway/sites', 'secrets', undefined]);
+  assert.deepEqual(groups.find((group) => group.directory === 'local/gateway/sites').files.map((file) => file.index), [1, 3]);
+  assert.deepEqual(groups.at(-1).files.map((file) => file.index), [6, 7]);
+  for (const group of groups) {
+    for (const file of group.files) assert.deepEqual(file.path, listChildBlocks(next, taskPath, 'template')[file.index].path);
+  }
+});
+
+test('在目录中新建站点自动使用已有挂载，主配置及 volumes 保持不变', () => {
+  const { doc, taskPath, configPath, templatePath } = fixture('["local/gateway:/etc/nginx/nomad:ro"]');
+  const before = structuredClone(doc);
+  const next = addTemplateFileInDirectory(doc, taskPath, 'local/gateway/sites', 'share.conf');
+  const added = listChildBlocks(next, taskPath, 'template').at(-1);
+  assert.equal(getAttrExpr(next, added.path, 'destination'), '"local/gateway/sites/share.conf"');
+  assert.equal(templateFileMount(next, taskPath, added.path).inherited, true);
+  assert.equal(templateFileMount(next, taskPath, added.path).target, '/etc/nginx/nomad/sites/share.conf');
+  assert.equal(getAttrExpr(next, configPath, 'volumes'), getAttrExpr(doc, configPath, 'volumes'));
+  assert.deepEqual(nodeAt(next, templatePath), nodeAt(doc, templatePath));
+  assert.deepEqual(doc, before);
+});
+
+test('新建文件拒绝重名、路径跳转与动态路径，失败不会留下额外模板', () => {
+  const { doc, taskPath } = fixture();
+  const before = structuredClone(doc);
+  for (const [directory, name] of [
+    ['local', 'app.conf'], ['local', ''], ['local', '../escape.conf'], ['local', 'sites/app.conf'],
+    ['../outside', 'app.conf'], ['/absolute', 'app.conf'], ['local', '${var.name}.conf'],
+    ['local/${var.name}', 'app.conf'], ['local', 'a\\b.conf'], ['', 'app.conf'], ['local', '..'],
+  ]) assert.throws(() => addTemplateFileInDirectory(doc, taskPath, directory, name));
+  assert.deepEqual(doc, before);
+});
+
+test('支持根目录、Caddy 目录和未挂载目录的新文件，不自动添加单文件挂载', () => {
+  const { doc, taskPath, configPath } = fixture('["local/caddy-sites:/etc/caddy/sites:ro"]');
+  let next = addTemplateFileInDirectory(doc, taskPath, 'local/caddy-sites/', 'share.caddy');
+  let added = listChildBlocks(next, taskPath, 'template').at(-1);
+  assert.equal(templateFileMount(next, taskPath, added.path).target, '/etc/caddy/sites/share.caddy');
+  next = addTemplateFileInDirectory(next, taskPath, '.', 'root.conf');
+  added = listChildBlocks(next, taskPath, 'template').at(-1);
+  assert.equal(getAttrExpr(next, added.path, 'destination'), '"root.conf"');
+  assert.equal(templateFileMount(next, taskPath, added.path).target, '');
+  next = addTemplateFileInDirectory(next, taskPath, 'local/other', 'other.conf');
+  added = listChildBlocks(next, taskPath, 'template').at(-1);
+  assert.equal(templateFileMount(next, taskPath, added.path).target, '');
+  assert.equal(getAttrExpr(next, configPath, 'volumes'), getAttrExpr(doc, configPath, 'volumes'));
 });

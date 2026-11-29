@@ -137,3 +137,37 @@ test('acme-cert-sync skips blank custom CA files and preserves TLS selection pri
     }
   }
 });
+
+test('网关分文件模板的服务发现循环完整，目录挂载覆盖可扩展站点', () => {
+  for (const id of ['nginx-gateway', 'openresty-gateway', 'caddy']) {
+    const blueprint = STARTER_SAMPLES.find((sample) => sample.id === id);
+    const files = new Map([...blueprint.hcl.matchAll(/^      template \{\n\s*destination\s*= "([^"]+)"[\s\S]*?<<-EOT\n([\s\S]*?)\nEOT\n      \}/gm)].map((match) => [match[1], match[2]]));
+    // 分文件时不能把 Go template 的循环起止拆到不同的渲染模板中。
+    for (const [path, content] of files) {
+      const stack = [];
+      for (const match of content.matchAll(/{{-?\s*(range|with|if|end)\b[\s\S]*?}}/g)) {
+        if (match[1] === 'end') assert.ok(stack.pop(), `${id}: ${path} has an unmatched end`);
+        else stack.push(match[1]);
+      }
+      assert.deepEqual(stack, [], `${id}: ${path} has an unclosed template action`);
+    }
+    if (id === 'caddy') {
+      assert.match(files.get('local/Caddyfile'), /import \/etc\/caddy\/sites\/\*\.caddy/);
+      assert.match(blueprint.hcl, /local\/caddy-sites:\/etc\/caddy\/sites:ro/);
+      assert.match(files.get('local/caddy-sites/default.caddy'), /respond "NomadDeck Caddy ready" 200/);
+      continue;
+    }
+    const main = files.get('local/nginx.conf');
+    assert.match(main, /include .*\/nomad\/sites\/\*\.conf;/);
+    assert.match(blueprint.hcl, /local\/gateway:[^"\n]+\/nomad:ro/);
+    assert.match(files.get('local/gateway/upstreams.conf'), /range nomadService "app"[\s\S]*?server {{ \.Address }}:{{ \.Port }};[\s\S]*?{{- end }}/);
+    assert.match(files.get('local/gateway/sites/default.conf'), /location = \/healthz/);
+    assert.equal(files.get('local/gateway/sites/default.conf').includes('{{ .Address }}'), false);
+    assert.match(files.get('local/gateway/sites/default.conf'), /include .*\/nomad\/tls\.conf;/);
+    assert.match(files.get('local/gateway/sites/default.conf'), /include .*\/nomad\/proxy\.conf;/);
+    if (id === 'openresty-gateway') {
+      assert.match(files.get('local/gateway/sites/default.conf'), /server_rewrite_by_lua_file/);
+      assert.ok(files.has('local/ban-check.lua'));
+    }
+  }
+});

@@ -142,6 +142,13 @@ export const STARTER_SAMPLES: JobBlueprint[] = [
     ],
     notes: [
       {
+        title: '按文件维护站点配置',
+        titleEn: 'Manage sites by file',
+        detail: '主 Caddyfile 通过 import 加载站点与公共片段。在「环境与密钥」添加 local/caddy-sites/名称.caddy 模板即可增加站点，公共命名片段放在 local/caddy-snippets/ 下；目录挂载已配置，模板变更沿用 restart。修改后先验证并提交 Job。',
+        detailEn: 'The main Caddyfile imports sites and shared snippets. Add local/caddy-sites/name.caddy templates in Environment & Secrets and keep named snippets under local/caddy-snippets/. Directory mounts are configured; template changes restart the task. Validate and submit the Job after editing.',
+        optional: true,
+      },
+      {
         title: '生产持久化 ACME 证书',
         titleEn: 'Persist ACME certificates in production',
         detail: '默认使用 ephemeral_disk 暂存证书数据；生产环境建议将 local/caddy-data 替换为 Host Volume，防止重调度丢失 ACME 凭据。',
@@ -151,8 +158,8 @@ export const STARTER_SAMPLES: JobBlueprint[] = [
       {
         title: '启用自动 HTTPS 与 nomadService 反向代理',
         titleEn: 'Enable auto HTTPS & nomadService upstream',
-        detail: '在 local/Caddyfile 中用真实域名替换 :80 即可自动签发 HTTPS；启用反向代理示例时，请确保目标后端已在 Nomad 注册同名 service。',
-        detailEn: 'Replace :80 with your domain in local/Caddyfile for automatic HTTPS, and ensure the target backend registers the matching Nomad service name.',
+        detail: '在 local/caddy-sites/default.caddy 中用真实域名替换 :80 即可自动签发 HTTPS；启用反向代理示例时，请确保目标后端已在 Nomad 注册同名 service。',
+        detailEn: 'Replace :80 with your domain in local/caddy-sites/default.caddy for automatic HTTPS, and ensure the target backend registers the matching Nomad service name.',
         optional: true,
       },
     ],
@@ -204,7 +211,9 @@ export const STARTER_SAMPLES: JobBlueprint[] = [
         image   = "caddy:2-alpine"
         ports   = ["http", "https"]
         volumes = [
-          "local/Caddyfile:/etc/caddy/Caddyfile",
+          "local/Caddyfile:/etc/caddy/Caddyfile:ro",
+          "local/caddy-sites:/etc/caddy/sites:ro",
+          "local/caddy-snippets:/etc/caddy/snippets:ro",
           "local/caddy-data:/data",
           "local/caddy-config:/config",
         ]
@@ -214,13 +223,34 @@ export const STARTER_SAMPLES: JobBlueprint[] = [
         destination = "local/Caddyfile"
         change_mode = "restart"
         data        = <<-EOT
+import /etc/caddy/snippets/*.caddy
+import /etc/caddy/sites/*.caddy
+EOT
+      }
+
+      template {
+        destination = "local/caddy-sites/default.caddy"
+        change_mode = "restart"
+        data        = <<-EOT
 # Replace :80 with your domain for automatic HTTPS; use nomadService to discover backends:
 # app.example.com {
-#   reverse_proxy {{ range nomadService "app" }}{{ .Address }}:{{ .Port }}{{ end }}
+#   reverse_proxy {{ range nomadService "app" }}{{ .Address }}:{{ .Port }} {{ end }}
 # }
 :80 {
   respond "NomadDeck Caddy ready" 200
 }
+EOT
+      }
+
+      template {
+        destination = "local/caddy-snippets/common.caddy"
+        change_mode = "restart"
+        data        = <<-EOT
+# 在这里定义可复用的 Caddyfile 命名片段，并在站点中 import。
+# 例如：
+# (common_headers) {
+#   header -Server
+# }
 EOT
       }
 
@@ -443,10 +473,17 @@ EOT
     ],
     notes: [
       {
+        title: '按文件维护网关配置',
+        titleEn: 'Manage gateway configuration by file',
+        detail: '在「环境与密钥」选择对应模板，分别编辑主配置、上游、站点、TLS 和代理参数。新增站点可添加 local/gateway/sites/名称.conf 模板，现有目录挂载与 include 会加载它；修改后先验证并提交 Job。',
+        detailEn: 'Select a template in Environment & Secrets to edit the main config, upstreams, sites, TLS, or proxy settings. Add sites as local/gateway/sites/name.conf; the directory mount and include load them. Validate and submit the Job after editing.',
+        optional: true,
+      },
+      {
         title: '可选：启用 HTTPS 与 Vault 证书 SIGHUP 热加载',
         titleEn: 'Optional: Enable HTTPS with Vault cert SIGHUP hot-reload',
-        detail: '在「集群联动」创建 Role "nginx-gateway"（explicit 模式，路径 secret/certs/tls）并点击「应用联动」，通过 acme-cert-sync 或手动在 Vault secret/certs/tls 写入 fullchain 与 privkey，再取消 HCL 中的 vault / cert template 与 443 server 注释（取消后体检会自动核对 Role 与密钥）。',
-        detailEn: 'Create Role "nginx-gateway" (explicit path secret/certs/tls) in Integrations and apply it, populate fullchain & privkey at secret/certs/tls (via acme-cert-sync or manually), then uncomment the vault, cert templates, and 443 server block.',
+        detail: '在「集群联动」创建 Role "nginx-gateway"（explicit 模式，路径 secret/certs/tls）并点击「应用联动」，通过 acme-cert-sync 或手动在 Vault secret/certs/tls 写入 fullchain 与 privkey，再取消 HCL 中的 vault / cert template 与 local/gateway/sites/default.conf 中的 443 server 注释（取消后体检会自动核对 Role 与密钥）。',
+        detailEn: 'Create Role "nginx-gateway" (explicit path secret/certs/tls) in Integrations and apply it, populate fullchain & privkey at secret/certs/tls (via acme-cert-sync or manually), then uncomment the vault, cert templates, and the 443 server block in local/gateway/sites/default.conf.',
         optional: true,
         linkTo: '/integrations',
         linkLabel: '前往集群联动',
@@ -455,8 +492,8 @@ EOT
       {
         title: '可选：启用 nomadService 动态上游',
         titleEn: 'Optional: Enable nomadService dynamic upstream',
-        detail: '取消 nginx.conf 中的 upstream app_backend 注释并将 "app" 替换为目标后端在 Nomad 注册的 service 名称。',
-        detailEn: 'Uncomment upstream app_backend in nginx.conf and replace "app" with your backend Nomad service name.',
+        detail: '取消 local/gateway/upstreams.conf 中的 upstream app_backend 注释并将 "app" 替换为目标后端在 Nomad 注册的 service 名称。',
+        detailEn: 'Uncomment upstream app_backend in local/gateway/upstreams.conf and replace "app" with your backend Nomad service name.',
         optional: true,
       },
     ],
@@ -505,6 +542,7 @@ EOT
         ports   = ["http", "https"]
         volumes = [
           "local/nginx.conf:/etc/nginx/nginx.conf:ro",
+          "local/gateway:/etc/nginx/nomad:ro",
         ]
       }
 
@@ -555,6 +593,17 @@ http {
     ""      close;
   }
 
+  include /etc/nginx/nomad/upstreams.conf;
+  include /etc/nginx/nomad/sites/*.conf;
+}
+EOT
+      }
+
+      template {
+        destination   = "local/gateway/upstreams.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
   # Optional nomadService dynamic upstream (replace "app" with your service name):
   # upstream app_backend {
   #   server 127.0.0.1:9 down;
@@ -563,7 +612,14 @@ http {
   #   {{- end }}
   #   keepalive 16;
   # }
+EOT
+      }
 
+      template {
+        destination   = "local/gateway/sites/default.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
   server {
     listen 80;
     server_name _;
@@ -587,23 +643,40 @@ http {
   #   listen 443 ssl http2;
   #   server_name app.example.com;
   #
-  #   ssl_certificate     /secrets/cert.pem;
-  #   ssl_certificate_key /secrets/cert.key;
-  #   ssl_protocols       TLSv1.2 TLSv1.3;
-  #   ssl_session_cache   shared:SSL:10m;
+  #   include /etc/nginx/nomad/tls.conf;
   #
   #   location / {
   #     proxy_pass http://app_backend;
-  #     proxy_http_version 1.1;
-  #     proxy_set_header Host $host;
-  #     proxy_set_header X-Real-IP $remote_addr;
-  #     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-  #     proxy_set_header X-Forwarded-Proto https;
-  #     proxy_set_header Upgrade $http_upgrade;
-  #     proxy_set_header Connection $connection_upgrade;
+  #     include /etc/nginx/nomad/proxy.conf;
   #   }
   # }
-}
+EOT
+      }
+
+      template {
+        destination   = "local/gateway/tls.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
+ssl_certificate     /secrets/cert.pem;
+ssl_certificate_key /secrets/cert.key;
+ssl_protocols       TLSv1.2 TLSv1.3;
+ssl_session_cache   shared:SSL:10m;
+EOT
+      }
+
+      template {
+        destination   = "local/gateway/proxy.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
+proxy_http_version 1.1;
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto https;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection $connection_upgrade;
 EOT
       }
 
@@ -631,10 +704,17 @@ EOT
     ],
     notes: [
       {
+        title: '按文件维护网关配置',
+        titleEn: 'Manage gateway configuration by file',
+        detail: '在「环境与密钥」选择对应模板，分别编辑主配置、上游、站点、TLS 和代理参数。新增站点可添加 local/gateway/sites/名称.conf 模板，现有目录挂载与 include 会加载它；修改后先验证并提交 Job。',
+        detailEn: 'Select a template in Environment & Secrets to edit the main config, upstreams, sites, TLS, or proxy settings. Add sites as local/gateway/sites/name.conf; the directory mount and include load them. Validate and submit the Job after editing.',
+        optional: true,
+      },
+      {
         title: '可选：启用 HTTPS 与 Vault 证书 SIGHUP 热加载',
         titleEn: 'Optional: Enable HTTPS with Vault cert SIGHUP hot-reload',
-        detail: '在「集群联动」创建 Role "openresty-gateway"（explicit 模式，路径 secret/certs/tls）并点击「应用联动」，通过 acme-cert-sync 或手动在 Vault secret/certs/tls 写入 fullchain 与 privkey，再取消 HCL 中的 vault / cert template 与 443 server 注释。',
-        detailEn: 'Create Role "openresty-gateway" (explicit path secret/certs/tls) in Integrations and apply it, populate fullchain & privkey at secret/certs/tls, then uncomment the vault, cert templates, and 443 server block.',
+        detail: '在「集群联动」创建 Role "openresty-gateway"（explicit 模式，路径 secret/certs/tls）并点击「应用联动」，通过 acme-cert-sync 或手动在 Vault secret/certs/tls 写入 fullchain 与 privkey，再取消 HCL 中的 vault / cert template 与 local/gateway/sites/default.conf 中的 443 server 注释。',
+        detailEn: 'Create Role "openresty-gateway" (explicit path secret/certs/tls) in Integrations and apply it, populate fullchain & privkey at secret/certs/tls, then uncomment the vault, cert templates, and the 443 server block in local/gateway/sites/default.conf.',
         optional: true,
         linkTo: '/integrations',
         linkLabel: '前往集群联动',
@@ -643,8 +723,8 @@ EOT
       {
         title: '可选：启用 nomadService 动态上游',
         titleEn: 'Optional: Enable nomadService dynamic upstream',
-        detail: '取消 nginx.conf 中的 upstream app_backend 注释并将 "app" 替换为目标后端在 Nomad 注册的 service 名称。',
-        detailEn: 'Uncomment upstream app_backend in nginx.conf and replace "app" with your backend Nomad service name.',
+        detail: '取消 local/gateway/upstreams.conf 中的 upstream app_backend 注释并将 "app" 替换为目标后端在 Nomad 注册的 service 名称。',
+        detailEn: 'Uncomment upstream app_backend in local/gateway/upstreams.conf and replace "app" with your backend Nomad service name.',
         optional: true,
       },
     ],
@@ -693,6 +773,7 @@ EOT
         ports   = ["http", "https"]
         volumes = [
           "local/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro",
+          "local/gateway:/usr/local/openresty/nginx/conf/nomad:ro",
           "local/ban-rules.conf:/usr/local/openresty/nginx/conf/ban-rules.conf:ro",
           "local/ban-check.lua:/usr/local/openresty/nginx/conf/ban-check.lua:ro",
         ]
@@ -794,6 +875,17 @@ http {
     ""      close;
   }
 
+  include /usr/local/openresty/nginx/conf/nomad/upstreams.conf;
+  include /usr/local/openresty/nginx/conf/nomad/sites/*.conf;
+}
+EOT
+      }
+
+      template {
+        destination   = "local/gateway/upstreams.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
   # Optional nomadService dynamic upstream (replace "app" with your service name):
   # upstream app_backend {
   #   server 127.0.0.1:9 down;
@@ -802,7 +894,14 @@ http {
   #   {{- end }}
   #   keepalive 16;
   # }
+EOT
+      }
 
+      template {
+        destination   = "local/gateway/sites/default.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
   server {
     listen 80;
     server_name _;
@@ -826,25 +925,42 @@ http {
   #   listen 443 ssl http2;
   #   server_name app.example.com;
   #
-  #   ssl_certificate     /secrets/cert.pem;
-  #   ssl_certificate_key /secrets/cert.key;
-  #   ssl_protocols       TLSv1.2 TLSv1.3;
-  #   ssl_session_cache   shared:SSL:10m;
+  #   include /usr/local/openresty/nginx/conf/nomad/tls.conf;
   #
   #   server_rewrite_by_lua_file /usr/local/openresty/nginx/conf/ban-check.lua;
   #
   #   location / {
   #     proxy_pass http://app_backend;
-  #     proxy_http_version 1.1;
-  #     proxy_set_header Host $host;
-  #     proxy_set_header X-Real-IP $remote_addr;
-  #     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-  #     proxy_set_header X-Forwarded-Proto https;
-  #     proxy_set_header Upgrade $http_upgrade;
-  #     proxy_set_header Connection $connection_upgrade;
+  #     include /usr/local/openresty/nginx/conf/nomad/proxy.conf;
   #   }
   # }
-}
+EOT
+      }
+
+      template {
+        destination   = "local/gateway/tls.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
+ssl_certificate     /secrets/cert.pem;
+ssl_certificate_key /secrets/cert.key;
+ssl_protocols       TLSv1.2 TLSv1.3;
+ssl_session_cache   shared:SSL:10m;
+EOT
+      }
+
+      template {
+        destination   = "local/gateway/proxy.conf"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
+proxy_http_version 1.1;
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto https;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection $connection_upgrade;
 EOT
       }
 

@@ -1,0 +1,162 @@
+import type { HCLDocument, NodePath } from './hclBuilder.ts';
+import {
+  findChildBlock,
+  getAttrExpr,
+  listChildBlocks,
+  parseLiteralString,
+  parseLiteralStringList,
+  removeNodeAtPath,
+  setTaskConfigAttr,
+  updateTaskTemplateBlock,
+} from './hclVisualModel.ts';
+import { trText } from './locale.ts';
+
+interface BindMount {
+  index: number;
+  source: string;
+  target: string;
+  options: string;
+}
+
+function taskMounts(doc: HCLDocument, taskPath: NodePath) {
+  const config = findChildBlock(doc, taskPath, 'config');
+  const expression = config ? getAttrExpr(doc, config.path, 'volumes') : undefined;
+  const values = expression === undefined ? [] : parseLiteralStringList(expression);
+  const mounts: BindMount[] = (values || []).map((value, index) => {
+    const [source, target, options = ''] = value.split(':');
+    return { index, source, target, options };
+  });
+  return { expression, values, mounts };
+}
+
+export function templateFileMount(doc: HCLDocument, taskPath: NodePath, templatePath: NodePath) {
+  const destination = parseLiteralString(getAttrExpr(doc, templatePath, 'destination'));
+  const { values, mounts } = taskMounts(doc, taskPath);
+  const direct = mounts.filter((mount) => mount.source === destination);
+  const inherited = mounts.filter((mount) => destination?.startsWith(`${mount.source.replace(/\/$/, '')}/`))
+    .sort((a, b) => b.source.length - a.source.length)[0];
+  const mount = direct[0] || inherited;
+  const shared = listChildBlocks(doc, taskPath, 'template').filter((tpl) => parseLiteralString(getAttrExpr(doc, tpl.path, 'destination')) === destination).length > 1;
+  return {
+    editable: values !== undefined && values.every((value) => value.split(':').length >= 2 && value.split(':').length <= 3 && !/\$\{|%\{/.test(value))
+      && !shared && direct.length <= 1 && (!direct[0] || Boolean(direct[0].target)),
+    inherited: direct.length === 0 && Boolean(inherited),
+    target: mount ? `${mount.target}${direct.length ? '' : `/${destination!.slice(mount.source.replace(/\/$/, '').length + 1)}`}` : '',
+    readOnly: mount?.options.split(',').includes('ro') ?? true,
+    mount,
+  };
+}
+
+// 只替换挂载字符串及必要的逗号，保留列表内已有注释、换行和其它条目。
+function editMountExpression(expression: string | undefined, index: number | undefined, value: string | null): string {
+  if (expression === undefined) return value === null ? '[]' : JSON.stringify([value]);
+  const tokens: { start: number; end: number }[] = [];
+  const commas: number[] = [];
+  let close = expression.length - 1;
+  for (let offset = 0; offset < expression.length;) {
+    if (expression[offset] === '#' || expression.startsWith('//', offset)) {
+      const end = expression.indexOf('\n', offset);
+      offset = end < 0 ? expression.length : end + 1;
+    } else if (expression.startsWith('/*', offset)) {
+      offset = expression.indexOf('*/', offset + 2) + 2;
+    } else if (expression[offset] === '"') {
+      const token = expression.slice(offset).match(/^"(?:[^"\\\r\n]|\\.)*"/)![0];
+      tokens.push({ start: offset, end: offset + token.length });
+      offset += token.length;
+    } else {
+      if (expression[offset] === ',') commas.push(offset);
+      if (expression[offset] === ']') close = offset;
+      offset++;
+    }
+  }
+  const token = index === undefined ? undefined : tokens[index];
+  if (token) {
+    if (value !== null) return expression.slice(0, token.start) + JSON.stringify(value) + expression.slice(token.end);
+    const comma = commas.find((position) => position >= token.end && position < (tokens[index! + 1]?.start ?? close))
+      ?? commas.filter((position) => position < token.start).at(-1);
+    const ranges = [{ start: token.start, end: token.end }, ...(comma === undefined ? [] : [{ start: comma, end: comma + 1 }])];
+    return ranges.sort((a, b) => b.start - a.start).reduce((text, range) => text.slice(0, range.start) + text.slice(range.end), expression);
+  }
+  if (value === null) return expression;
+  const trailingComma = tokens.length > 0 && commas.some((position) => position >= tokens.at(-1)!.end);
+  // 逗号放在最后一个字符串后，避免被列表末尾的行注释吞掉。
+  let prefix = expression.slice(0, close);
+  if (tokens.length && !trailingComma) {
+    const end = tokens.at(-1)!.end;
+    prefix = prefix.slice(0, end) + ',' + prefix.slice(end);
+  }
+  return `${prefix} ${JSON.stringify(value)}${trailingComma ? ',' : ''}${expression.slice(close)}`;
+}
+
+function overlaps(left: string, right: string) {
+  const a = left.replace(/\/$/, '');
+  const b = right.replace(/\/$/, '');
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+export function saveTemplateFile(
+  doc: HCLDocument,
+  taskPath: NodePath,
+  templatePath: NodePath,
+  options: { destination: string; containerPath?: string; readOnly?: boolean },
+): HCLDocument {
+  const destination = options.destination.trim();
+  if (!destination || destination.startsWith('/') || destination.split('/').some((part) => part === '..' || part === '.') || /[:\r\n]/.test(destination)) {
+    throw new Error(trText('渲染路径必须是非空相对路径，且不能包含冒号或目录跳转。', 'Use a nonempty relative destination without colons or directory traversal.'));
+  }
+  if (listChildBlocks(doc, taskPath, 'template').some((tpl) => tpl.path.join('.') !== templatePath.join('.') && parseLiteralString(getAttrExpr(doc, tpl.path, 'destination')) === destination)) {
+    throw new Error(trText('已有模板使用这个渲染路径，请换一个路径。', 'Another template already uses this destination.'));
+  }
+  const current = templateFileMount(doc, taskPath, templatePath);
+  const target = options.containerPath?.trim();
+  if (!current.editable && destination !== parseLiteralString(getAttrExpr(doc, templatePath, 'destination'))) {
+    throw new Error(trText('挂载关系无法安全解析，请在结构树中同时调整模板路径与挂载。', 'Edit the template destination and unresolved mount together in the AST tree.'));
+  }
+  if (target !== undefined && (!current.editable || current.inherited)) {
+    throw new Error(trText('该挂载由目录或原生表达式管理，请在存储中编辑。', 'Edit this directory or expression-based mount in Storage.'));
+  }
+  if (current.inherited && current.mount && !destination.startsWith(`${current.mount.source.replace(/\/$/, '')}/`)) {
+    throw new Error(trText('新路径必须保留在已挂载的目录内；更换目录请先修改存储挂载。', 'Keep the destination inside the mounted directory, or update Storage first.'));
+  }
+  let next = doc;
+  if (target !== undefined) {
+    if (parseLiteralString(getAttrExpr(doc, taskPath, 'driver')) !== 'docker') {
+      throw new Error(trText('容器路径联动仅适用于 Docker Task。', 'Container mount linking requires a Docker task.'));
+    }
+    if (target && (!target.startsWith('/') || /[:\r\n]/.test(target) || target.split('/').some((part) => part === '..' || part === '.') || /\$\{|%\{/.test(destination + target))) {
+      throw new Error(trText('容器路径必须是静态绝对路径，且不能包含冒号或目录跳转。', 'Use a static absolute container path without colons or directory traversal.'));
+    }
+    const { expression, mounts } = taskMounts(doc, taskPath);
+    const config = findChildBlock(doc, taskPath, 'config');
+    const otherTargets = [
+      ...mounts.filter((mount) => mount.index !== current.mount?.index).map((mount) => mount.target),
+      ...listChildBlocks(doc, taskPath, 'volume_mount').map((block) => parseLiteralString(getAttrExpr(doc, block.path, 'destination'))),
+      ...(config ? listChildBlocks(doc, config.path, 'mount').map((block) => parseLiteralString(getAttrExpr(doc, block.path, 'target'))) : []),
+    ];
+    if (target && otherTargets.some((other) => other && overlaps(other, target))) {
+      throw new Error(trText('容器路径与其它挂载重叠，请换一个路径。', 'This container path overlaps another mount.'));
+    }
+    const flags = (current.mount?.options.split(',') || []).filter((flag) => flag && flag !== 'ro' && flag !== 'rw');
+    if (options.readOnly !== false) flags.unshift('ro');
+    const value = target ? `${destination}:${target}${flags.length ? `:${flags.join(',')}` : ''}` : null;
+    if (value !== null || current.mount) {
+      next = setTaskConfigAttr(doc, taskPath, 'volumes', editMountExpression(expression, current.mount?.index, value));
+    }
+  }
+  // 添加 config 可能改变节点位置，按模板序号重新定位目标，避免误改其它节点。
+  const nextTemplate = listChildBlocks(next, taskPath, 'template')[listChildBlocks(doc, taskPath, 'template').findIndex((tpl) => tpl.path.join('.') === templatePath.join('.'))];
+  return updateTaskTemplateBlock(next, nextTemplate.path, { destination });
+}
+
+export function removeTemplateFile(doc: HCLDocument, taskPath: NodePath, templatePath: NodePath): HCLDocument {
+  const current = templateFileMount(doc, taskPath, templatePath);
+  const destination = parseLiteralString(getAttrExpr(doc, templatePath, 'destination'));
+  const shared = listChildBlocks(doc, taskPath, 'template').filter((tpl) => parseLiteralString(getAttrExpr(doc, tpl.path, 'destination')) === destination).length > 1;
+  // 目录挂载可能被其它模板使用，只清理唯一文件的直接挂载。
+  if (current.editable && !current.inherited && current.mount && !shared) {
+    const { expression } = taskMounts(doc, taskPath);
+    const next = setTaskConfigAttr(doc, taskPath, 'volumes', editMountExpression(expression, current.mount.index, null));
+    return removeNodeAtPath(next, templatePath);
+  }
+  return removeNodeAtPath(doc, templatePath);
+}

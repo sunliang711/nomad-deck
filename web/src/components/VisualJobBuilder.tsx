@@ -67,7 +67,6 @@ import {
   addReadyTask,
   addServiceCheck,
   addTaskEnvRow,
-  addTaskTemplateBlock,
   addTaskVolumeMount,
   declareAndBindTaskPort,
   declareAndMountTaskVolume,
@@ -96,10 +95,8 @@ import {
   setTaskResources,
   setTaskVault,
   toggleTaskDockerPort,
-  unwrapHeredocOrString,
   updateGroupPort,
   updateTaskEnvRow,
-  updateTaskTemplateBlock,
 } from '../lib/hclVisualModel';
 import {
   buildTemplateData,
@@ -110,6 +107,7 @@ import {
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, Modal, SectionTabs, Select, Switch } from './UI';
 import { CodeEditor } from './CodeEditor';
+import { TaskTemplatesEditor } from './TaskTemplatesEditor';
 import { HostVolumeCreateModal } from './HostVolumeCreateModal';
 import { BuilderQuickAddDialog, type QuickAddForm, type QuickAddValue } from './BuilderQuickAddDialog';
 
@@ -2690,8 +2688,8 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
         <SectionBox
           hidden={taskSection !== 'secrets'}
           icon={<KeyRound className="h-4 w-4" />}
-          title={tr(`Vault 密钥与渲染模板 (template · ${templates.length})`, `Vault Secrets & Templates (template · ${templates.length})`)}
-          description={tr('绑定 Nomad-Vault 联动 Role 并渲染 0600 密码文件或动态环境变量，避免明文密码', 'Bind a Nomad-Vault role to render 0600 secret files or dynamic env vars')}
+          title={tr(`配置文件与密钥模板 (template · ${templates.length})`, `Configuration & Secret Templates (template · ${templates.length})`)}
+          description={tr('生成普通配置文件或环境变量；读取 Vault 密钥时再绑定身份，普通模板无需 Vault', 'Render configuration files or environment variables; bind a Vault identity only when reading Vault secrets')}
           actions={
             !readOnly && (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -2720,10 +2718,6 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 >
                   <KeyRound className="h-3.5 w-3.5" />
                   <span>{showVaultWizardInline && vaultBlk ? tr('收起快捷向导', 'Hide Wizard') : tr('一键接入 Vault 密钥', 'Vault Secret Wizard')}</span>
-                </Button>
-                <Button size="sm" onClick={() => commit(addTaskTemplateBlock(document, tPath))}>
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{tr('新增模板', 'Add Template')}</span>
                 </Button>
               </div>
             )
@@ -2888,109 +2882,14 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
           )}
 
           {/* Template cards */}
-          {templates.length > 0 && (
-            <div className="space-y-3">
-              {templates.map((tpl, idx) => {
-                const dest = parseLiteralString(getAttrExpr(document, tpl.path, 'destination')) || '';
-                const isEnv = parseLiteralBool(getAttrExpr(document, tpl.path, 'env')) ?? false;
-                const perms = parseLiteralString(getAttrExpr(document, tpl.path, 'perms')) || '';
-                const changeMode = parseLiteralString(getAttrExpr(document, tpl.path, 'change_mode')) || 'restart';
-                const dataUnwrapped = unwrapHeredocOrString(getAttrExpr(document, tpl.path, 'data'));
-                return (
-                  <div
-                    key={tpl.path.join('.')}
-                    className="space-y-2.5 rounded-xl border border-slate-200/90 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <FileCode2 className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
-                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
-                          {tr(`模板 #${idx + 1}`, `Template #${idx + 1}`)} · {dest || tr('未设置路径', 'No destination')}
-                        </span>
-                        <Badge tone={isEnv ? 'blue' : 'neutral'}>{isEnv ? tr('环境变量', 'Env') : tr(`文件 ${perms || '0644'}`, `File ${perms || '0644'}`)}</Badge>
-                      </div>
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          aria-label={tr(`删除模板 ${idx + 1}`, `Delete template ${idx + 1}`)}
-                          onClick={() => commit(removeNodeAtPath(document, tpl.path))}
-                          className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    <Input
-                      label={tr('渲染目标路径 (destination)', 'Destination (destination)')}
-                      disabled={readOnly}
-                      value={dest}
-                      placeholder="secrets/app.env"
-                      onChange={(e) => commit(updateTaskTemplateBlock(document, tpl.path, { destination: e.target.value }))}
-                    />
-
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 items-end">
-                      <Select
-                        label={tr('用途模式', 'Mode')}
-                        size="sm"
-                        disabled={readOnly}
-                        value={isEnv ? 'env' : 'file'}
-                        onChange={(e) =>
-                          commit(updateTaskTemplateBlock(document, tpl.path, { mode: e.target.value as 'env' | 'file' }))
-                        }
-                      >
-                        <option value="env">{tr('注入环境变量', 'Environment variables')}</option>
-                        <option value="file">{tr('渲染为文件', 'Render as file')}</option>
-                      </Select>
-                      <Input
-                        label={tr('文件权限', 'Permissions')}
-                        disabled={readOnly || isEnv}
-                        value={isEnv ? '' : perms}
-                        placeholder={isEnv ? tr('自动', 'Auto') : '0600'}
-                        onChange={(e) => commit(updateTaskTemplateBlock(document, tpl.path, { perms: e.target.value }))}
-                      />
-                      <Select
-                        label={tr('变更动作', 'Change Mode')}
-                        size="sm"
-                        disabled={readOnly}
-                        value={changeMode}
-                        onChange={(e) => commit(updateTaskTemplateBlock(document, tpl.path, { changeMode: e.target.value }))}
-                      >
-                        <option value="restart">restart</option>
-                        <option value="noop">noop</option>
-                        <option value="signal">signal</option>
-                        <option value="script">script</option>
-                      </Select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-slate-500">
-                        <span>{tr('模板正文（自动处理 HCL Heredoc 换行）', 'Template body (auto-handles HCL Heredoc newlines)')}</span>
-                        {!dataUnwrapped.editable && (
-                          <button
-                            type="button"
-                            onClick={() => jumpToTreePath(tpl.path)}
-                            className="text-indigo-600 hover:underline dark:text-indigo-400"
-                          >
-                            {tr('在结构树编辑原生表达式', 'Edit raw expression in AST Tree')}
-                          </button>
-                        )}
-                      </div>
-                      <textarea
-                        aria-label={tr(`模板 ${idx + 1} 正文`, `Template ${idx + 1} content`)}
-                        rows={Math.min(10, Math.max(3, dataUnwrapped.text.split('\n').length + 1))}
-                        disabled={readOnly || !dataUnwrapped.editable}
-                        spellCheck={false}
-                        value={dataUnwrapped.text}
-                        onChange={(e) => commit(updateTaskTemplateBlock(document, tpl.path, { dataText: e.target.value }))}
-                        className="w-full rounded-lg border border-[#dce3ee] bg-slate-950 p-2.5 font-mono text-[11px] leading-relaxed text-slate-100 focus:border-indigo-400 focus:outline-none dark:border-slate-700"
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <TaskTemplatesEditor
+            key={tPath.join('.')}
+            document={document}
+            taskPath={tPath}
+            readOnly={readOnly}
+            onChange={commit}
+            onEditTree={jumpToTreePath}
+          />
         </SectionBox>
 
         {/* 4. Volume Mounts (always visible so users can easily discover and attach group volumes) */}

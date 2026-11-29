@@ -846,11 +846,18 @@ export function addTaskTemplateBlock(
   return editDocument(doc, (draft) => {
     const taskBody = bodyAt(draft, taskPath);
     const isEnv = Boolean(opts.env);
+    const destinations = new Set(listChildBlocks(doc, taskPath, 'template').map((tpl) => parseLiteralString(getAttrExpr(doc, tpl.path, 'destination'))));
+    let destination = opts.destination || (isEnv ? 'secrets/app.env' : 'local/app.conf');
+    if (!opts.destination) {
+      for (let index = 2; destinations.has(destination); index++) {
+        destination = isEnv ? `secrets/app-${index}.env` : `local/app-${index}.conf`;
+      }
+    }
     const nodes: HCLNode[] = [
       {
         kind: 'attribute',
         name: 'destination',
-        expression: JSON.stringify(opts.destination || (isEnv ? 'secrets/app.env' : 'local/app.conf')),
+        expression: JSON.stringify(destination),
         leading: '\n',
       },
       ...(isEnv
@@ -884,7 +891,7 @@ export function addTaskTemplateBlock(
 export function updateTaskTemplateBlock(
   doc: HCLDocument,
   templatePath: NodePath,
-  patch: { destination?: string; mode?: 'env' | 'file'; perms?: string; changeMode?: string; dataText?: string },
+  patch: { destination?: string; mode?: 'env' | 'file'; perms?: string; changeMode?: string; changeSignal?: string; dataText?: string },
 ): HCLDocument {
   return editDocument(doc, (draft) => {
     const tpl = nodeAt(draft, templatePath);
@@ -907,6 +914,9 @@ export function updateTaskTemplateBlock(
     }
     if (patch.changeMode !== undefined) {
       upsertAttrInBody(b, 'change_mode', patch.changeMode ? JSON.stringify(patch.changeMode) : null);
+    }
+    if (patch.changeSignal !== undefined) {
+      upsertAttrInBody(b, 'change_signal', patch.changeSignal.trim() ? JSON.stringify(patch.changeSignal.trim()) : null);
     }
     if (patch.dataText !== undefined) {
       const prev = unwrapHeredocOrString(getAttrNode(b, 'data')?.expression);

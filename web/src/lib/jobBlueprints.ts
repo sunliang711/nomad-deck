@@ -945,6 +945,10 @@ EOT
         env  = true
       }
 
+      # secret/certs/dns 中的域名配置示例：
+      # domain = "*.example.com"：主申请域名，覆盖 www.example.com、api.example.com 等一级子域名。
+      # alt_domains = "example.com"：追加到同一张证书，补上通配符不覆盖的 example.com。
+      # 多个附加域名用英文逗号分隔，如 "example.com,*.api.example.com"；没有则留空。
       template {
         destination = "secrets/acme.env"
         env         = true

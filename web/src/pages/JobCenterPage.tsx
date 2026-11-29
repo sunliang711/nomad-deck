@@ -6,7 +6,9 @@ import {
   Copy,
   Download,
   FilePlus2,
+  HelpCircle,
   KeyRound,
+  Keyboard,
   LayoutGrid,
   Pencil,
   Play,
@@ -77,6 +79,13 @@ import {
   STARTER_SAMPLES,
   type JobBlueprint,
 } from '../lib/jobBlueprints';
+import {
+  loadVimPreference,
+  saveVimPreference,
+  VIM_CHEATSHEET,
+  vimModeBadgeMeta,
+  type VimModeState,
+} from '../lib/vimMode';
 
 const sampleHCL = STARTER_SAMPLES[0].hcl;
 
@@ -166,6 +175,9 @@ export function JobCenterPage() {
   const [vaultRoles, setVaultRoles] = useState<VaultRoleOption[]>([]);
   const [vaultIntegrations, setVaultIntegrations] = useState<VaultIntegrationOption[]>([]);
   const [showVaultWizard, setShowVaultWizard] = useState(false);
+  const [hclVimMode, setHclVimMode] = useState<boolean>(() => loadVimPreference());
+  const [vimModeState, setVimModeState] = useState<VimModeState>('normal');
+  const [showVimHelp, setShowVimHelp] = useState(false);
   const [vaultWizardBusy, setVaultWizardBusy] = useState(false);
   const [vaultWizard, setVaultWizard] = useState({
     role: '',
@@ -1250,15 +1262,100 @@ export function JobCenterPage() {
                 }}
               />
             ) : (
-              <CodeEditor
-                value={hcl}
-                onChange={(value) => {
-                  setHcl(value);
-                  clearPlan();
-                }}
-                readOnly={!isAdmin}
-                height="480px"
-              />
+              <div className="space-y-2">
+                {editMode === 'hcl' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/60">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={hclVimMode}
+                          onClick={() => {
+                            const next = !hclVimMode;
+                            setHclVimMode(next);
+                            saveVimPreference(next);
+                            if (!next) setShowVimHelp(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                            hclVimMode
+                              ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-700 dark:border-indigo-400/50 dark:bg-indigo-500/20 dark:text-indigo-200'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-slate-600'
+                          }`}
+                        >
+                          <Keyboard className="h-3.5 w-3.5" />
+                          <span>{tr('Vim 模式', 'Vim Mode')}</span>
+                          <span className="font-mono text-[10px] opacity-80">{hclVimMode ? 'ON' : 'OFF'}</span>
+                        </button>
+                        {hclVimMode && (() => {
+                          const meta = vimModeBadgeMeta(vimModeState);
+                          return <Badge tone={meta.tone}>{meta.label}</Badge>;
+                        })()}
+                        {hclVimMode && (
+                          <span className="hidden text-[11px] text-slate-500 md:inline dark:text-slate-400">
+                            {tr(
+                              'i/a/o 插入 · h/j/k/l/w/b/% 移动 · d/c/y/p/u 编辑 · v/V 选择 · / 搜索 · :w 校验',
+                              'i/a/o insert · h/j/k/l/w/b/% move · d/c/y/p/u edit · v/V visual · / search · :w validate',
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      {hclVimMode && (
+                        <button
+                          type="button"
+                          aria-expanded={showVimHelp}
+                          onClick={() => setShowVimHelp((prev) => !prev)}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          <HelpCircle className="h-3.5 w-3.5" />
+                          <span>{showVimHelp ? tr('收起快捷键', 'Hide Shortcuts') : tr('Vim 快捷键', 'Vim Shortcuts')}</span>
+                        </button>
+                      )}
+                    </div>
+                    {hclVimMode && showVimHelp && (
+                      <div
+                        role="region"
+                        aria-label={tr('Vim 快捷键速查', 'Vim shortcut reference')}
+                        className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200/80 bg-white p-3 text-[11px] md:grid-cols-2 xl:grid-cols-4 dark:border-slate-800 dark:bg-slate-950/70"
+                      >
+                        {VIM_CHEATSHEET.map((group) => (
+                          <div key={group.titleEn} className="space-y-1.5">
+                            <div className="font-semibold text-slate-700 dark:text-slate-200">
+                              {locale === 'en' ? group.titleEn : group.titleZh}
+                            </div>
+                            <ul className="space-y-1">
+                              {group.items.map((item) => (
+                                <li key={item.keys} className="flex items-start gap-2 text-slate-600 dark:text-slate-400">
+                                  <code className="shrink-0 rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                                    {item.keys}
+                                  </code>
+                                  <span className="leading-4">{locale === 'en' ? item.descEn : item.descZh}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <CodeEditor
+                  label={editMode === 'hcl' ? tr('原生 HCL 编辑器', 'Native HCL editor') : tr('JSON 编辑器', 'JSON editor')}
+                  value={hcl}
+                  onChange={(value) => {
+                    setHcl(value);
+                    clearPlan();
+                  }}
+                  readOnly={!isAdmin}
+                  height="480px"
+                  vimMode={editMode === 'hcl' && hclVimMode}
+                  onVimModeChange={setVimModeState}
+                  onVimSave={() => {
+                    if (isAdmin && !needsDeployment && !modeBusy) {
+                      void validateJob();
+                    }
+                  }}
+                />
+              </div>
             )}
 
             {/* 3-Step Validate -> Plan -> Apply Action Bar */}

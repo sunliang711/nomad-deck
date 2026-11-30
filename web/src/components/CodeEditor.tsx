@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type TextareaHTMLAttributes } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type TextareaHTMLAttributes } from 'react';
+import { createPortal } from 'react-dom';
 import { Annotation, Compartment, EditorState, Prec, RangeSetBuilder } from '@codemirror/state';
 import {
   Decoration,
@@ -131,6 +132,98 @@ function buildVimExtensions(enabled: boolean) {
   ] : [];
 }
 
+function VimShortcutHelp() {
+  const { tr, locale } = useI18n();
+  const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [position, setPosition] = useState<CSSProperties | null>(null);
+  const open = position !== null;
+
+  const show = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const margin = 8;
+    const width = Math.min(640, window.innerWidth - margin * 2);
+    const above = rect.top - margin;
+    const below = window.innerHeight - rect.bottom - margin;
+    const opensUp = below < 340 && above > below;
+    setPosition({
+      width,
+      left: Math.max(margin, Math.min(rect.right - width, window.innerWidth - width - margin)),
+      top: opensUp ? rect.top : rect.bottom,
+      maxHeight: Math.min(440, opensUp ? above : below),
+      transform: opensUp ? 'translateY(-100%)' : undefined,
+    });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setPosition(null);
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(triggerRef.current)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.target === triggerRef.current) event.stopPropagation();
+      close();
+    };
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div onMouseEnter={show} onMouseLeave={() => setPosition(null)}>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onFocus={show}
+        onBlur={() => setPosition(null)}
+        onClick={show}
+        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+      >
+        <HelpCircle className="h-3.5 w-3.5" />
+        <span>{tr('Vim 快捷键', 'Vim Shortcuts')}</span>
+      </button>
+      {position && createPortal(
+        <div
+          id={panelId}
+          role="region"
+          aria-label={tr('Vim 快捷键速查', 'Vim shortcut reference')}
+          style={position}
+          className="fixed z-[100] grid grid-cols-1 gap-3 overflow-y-auto overscroll-contain rounded-lg border border-slate-200/80 bg-white p-3 text-[11px] shadow-lg sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950"
+        >
+          {VIM_CHEATSHEET.map((group) => (
+            <div key={group.titleEn} className="space-y-1.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">
+                {locale === 'en' ? group.titleEn : group.titleZh}
+              </div>
+              <ul className="space-y-1">
+                {group.items.map((item) => (
+                  <li key={item.keys} className="flex items-start gap-2 text-slate-600 dark:text-slate-400">
+                    <code className="shrink-0 rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                      {item.keys}
+                    </code>
+                    <span className="leading-4">{locale === 'en' ? item.descEn : item.descZh}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
 export function CodeEditor({
   value,
   onChange,
@@ -154,18 +247,16 @@ export function CodeEditor({
   onVimModeChange?: (mode: VimModeState) => void;
   onVimSave?: () => void;
 }) {
-  const { tr, locale } = useI18n();
+  const { tr } = useI18n();
   const resolvedLabel = label ?? tr('代码编辑器', 'Code editor');
   const [internalVimEnabled, setInternalVimEnabled] = useState<boolean>(() => (allowVim ? loadVimPreference() : false));
   const [internalVimState, setInternalVimState] = useState<VimModeState>('normal');
-  const [showVimHelp, setShowVimHelp] = useState(false);
 
   useEffect(() => {
     if (!allowVim) return;
     setInternalVimEnabled(loadVimPreference());
     return subscribeVimPreference((enabled) => {
       setInternalVimEnabled(enabled);
-      if (!enabled) setShowVimHelp(false);
     });
   }, [allowVim]);
 
@@ -372,7 +463,6 @@ export function CodeEditor({
               focusOnVimToggle.current = next;
               setInternalVimEnabled(next);
               saveVimPreference(next);
-              if (!next) setShowVimHelp(false);
             }}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
               effectiveVimMode
@@ -385,52 +475,9 @@ export function CodeEditor({
             <span className="font-mono text-[10px] opacity-80">{effectiveVimMode ? 'ON' : 'OFF'}</span>
           </button>
           {effectiveVimMode && <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>}
-          {effectiveVimMode && (
-            <span className="hidden text-[11px] text-slate-500 md:inline dark:text-slate-400">
-              {tr(
-                'i/a/o 插入 · h/j/k/l/w/b/% 移动 · d/c/y/p/u 编辑 · v/V 选择 · / 搜索',
-                'i/a/o insert · h/j/k/l/w/b/% move · d/c/y/p/u edit · v/V visual · / search',
-              )}
-            </span>
-          )}
         </div>
-        {effectiveVimMode && (
-          <button
-            type="button"
-            aria-expanded={showVimHelp}
-            onClick={() => setShowVimHelp((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <HelpCircle className="h-3.5 w-3.5" />
-            <span>{showVimHelp ? tr('收起快捷键', 'Hide Shortcuts') : tr('Vim 快捷键', 'Vim Shortcuts')}</span>
-          </button>
-        )}
+        {effectiveVimMode && <VimShortcutHelp />}
       </div>
-      {effectiveVimMode && showVimHelp && (
-        <div
-          role="region"
-          aria-label={tr('Vim 快捷键速查', 'Vim shortcut reference')}
-          className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200/80 bg-white p-3 text-[11px] md:grid-cols-2 xl:grid-cols-4 dark:border-slate-800 dark:bg-slate-950/70"
-        >
-          {VIM_CHEATSHEET.map((group) => (
-            <div key={group.titleEn} className="space-y-1.5">
-              <div className="font-semibold text-slate-700 dark:text-slate-200">
-                {locale === 'en' ? group.titleEn : group.titleZh}
-              </div>
-              <ul className="space-y-1">
-                {group.items.map((item) => (
-                  <li key={item.keys} className="flex items-start gap-2 text-slate-600 dark:text-slate-400">
-                    <code className="shrink-0 rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                      {item.keys}
-                    </code>
-                    <span className="leading-4">{locale === 'en' ? item.descEn : item.descZh}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
       {editor}
     </div>
   );

@@ -452,6 +452,14 @@ function DockerNetworkModeField({
         {DOCKER_NETWORK_MODES.map((preset) => <option key={preset} value={preset}>{preset}</option>)}
         <option value="custom">{tr('自定义', 'Custom')}</option>
       </Select>
+      {mode === 'host' && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">
+          {tr(
+            'host 模式下，Docker 会忽略端口映射，应用直接监听宿主机端口。Nomad 的端口声明仍可用于端口预留和服务注册。',
+            'In host mode, Docker ignores port mappings and the application listens directly on the host. Nomad port declarations can still be used for port reservations and service registration.',
+          )}
+        </p>
+      )}
       {groupUsesBridge && (
         <p className="text-xs text-slate-500">{tr('任务组使用 bridge。选择「默认」可加入任务组共享网络。', 'Select Default to join the shared network of the bridge-mode task group.')}</p>
       )}

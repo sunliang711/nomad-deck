@@ -18,21 +18,25 @@ type Session struct {
 	CreatedAt     time.Time
 	LastSeenAt    time.Time
 	ExpiresAt     time.Time
+
+	HostTerminalVerifiedAt time.Time
 }
 
 const sessionCols = `id, admin_id, token_hash, csrf_token_hash, client_ip, user_agent, created_at, last_seen_at, expires_at`
+const sessionReadCols = sessionCols + `, COALESCE(host_terminal_verified_at, '')`
 
 func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 	var s Session
-	var created, seen, expires string
+	var created, seen, expires, terminalVerified string
 	if err := row.Scan(&s.ID, &s.AdminID, &s.TokenHash, &s.CSRFTokenHash, &s.ClientIP, &s.UserAgent,
-		&created, &seen, &expires); err != nil {
+		&created, &seen, &expires, &terminalVerified); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
 	s.CreatedAt, s.LastSeenAt, s.ExpiresAt = ParseTime(created), ParseTime(seen), ParseTime(expires)
+	s.HostTerminalVerifiedAt = ParseTime(terminalVerified)
 	return &s, nil
 }
 
@@ -46,17 +50,17 @@ func InsertSession(ctx context.Context, q Querier, s *Session) error {
 
 // GetSessionByTokenHash looks up a session by cookie token hash.
 func GetSessionByTokenHash(ctx context.Context, q Querier, hash string) (*Session, error) {
-	return scanSession(q.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM admin_sessions WHERE token_hash = ?`, hash))
+	return scanSession(q.QueryRowContext(ctx, `SELECT `+sessionReadCols+` FROM admin_sessions WHERE token_hash = ?`, hash))
 }
 
 // GetSession looks up a session by ID.
 func GetSession(ctx context.Context, q Querier, id string) (*Session, error) {
-	return scanSession(q.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM admin_sessions WHERE id = ?`, id))
+	return scanSession(q.QueryRowContext(ctx, `SELECT `+sessionReadCols+` FROM admin_sessions WHERE id = ?`, id))
 }
 
 // ListSessions returns sessions of one account, or all when adminID is empty.
 func ListSessions(ctx context.Context, q Querier, adminID string) ([]*Session, error) {
-	query := `SELECT ` + sessionCols + ` FROM admin_sessions`
+	query := `SELECT ` + sessionReadCols + ` FROM admin_sessions`
 	var args []any
 	if adminID != "" {
 		query += ` WHERE admin_id = ?`
@@ -82,6 +86,27 @@ func ListSessions(ctx context.Context, q Querier, adminID string) ([]*Session, e
 func TouchSession(ctx context.Context, q Querier, id string, now time.Time) error {
 	_, err := q.ExecContext(ctx, `UPDATE admin_sessions SET last_seen_at = ? WHERE id = ?`, FormatTime(now), id)
 	return err
+}
+
+// ReserveHostTerminalAttempt limits concurrent password checks on the same session.
+func ReserveHostTerminalAttempt(ctx context.Context, q Querier, id string, now, cutoff time.Time) (bool, error) {
+	res, err := q.ExecContext(ctx, `UPDATE admin_sessions SET host_terminal_attempt_at = ?
+		WHERE id = ? AND expires_at > ? AND (host_terminal_attempt_at IS NULL OR host_terminal_attempt_at <= ?)`,
+		FormatTime(now), id, FormatTime(now), FormatTime(cutoff))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// SetHostTerminalVerified records verification if the session and password are still current.
+func SetHostTerminalVerified(ctx context.Context, q Querier, id, passwordHash string, now time.Time) error {
+	res, err := q.ExecContext(ctx, `UPDATE admin_sessions SET host_terminal_verified_at = ?
+		WHERE id = ? AND expires_at > ? AND EXISTS (
+			SELECT 1 FROM admins WHERE id = admin_sessions.admin_id AND password_hash = ? AND is_disabled = 0 AND role = 'admin'
+		)`, FormatTime(now), id, FormatTime(now), passwordHash)
+	return affectedOne(res, err)
 }
 
 // DeleteSession removes one session.

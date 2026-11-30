@@ -116,11 +116,15 @@ func RecordLoginSuccess(ctx context.Context, q Querier, id string, now time.Time
 	return err
 }
 
-// UpdateAdminPassword sets a new password hash and clears lockout state.
+// UpdateAdminPassword sets a new password hash and clears lockout and terminal verification state within the caller's transaction.
 func UpdateAdminPassword(ctx context.Context, q Querier, id, hash string, now time.Time) error {
 	res, err := q.ExecContext(ctx, `UPDATE admins SET password_hash = ?, failed_attempts = 0, locked_until = NULL,
 		updated_at = ? WHERE id = ?`, hash, FormatTime(now), id)
-	return affectedOne(res, err)
+	if err := affectedOne(res, err); err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `UPDATE admin_sessions SET host_terminal_verified_at = NULL WHERE admin_id = ?`, id)
+	return err
 }
 
 // UpdateAdminRole changes the role.

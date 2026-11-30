@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"nomad-deck/internal/audit"
+	"nomad-deck/internal/auth"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/release"
@@ -82,6 +83,8 @@ func optProductVersion(raw json.RawMessage) (any, error) {
 }
 
 var settingDefs = map[string]settingDef{
+	auth.SettingHostTerminalVerifyMinutes: {Default: auth.DefaultHostTerminalVerifyMinutes, Validate: intRange(1, auth.MaxHostTerminalVerifyMinutes)},
+
 	"ssh.timeout_sec":             {Default: 15, Validate: intRange(3, 120)},
 	"ssh.max_concurrency":         {Default: 10, Validate: intRange(1, 100), RestartToApply: true},
 	"release.transfer_rate_limit": {Default: 0, Validate: intRange(0, 1<<30)},

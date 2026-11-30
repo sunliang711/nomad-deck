@@ -10,16 +10,98 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
 
+	"nomad-deck/internal/auth"
 	"nomad-deck/internal/db"
 )
 
 const hostTerminalTestInput = "fixture-private-input\x03\x1b"
+
+// TestHostTerminalPasswordWindow covers verification, per-session scope, expiry, and configuration.
+func TestHostTerminalPasswordWindow(t *testing.T) {
+	e := newEnv(t)
+	var offset atomic.Int64
+	started := time.Now().UTC().Truncate(time.Second)
+	e.app.DB.Now = func() time.Time { return started.Add(time.Duration(offset.Load())) }
+	advance := func(by time.Duration) { offset.Add(int64(by)) }
+	admin := e.setup(t)
+	code, settings := admin.do("GET", "/api/v1/settings", nil, nil)
+	if code != http.StatusOK || settings["settings"].(map[string]any)[auth.SettingHostTerminalVerifyMinutes] != float64(10) {
+		t.Fatalf("terminal verification default: %d %v", code, settings)
+	}
+	createHost := func(name string) string {
+		t.Helper()
+		status, body := admin.do("POST", "/api/v1/nodes", map[string]any{
+			"name": name, "host": "127.0.0.1", "ssh_user": "ops", "use_sudo": true,
+		}, nil)
+		if status != http.StatusCreated {
+			t.Fatalf("create host: %d %v", status, body)
+		}
+		return "/api/v1/nodes/" + body["node"].(map[string]any)["id"].(string) + "/terminal"
+	}
+	base := createHost("primary")
+	issue := func(c *client, endpoint, password string, wantStatus int, wantCode string) string {
+		t.Helper()
+		var req any
+		if password != "" {
+			req = map[string]any{"current_password": password}
+		}
+		status, body := c.do("POST", endpoint+"-ticket", req, nil)
+		if status != wantStatus || errCode(body) != wantCode {
+			t.Fatalf("terminal ticket status=%d code=%q, want %d %q", status, errCode(body), wantStatus, wantCode)
+		}
+		ticket, _ := body["ticket"].(string)
+		if (status == http.StatusOK) != (ticket != "") {
+			t.Fatalf("unexpected ticket presence for status %d", status)
+		}
+		return ticket
+	}
+	const required = "terminal_password_required"
+	issue(admin, base, "", http.StatusForbidden, required)
+	issue(admin, base, "wrong-fixture-password", http.StatusForbidden, "wrong_current_password")
+	issue(admin, base, adminPass, http.StatusTooManyRequests, "terminal_password_rate_limited")
+	advance(2 * time.Second)
+	issue(admin, base, adminPass, http.StatusOK, "")
+	other := e.client()
+	if other.login("root", adminPass) != http.StatusOK {
+		t.Fatal("second admin login failed")
+	}
+	issue(other, base, "", http.StatusForbidden, required)
+	advance(10*time.Minute - time.Second)
+	ticket := issue(admin, base, "", http.StatusOK, "")
+	advance(time.Second)
+	issue(admin, base, "", http.StatusForbidden, required)
+	if conn, status, err := dialHostTerminalTest(t, admin, base, ticket, origin); err == nil || status != http.StatusForbidden {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatalf("expired verification at handshake: %d %v", status, err)
+	}
+	if code, _ := admin.do("PUT", "/api/v1/settings", map[string]any{auth.SettingHostTerminalVerifyMinutes: 0}, nil); code != http.StatusBadRequest {
+		t.Fatalf("invalid verification setting: %d", code)
+	}
+	if code, body := admin.do("PUT", "/api/v1/settings", map[string]any{auth.SettingHostTerminalVerifyMinutes: 1}, nil); code != http.StatusOK {
+		t.Fatalf("update verification setting: %d %v", code, body)
+	}
+	issue(admin, base, adminPass, http.StatusOK, "")
+	advance(time.Minute - time.Second)
+	issue(admin, base, "", http.StatusOK, "")
+	advance(time.Second)
+	issue(admin, base, "", http.StatusForbidden, required)
+	issue(admin, base, adminPass, http.StatusOK, "")
+	if code, body := admin.do("PUT", "/api/v1/auth/password", map[string]any{
+		"current_password": adminPass, "new_password": "different-fixture-password",
+	}, nil); code != http.StatusNoContent {
+		t.Fatalf("change password: %d %v", code, body)
+	}
+	issue(admin, base, "", http.StatusForbidden, required)
+}
 
 // TestHostTerminalOverSSH exercises the authenticated browser-to-SSH relay.
 func TestHostTerminalOverSSH(t *testing.T) {
@@ -47,6 +129,10 @@ func TestHostTerminalOverSSH(t *testing.T) {
 	if code, _ := admin.do("POST", base+"-ticket", nil, map[string]string{"X-CSRF-Token": ""}); code != http.StatusForbidden {
 		t.Fatalf("ticket without CSRF: %d", code)
 	}
+	code, issued := admin.do("POST", base+"-ticket", map[string]any{"current_password": adminPass}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("verify and issue terminal ticket: %d %v", code, issued)
+	}
 	if code, _ := admin.do("POST", "/api/v1/nodes/nonexistent/terminal-ticket", nil, nil); code != http.StatusNotFound {
 		t.Fatalf("missing node ticket: %d", code)
 	}
@@ -57,7 +143,7 @@ func TestHostTerminalOverSSH(t *testing.T) {
 		}
 		return issued["ticket"].(string)
 	}
-	ticket := issue()
+	ticket := issued["ticket"].(string)
 	for _, denied := range []struct {
 		name   string
 		client *client
@@ -74,6 +160,9 @@ func TestHostTerminalOverSSH(t *testing.T) {
 	otherSession := e.client()
 	if otherSession.login("root", adminPass) != http.StatusOK {
 		t.Fatal("second admin login failed")
+	}
+	if code, b := otherSession.do("POST", base+"-ticket", map[string]any{"current_password": adminPass}, nil); code != http.StatusOK {
+		t.Fatalf("verify second session: %d %v", code, b)
 	}
 	_, status, err := dialHostTerminalTest(t, otherSession, base, issue(), origin)
 	if err == nil || status != http.StatusForbidden {
@@ -183,7 +272,7 @@ func TestHostTerminalRejectsChangedFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "/api/v1/nodes/" + id + "/terminal"
-	code, issued := admin.do("POST", base+"-ticket", nil, nil)
+	code, issued := admin.do("POST", base+"-ticket", map[string]any{"current_password": adminPass}, nil)
 	if code != http.StatusOK {
 		t.Fatalf("issue terminal ticket: %d %v", code, issued)
 	}

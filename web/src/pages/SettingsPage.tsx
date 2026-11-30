@@ -43,6 +43,7 @@ const settingMeta: SettingItemMeta[] = [
   { key: 'ssh.max_concurrency', group: 'general', label: 'SSH 最大并发（需重启）', labelEn: 'SSH Max Concurrency (restart req.)', type: 'number' },
   { key: 'auth.session_ttl_hours', group: 'general', label: '会话绝对有效期（小时）', labelEn: 'Session Max TTL (hours)', tip: '单次登录会话最长有效时间，到期必须重新登录。', tipEn: 'Maximum lifetime of a login session before re-authentication is required.', type: 'number' },
   { key: 'auth.session_idle_minutes', group: 'general', label: '会话空闲超时（分钟）', labelEn: 'Session Idle Timeout (min)', tip: '连续无操作超过该分钟数后会话自动失效。', tipEn: 'Session expires after this many minutes of inactivity.', type: 'number' },
+  { key: 'auth.host_terminal_verify_minutes', group: 'general', label: '主机终端密码验证有效期（分钟）', labelEn: 'Host Terminal Password Verification (min)', tip: '同一登录会话在输入管理端密码后，有效期内可再次打开主机终端。默认 10 分钟，范围 1～1440 分钟。', tipEn: 'After entering your management password, this login session can open host terminals until verification expires. Default: 10 minutes. Range: 1–1440.', type: 'number' },
   { key: 'audit.retention_days', group: 'general', label: '审计日志保留天数', labelEn: 'Audit Log Retention (days)', type: 'number' },
   { key: 'ops.retention_days', group: 'general', label: '运维日志保留天数', labelEn: 'Ops Log Retention (days)', type: 'number' },
 

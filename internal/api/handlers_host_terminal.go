@@ -16,12 +16,22 @@ import (
 // hostTerminalTicket issues a one-time WebSocket ticket for a managed host.
 func (a *API) hostTerminalTicket(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r.Context())
+	w.Header().Set("Cache-Control", "no-store")
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+	}
+	if r.Body != nil && r.Body != http.NoBody && !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := a.Auth.VerifyHostTerminalPassword(r.Context(), p, req.CurrentPassword); err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
 	ticket, err := a.Workbench.IssueHostTicket(r.Context(), p.Session.ID, p.Admin.ID, chi.URLParam(r, "id"))
 	if err != nil {
 		a.writeErr(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"ticket": ticket.ID, "expires_at": ticket.ExpiresAt})
 }
 
@@ -57,6 +67,10 @@ func (a *API) hostTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	if err := a.Auth.RequireHostTerminalVerification(ctx, session); err != nil {
 		a.writeErr(w, r, err)
 		return
 	}

@@ -1260,7 +1260,7 @@ export function JobCenterPage() {
                 }}
                 readOnly={!isAdmin}
                 height="480px"
-                allowVim={editMode === 'hcl'}
+                allowVim
                 onVimSave={() => {
                   if (isAdmin && !needsDeployment && !modeBusy) {
                     void validateJob();

@@ -5,6 +5,7 @@ import { apiGet, apiPost, apiPut } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { buildTabSearchParams, resolveTabParam } from '../lib/selectionMemory';
 import { useI18n } from '../lib/i18n';
+import { CodeEditor } from '../components/CodeEditor';
 import { useToast } from '../components/Toast';
 import { useConfirm, type BeforeNavigateDetail } from '../components/ConfirmDialog';
 import {
@@ -562,16 +563,20 @@ export function SettingsPage() {
                     }
                     if (m.type === 'textarea') {
                       return (
-                        <label key={m.key} className="block space-y-1.5 sm:col-span-2">
-                          <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">{labelNode}</span>
-                          <textarea
-                            rows={4}
-                            disabled={!isAdmin}
+                        <div key={m.key} className="space-y-1.5 sm:col-span-2">
+                          <label htmlFor={`setting-${m.key}`} className="block text-xs font-medium text-slate-700 dark:text-slate-300">{labelNode}</label>
+                          <CodeEditor
+                            label={mLabel}
                             value={settings[m.key] ?? '{}'}
-                            onChange={(e) => setSettings({ ...settings, [m.key]: e.target.value })}
-                            className="w-full rounded-lg border border-[#dce3ee] bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                            onChange={(value) => setSettings({ ...settings, [m.key]: value })}
+                            textarea={{
+                              id: `setting-${m.key}`,
+                              rows: 4,
+                              disabled: !isAdmin,
+                              className: 'w-full rounded-lg border border-[#dce3ee] bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100',
+                            }}
                           />
-                        </label>
+                        </div>
                       );
                     }
                     return (

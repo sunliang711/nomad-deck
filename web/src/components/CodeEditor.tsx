@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Compartment, EditorState, Prec, RangeSetBuilder } from '@codemirror/state';
+import { useEffect, useRef, useState, type TextareaHTMLAttributes } from 'react';
+import { Annotation, Compartment, EditorState, Prec, RangeSetBuilder } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -10,6 +10,7 @@ import {
   highlightActiveLine,
   keymap,
   lineNumbers,
+  placeholder as editorPlaceholder,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { Vim, getCM, vim } from '@replit/codemirror-vim';
@@ -29,6 +30,7 @@ import {
 import { Badge } from './UI';
 
 const vimSaveHandlers = new WeakMap<EditorView, () => void>();
+const externalValueChange = Annotation.define<boolean>();
 let vimExRegistered = false;
 
 function ensureVimExCommands() {
@@ -135,7 +137,8 @@ export function CodeEditor({
   readOnly = false,
   height = '340px',
   label,
-  allowVim = false,
+  textarea,
+  allowVim = !readOnly && !textarea?.disabled,
   vimMode,
   onVimModeChange,
   onVimSave,
@@ -145,6 +148,7 @@ export function CodeEditor({
   readOnly?: boolean;
   height?: string;
   label?: string;
+  textarea?: Pick<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'rows' | 'required' | 'disabled' | 'placeholder' | 'spellCheck' | 'className'>;
   allowVim?: boolean;
   vimMode?: boolean;
   onVimModeChange?: (mode: VimModeState) => void;
@@ -165,10 +169,15 @@ export function CodeEditor({
     });
   }, [allowVim]);
 
-  const effectiveVimMode = vimMode !== undefined ? vimMode : allowVim && internalVimEnabled;
+  const effectiveVimMode = allowVim && (vimMode ?? internalVimEnabled);
+  const useNativeTextarea = Boolean(textarea && !effectiveVimMode);
+  const { id, rows, required, placeholder, spellCheck } = textarea ?? {};
+  const editorHeight = rows ? `calc(${rows} * 1.5em + 48px)` : height;
+  const wrapLines = Boolean(textarea);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const focusOnVimToggle = useRef(false);
   const vimCompartmentRef = useRef(new Compartment());
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -188,7 +197,7 @@ export function CodeEditor({
     const editorTheme = EditorView.theme(
       {
         '&': {
-          height,
+          height: editorHeight,
           fontSize: '13px',
           backgroundColor: isDark ? '#020617' : '#f8faff',
           color: isDark ? '#e2e8f0' : '#0f172a',
@@ -267,11 +276,18 @@ export function CodeEditor({
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         editorTheme,
+        ...(wrapLines ? [EditorView.lineWrapping] : []),
+        ...(placeholder ? [editorPlaceholder(placeholder)] : []),
         EditorState.readOnly.of(readOnly),
-        EditorView.contentAttributes.of({ 'aria-label': resolvedLabel }),
+        EditorView.contentAttributes.of({
+          'aria-label': resolvedLabel,
+          ...(id ? { id } : {}),
+          ...(required ? { 'aria-required': 'true' } : {}),
+          ...(spellCheck !== undefined ? { spellcheck: String(spellCheck) } : {}),
+        }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged && onChangeRef.current) {
-            onChangeRef.current(update.state.doc.toString());
+          if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalValueChange))) {
+            onChangeRef.current?.(update.state.doc.toString());
           }
         }),
       ],
@@ -287,7 +303,7 @@ export function CodeEditor({
       view.destroy();
       viewRef.current = null;
     };
-  }, [readOnly, height, theme, resolvedLabel]);
+  }, [readOnly, editorHeight, theme, resolvedLabel, useNativeTextarea, wrapLines, id, required, placeholder, spellCheck]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -297,7 +313,10 @@ export function CodeEditor({
         effects: vimCompartmentRef.current.reconfigure(buildVimExtensions(effectiveVimMode)),
       });
       appliedVimRef.current = effectiveVimMode;
-      if (effectiveVimMode) view.focus();
+    }
+    if (effectiveVimMode && focusOnVimToggle.current) {
+      focusOnVimToggle.current = false;
+      view.focus();
     }
     const notify = (mode: VimModeState) => {
       setInternalVimState(mode);
@@ -317,20 +336,27 @@ export function CodeEditor({
     return () => {
       cm.off('vim-mode-change', handleModeChange);
     };
-  }, [effectiveVimMode, readOnly, height, theme, resolvedLabel]);
+  }, [effectiveVimMode, readOnly, editorHeight, theme, resolvedLabel, useNativeTextarea, wrapLines, id, required, placeholder, spellCheck]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const cur = view.state.doc.toString();
     if (cur !== value) {
-      view.dispatch({ changes: { from: 0, to: cur.length, insert: value } });
+      view.dispatch({
+        changes: { from: 0, to: cur.length, insert: value },
+        annotations: externalValueChange.of(true),
+      });
     }
   }, [value]);
 
-  if (!allowVim) {
-    return <div ref={hostRef} className="w-full" />;
-  }
+  const editor = useNativeTextarea ? (
+    <textarea {...textarea} aria-label={resolvedLabel} readOnly={readOnly} value={value} onChange={(event) => onChange?.(event.target.value)} />
+  ) : (
+    <div ref={hostRef} className="w-full" data-vim-editor={effectiveVimMode ? '' : undefined} />
+  );
+
+  if (!allowVim) return editor;
 
   const modeMeta = vimModeBadgeMeta(internalVimState);
 
@@ -343,6 +369,7 @@ export function CodeEditor({
             aria-pressed={effectiveVimMode}
             onClick={() => {
               const next = !effectiveVimMode;
+              focusOnVimToggle.current = next;
               setInternalVimEnabled(next);
               saveVimPreference(next);
               if (!next) setShowVimHelp(false);
@@ -404,7 +431,7 @@ export function CodeEditor({
           ))}
         </div>
       )}
-      <div ref={hostRef} className="w-full" />
+      {editor}
     </div>
   );
 }

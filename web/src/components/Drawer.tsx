@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
-import { createBackdropClickGuard, isTopDialog, registerDialog } from './dialogLayers';
+import { createBackdropClickGuard, isInsideVimEditor, isTopDialog, registerDialog } from './dialogLayers';
 
 interface DrawerProps {
   title: React.ReactNode;
@@ -61,7 +61,7 @@ export function Drawer({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTopDialog(el)) return;
-      if (event.key === 'Escape' && !blocked.current) {
+      if (event.key === 'Escape' && !blocked.current && !isInsideVimEditor(event.target)) {
         event.preventDefault();
         event.stopPropagation();
         close.current();

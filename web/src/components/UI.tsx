@@ -5,7 +5,7 @@ import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
 import { useToast } from './Toast';
-import { createBackdropClickGuard, isTopDialog, registerDialog } from './dialogLayers';
+import { createBackdropClickGuard, isInsideVimEditor, isTopDialog, registerDialog } from './dialogLayers';
 
 export function LocaleToggleButton() {
   const { locale, toggleLocale, tr } = useI18n();
@@ -1115,12 +1115,12 @@ function ModalDialog({
 
     const first =
       el.querySelector<HTMLElement>('[data-autofocus]') ||
-      el.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)');
+      el.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [data-vim-editor] [contenteditable="true"]');
     (first || focusable()[0] || el)?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTopDialog(el)) return;
-      if (event.key === 'Escape' && !blockedRef.current) {
+      if (event.key === 'Escape' && !blockedRef.current && !isInsideVimEditor(event.target)) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();

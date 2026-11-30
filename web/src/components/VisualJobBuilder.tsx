@@ -260,15 +260,17 @@ function ValueEditor({
       </div>
       {raw ? (
         <div className="space-y-1">
-          <textarea
-            id={`value-${node.name}`}
-            aria-label={node.name}
-            rows={node.name === 'data' ? 8 : 3}
-            disabled={disabled}
+          <CodeEditor
+            label={node.name}
             value={expression}
-            onChange={(e) => onChange(e.target.value)}
-            spellCheck={false}
-            className="w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+            onChange={onChange}
+            textarea={{
+              id: `value-${node.name}`,
+              rows: node.name === 'data' ? 8 : 3,
+              disabled,
+              spellCheck: false,
+              className: 'w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950',
+            }}
           />
           <div className="text-[11px] text-slate-500">{tr('原生 HCL 表达式，例如 var.cpu、["http"] 或模板 heredoc。', 'Raw HCL expression, e.g. var.cpu, ["http"], or heredoc template.')}</div>
         </div>
@@ -319,15 +321,17 @@ function ValueEditor({
           </Button>
         </div>
       ) : node.name === 'data' ? (
-        <textarea
-          id={`value-${node.name}`}
-          aria-label={node.name}
-          rows={8}
-          disabled={disabled}
+        <CodeEditor
+          label={node.name}
           value={String(literal)}
-          onChange={(e) => onChange(JSON.stringify(e.target.value))}
-          spellCheck={false}
-          className="w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+          onChange={(value) => onChange(JSON.stringify(value))}
+          textarea={{
+            id: `value-${node.name}`,
+            rows: 8,
+            disabled,
+            spellCheck: false,
+            className: 'w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950',
+          }}
         />
       ) : (
         <input

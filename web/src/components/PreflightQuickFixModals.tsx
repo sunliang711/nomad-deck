@@ -5,6 +5,7 @@ import { isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import type { BlueprintSecretFieldHint } from '../lib/jobBlueprints';
 import { useOpsDrawer } from '../lib/opsDrawer';
+import { CodeEditor } from './CodeEditor';
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, Modal } from './UI';
 
@@ -344,13 +345,16 @@ export function VaultRoleQuickFixModal({
                 </button>
                 {showAdvanced && (
                   <div className="mt-2.5 space-y-1.5">
-                    <textarea
-                      rows={6}
+                    <CodeEditor
+                      label={tr('自定义 Vault Policy HCL', 'Custom Vault Policy HCL')}
                       value={customPolicy}
-                      disabled={busy}
-                      onChange={(e) => setCustomPolicy(e.target.value)}
-                      placeholder={'path "secret/data/..." {\n  capabilities = ["read"]\n}'}
-                      className="w-full rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      onChange={setCustomPolicy}
+                      textarea={{
+                        rows: 6,
+                        disabled: busy,
+                        placeholder: 'path "secret/data/..." {\n  capabilities = ["read"]\n}',
+                        className: 'w-full rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100',
+                      }}
                     />
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       {tr(

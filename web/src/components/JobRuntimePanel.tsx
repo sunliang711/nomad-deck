@@ -47,6 +47,9 @@ import {
   sortAllocationsByTimeDesc,
 } from '../lib/allocResourceChart';
 
+const logModes = ['stdout', 'stderr', 'all'] as const;
+type LogMode = (typeof logModes)[number];
+
 export interface JobRuntimeRef {
   id: string;
   namespace: string;
@@ -104,7 +107,7 @@ export function JobRuntimePanel({
   const [filePreview, setFilePreview] = useState<{ path: string; text: string } | null>(null);
   const [allocLogs, setAllocLogs] = useState('');
   const [logTask, setLogTask] = useState('');
-  const [logType, setLogType] = useState<'stdout' | 'stderr'>('stdout');
+  const [logType, setLogType] = useState<LogMode>('stdout');
   const [logRevision, setLogRevision] = useState(0);
   const [allocTab, setAllocTab] = useState<'logs' | 'events' | 'files'>('logs');
   const [terminal, setTerminal] = useState<{ allocId: string; task: string; action?: string } | null>(null);
@@ -354,21 +357,27 @@ export function JobRuntimePanel({
   useEffect(() => {
     if (!selectedAlloc?.ID || !logTask) return;
     setAllocLogs('');
-    const stop = openSSE(
-      `/api/v1/nomad/${clusterId}/allocs/${selectedAlloc.ID}/logs/stream?task=${encodeURIComponent(logTask)}&type=${logType}&follow=true`,
-      {
-        onEvent: (ev, d) => {
-          if (ev === 'log' && d?.data) {
-            setAllocLogs((p) => p + d.data);
-          } else if (ev === 'end') {
-            stop();
-          } else if (typeof d === 'string') {
-            setAllocLogs((p) => p + d);
-          }
+    const streams = logType === 'all' ? ['stdout', 'stderr'] : [logType];
+    const stopStreams = streams.map((stream) => {
+      const stop = openSSE(
+        `/api/v1/nomad/${clusterId}/allocs/${selectedAlloc.ID}/logs/stream?task=${encodeURIComponent(logTask)}&type=${stream}&follow=true`,
+        {
+          onEvent: (event, payload) => {
+            if (event === 'end') {
+              stop();
+              return;
+            }
+            const data = typeof payload === 'string' ? payload : event === 'log' ? payload?.data : undefined;
+            if (typeof data !== 'string' || !data) return;
+            // SSE sends batches of complete lines. Append each batch as it arrives.
+            const text = logType === 'all' ? data.replace(/[^\n]*\n|[^\n]+$/g, (line) => `[${stream}] ${line}`) : data;
+            setAllocLogs((current) => current + text);
+          },
         },
-      },
-    );
-    return stop;
+      );
+      return stop;
+    });
+    return () => stopStreams.forEach((stop) => stop());
   }, [clusterId, selectedAlloc?.ID, logTask, logType, logRevision]);
 
   const handleLifecycle = async (action: 'start' | 'stop' | 'purge') => {
@@ -1117,17 +1126,20 @@ export function JobRuntimePanel({
                   <span className="font-semibold text-slate-800 dark:text-slate-100">
                     {tr(`实时日志输出（${logTask || '-'}）`, `Live Log Stream (${logTask || '-'})`)}
                   </span>
-                  <div className="flex items-center gap-2">
-                    <div className="w-48">
-                      <Select
-                        aria-label={tr('日志输出流', 'Log Stream')}
-                        size="sm"
-                        value={logType}
-                        onChange={(e) => setLogType(e.target.value as 'stdout' | 'stderr')}
-                      >
-                        <option value="stdout">{tr('标准输出 · stdout', 'Stdout')}</option>
-                        <option value="stderr">{tr('错误与服务日志 · stderr', 'Stderr')}</option>
-                      </Select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div role="group" aria-label={tr('日志输出流', 'Log Stream')} className="flex items-center gap-1">
+                      {logModes.map((mode) => (
+                        <Button
+                          key={mode}
+                          size="sm"
+                          variant={logType === mode ? 'primary' : 'secondary'}
+                          className={logType === mode ? 'border border-transparent' : undefined}
+                          aria-pressed={logType === mode}
+                          onClick={() => setLogType(mode)}
+                        >
+                          {mode}
+                        </Button>
+                      ))}
                     </div>
                     <Button
                       size="sm"
@@ -1144,7 +1156,7 @@ export function JobRuntimePanel({
                   </div>
                 </div>
                 <pre className="h-[440px] overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap">
-                  {allocLogs || tr('等待日志… 若没有输出，请尝试切换 stdout / stderr。', 'Waiting for logs... Try switching stdout / stderr if empty.')}
+                  {allocLogs || tr('等待日志…', 'Waiting for logs...')}
                 </pre>
               </div>
             )}

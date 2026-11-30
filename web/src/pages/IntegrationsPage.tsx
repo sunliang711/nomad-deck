@@ -1772,7 +1772,7 @@ export function IntegrationsPage() {
               />
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="font-medium text-slate-700 dark:text-slate-200">
+                  <label htmlFor="role-custom-policy" className="font-medium text-slate-700 dark:text-slate-200">
                     {tr('自定义 Policy HCL（可选，填写后将覆盖上方自动生成的只读规则）', 'Custom Policy HCL (optional; overrides generated read-only rules)')}
                   </label>
                   {roleForm.custom_policy_hcl.trim() && (
@@ -1805,13 +1805,17 @@ export function IntegrationsPage() {
                     </button>
                   ))}
                 </div>
-                <textarea
-                  rows={7}
-                  spellCheck={false}
-                  placeholder={tr('留空按上方密钥路径自动生成只读 Policy；如需写权限（如回写配置、推送证书），可点击上方模板快速填入后再微调。', 'Leave blank to generate read-only Policy from paths above; pick a preset above or write custom Vault Policy HCL when write access is needed.')}
+                <CodeEditor
+                  label={tr('自定义 Policy HCL', 'Custom Policy HCL')}
                   value={roleForm.custom_policy_hcl}
-                  onChange={(e) => setRoleForm({ ...roleForm, custom_policy_hcl: e.target.value })}
-                  className="w-full rounded-lg border border-[#dce3ee] bg-white p-2 font-mono text-[11px] leading-relaxed text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  onChange={(value) => setRoleForm({ ...roleForm, custom_policy_hcl: value })}
+                  textarea={{
+                    id: 'role-custom-policy',
+                    rows: 7,
+                    spellCheck: false,
+                    placeholder: tr('留空按上方密钥路径自动生成只读 Policy；如需写权限（如回写配置、推送证书），可点击上方模板快速填入后再微调。', 'Leave blank to generate read-only Policy from paths above; pick a preset above or write custom Vault Policy HCL when write access is needed.'),
+                    className: 'w-full rounded-lg border border-[#dce3ee] bg-white p-2 font-mono text-[11px] leading-relaxed text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100',
+                  }}
                 />
                 <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
                   {tr(

@@ -11,6 +11,7 @@ import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Drawer } from '../components/Drawer';
+import { CodeEditor } from '../components/CodeEditor';
 import {
   dockerModeLabelOf,
   dockerStatusLabelOf,
@@ -171,6 +172,10 @@ export function InfraPage() {
 
   const importKey = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!privPEM) {
+      setErr(tr('请输入私钥原文', 'Enter the private key'));
+      return;
+    }
     setFormBusy(true);
     setErr('');
     try {
@@ -1070,16 +1075,20 @@ export function InfraPage() {
         <form onSubmit={importKey} className="space-y-4">
           <ErrorAlert message={err} onClose={() => setErr('')} />
           <Input label={tr('密钥名称', 'Key Name')} required value={keyName} onChange={(e) => setKeyName(e.target.value)} />
-          <label className="block space-y-1">
-            <span className="block text-xs font-medium">{tr('私钥 PEM/OpenSSH 原文（无口令）', 'Private Key PEM/OpenSSH (no passphrase)')}</span>
-            <textarea
-              required
-              rows={6}
+          <div className="space-y-1">
+            <label htmlFor="ssh-private-key" className="block text-xs font-medium">{tr('私钥 PEM/OpenSSH 原文（无口令）', 'Private Key PEM/OpenSSH (no passphrase)')}</label>
+            <CodeEditor
+              label={tr('私钥 PEM/OpenSSH 原文（无口令）', 'Private Key PEM/OpenSSH (no passphrase)')}
               value={privPEM}
-              onChange={(e) => setPrivPEM(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white p-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+              onChange={setPrivPEM}
+              textarea={{
+                id: 'ssh-private-key',
+                required: true,
+                rows: 6,
+                className: 'w-full rounded-md border border-slate-300 bg-white p-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950',
+              }}
             />
-          </label>
+          </div>
           <div className="flex justify-end gap-2">
             <Button type="button" disabled={formBusy} onClick={() => setShowImportKey(false)}>{tr('取消', 'Cancel')}</Button>
             <Button type="submit" variant="primary" loading={formBusy}>{tr('导入', 'Import')}</Button>

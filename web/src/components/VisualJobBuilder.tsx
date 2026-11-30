@@ -474,6 +474,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
   const [customKind, setCustomKind] = useState<'attribute' | 'block'>('attribute');
   const [customDcInput, setCustomDcInput] = useState('');
   const [showDockerAdv, setShowDockerAdv] = useState(false);
+  const dockerNetworkModeListId = React.useId();
   const [showVaultWizardInline, setShowVaultWizardInline] = useState(false);
   const [undo, setUndo] = useState<HCLDocument[]>([]);
   const [redo, setRedo] = useState<HCLDocument[]>([]);
@@ -2258,6 +2259,13 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     const cfgBlk = findChildBlock(document, tPath, 'config');
     const cfgBody = cfgBlk?.node.body;
     const dockerImage = parseLiteralString(getAttrNode(cfgBody, 'image')?.expression) || '';
+    const rawDockerConfig = !cfgBlk && getAttrNode(taskNode.body, 'config');
+    const dockerNetworkModeExpression = getAttrNode(cfgBody, 'network_mode')?.expression;
+    const dockerNetworkMode = parseLiteralString(dockerNetworkModeExpression);
+    const editableDockerNetworkMode = !rawDockerConfig && (dockerNetworkModeExpression === undefined
+      || (dockerNetworkMode !== undefined && !/\$\{|%\{/.test(dockerNetworkMode)));
+    const groupNetwork = findChildBlock(document, gPath, 'network');
+    const groupUsesBridge = groupNetwork && parseLiteralString(getAttrExpr(document, groupNetwork.path, 'mode')) === 'bridge';
     const dockerPortExpression = getAttrNode(cfgBody, 'ports')?.expression;
     const dockerPortList = parseLiteralStringList(dockerPortExpression);
     const dockerPorts = dockerPortList || [];
@@ -2534,7 +2542,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
           <SectionBox
             hidden={taskSection !== 'network'}
             icon={<Network className="h-4 w-4" />}
-            title={tr('容器端口', 'Container Ports')}
+            title={tr('容器网络与端口', 'Container Networking & Ports')}
             actions={!readOnly && editableDockerPorts && (
               <Button size="sm" onClick={() => {
                 const labels = groupPorts.map((port) => port.label);
@@ -2548,6 +2556,31 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               </Button>
             )}
           >
+            <div className="max-w-md">
+              <Input
+                label={tr('容器网络模式 (config.network_mode)', 'Container Network Mode (config.network_mode)')}
+                placeholder={editableDockerNetworkMode ? tr('留空使用默认网络', 'Leave blank for default networking') : undefined}
+                hint={!editableDockerNetworkMode
+                  ? tr('当前值使用 HCL 表达式，可在高级结构树中编辑。', 'This value uses an HCL expression. Edit it in AST Tree.')
+                  : groupUsesBridge
+                    ? tr('任务组使用 bridge，留空可加入任务组共享网络。', 'Leave this blank to join the shared network of the bridge-mode task group.')
+                    : tr('可选择常用模式，或输入自定义 Docker 网络名。', 'Select a common mode or enter a custom Docker network name.')}
+                className="font-mono"
+                list={editableDockerNetworkMode ? dockerNetworkModeListId : undefined}
+                disabled={readOnly}
+                readOnly={!editableDockerNetworkMode}
+                value={dockerNetworkMode ?? dockerNetworkModeExpression ?? ''}
+                onChange={(event) => {
+                  const mode = event.target.value.trim();
+                  commit(setTaskConfigAttr(document, tPath, 'network_mode', mode ? JSON.stringify(mode) : null));
+                }}
+              />
+              <datalist id={dockerNetworkModeListId}>
+                <option value="bridge" />
+                <option value="host" />
+                <option value="none" />
+              </datalist>
+            </div>
             {/* 1-click Group port binding */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">

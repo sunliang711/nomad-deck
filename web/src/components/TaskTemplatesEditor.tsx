@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
-import { ChevronRight, FileCode2, Folder, FolderOpen, Info, Plus, Search, Settings2, Trash2, X } from 'lucide-react';
+import { ChevronRight, FileCode2, Folder, FolderOpen, FolderPlus, Info, Plus, Search, Settings2, Trash2, X } from 'lucide-react';
 import type { HCLDocument, NodePath } from '../lib/hclBuilder';
 import {
   getAttrExpr,
@@ -9,7 +9,7 @@ import {
   unwrapHeredocOrString,
   updateTaskTemplateBlock,
 } from '../lib/hclVisualModel';
-import { addTemplateFileInDirectory, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount } from '../lib/templateFiles';
+import { addTemplateDirectory, addTemplateFileInDirectory, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount, templateFileTree, type TemplateFileDirectory, type TemplateFileEntry } from '../lib/templateFiles';
 import { useI18n } from '../lib/i18n';
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, Select } from './UI';
@@ -22,6 +22,9 @@ interface Props {
   onChange: (document: HCLDocument) => void;
   onEditTree: (path: NodePath) => void;
 }
+
+type CreationDraft = { kind: 'file'; directory: string; filename: string }
+  | { kind: 'directory'; directory: string; name: string; filename: string };
 
 function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTree, beforeSwitch }: Props & { path: NodePath; beforeSwitch: MutableRefObject<(() => HCLDocument | null) | null> }) {
   const { tr } = useI18n();
@@ -181,10 +184,10 @@ export function TaskTemplatesEditor(props: Props) {
   const groups = templateFileGroups(props.document, props.taskPath);
   const docker = parseLiteralString(getAttrExpr(props.document, props.taskPath, 'driver')) === 'docker';
   const [selected, setSelected] = useState(0);
-  const [newFile, setNewFile] = useState<{ directory: string; filename: string } | null>(null);
-  const [newFileError, setNewFileError] = useState('');
+  const [creation, setCreation] = useState<CreationDraft | null>(null);
+  const [creationError, setCreationError] = useState('');
   const [search, setSearch] = useState('');
-  const [directoryOverride, setDirectoryOverride] = useState<{ directory: string | null } | null>();
+  const [directoryView, setDirectoryView] = useState<{ activeDirectory: string | null | undefined; overrides: Map<string | undefined, boolean> }>();
   const beforeSwitch = useRef<(() => HCLDocument | null) | null>(null);
   const fileList = useRef<HTMLDivElement>(null);
   const selectedFile = useRef<HTMLButtonElement>(null);
@@ -196,8 +199,12 @@ export function TaskTemplatesEditor(props: Props) {
   const activeDestination = parseLiteralString(activeDestinationExpression);
   const activeGroup = groups.find((group) => group.files.some((file) => file.index === index));
   const activeDirectory = activeGroup && (activeGroup.directory ?? null);
-  const directoryCount = groups.filter((group) => group.directory !== undefined).length;
-  const fileLabel = (file: (typeof groups)[number]['files'][number]) => file.destination || tr(`模板 #${file.index + 1}`, `Template #${file.index + 1}`);
+  const directoryOverrides = directoryView?.activeDirectory === activeDirectory ? directoryView?.overrides : undefined;
+  const tree = templateFileTree(groups);
+  const directoryCount = tree.directories.size - Number(tree.directories.has(undefined));
+  const parentDirectories = [...tree.directories.keys()].filter((directory): directory is string => !!directory
+    && directory.split('/').every((part) => part && part !== '.' && part !== '..')).sort((left, right) => left.localeCompare(right));
+  const fileLabel = (file: TemplateFileEntry) => file.destination || tr(`模板 #${file.index + 1}`, `Template #${file.index + 1}`);
   const expressionLabel = tr('路径表达式', 'Destination expressions');
   const query = search.trim().toLowerCase();
   const visibleGroups = query ? groups.flatMap((group) => {
@@ -208,14 +215,13 @@ export function TaskTemplatesEditor(props: Props) {
     return files.length ? [{ ...group, files }] : [];
   }) : groups;
   const visibleFileCount = visibleGroups.reduce((count, group) => count + group.files.length, 0);
-  const defaultGroup = visibleGroups.find((group) => group.directory === activeGroup?.directory) ?? visibleGroups[0];
-  const expandedDirectory = directoryOverride === undefined ? defaultGroup && (defaultGroup.directory ?? null) : directoryOverride?.directory;
+  const visibleRoots = query ? templateFileTree(visibleGroups).roots : tree.roots;
   const updateSearch = (value: string) => {
     setSearch(value);
-    setDirectoryOverride(undefined);
+    setDirectoryView(undefined);
     if (fileList.current) fileList.current.scrollTop = 0;
   };
-  useEffect(() => setDirectoryOverride(undefined), [activeDirectory]);
+  useEffect(() => setDirectoryView(undefined), [activeDirectory]);
   useEffect(() => {
     const list = fileList.current;
     const file = selectedFile.current;
@@ -225,18 +231,95 @@ export function TaskTemplatesEditor(props: Props) {
     const row = file.getBoundingClientRect();
     if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
     else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
-  }, [activeDirectory, expandedDirectory, index, query]);
-  const beginCreate = (directory: string) => {
+  }, [activeDirectory, index, query]);
+  const updateCreation = (draft: CreationDraft | null) => {
+    setCreation(draft);
+    setCreationError('');
+  };
+  const beginCreate = (directory: string, kind: CreationDraft['kind'] = 'file') => {
     const next = active ? beforeSwitch.current?.() : props.document;
     if (!next) return;
     if (next !== props.document) props.onChange(next);
+    if (kind === 'directory') {
+      updateCreation({ kind, directory, name: '', filename: 'app.conf' });
+      return;
+    }
     const files = templateFileGroups(next, props.taskPath).find((group) => group.directory === directory)?.files || [];
     const extension = files.find((file) => !parseLiteralBool(getAttrExpr(next, file.path, 'env')))?.destination?.match(/(\.[^./]+)$/)?.[1] || '.conf';
     const names = new Set(files.map((file) => file.destination?.split('/').at(-1)));
     let filename = `app${extension}`;
     for (let suffix = 2; names.has(filename); suffix++) filename = `app-${suffix}${extension}`;
-    setNewFile({ directory, filename });
-    setNewFileError('');
+    updateCreation({ kind, directory, filename });
+  };
+  const create = (draft: CreationDraft) => {
+    const next = active ? beforeSwitch.current?.() : props.document;
+    if (!next) return;
+    try {
+      const updated = draft.kind === 'directory'
+        ? addTemplateDirectory(next, props.taskPath, draft.directory, draft.name, draft.filename)
+        : addTemplateFileInDirectory(next, props.taskPath, draft.directory, draft.filename);
+      props.onChange(updated);
+      setSelected(templates.length);
+      updateSearch('');
+      updateCreation(null);
+    } catch (ex: any) {
+      setCreationError(ex.message);
+    }
+  };
+  const renderFile = (file: TemplateFileEntry) => {
+    const env = parseLiteralBool(getAttrExpr(props.document, file.path, 'env')) ?? false;
+    const mounting = templateFileMount(props.document, props.taskPath, file.path);
+    const label = fileLabel(file);
+    return (
+      <button key={file.path.join('.')} ref={file.index === index ? selectedFile : undefined} type="button" aria-label={`${label} ${env ? tr('环境变量', 'Env') : tr('文件', 'File')}`} title={mounting.editable && (mounting.target || mounting.automaticTarget) && !env && docker ? `${label} → ${mounting.target || mounting.automaticTarget}` : label} aria-pressed={file.index === index} onClick={() => {
+        const next = beforeSwitch.current?.();
+        if (!next) return;
+        if (next !== props.document) props.onChange(next);
+        setSelected(file.index);
+      }} className={`relative flex w-full items-start gap-1.5 rounded-lg border px-2 py-1.5 text-left text-xs ${file.index === index ? 'border-indigo-200 bg-white text-indigo-800 shadow-sm dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200' : 'border-transparent text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800/70'}`}>
+        {file.index === index && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
+        <FileCode2 className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${file.index === index ? 'text-indigo-500 dark:text-indigo-300' : 'text-slate-400 dark:text-slate-500'}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-mono font-medium">{label.split('/').at(-1)}</span>
+          <span className={`flex items-center gap-1.5 text-[10px] ${docker && !mounting.editable && !env ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
+            <span className={`h-1 w-1 shrink-0 rounded-full ${docker && !mounting.editable && !env ? 'bg-amber-400' : 'bg-indigo-400/70'}`} />
+            {env ? tr('环境变量', 'Env') : !docker ? tr('文件', 'File') : !mounting.editable ? tr('挂载待确认', 'Review mounts') : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : mounting.automaticTarget ? tr('Nomad 自动提供', 'Provided by Nomad') : tr('路径待确认', 'Review path')}
+          </span>
+        </span>
+        {file.index === index && <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-400" />}
+      </button>
+    );
+  };
+  const renderDirectory = (node: TemplateFileDirectory, parentId: string, siblingIndex: number, depth = 0): JSX.Element => {
+    const { directory, files, children } = node;
+    const pathLabel = directory === '' ? '/' : directory ?? expressionLabel;
+    const name = pathLabel.split('/').at(-1) || pathLabel;
+    const current = !!activeGroup && directory === activeGroup.directory;
+    const inActiveBranch = current || (directory !== undefined && (activeGroup?.directory?.startsWith(`${directory}/`) ?? false));
+    const expanded = directoryOverrides?.get(directory) ?? (Boolean(query) || inActiveBranch);
+    const FolderIcon = expanded ? FolderOpen : Folder;
+    const contentsId = `${parentId}-${siblingIndex}`;
+    return (
+      <div key={directory === undefined ? 'expression' : `directory:${directory}`}>
+        <div className={`flex items-center rounded-lg ${current ? 'bg-indigo-50/80 dark:bg-indigo-500/10' : expanded ? 'bg-slate-100 dark:bg-slate-800/75' : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'}`}>
+          <button type="button" aria-label={directory === undefined ? pathLabel : tr(`目录 ${pathLabel}`, `Directory ${pathLabel}`)} aria-expanded={expanded} aria-controls={contentsId} title={pathLabel} onClick={() => {
+            setDirectoryView({ activeDirectory, overrides: new Map(directoryOverrides).set(directory, !expanded) });
+          }} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1.5 pr-2 pl-1.5 text-left text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500 ${current ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200'}`}>
+            <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+            <FolderIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+            <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+            <span className="shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300" title={tr(`${files.length} 个直属文件`, `${files.length} direct files`)}>{files.length}</span>
+          </button>
+          {!props.readOnly && directory && !directory.startsWith('/') && <button type="button" aria-label={tr(`在 ${directory} 中新建文件`, `Create file in ${directory}`)} title={tr('在此目录新建文件', 'Create file in this directory')} onClick={() => beginCreate(directory)} className="mr-1 shrink-0 rounded-md p-1 text-slate-500 hover:bg-indigo-100 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"><Plus className="h-3.5 w-3.5" /></button>}
+        </div>
+        <div id={contentsId} hidden={!expanded} className={`my-1 space-y-0.5 ${depth < 5 ? 'ml-2 border-l border-slate-200 pl-1.5 dark:border-slate-700' : ''}`}>
+          {expanded && <>
+            {children.map((child, childIndex) => renderDirectory(child, contentsId, childIndex, depth + 1))}
+            {files.map(renderFile)}
+          </>}
+        </div>
+      </div>
+    );
   };
   return (
     <div className="@container space-y-4">
@@ -248,32 +331,36 @@ export function TaskTemplatesEditor(props: Props) {
             <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr(`${directoryCount} 个目录`, `${directoryCount} directories`)}</p>
           </div>
         </div>
-        {!props.readOnly && <Button size="sm" variant="primary" onClick={() => beginCreate(activeGroup?.directory || 'local')}><Plus className="h-3.5 w-3.5" />{tr('新增模板', 'Add Template')}</Button>}
-      </div>
-      {!props.readOnly && newFile && (
-        <div role="group" aria-label={tr('新建模板文件', 'Create template file')} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 dark:border-indigo-500/40 dark:bg-indigo-500/5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-200"><Plus className="h-3.5 w-3.5" />{tr('新建模板文件', 'Create template file')}</div>
-          <div className="grid grid-cols-1 gap-2 @min-[480px]:grid-cols-2">
-            <Input label={tr('渲染目录', 'Destination directory')} value={newFile.directory} onChange={(event) => { setNewFile({ ...newFile, directory: event.target.value }); setNewFileError(''); }} />
-            <Input label={tr('新文件名', 'New filename')} autoFocus value={newFile.filename} onChange={(event) => { setNewFile({ ...newFile, filename: event.target.value }); setNewFileError(''); }} />
-          </div>
+        {!props.readOnly && (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => {
-              const next = active ? beforeSwitch.current?.() : props.document;
-              if (!next) return;
-              try {
-                props.onChange(addTemplateFileInDirectory(next, props.taskPath, newFile.directory, newFile.filename));
-                setSelected(templates.length);
-                updateSearch('');
-                setNewFile(null);
-                setNewFileError('');
-              } catch (ex: any) {
-                setNewFileError(ex.message);
-              }
-            }}>{tr('创建文件', 'Create file')}</Button>
-            <Button size="sm" variant="ghost" onClick={() => { setNewFile(null); setNewFileError(''); }}>{tr('取消', 'Cancel')}</Button>
+            <Button size="sm" onClick={() => beginCreate(activeDirectory && parentDirectories.includes(activeDirectory) ? activeDirectory : '.', 'directory')}><FolderPlus className="h-3.5 w-3.5" />{tr('新增目录', 'Add Directory')}</Button>
+            <Button size="sm" variant="primary" onClick={() => beginCreate(activeGroup?.directory || 'local')}><Plus className="h-3.5 w-3.5" />{tr('新增模板', 'Add Template')}</Button>
           </div>
-          <ErrorAlert message={newFileError} onClose={() => setNewFileError('')} />
+        )}
+      </div>
+      {!props.readOnly && creation && (
+        <div key={creation.kind} role="group" aria-label={creation.kind === 'directory' ? tr('新建模板目录', 'Create template directory') : tr('新建模板文件', 'Create template file')} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 dark:border-indigo-500/40 dark:bg-indigo-500/5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-200">
+            {creation.kind === 'directory' ? <><FolderPlus className="h-3.5 w-3.5" />{tr('新建模板目录', 'Create template directory')}</> : <><Plus className="h-3.5 w-3.5" />{tr('新建模板文件', 'Create template file')}</>}
+          </div>
+          <div className="grid grid-cols-1 gap-2 @min-[480px]:grid-cols-2">
+            {creation.kind === 'directory' ? (
+              <>
+                <Select label={tr('父目录', 'Parent directory')} value={creation.directory} onChange={(event) => updateCreation({ ...creation, directory: event.target.value })}>
+                  <option value=".">{tr('顶层目录', 'Top level')}</option>
+                  {parentDirectories.map((directory) => <option key={directory} value={directory}>{directory}</option>)}
+                </Select>
+                <Input label={tr('目录名', 'Directory name')} autoFocus value={creation.name} placeholder="sites" onChange={(event) => updateCreation({ ...creation, name: event.target.value })} />
+              </>
+            ) : <Input label={tr('渲染目录', 'Destination directory')} value={creation.directory} onChange={(event) => updateCreation({ ...creation, directory: event.target.value })} />}
+            <Input label={creation.kind === 'directory' ? tr('首个文件名', 'First filename') : tr('新文件名', 'New filename')} autoFocus={creation.kind === 'file'} value={creation.filename} onChange={(event) => updateCreation({ ...creation, filename: event.target.value })} />
+          </div>
+          {creation.kind === 'directory' && <p className="text-[11px] text-slate-600 dark:text-slate-400">{tr('目录会随首个模板文件保存到草稿。', 'The directory is saved to the draft with its first template file.')}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => create(creation)}>{creation.kind === 'directory' ? tr('创建目录', 'Create directory') : tr('创建文件', 'Create file')}</Button>
+            <Button size="sm" variant="ghost" onClick={() => updateCreation(null)}>{tr('取消', 'Cancel')}</Button>
+          </div>
+          <ErrorAlert message={creationError} onClose={() => setCreationError('')} />
         </div>
       )}
       {active ? (
@@ -294,59 +381,7 @@ export function TaskTemplatesEditor(props: Props) {
             </div>
             <div ref={fileList} role="group" aria-label={tr('模板文件列表', 'Template file list')} className="max-h-56 space-y-0.5 overflow-y-auto p-2 @min-[760px]:max-h-[min(30rem,52vh)]">
               {!visibleGroups.length && <p className="px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400">{tr('没有匹配的目录或文件', 'No matching directories or files')}</p>}
-              {visibleGroups.map((group, groupIndex) => {
-                const directory = group.directory ?? null;
-                const directoryLabel = directory === '' ? '/' : directory ?? expressionLabel;
-                const separator = directoryLabel.lastIndexOf('/');
-                const folderName = directoryLabel.slice(separator + 1) || directoryLabel;
-                const folderParent = separator >= 0 && directoryLabel !== '/' ? directoryLabel.slice(0, separator + 1) : '';
-                const expanded = directory === expandedDirectory;
-                const current = directory === activeDirectory;
-                const FolderIcon = expanded ? FolderOpen : Folder;
-                const filesId = `${explorerId}-${groupIndex}`;
-                return (
-                  <div key={directory === null ? 'expression' : `directory:${directory}`}>
-                    <div className={`flex items-center rounded-lg ${current ? 'bg-indigo-50/80 dark:bg-indigo-500/10' : expanded ? 'bg-slate-100 dark:bg-slate-800/75' : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'}`}>
-                      <button type="button" aria-label={directory === null ? directoryLabel : tr(`目录 ${directoryLabel}`, `Directory ${directoryLabel}`)} aria-expanded={expanded} aria-controls={filesId} title={directoryLabel} onClick={() => setDirectoryOverride(expanded ? null : { directory })} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1.5 pr-2 pl-1.5 text-left text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500 ${current ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200'}`}>
-                        <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
-                        <FolderIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">{folderName}</span>
-                          {folderParent && <span className="block truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">{folderParent}</span>}
-                        </span>
-                        <span className="shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">{group.files.length}</span>
-                      </button>
-                      {!props.readOnly && directory && <button type="button" aria-label={tr(`在 ${directory} 中新建文件`, `Create file in ${directory}`)} title={tr('在此目录新建文件', 'Create file in this directory')} onClick={() => beginCreate(directory)} className="mr-1 shrink-0 rounded-md p-1 text-slate-500 hover:bg-indigo-100 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"><Plus className="h-3.5 w-3.5" /></button>}
-                    </div>
-                    <div id={filesId} hidden={!expanded} className="my-1 ml-3 space-y-0.5 border-l border-slate-200 pl-1.5 dark:border-slate-700">
-                      {expanded && group.files.map((file) => {
-                        const env = parseLiteralBool(getAttrExpr(props.document, file.path, 'env')) ?? false;
-                        const mounting = templateFileMount(props.document, props.taskPath, file.path);
-                        const label = fileLabel(file);
-                        return (
-                          <button key={file.path.join('.')} ref={file.index === index ? selectedFile : undefined} type="button" aria-label={`${label} ${env ? tr('环境变量', 'Env') : tr('文件', 'File')}`} title={mounting.editable && (mounting.target || mounting.automaticTarget) && !env && docker ? `${label} → ${mounting.target || mounting.automaticTarget}` : label} aria-pressed={file.index === index} onClick={() => {
-                            const next = beforeSwitch.current?.();
-                            if (!next) return;
-                            if (next !== props.document) props.onChange(next);
-                            setSelected(file.index);
-                          }} className={`relative flex w-full items-start gap-1.5 rounded-lg border px-2 py-1.5 text-left text-xs ${file.index === index ? 'border-indigo-200 bg-white text-indigo-800 shadow-sm dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200' : 'border-transparent text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800/70'}`}>
-                            {file.index === index && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
-                            <FileCode2 className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${file.index === index ? 'text-indigo-500 dark:text-indigo-300' : 'text-slate-400 dark:text-slate-500'}`} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate font-mono font-medium">{label.split('/').at(-1)}</span>
-                              <span className={`flex items-center gap-1.5 text-[10px] ${docker && !mounting.editable && !env ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                                <span className={`h-1 w-1 shrink-0 rounded-full ${docker && !mounting.editable && !env ? 'bg-amber-400' : 'bg-indigo-400/70'}`} />
-                                {env ? tr('环境变量', 'Env') : !docker ? tr('文件', 'File') : !mounting.editable ? tr('挂载待确认', 'Review mounts') : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : mounting.automaticTarget ? tr('Nomad 自动提供', 'Provided by Nomad') : tr('路径待确认', 'Review path')}
-                              </span>
-                            </span>
-                            {file.index === index && <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-400" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+              {visibleRoots.map((node, nodeIndex) => renderDirectory(node, explorerId, nodeIndex))}
             </div>
           </div>
           <div className="@container min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700/80 dark:bg-slate-900/50 dark:shadow-none">
@@ -367,7 +402,7 @@ export function TaskTemplatesEditor(props: Props) {
           </div>
         </div>
       ) : <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-10 text-center dark:border-slate-700 dark:bg-slate-950/20"><FileCode2 className="h-7 w-7 text-slate-300 dark:text-slate-600" /><p className="text-xs text-slate-500">{tr('添加模板即可生成配置文件；普通配置无需绑定 Vault。', 'Add a template to generate a config file. Plain configuration does not require Vault.')}</p></div>}
-      <p className="flex items-start gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" /><span>{tr('文件按渲染目录分组。同一目录挂载可提供多个文件；应用是否加载文件，取决于 include、import 等配置。', 'Files are grouped by destination directory. A directory mount can provide multiple files; loading depends on include, import, or other application configuration.')}</span></p>
+      <p className="flex items-start gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" /><span>{tr('同一目录挂载可提供多个文件；应用是否加载文件，取决于 include、import 等配置。', 'A directory mount can provide multiple files; loading depends on include, import, or other application configuration.')}</span></p>
     </div>
   );
 }

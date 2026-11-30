@@ -5,7 +5,7 @@ import {
   addReadyGroup, addTaskTemplateBlock, findChildBlock, getAttrExpr, listChildBlocks,
   parseLiteralStringList, setAttrExpr, updateTaskTemplateBlock,
 } from '../src/lib/hclVisualModel.ts';
-import { addTemplateFileInDirectory, nomadTemplatePath, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount } from '../src/lib/templateFiles.ts';
+import { addTemplateDirectory, addTemplateFileInDirectory, nomadTemplatePath, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount, templateFileTree } from '../src/lib/templateFiles.ts';
 
 function fixture(expression) {
   const base = { nodes: [{ kind: 'block', name: 'job', labels: ['gateway'], leading: '# 保留顶层注释\n', body: { nodes: [], trailing: '\n' } }], trailing: '\n' };
@@ -156,6 +156,48 @@ test('在目录中新建站点自动使用已有挂载，主配置及 volumes �
   assert.equal(getAttrExpr(next, configPath, 'volumes'), getAttrExpr(doc, configPath, 'volumes'));
   assert.deepEqual(nodeAt(next, templatePath), nodeAt(doc, templatePath));
   assert.deepEqual(doc, before);
+});
+
+test('目录树补齐中间目录，保留直属文件序号及渲染路径', () => {
+  const { doc, taskPath } = fixture();
+  let next = doc;
+  for (const destination of ['local/gateway/sites/default.conf', 'local/gateway-canary/upstreams.conf', 'secrets/app.env', 'local/${var.name}.conf']) {
+    next = addTaskTemplateBlock(next, taskPath, { destination });
+  }
+  const { roots, directories } = templateFileTree(templateFileGroups(next, taskPath));
+  assert.deepEqual(roots.map((root) => root.directory), ['local', 'secrets', undefined]);
+  const local = directories.get('local');
+  const gateway = directories.get('local/gateway');
+  const sites = directories.get('local/gateway/sites');
+  assert.deepEqual(local.children.map((child) => child.directory), ['local/gateway', 'local/gateway-canary']);
+  assert.deepEqual(local.files.map((file) => file.index), [0]);
+  assert.deepEqual(gateway.files, []);
+  assert.deepEqual(gateway.children, [sites]);
+  assert.deepEqual(sites.files.map((file) => [file.index, file.destination]), [[1, 'local/gateway/sites/default.conf']]);
+  assert.deepEqual(directories.get(undefined).children, []);
+});
+
+test('新建目录随首个文件加入草稿，沿用父目录挂载，也可建在顶层', () => {
+  const { doc, taskPath, configPath } = fixture('["local/gateway:/etc/nginx/nomad:ro"]');
+  let next = addTemplateDirectory(doc, taskPath, 'local/gateway', ' sites ', 'default.conf');
+  const path = listChildBlocks(next, taskPath, 'template').at(-1).path;
+  assert.equal(getAttrExpr(next, path, 'destination'), '"local/gateway/sites/default.conf"');
+  assert.equal(templateFileMount(next, taskPath, path).target, '/etc/nginx/nomad/sites/default.conf');
+  next = addTemplateDirectory(next, taskPath, '.', 'secrets', 'demo.env');
+  assert.equal(templateFileTree(templateFileGroups(next, taskPath)).directories.get('secrets').files[0].destination, 'secrets/demo.env');
+  assert.equal(getAttrExpr(next, configPath, 'volumes'), getAttrExpr(doc, configPath, 'volumes'));
+});
+
+test('新建目录拒绝占用已有目录或文件路径，也不会因无效名称留下模板', () => {
+  const { doc, taskPath } = fixture();
+  const next = addTemplateFileInDirectory(doc, taskPath, 'local/gateway/sites', 'app.conf');
+  const before = structuredClone(next);
+  for (const [parent, name, filename] of [
+    ['local', 'gateway', 'other.conf'], ['local', 'app.conf', 'other.conf'],
+    ['local', '..', 'app.conf'], ['local', 'a/b', 'app.conf'], ['local', '${var.name}', 'app.conf'],
+    ['local', 'valid', ''],
+  ]) assert.throws(() => addTemplateDirectory(next, taskPath, parent, name, filename));
+  assert.deepEqual(next, before);
 });
 
 test('新建文件拒绝重名、路径跳转与动态路径，失败不会留下额外模板', () => {

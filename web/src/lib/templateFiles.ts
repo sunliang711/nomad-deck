@@ -12,8 +12,30 @@ import {
 } from './hclVisualModel.ts';
 import { trText } from './locale.ts';
 
-export function templateFileGroups(doc: HCLDocument, taskPath: NodePath) {
-  const groups = new Map<string | undefined, { path: NodePath; index: number; destination?: string }[]>();
+export interface TemplateFileEntry {
+  path: NodePath;
+  index: number;
+  destination?: string;
+}
+
+interface TemplateFileGroup {
+  directory: string | undefined;
+  files: TemplateFileEntry[];
+}
+
+export interface TemplateFileDirectory extends TemplateFileGroup {
+  children: TemplateFileDirectory[];
+}
+
+function compareDirectories(left: TemplateFileGroup, right: TemplateFileGroup): number {
+  if (left.directory === right.directory) return 0;
+  if (left.directory === undefined) return 1;
+  if (right.directory === undefined) return -1;
+  return left.directory.localeCompare(right.directory);
+}
+
+export function templateFileGroups(doc: HCLDocument, taskPath: NodePath): TemplateFileGroup[] {
+  const groups = new Map<string | undefined, TemplateFileEntry[]>();
   listChildBlocks(doc, taskPath, 'template').forEach((tpl, index) => {
     const destination = parseLiteralString(getAttrExpr(doc, tpl.path, 'destination'));
     const directory = destination && !/\$\{|%\{/.test(destination)
@@ -24,7 +46,47 @@ export function templateFileGroups(doc: HCLDocument, taskPath: NodePath) {
     groups.set(directory, files);
   });
   return [...groups].map(([directory, files]) => ({ directory, files }))
-    .sort((left, right) => left.directory === undefined ? 1 : right.directory === undefined ? -1 : left.directory.localeCompare(right.directory));
+    .sort(compareDirectories);
+}
+
+export function templateFileTree(groups: TemplateFileGroup[]) {
+  const roots: TemplateFileDirectory[] = [];
+  const directories = new Map<string | undefined, TemplateFileDirectory>();
+  const ensureDirectory = (path: string | undefined): TemplateFileDirectory => {
+    const existing = directories.get(path);
+    if (existing) return existing;
+
+    const directory: TemplateFileDirectory = { directory: path, files: [], children: [] };
+    const lastSlash = path?.lastIndexOf('/') ?? -1;
+    const siblings = path !== undefined && lastSlash >= 0
+      ? ensureDirectory(path.slice(0, lastSlash)).children
+      : roots;
+    siblings.push(directory);
+    directories.set(path, directory);
+    return directory;
+  };
+  for (const group of groups) {
+    ensureDirectory(group.directory).files = group.files;
+  }
+  roots.sort(compareDirectories);
+  for (const directory of directories.values()) directory.children.sort(compareDirectories);
+  return { roots, directories };
+}
+
+export function addTemplateDirectory(doc: HCLDocument, taskPath: NodePath, parent: string, name: string, filename: string): HCLDocument {
+  const folder = name.trim();
+  if (!folder || folder === '.' || folder === '..' || /[\\/:\r\n]|\$\{|%\{/.test(folder)) {
+    throw new Error(trText('请输入单个目录名，不能包含路径分隔符或路径表达式。', 'Enter a single folder name without path separators or expressions.'));
+  }
+  const directory = parent === '.' ? folder : `${parent}/${folder}`;
+  const groups = templateFileGroups(doc, taskPath);
+  if (templateFileTree(groups).directories.has(directory)) {
+    throw new Error(trText('此目录已存在。', 'This directory already exists.'));
+  }
+  if (groups.some((group) => group.files.some((file) => file.destination === directory))) {
+    throw new Error(trText('同一路径已有模板文件，请换一个目录名。', 'A template file already uses this path. Choose another folder name.'));
+  }
+  return addTemplateFileInDirectory(doc, taskPath, directory, filename);
 }
 
 export function addTemplateFileInDirectory(doc: HCLDocument, taskPath: NodePath, directory: string, filename: string): HCLDocument {

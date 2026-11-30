@@ -10,6 +10,7 @@ import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Drawer } from '../components/Drawer';
+import { BundleSelectionFields, legacySelection, type BundleSelection } from '../components/BundleSelection';
 import {
   Button,
   EmptyState,
@@ -188,6 +189,7 @@ export function CronPage() {
     enabled: true,
     retention: '',
     payload_type: 'cluster_snapshot',
+    backup_selection: { items: [] } as BundleSelection,
     cluster_id: '',
     target_id: '',
     integration_id: '',
@@ -218,6 +220,7 @@ export function CronPage() {
   const [showDrModal, setShowDrModal] = useState(false);
   const [bkPass, setBkPass] = useState('');
   const [bkPassTouched, setBkPassTouched] = useState(false);
+  const [bkSelection, setBkSelection] = useState<BundleSelection>({ items: [] });
   const [drTargets, setDrTargets] = useState<any[]>([]);
   const [skForm, setSkForm] = useState<any>({ ...defaultSafeKeepTarget });
   const [skTest, setSkTest] = useState<any>(null);
@@ -351,6 +354,7 @@ export function CronPage() {
       enabled: true,
       retention: '',
       payload_type: 'cluster_snapshot',
+      backup_selection: { items: [] } as BundleSelection,
       cluster_id: clusters[0]?.id || '',
       target_id: safekeepTargets[0]?.id || '',
       integration_id: integrations[0]?.id || '',
@@ -377,9 +381,10 @@ export function CronPage() {
       misfire_policy: j.misfire_policy || 'skip',
       enabled: Boolean(j.enabled),
       retention: j.config?.retention || '',
-      payload_type: 'cluster_snapshot',
-      cluster_id: '',
-      target_id: '',
+      payload_type: j.payload?.type || 'cluster_snapshot',
+      backup_selection: (j.payload?.selection || backupCfg?.selection || legacySelection(backupCfg?.include_history)) as BundleSelection,
+      cluster_id: j.payload?.cluster_id || '',
+      target_id: j.payload?.target_id || '',
       integration_id: '',
     };
     setCreating(false);
@@ -431,6 +436,7 @@ export function CronPage() {
         if (form.payload_type === 'safekeep_backup') {
           payload.target_id = form.target_id;
           if (form.cluster_id) payload.cluster_id = form.cluster_id;
+          else payload.selection = form.backup_selection;
         } else if (form.payload_type === 'static_jwks_sync') {
           payload.integration_id = form.integration_id;
         } else {
@@ -459,6 +465,9 @@ export function CronPage() {
           enabled: form.enabled,
         };
         if (!editing.is_builtin) body.name = form.name.trim();
+        if (editing.payload?.type === 'safekeep_backup' && !form.cluster_id) {
+          body.payload = { ...editing.payload, selection: form.backup_selection };
+        }
         if (editing.job_key === 'cleanup_audit_logs' || editing.job_key === 'cleanup_operation_logs') {
           body.config = form.retention.trim() ? { retention: form.retention.trim() } : {};
         }
@@ -573,6 +582,7 @@ export function CronPage() {
     setBkPass('');
     setBkPassTouched(false);
     setDrTargets(backupCfg?.targets || []);
+    setBkSelection(backupCfg?.selection || legacySelection(backupCfg?.include_history));
     const firstSK = (backupCfg?.targets || []).find((t: any) => t.type === 'safekeep');
     setSkForm(firstSK ? { ...defaultSafeKeepTarget, ...firstSK, safekeep_api_key: '' } : { ...defaultSafeKeepTarget });
     setSkTest(null);
@@ -641,6 +651,7 @@ export function CronPage() {
           current_password: pw,
           enabled: updatedTargets.length > 0,
           include_history: backupCfg?.include_history || [],
+          selection: bkSelection,
           targets: updatedTargets.map(buildBackupTargetPayload),
         };
         if (bkPassTouched) payload.passphrase = bkPass;
@@ -656,6 +667,7 @@ export function CronPage() {
 
   const isCleanupEditing = editing?.job_key === 'cleanup_audit_logs' || editing?.job_key === 'cleanup_operation_logs';
   const isBackupEditing = editing?.job_key === 'control_plane_backup';
+  const needsBackupSelection = form.payload_type === 'safekeep_backup' && !form.cluster_id;
   const totalPages = Math.max(1, Math.ceil(runsTotal / runsPageSize));
 
   return (
@@ -841,7 +853,7 @@ export function CronPage() {
               </Button>
               <Button
                 variant="primary"
-                disabled={saving || !previewValid || (!creating && !isDirty)}
+                disabled={saving || !previewValid || (!creating && !isDirty) || (needsBackupSelection && !form.backup_selection.items.length)}
                 onClick={() => void handleSave()}
               >
                 {saving ? tr('保存中...', 'Saving...') : tr('保存配置', 'Save Settings')}
@@ -1036,6 +1048,9 @@ export function CronPage() {
               </Select>
             </div>
 
+            {!creating && needsBackupSelection && <BundleSelectionFields value={form.backup_selection}
+              onChange={(selection) => updateDraft({ backup_selection: selection })} />}
+
             {creating && (
               <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
                 <Select
@@ -1087,13 +1102,15 @@ export function CronPage() {
                       value={form.cluster_id}
                       onChange={(e) => updateDraft({ cluster_id: e.target.value })}
                     >
-                      <option value="">{tr('控制面全量灾备 (.ndbundle)', 'Full Control-Plane DR (.ndbundle)')}</option>
+                      <option value="">{tr('控制面备份 (.ndbundle)', 'Control-plane backup (.ndbundle)')}</option>
                       {clusters.map((c: any) => (
                         <option key={c.id} value={c.id}>
                           {tr('集群 Raft 快照：', 'Cluster Raft Snapshot: ')}{c.name} ({c.type})
                         </option>
                       ))}
                     </Select>
+                    {needsBackupSelection && <BundleSelectionFields value={form.backup_selection}
+                      onChange={(selection) => updateDraft({ backup_selection: selection })} />}
                   </div>
                 ) : form.payload_type === 'static_jwks_sync' ? (
                   <Select
@@ -1260,6 +1277,8 @@ export function CronPage() {
             }}
           />
 
+          {showDrModal && <BundleSelectionFields value={bkSelection} onChange={setBkSelection} />}
+
           {safekeepTargets.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {safekeepTargets.map((t: any) => (
@@ -1353,7 +1372,7 @@ export function CronPage() {
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" onClick={() => setShowDrModal(false)}>{tr('取消', 'Cancel')}</Button>
             <Button type="button" onClick={() => void testSafeKeepTarget()}>{tr('测试 SafeKeep 连通性', 'Test Connection')}</Button>
-            <Button type="button" variant="primary" onClick={saveDrConfig}>{tr('保存配置', 'Save')}</Button>
+            <Button type="button" variant="primary" disabled={!bkSelection.items.length} onClick={saveDrConfig}>{tr('保存配置', 'Save')}</Button>
           </div>
         </div>
       </Modal>

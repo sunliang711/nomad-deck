@@ -34,19 +34,27 @@ func (a *API) barrierGuard(next http.Handler) http.Handler {
 
 func (a *API) migrationExport(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		CurrentPassword string   `json:"current_password"`
-		Passphrase      string   `json:"passphrase"`
-		Include         []string `json:"include"`
+		CurrentPassword string               `json:"current_password"`
+		Passphrase      string               `json:"passphrase"`
+		Selection       *migration.Selection `json:"selection"`
+		Include         []string             `json:"include"`
 	}
 	if !decodeJSON(w, r, &in) || !a.verifyPassword(w, r, in.CurrentPassword) {
+		return
+	}
+	if in.Selection == nil && len(in.Include) == 0 {
+		a.writeErr(w, r, a.Migration.ValidateSelection(r.Context(), nil))
 		return
 	}
 	actor := a.actor(r)
 	name := fmt.Sprintf("nomad-deck-%s.ndbundle", time.Now().UTC().Format("20060102T150405Z"))
 	dw := &deferredDownloadWriter{w: w, contentType: "application/octet-stream", filename: name}
-	m, err := a.Migration.Export(r.Context(), migration.ExportOptions{Kind: migration.KindMigration, Include: in.Include,
+	m, err := a.Migration.Export(r.Context(), migration.ExportOptions{Kind: migration.KindMigration, Selection: in.Selection, Include: in.Include,
 		Passphrase: in.Passphrase, CreatedBy: actor.Name}, dw)
 	summary := map[string]any{"include": in.Include}
+	if in.Selection != nil {
+		summary["include"] = in.Selection.Items
+	}
 	if m != nil {
 		summary["rows"], summary["log_files"] = m.Rows, m.LogFiles
 	}

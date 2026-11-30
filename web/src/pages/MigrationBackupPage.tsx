@@ -11,18 +11,10 @@ import {
   PageHeader,
   PasswordConfirmModal,
   SecretInput,
-  SectionTabs,
   Select,
 } from '../components/UI';
+import { BundleSelectionFields, type BundleSelection } from '../components/BundleSelection';
 import { WorkloadMigrationPanel } from './WorkloadMigrationPanel';
-
-const optionalTables = [
-  { id: 'admins', label: '管理员账号（迁移可选）', labelEn: 'Admin Accounts (optional)' },
-  { id: 'job_revisions', label: 'Job 修订历史', labelEn: 'Job Revision History' },
-  { id: 'audit_logs', label: '审计日志', labelEn: 'Audit Logs' },
-  { id: 'operation_tasks', label: '运维任务与步骤日志', labelEn: 'Operation Tasks & Logs' },
-  { id: 'cron_job_runs', label: '定时任务执行历史', labelEn: 'Cron Run History' },
-];
 
 export function MigrationBackupPage() {
   const { isAdmin } = useAuth();
@@ -30,11 +22,10 @@ export function MigrationBackupPage() {
   const toast = useToast();
 
   const [err, setErr] = useState('');
-  const [migrationTab, setMigrationTab] = useState('workload');
 
   // Migration export/import state
   const [expPass, setExpPass] = useState('');
-  const [expInclude, setExpInclude] = useState<string[]>(['admins']);
+  const [expSelection, setExpSelection] = useState<BundleSelection>({ items: [] });
   const [impPass, setImpPass] = useState('');
   const [impStrategy, setImpStrategy] = useState<'replace' | 'merge'>('replace');
   const [impFile, setImpFile] = useState<File | null>(null);
@@ -80,18 +71,12 @@ export function MigrationBackupPage() {
     <div className="space-y-5">
       <PageHeader
         title={tr('环境迁移', 'Migration')}
-        subtitle={tr('打包迁移工作负载，或导出与恢复控制面数据', 'Transfer workloads or export and restore control plane data')}
+        subtitle={tr('选择控制面、Nomad 和 Vault 数据，导出或恢复 .ndbundle', 'Select control plane, Nomad and Vault data to export or restore as .ndbundle')}
       />
-
-      <SectionTabs tabs={[
-        { id: 'workload', label: tr('工作负载迁移', 'Workload migration') },
-        { id: 'control', label: tr('控制面迁移', 'Control plane migration') },
-      ]} active={migrationTab} onChange={setMigrationTab} />
-      {migrationTab === 'workload' && <WorkloadMigrationPanel />}
 
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
-      <div className="space-y-5" hidden={migrationTab !== 'control'}>
+      <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-100 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-500/10 p-4 text-xs text-indigo-800 dark:text-indigo-200">
           <span className="font-semibold">{tr('迁移流程：', 'Workflow: ')}</span>
           <span>{tr('1. 导出迁移包（.ndbundle）', '1. Export bundle (.ndbundle)')}</span>
@@ -104,28 +89,8 @@ export function MigrationBackupPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Card title={<span className="flex items-center gap-2"><Download className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />{tr('导出迁移包（.ndbundle）', 'Export Migration Bundle (.ndbundle)')}</span>}>
             <div className="space-y-4 text-xs">
-              <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-                {tr(
-                  '核心配置表默认全选；如填写临时迁移口令（至少 6 位），敏感字段解密后将使用 Argon2id + AES-256-GCM 加密封装，留空则不加密。',
-                  'Core config tables are included by default. If a passphrase (min 6 chars) is provided, sensitive fields are sealed with Argon2id + AES-256-GCM; leave blank for unencrypted export.',
-                )}
-              </p>
-              <div className="space-y-2">
-                {optionalTables.map((t) => (
-                  <label key={t.id} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={expInclude.includes(t.id)}
-                      onChange={(e) =>
-                        setExpInclude((prev) =>
-                          e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id),
-                        )
-                      }
-                    />
-                    <span>{isEn ? t.labelEn : t.label}</span>
-                  </label>
-                ))}
-              </div>
+              <BundleSelectionFields value={expSelection} onChange={setExpSelection} />
+              {!expPass && <p className="text-amber-700 dark:text-amber-300">{tr('口令留空会导出明文，包内数据可直接读取。', 'A blank passphrase exports a readable plaintext bundle.')}</p>}
               <SecretInput
                 label={tr('临时迁移口令（可选，填写则至少 6 位）', 'Migration Passphrase (optional, min 6 chars)')}
                 value={expPass}
@@ -133,6 +98,7 @@ export function MigrationBackupPage() {
               />
               <Button
                 variant="primary"
+                disabled={!expSelection.items.length}
                 onClick={() => {
                   if (expPass && expPass.length < 6) {
                     toast.error(tr('迁移口令至少 6 位（或留空不加密）', 'Passphrase must be at least 6 chars (or leave blank)'));
@@ -146,7 +112,7 @@ export function MigrationBackupPage() {
                         {
                           current_password: pw,
                           passphrase: expPass,
-                          include: expInclude,
+                          selection: expSelection,
                         },
                         'nomad-deck.ndbundle',
                       );
@@ -184,11 +150,11 @@ export function MigrationBackupPage() {
             }
           >
             <form onSubmit={doPreview} className="space-y-4 text-xs">
-              <Select label={tr('还原策略', 'Restore Strategy')} value={impStrategy} onChange={(e) => setImpStrategy(e.target.value as any)}>
-                <option value="replace">{tr('replace（整库灾难恢复，推荐）', 'replace (Full restore, recommended)')}</option>
+              <Select label={tr('还原策略', 'Restore Strategy')} value={impStrategy} onChange={(e) => { setImpStrategy(e.target.value as any); setPreviewRep(null); }}>
+                <option value="replace">{tr('replace（覆盖包内所选控制面数据）', 'replace (Replace selected control-plane data)')}</option>
                 <option value="merge">{tr('merge（增量合并）', 'merge (Incremental merge)')}</option>
               </Select>
-              <SecretInput label={tr('迁移/备份口令（未加密包可留空）', 'Migration/Backup Passphrase (blank if unencrypted)')} value={impPass} onChangeValue={setImpPass} />
+              <SecretInput label={tr('迁移/备份口令（未加密包可留空）', 'Migration/Backup Passphrase (blank if unencrypted)')} value={impPass} onChangeValue={(pass) => { setImpPass(pass); setPreviewRep(null); }} />
               <label className="block space-y-1.5">
                 <span className="block font-medium text-slate-700 dark:text-slate-300">{tr('选择 .ndbundle 文件', 'Select .ndbundle File')}</span>
                 <input
@@ -213,6 +179,7 @@ export function MigrationBackupPage() {
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {tr('预检报告', 'Preview Report')}（SHA256: <code className="font-mono">{previewRep.bundle_sha256?.slice(0, 12)}…</code>）
                 </div>
+                {previewRep.manifest?.tables?.length > 0 && <>
                 <div className="text-slate-600 dark:text-slate-300">
                   {tr('导入后可登录账号：', 'Accounts after import: ')}
                   {(previewRep.login_accounts || []).map((a: any) => `${a.username}(${a.role})`).join(isEn ? ', ' : '、')}
@@ -236,8 +203,12 @@ export function MigrationBackupPage() {
                     })
                   }
                 >
-                  {tr('执行还原', 'Apply Restore')}
+                  {tr('还原所选控制面数据', 'Restore selected control-plane data')}
                 </Button>
+                </>}
+                {impFile && previewRep.manifest?.selected_items?.some((item: string) => ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'].includes(item)) && (
+                  <WorkloadMigrationPanel key={previewRep.bundle_sha256} file={impFile} passphrase={impPass} items={previewRep.manifest.selected_items} />
+                )}
               </div>
             )}
           </Card>

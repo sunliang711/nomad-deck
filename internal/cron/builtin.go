@@ -18,6 +18,7 @@ import (
 	"nomad-deck/internal/hosts"
 	"nomad-deck/internal/integration"
 	"nomad-deck/internal/jobs"
+	"nomad-deck/internal/migration"
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/vault"
@@ -104,9 +105,10 @@ type Platform struct {
 	Backup Handler
 	// BackupTarget backs up the control plane or a cluster snapshot to a
 	// specific backup target (e.g. SafeKeep).
-	BackupTarget func(ctx context.Context, r *Run, targetID, clusterID string) (string, error)
+	BackupTarget func(ctx context.Context, r *Run, targetID, clusterID string, selection ...*migration.Selection) (string, error)
 	// ValidateBackupTarget verifies that targetID exists.
-	ValidateBackupTarget func(ctx context.Context, targetID string) error
+	ValidateBackupTarget    func(ctx context.Context, targetID string) error
+	ValidateBackupSelection func(context.Context, *migration.Selection) error
 	// Offsite copies a fresh snapshot to the backup targets.
 	Offsite func(ctx context.Context, r *Run, snap *db.Snapshot, clusterName string) error
 	// SelfUpdateCheck queries the latest release.

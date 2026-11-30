@@ -230,6 +230,7 @@ func (s *Service) runBackupForTargets(ctx context.Context, cfg *storedConfig, ta
 		mw := io.MultiWriter(cw, hw)
 		_, exportErr := s.Migration.Export(ctx, migration.ExportOptions{
 			Kind:       migration.KindBackup,
+			Selection:  cfg.Selection,
 			Include:    include,
 			Passphrase: cfg.Passphrase,
 			CreatedBy:  triggeredBy,
@@ -564,7 +565,7 @@ func (s *Service) RevealSecret(ctx context.Context, actor audit.Actor, kind, tar
 // CronBackupTarget runs a scheduled backup of the control plane (when clusterID
 // is empty) or a cluster Raft snapshot to targetID (or all enabled safekeep
 // targets when targetID is empty).
-func (s *Service) CronBackupTarget(ctx context.Context, r *cron.Run, targetID, clusterID string) (string, error) {
+func (s *Service) CronBackupTarget(ctx context.Context, r *cron.Run, targetID, clusterID string, selection ...*migration.Selection) (string, error) {
 	cfg, err := s.loadConfig(ctx)
 	if err != nil {
 		return "", err
@@ -590,6 +591,9 @@ func (s *Service) CronBackupTarget(ctx context.Context, r *cron.Run, targetID, c
 		return "", cron.Skip("未配置可用的 SafeKeep 灾备目标")
 	}
 	if clusterID == "" {
+		if len(selection) > 0 && selection[0] != nil {
+			cfg.Selection = selection[0]
+		}
 		rv, err := s.runBackupForTargets(ctx, cfg, targets, "scheduled", audit.ActorCron.Name, r)
 		if rv != nil && rv.Status == "success" {
 			return fmt.Sprintf("灾备包 %s（%d 字节）已上传到 %s 并校验通过", rv.ObjectName, rv.SizeBytes, targets[0].Name), nil

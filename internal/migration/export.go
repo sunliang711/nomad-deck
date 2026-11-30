@@ -25,12 +25,13 @@ import (
 
 // Service exports and imports bundles.
 type Service struct {
-	DB      *db.DB
-	Keys    *crypto.Keyring
-	Audit   *audit.Recorder
-	Ops     *ops.Engine
-	DataDir string
-	Log     *slog.Logger
+	DB        *db.DB
+	Keys      *crypto.Keyring
+	Audit     *audit.Recorder
+	Ops       *ops.Engine
+	Workloads *Workloads
+	DataDir   string
+	Log       *slog.Logger
 	// Idle waits until no scheduled job runs (the cron scheduler).
 	Idle func(ctx context.Context) error
 	// ExtraBusy reports whether another non-ops process (such as master-key rotation) is active.
@@ -48,6 +49,8 @@ type Service struct {
 // ExportOptions selects a bundle's content.
 type ExportOptions struct {
 	Kind       string
+	Selection  *Selection
+	Review     string
 	Include    []string // optional tables
 	Passphrase string
 	CreatedBy  string
@@ -94,7 +97,20 @@ func (s *Service) Export(ctx context.Context, opt ExportOptions, w io.Writer) (*
 	if opt.Kind == "" {
 		opt.Kind = KindMigration
 	}
-	tables, err := tablesFor(opt.Include)
+	var tables []string
+	var workloads []byte
+	var err error
+	if opt.Selection == nil {
+		tables, err = tablesFor(opt.Include)
+	} else {
+		if err = s.ValidateSelection(ctx, opt.Selection); err != nil {
+			return nil, err
+		}
+		tables, err = selectedTables(opt.Selection.Items)
+		if err == nil && opt.Selection.HasWorkloads() {
+			workloads, err = s.marshalSelectedWorkloads(ctx, *opt.Selection, opt.Review)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +126,9 @@ func (s *Service) Export(ctx context.Context, opt ExportOptions, w io.Writer) (*
 	defer tx.Rollback()
 	m := &Manifest{Format: FormatVersion, Kind: opt.Kind, SchemaVersion: schema, AppVersion: version.Version,
 		CreatedAt: s.DB.Now().UTC(), CreatedBy: opt.CreatedBy, Tables: tables, Rows: map[string]int{}, OffsiteSnapshots: opt.Offsite}
+	if opt.Selection != nil {
+		m.SelectedItems = opt.Selection.Items
+	}
 	type logRef struct{ rel, abs string }
 	var logs []logRef
 	for _, t := range tables {
@@ -149,6 +168,11 @@ func (s *Service) Export(ctx context.Context, opt ExportOptions, w io.Writer) (*
 		mj, _ := json.MarshalIndent(m, "", "  ")
 		if err := b.file("manifest.json", mj); err != nil {
 			return err
+		}
+		if len(workloads) > 0 {
+			if err := b.file(workloadsEntry, workloads); err != nil {
+				return err
+			}
 		}
 		for _, t := range tables {
 			if err := s.exportTable(ctx, tx, b, t); err != nil {

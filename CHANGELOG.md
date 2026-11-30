@@ -20,6 +20,7 @@
 - Nomad 纯 Client 节点显示管理员快捷登录入口，并应用集群 UI 开关、环境标签与 Vault 链接配置。
 
 ### Changed
+- 控制面迁移与 SafeKeep 定时备份使用可选数据范围，至少勾选一项。Nomad Job 当前定义、选定的 Vault KV v2 当前值、JWT Role 及其 Policy 与所选控制面数据一起打包为 `.ndbundle`。
 - Job 运行态「实例副本 · Allocations」列表默认按创建时间倒序排列（创建时间相同时依次按修改时间、创建/修改索引及 ID 倒序），最新创建的副本排在最前。
 - Nginx、OpenResty、Caddy 网关模板按主配置、站点和公共片段拆分，预设目录挂载以便添加多个站点与上游。
 - 故障重启策略的 delay、fail 选项各提供信息图标，说明超限后的等待、失败与重新调度行为。

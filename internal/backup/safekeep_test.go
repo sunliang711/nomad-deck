@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,12 +10,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"nomad-deck/internal/audit"
+	"nomad-deck/internal/migration"
 )
 
 func strPtr(s string) *string { return &s }
@@ -114,6 +117,7 @@ func TestSafeKeepStoreAndRevealAndCronBackup(t *testing.T) {
 
 	cfgIn := ConfigInput{
 		Enabled:    true,
+		Selection:  &migration.Selection{Items: []string{"admins"}},
 		Passphrase: strPtr("super-strong-passphrase-123"),
 		Targets: []TargetInput{
 			{
@@ -161,7 +165,7 @@ func TestSafeKeepStoreAndRevealAndCronBackup(t *testing.T) {
 	}
 
 	// Trigger scheduled control-plane backup directly to SafeKeep target.
-	summary, err := svc.CronBackupTarget(ctx, nil, "tgt_sk1", "")
+	summary, err := svc.CronBackupTarget(ctx, nil, "tgt_sk1", "", &migration.Selection{Items: []string{"audit_logs"}})
 	if err != nil {
 		t.Fatalf("CronBackupTarget failed: %v", err)
 	}
@@ -190,6 +194,11 @@ func TestSafeKeepStoreAndRevealAndCronBackup(t *testing.T) {
 	_ = rc.Close()
 	if int64(len(raw)) != objs[0].SizeBytes {
 		t.Fatalf("downloaded %d bytes, want %d", len(raw), objs[0].SizeBytes)
+	}
+
+	manifest, err := migration.ReadManifest(io.NopCloser(bytes.NewReader(raw)), pass)
+	if err != nil || !slices.Equal(manifest.Tables, []string{"audit_logs"}) || !slices.Equal(loaded.Selection.Items, []string{"admins"}) {
+		t.Fatalf("scheduled backup selection was not isolated: manifest=%+v err=%v", manifest, err)
 	}
 
 	// Also test PutAndVerify mismatch detection cleanly.

@@ -173,7 +173,8 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	sched := &cron.Scheduler{DB: d, Audit: rec, Ops: engine, Log: log}
 	rotSvc := &rotation.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log}
 	resched := func() { sched.Reschedule(context.Background()) }
-	mig := &migration.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log,
+	workloads := &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations}
+	mig := &migration.Service{Workloads: workloads, DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log,
 		Idle: sched.Idle, ExtraBusy: rotSvc.IsRunning,
 		AfterImport:   []func(){authSvc.Revocations.RevokeAll, pool.Close, resched},
 		AfterActivate: []func(){resched}}
@@ -190,7 +191,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	selfUpdateSvc.PrepareBarrierOnOpen(ctx)
 	sched.Install(&cron.Platform{Hosts: hostSvc, Drivers: drivers, Vault: vaultSvc, Integrations: integrations, Jobs: jobSvc,
 		Proxy: proxy, DataDir: cfg.DataDir, Backup: backupSvc.CronBackup, BackupTarget: backupSvc.CronBackupTarget,
-		ValidateBackupTarget: backupSvc.ValidateTarget, Offsite: backupSvc.OffsiteSnapshot, SelfUpdateCheck: selfUpdateSvc.CronCheck})
+		ValidateBackupTarget: backupSvc.ValidateTarget, ValidateBackupSelection: mig.ValidateSelection, Offsite: backupSvc.OffsiteSnapshot, SelfUpdateCheck: selfUpdateSvc.CronCheck})
 	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Ops: engine, Pool: pool,
 		Vault: vaultSvc, Nomad: nomadSvc, Cron: sched, Backup: backupSvc, Rotation: rotSvc, SelfUpdate: selfUpdateSvc}
 	origins, err := AllowedOrigins(cfg)
@@ -205,8 +206,8 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	}
 	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Proxy: proxy, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
-		WorkloadMigration: &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations},
-		SelfUpdate: selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, TrustedProxies: trusted,
+		WorkloadMigration: workloads,
+		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, TrustedProxies: trusted,
 		HTTPS: cfg.TLS.Mode != config.TLSModeProxy || isHTTPS(cfg), Ready: &app.ready}
 	return app, nil
 }

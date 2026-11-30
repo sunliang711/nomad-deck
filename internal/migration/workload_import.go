@@ -59,30 +59,46 @@ func workloadItem(kind, name string) WorkloadItem {
 
 // inspectWorkload checks cluster mappings, Vault trust and target resource versions.
 func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workloadArchive) (*WorkloadPreview, *workloadTarget, error) {
-	i, err := s.workloadIntegration(ctx, target)
+	scope := WorkloadScope{IntegrationID: target}
+	if id, ok := strings.CutPrefix(target, "nomad:"); ok {
+		scope = WorkloadScope{NomadClusterID: id}
+	} else if id, ok := strings.CutPrefix(target, "vault:"); ok {
+		scope = WorkloadScope{VaultClusterID: id}
+	}
+	// Empty exports still retain their requested standalone target type.
+	withJobs := len(a.Jobs) > 0 || scope.NomadClusterID != ""
+	withKV := len(a.Secrets) > 0 || scope.VaultClusterID != ""
+	i, err := s.resolveWorkloadScope(ctx, scope, withJobs, withKV, a.MountAccessor != "")
 	if err != nil {
 		return nil, nil, err
 	}
 	rep := &WorkloadPreview{Items: []WorkloadItem{}, Warnings: []string{}, Blocked: []string{}, History: map[string]int{}}
 	t := &workloadTarget{integration: i}
-	if err := s.Integrations.CheckMigrationTrust(ctx, target); err != nil {
-		rep.Blocked = append(rep.Blocked, "目标 Vault JWT 信任检查未通过，请先检查联动状态和配置")
+	if a.MountAccessor != "" {
+		if err := s.Integrations.CheckMigrationTrust(ctx, target); err != nil {
+			rep.Blocked = append(rep.Blocked, "目标 Vault JWT 信任检查未通过，请先检查联动状态和配置")
+		}
 	}
-	t.vault, err = s.Vault.AdminClient(ctx, i.TargetClusterID)
-	if err != nil {
-		return nil, nil, badRequest("无法连接目标 Vault")
-	}
-	authMounts, err := t.vault.ListAuth(ctx)
-	if err != nil {
-		return nil, nil, badRequest("无法读取目标 Vault JWT 挂载")
-	}
-	t.accessor = authMounts[i.AuthPath+"/"].Accessor
-	if t.accessor == "" {
-		rep.Blocked = append(rep.Blocked, "目标 JWT 挂载没有可用的访问器")
-	}
-	mounts, err := t.vault.ListMounts(ctx)
-	if err != nil {
-		return nil, nil, badRequest("无法读取目标 Vault KV 挂载")
+	var mounts map[string]vault.Mount
+	if a.MountAccessor != "" || len(a.Secrets) > 0 {
+		t.vault, err = s.Vault.AdminClient(ctx, i.TargetClusterID)
+		if err != nil {
+			return nil, nil, badRequest("无法连接目标 Vault")
+		}
+		if a.MountAccessor != "" {
+			authMounts, err := t.vault.ListAuth(ctx)
+			if err != nil {
+				return nil, nil, badRequest("无法读取目标 Vault JWT 挂载")
+			}
+			t.accessor = authMounts[i.AuthPath+"/"].Accessor
+			if t.accessor == "" {
+				rep.Blocked = append(rep.Blocked, "目标 JWT 挂载没有可用的访问器")
+			}
+		}
+		mounts, err = t.vault.ListMounts(ctx)
+		if err != nil {
+			return nil, nil, badRequest("无法读取目标 Vault KV 挂载")
+		}
 	}
 	for _, kv := range a.Secrets {
 		item := workloadItem("kv", kv.Path)
@@ -129,41 +145,43 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 			rep.Items = append(rep.Items, item)
 		}
 	}
-	namespaces, err := s.Nomad.ListNamespaces(ctx, i.SourceClusterID)
-	if err != nil {
-		return nil, nil, badRequest("无法读取目标 Nomad 命名空间")
-	}
-	nsExists := map[string]bool{}
-	for _, ns := range namespaces {
-		nsExists[ns.Name] = true
-	}
-	nc, err := s.Nomad.API(ctx, i.SourceClusterID)
-	if err != nil {
-		return nil, nil, badRequest("无法连接目标 Nomad")
-	}
-	for _, job := range a.Jobs {
-		item := workloadJobItem(job)
-		item.Key = "job:" + item.Name
-		if item.ParentID != "" {
-			item.Skip = true
-			rep.Items = append(rep.Items, item)
-			continue
+	if len(a.Jobs) > 0 {
+		namespaces, err := s.Nomad.ListNamespaces(ctx, i.SourceClusterID)
+		if err != nil {
+			return nil, nil, badRequest("无法读取目标 Nomad 命名空间")
 		}
-		if !nsExists[job.Namespace] {
-			rep.Blocked = append(rep.Blocked, "目标 Nomad 缺少命名空间 "+job.Namespace)
-		} else {
-			var current struct{ JobModifyIndex uint64 }
-			err := nc.Request(ctx, http.MethodGet, "job/"+url.PathEscape(job.ID)+"?namespace="+url.QueryEscape(job.Namespace), nil, &current)
-			if err == nil {
-				if current.JobModifyIndex == 0 {
-					return nil, nil, badRequest("无法确认目标 Job 版本")
-				}
-				item.Conflict, item.index = true, current.JobModifyIndex
-			} else if nomad.StatusOf(err) != 404 {
-				return nil, nil, badRequest("无法检查目标 Job %s", item.Name)
+		nsExists := map[string]bool{}
+		for _, ns := range namespaces {
+			nsExists[ns.Name] = true
+		}
+		nc, err := s.Nomad.API(ctx, i.SourceClusterID)
+		if err != nil {
+			return nil, nil, badRequest("无法连接目标 Nomad")
+		}
+		for _, job := range a.Jobs {
+			item := workloadJobItem(job)
+			item.Key = "job:" + item.Name
+			if item.ParentID != "" {
+				item.Skip = true
+				rep.Items = append(rep.Items, item)
+				continue
 			}
+			if !nsExists[job.Namespace] {
+				rep.Blocked = append(rep.Blocked, "目标 Nomad 缺少命名空间 "+job.Namespace)
+			} else {
+				var current struct{ JobModifyIndex uint64 }
+				err := nc.Request(ctx, http.MethodGet, "job/"+url.PathEscape(job.ID)+"?namespace="+url.QueryEscape(job.Namespace), nil, &current)
+				if err == nil {
+					if current.JobModifyIndex == 0 {
+						return nil, nil, badRequest("无法确认目标 Job 版本")
+					}
+					item.Conflict, item.index = true, current.JobModifyIndex
+				} else if nomad.StatusOf(err) != 404 {
+					return nil, nil, badRequest("无法检查目标 Job %s", item.Name)
+				}
+			}
+			rep.Items = append(rep.Items, item)
 		}
-		rep.Items = append(rep.Items, item)
 	}
 	for _, account := range a.Records.Accounts {
 		item := workloadItem("account", account.Username)

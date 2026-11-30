@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -216,15 +217,21 @@ func (s *Service) scanBundle(ctx context.Context, path, passphrase string) (*sca
 	if err != nil {
 		return nil, nil, err
 	}
+	var selection Selection
 	m, err := read(f, passphrase, Visitor{
 		Manifest: func(m *Manifest) error {
+			selection.Items = m.SelectedItems
 			if m.SchemaVersion != schema {
 				return badRequest("迁移包的数据库结构版本（%d）与本实例（%d）不一致，请先将两端升级到同一版本", m.SchemaVersion, schema)
 			}
-			for _, t := range CoreTables {
-				if !contains(m.Tables, t) {
-					return badRequest("迁移包缺少核心表 %s", t)
+			if m.SelectedItems == nil {
+				for _, table := range CoreTables {
+					if !contains(m.Tables, table) {
+						return badRequest("迁移包缺少核心表 %s", table)
+					}
 				}
+			} else if tables, err := selectedTables(m.SelectedItems); err != nil || !slices.Equal(tables, m.Tables) {
+				return badRequest("迁移包清单与所选数据不一致")
 			}
 			for _, t := range m.Tables {
 				if !contains(insertOrder, t) {
@@ -233,6 +240,7 @@ func (s *Service) scanBundle(ctx context.Context, path, passphrase string) (*sca
 			}
 			return nil
 		},
+		Workloads: func(r io.Reader) error { return decodeWorkloadEntry(r, selection) },
 		Row: func(table string, row map[string]any) error {
 			sc.rows[table]++
 			if id := db.RowString(row, "id"); id != "" {
@@ -306,13 +314,13 @@ func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy s
 			}
 			rep.Tables = append(rep.Tables, ti)
 		}
-		if !contains(m.Tables, "cron_job_runs") {
+		if contains(m.Tables, "cron_jobs") && !contains(m.Tables, "cron_job_runs") {
 			w, args := notIn("cron_job_id", sc.ids["cron_jobs"])
 			if n := s.count(ctx, `SELECT COUNT(*) FROM cron_job_runs WHERE `+w, args...); n > 0 {
 				rep.Retained = append(rep.Retained, RetainedImpact{Table: "cron_job_runs", Rows: n, Reason: "所属定时任务被替换"})
 			}
 		}
-		if !contains(m.Tables, "job_revisions") {
+		if contains(m.Tables, "clusters") && !contains(m.Tables, "job_revisions") {
 			w, args := notIn("cluster_id", sc.ids["clusters"])
 			if n := s.count(ctx, `SELECT COUNT(*) FROM job_revisions WHERE `+w, args...); n > 0 {
 				rep.Retained = append(rep.Retained, RetainedImpact{Table: "job_revisions", Rows: n, Reason: "所属集群不在迁移包中"})
@@ -321,9 +329,11 @@ func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy s
 		if !contains(m.Tables, "operation_tasks") {
 			rep.Warnings = append(rep.Warnings, "迁移包不含运维任务历史：本机运维任务记录保留，其中指向已不存在资源的记录在界面上标注为资源已不存在")
 		}
-		w, args := notIn("cluster_id", sc.ids["clusters"])
-		if n := s.count(ctx, `SELECT COUNT(*) FROM cluster_snapshots WHERE `+w, args...); n > 0 {
-			rep.Retained = append(rep.Retained, RetainedImpact{Table: "cluster_snapshots", Rows: n, Reason: "所属集群不在迁移包中"})
+		if contains(m.Tables, "clusters") {
+			w, args := notIn("cluster_id", sc.ids["clusters"])
+			if n := s.count(ctx, `SELECT COUNT(*) FROM cluster_snapshots WHERE `+w, args...); n > 0 {
+				rep.Retained = append(rep.Retained, RetainedImpact{Table: "cluster_snapshots", Rows: n, Reason: "所属集群不在迁移包中"})
+			}
 		}
 		if n := s.count(ctx, `SELECT COUNT(*) FROM admin_sessions`); n > 0 {
 			rep.Retained = append(rep.Retained, RetainedImpact{Table: "admin_sessions", Rows: n, Reason: "导入后全部会话失效"})
@@ -510,6 +520,9 @@ func (s *Service) Apply(ctx context.Context, actor audit.Actor, sessionID, admin
 		return nil, err
 	}
 	defer os.Remove(p.path)
+	if len(p.report.Manifest.Tables) == 0 {
+		return nil, badRequest("此包仅包含工作负载数据，请在预检报告中执行工作负载恢复")
+	}
 	if sum, err := fileSHA(p.path); err != nil || sum != p.sha {
 		return nil, conflict("preview_stale", "迁移包文件在预检后发生变化，请重新预检")
 	}
@@ -800,12 +813,15 @@ func (r *replacer) row(ctx context.Context, table string, row map[string]any) (b
 }
 
 func (r *replacer) finish(ctx context.Context) error {
-	stmts := []string{
-		`DELETE FROM cron_job_runs WHERE cron_job_id NOT IN (SELECT id FROM cron_jobs)`,
-		`DELETE FROM job_revisions WHERE cluster_id NOT IN (SELECT id FROM clusters)`,
-		`DELETE FROM operation_task_steps WHERE task_id NOT IN (SELECT id FROM operation_tasks)`,
-		`DELETE FROM cluster_snapshots WHERE cluster_id NOT IN (SELECT id FROM clusters)`,
-		`DELETE FROM admin_sessions`,
+	stmts := []string{`DELETE FROM admin_sessions`}
+	if contains(r.tables, "cron_jobs") && !contains(r.tables, "cron_job_runs") {
+		stmts = append(stmts, `DELETE FROM cron_job_runs WHERE cron_job_id NOT IN (SELECT id FROM cron_jobs)`)
+	}
+	if contains(r.tables, "clusters") {
+		if !contains(r.tables, "job_revisions") {
+			stmts = append(stmts, `DELETE FROM job_revisions WHERE cluster_id NOT IN (SELECT id FROM clusters)`)
+		}
+		stmts = append(stmts, `DELETE FROM cluster_snapshots WHERE cluster_id NOT IN (SELECT id FROM clusters)`)
 	}
 	for _, q := range stmts {
 		if _, err := r.tx.ExecContext(ctx, q); err != nil {

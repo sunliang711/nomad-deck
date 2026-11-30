@@ -49,6 +49,7 @@ type Manifest struct {
 	AppVersion       string            `json:"app_version"`
 	CreatedAt        time.Time         `json:"created_at"`
 	CreatedBy        string            `json:"created_by"`
+	SelectedItems    []string          `json:"selected_items,omitempty"`
 	Tables           []string          `json:"tables"`
 	Rows             map[string]int    `json:"rows"`
 	LogFiles         int               `json:"log_files"`
@@ -139,9 +140,10 @@ func write(dst io.Writer, kind, passphrase string, fn func(b *bundleWriter) erro
 
 // Visitor receives a bundle's content while it is read.
 type Visitor struct {
-	Manifest func(m *Manifest) error
-	Row      func(table string, row map[string]any) error
-	LogFile  func(rel string, size int64, r io.Reader) error
+	Manifest  func(m *Manifest) error
+	Row       func(table string, row map[string]any) error
+	LogFile   func(rel string, size int64, r io.Reader) error
+	Workloads func(r io.Reader) error
 }
 
 // ErrPassphrase is returned when the bundle cannot be decrypted.
@@ -163,6 +165,7 @@ func read(src io.ReadCloser, passphrase string, v Visitor) (*Manifest, error) {
 	}
 	tr := tar.NewReader(body)
 	var m *Manifest
+	var sawWorkloads bool
 	for {
 		th, err := tr.Next()
 		if err == io.EOF {
@@ -177,6 +180,9 @@ func read(src io.ReadCloser, passphrase string, v Visitor) (*Manifest, error) {
 		name := path.Clean(th.Name)
 		switch {
 		case name == "manifest.json":
+			if m != nil {
+				return nil, errors.New("迁移包包含重复清单")
+			}
 			var mm Manifest
 			if err := json.NewDecoder(io.LimitReader(tr, 1<<20)).Decode(&mm); err != nil {
 				return nil, fmt.Errorf("迁移包清单无法解析：%w", err)
@@ -192,6 +198,16 @@ func read(src io.ReadCloser, passphrase string, v Visitor) (*Manifest, error) {
 			}
 		case m == nil:
 			return nil, errors.New("迁移包缺少清单")
+		case name == workloadsEntry:
+			if sawWorkloads || !(Selection{Items: m.SelectedItems}).HasWorkloads() || th.Size > MaxWorkloadBundle || th.Size <= 0 {
+				return nil, errors.New("迁移包的工作负载条目无效")
+			}
+			sawWorkloads = true
+			if v.Workloads != nil {
+				if err := v.Workloads(tr); err != nil {
+					return nil, err
+				}
+			}
 		case strings.HasPrefix(name, "tables/"):
 			parts := strings.Split(name, "/")
 			if len(parts) != 3 || !contains(m.Tables, parts[1]) {
@@ -235,6 +251,9 @@ func read(src io.ReadCloser, passphrase string, v Visitor) (*Manifest, error) {
 	}
 	if m == nil {
 		return nil, errors.New("迁移包缺少清单")
+	}
+	if (Selection{Items: m.SelectedItems}).HasWorkloads() != sawWorkloads {
+		return nil, errors.New("迁移包缺少工作负载数据")
 	}
 	return m, nil
 }

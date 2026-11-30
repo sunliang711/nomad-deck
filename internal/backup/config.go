@@ -26,6 +26,7 @@ const (
 	SettingEnabled          = "backup.enabled"
 	SettingPassphrase       = "backup.passphrase"
 	SettingTargets          = "backup.targets"
+	SettingSelection        = "backup.selection"
 	SettingIncludeHistory   = "backup.include_history"
 	SettingOffsiteSnapshots = "backup.offsite_snapshots"
 )
@@ -94,24 +95,27 @@ type TargetInput struct {
 
 // ConfigView is the API representation of backup configuration.
 type ConfigView struct {
-	Enabled              bool         `json:"enabled"`
-	PassphraseSet        bool         `json:"passphrase_set"`
-	IncludeHistory       []string     `json:"include_history"`
-	Targets              []TargetView `json:"targets"`
-	OffsiteTargetCount   int          `json:"offsite_target_count"`
-	MissingOffsiteTarget bool         `json:"missing_offsite_target"`
+	Selection            *migration.Selection `json:"selection,omitempty"`
+	Enabled              bool                 `json:"enabled"`
+	PassphraseSet        bool                 `json:"passphrase_set"`
+	IncludeHistory       []string             `json:"include_history"`
+	Targets              []TargetView         `json:"targets"`
+	OffsiteTargetCount   int                  `json:"offsite_target_count"`
+	MissingOffsiteTarget bool                 `json:"missing_offsite_target"`
 }
 
 // ConfigInput updates backup configuration.
 type ConfigInput struct {
-	Enabled        bool          `json:"enabled"`
-	Passphrase     *string       `json:"passphrase"`
-	IncludeHistory []string      `json:"include_history"`
-	Targets        []TargetInput `json:"targets"`
+	Selection      *migration.Selection `json:"selection"`
+	Enabled        bool                 `json:"enabled"`
+	Passphrase     *string              `json:"passphrase"`
+	IncludeHistory []string             `json:"include_history"`
+	Targets        []TargetInput        `json:"targets"`
 }
 
 // storedConfig is the decrypted internal backup configuration.
 type storedConfig struct {
+	Selection      *migration.Selection
 	Enabled        bool
 	Passphrase     string
 	IncludeHistory []string
@@ -146,6 +150,9 @@ func (s *Service) loadConfig(ctx context.Context) (*storedConfig, error) {
 	cfg := &storedConfig{IncludeHistory: []string{}, Targets: []Target{}}
 	_ = db.GetSettingJSON(ctx, s.DB.Reader, SettingEnabled, &cfg.Enabled)
 	_ = db.GetSettingJSON(ctx, s.DB.Reader, SettingIncludeHistory, &cfg.IncludeHistory)
+	if err := db.GetSettingJSON(ctx, s.DB.Reader, SettingSelection, &cfg.Selection); err != nil && !errors.Is(err, db.ErrNotFound) {
+		return nil, err
+	}
 	if cfg.IncludeHistory == nil {
 		cfg.IncludeHistory = []string{}
 	}
@@ -195,6 +202,7 @@ func (s *Service) buildConfigView(cfg *storedConfig) ConfigView {
 		Enabled:              cfg.Enabled,
 		PassphraseSet:        cfg.Passphrase != "",
 		IncludeHistory:       cfg.IncludeHistory,
+		Selection:            cfg.Selection,
 		Targets:              tv,
 		OffsiteTargetCount:   offsite,
 		MissingOffsiteTarget: offsite == 0,
@@ -230,6 +238,11 @@ func (s *Service) SaveConfig(ctx context.Context, actor audit.Actor, in ConfigIn
 		}
 	}
 
+	if in.Selection != nil {
+		if err := s.Migration.ValidateSelection(ctx, in.Selection); err != nil {
+			return ConfigView{}, err
+		}
+	}
 	include, err := validateIncludeHistory(in.IncludeHistory)
 	if err != nil {
 		return ConfigView{}, err
@@ -284,6 +297,11 @@ func (s *Service) SaveConfig(ctx context.Context, actor audit.Actor, in ConfigIn
 		now := s.DB.NowString()
 		if err := db.PutSettingJSON(ctx, tx, SettingEnabled, in.Enabled, now); err != nil {
 			return err
+		}
+		if in.Selection != nil {
+			if err := db.PutSettingJSON(ctx, tx, SettingSelection, in.Selection, now); err != nil {
+				return err
+			}
 		}
 		if err := db.PutSettingJSON(ctx, tx, SettingIncludeHistory, include, now); err != nil {
 			return err

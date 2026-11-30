@@ -14,6 +14,7 @@ import (
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/jobs"
+	"nomad-deck/internal/migration"
 )
 
 // customType is an administrator-definable job kind.
@@ -25,13 +26,14 @@ type customType struct {
 
 // CustomPayload is the union of custom job payload fields.
 type CustomPayload struct {
-	Type          string `json:"type"`
-	ClusterID     string `json:"cluster_id,omitempty"`
-	NodeID        string `json:"node_id,omitempty"`
-	IntegrationID string `json:"integration_id,omitempty"`
-	TargetID      string `json:"target_id,omitempty"`
-	Namespace     string `json:"namespace,omitempty"`
-	Keep          int    `json:"keep,omitempty"`
+	Selection     *migration.Selection `json:"selection,omitempty"`
+	Type          string               `json:"type"`
+	ClusterID     string               `json:"cluster_id,omitempty"`
+	NodeID        string               `json:"node_id,omitempty"`
+	IntegrationID string               `json:"integration_id,omitempty"`
+	TargetID      string               `json:"target_id,omitempty"`
+	Namespace     string               `json:"namespace,omitempty"`
+	Keep          int                  `json:"keep,omitempty"`
 }
 
 func decodePayload(raw json.RawMessage) (*CustomPayload, error) {
@@ -234,7 +236,17 @@ func (p *Platform) installCustom(s *Scheduler) {
 					return nil, badRequest("备份目标不存在")
 				}
 			}
-			return CustomPayload{Type: pl.Type, TargetID: pl.TargetID, ClusterID: pl.ClusterID}, nil
+			if pl.Selection != nil {
+				if pl.ClusterID != "" {
+					return nil, badRequest("Raft 快照不接受迁移包数据选项")
+				}
+				if p.ValidateBackupSelection != nil {
+					if err := p.ValidateBackupSelection(ctx, pl.Selection); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return CustomPayload{Type: pl.Type, TargetID: pl.TargetID, ClusterID: pl.ClusterID, Selection: pl.Selection}, nil
 		},
 		run: func(ctx context.Context, r *Run) (string, error) {
 			var pl CustomPayload
@@ -242,7 +254,7 @@ func (p *Platform) installCustom(s *Scheduler) {
 			if p.BackupTarget == nil {
 				return "", Skip("灾备服务不可用")
 			}
-			return p.BackupTarget(ctx, r, pl.TargetID, pl.ClusterID)
+			return p.BackupTarget(ctx, r, pl.TargetID, pl.ClusterID, pl.Selection)
 		},
 	}
 	s.mu.Unlock()

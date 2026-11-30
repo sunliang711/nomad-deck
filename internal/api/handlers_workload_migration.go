@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -47,26 +48,32 @@ func (a *API) workloadExport(w http.ResponseWriter, r *http.Request) {
 
 // workloadUpload keeps bounded uploads in memory, including plaintext bundles.
 func workloadUpload(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	const maxBody = migration.MaxWorkloadBundle + (128 << 10)
+	const maxBody = migration.MaxBundleSize + (1 << 20)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	if err := r.ParseMultipartForm(maxBody); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "无法读取工作负载迁移包，文件上限为 64 MiB")
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "无法读取迁移包")
 		return nil, false
 	}
 	defer r.MultipartForm.RemoveAll()
 	f, h, err := r.FormFile("file")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "请选择工作负载迁移包")
+		writeError(w, http.StatusBadRequest, "invalid_argument", "请选择迁移包")
 		return nil, false
 	}
 	defer f.Close()
-	if h.Size > migration.MaxWorkloadBundle {
-		writeError(w, http.StatusRequestEntityTooLarge, "invalid_argument", "工作负载迁移包最大为 64 MiB")
+	reader := bufio.NewReader(f)
+	magic, _ := reader.Peek(len(migration.Magic))
+	var data []byte
+	if string(magic) == migration.Magic {
+		data, err = migration.ReadWorkloadBundle(io.NopCloser(reader), r.FormValue("passphrase"))
+	} else if h.Size <= migration.MaxWorkloadBundle && string(magic) == "NDWL" {
+		data, err = io.ReadAll(reader)
+	} else {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "无效的迁移包")
 		return nil, false
 	}
-	data, err := io.ReadAll(f)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "无法读取工作负载迁移包")
+		writeError(w, http.StatusBadRequest, "invalid_argument", "无法读取工作负载，检查迁移包与口令")
 		return nil, false
 	}
 	return data, true

@@ -115,7 +115,7 @@ func TestMigrationReplace(t *testing.T) {
 		t.Fatalf("short passphrase: %d", code)
 	}
 	// Unencrypted export (empty passphrase) + preview round-trip.
-	code, plainBundle := sroot.raw("POST", "/api/v1/migration/export", map[string]any{"current_password": adminPass, "passphrase": ""})
+	code, plainBundle := sroot.raw("POST", "/api/v1/migration/export", map[string]any{"current_password": adminPass, "passphrase": "", "selection": map[string]any{"items": []string{"audit_logs"}}})
 	if code != 200 || len(plainBundle) < 100 {
 		t.Fatalf("unencrypted export: %d", code)
 	}
@@ -232,7 +232,8 @@ func TestMigrationMerge(t *testing.T) {
 	src := newEnv(t)
 	sroot := src.setup(t)
 	cid := seedSource(t, src, sroot, "src")
-	_, bundle := sroot.raw("POST", "/api/v1/migration/export", map[string]any{"current_password": adminPass, "passphrase": bundlePass})
+	_, bundle := sroot.raw("POST", "/api/v1/migration/export", map[string]any{"current_password": adminPass, "passphrase": bundlePass,
+		"selection": map[string]any{"items": []string{"infrastructure", "job_templates", "cron_jobs"}}})
 
 	dst := newEnv(t)
 	droot := dst.setup(t)

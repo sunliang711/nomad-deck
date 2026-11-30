@@ -62,8 +62,10 @@ type Workloads struct {
 
 // WorkloadScope binds a migration to a Nomad/Vault integration and namespace.
 type WorkloadScope struct {
-	IntegrationID string `json:"integration_id"`
-	Namespace     string `json:"namespace"`
+	IntegrationID  string `json:"integration_id,omitempty"`
+	NomadClusterID string `json:"nomad_cluster_id,omitempty"`
+	VaultClusterID string `json:"vault_cluster_id,omitempty"`
+	Namespace      string `json:"namespace"`
 }
 
 // WorkloadExport chooses exact Vault KV paths and optional records.
@@ -274,94 +276,112 @@ func workloadPaths(items []jobs.MigrationJob, roles []*db.IntegrationRole, polic
 }
 
 // workloadSource reads the selected Jobs and the effective JWT roles from Vault.
-func (s *Workloads) workloadSource(ctx context.Context, scope WorkloadScope) (*workloadArchive, *WorkloadSource, *vault.Client, error) {
-	i, err := s.workloadIntegration(ctx, scope.IntegrationID)
+func (s *Workloads) workloadSource(ctx context.Context, scope WorkloadScope, selection *Selection) (*workloadArchive, *WorkloadSource, *vault.Client, error) {
+	jobsSelected := selection == nil || selection.has(SelectJobs)
+	rolesSelected := selection == nil || selection.has(SelectRoles)
+	kvSelected := selection == nil || selection.has(SelectKV)
+	i, err := s.resolveWorkloadScope(ctx, scope, jobsSelected, kvSelected, rolesSelected)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if scope.Namespace == "" {
 		scope.Namespace = "*"
 	}
-	items, err := s.Jobs.MigrationJobs(ctx, i.SourceClusterID, scope.Namespace)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	sort.Slice(items, func(a, b int) bool {
-		if items[a].Namespace != items[b].Namespace {
-			return items[a].Namespace < items[b].Namespace
+	archive := &workloadArchive{Version: workloadVersion, Namespace: scope.Namespace, Policies: map[string]string{}}
+	rep := &WorkloadSource{Jobs: []WorkloadItem{}, Roles: []string{}, Paths: []string{}, Warnings: []string{}}
+	if jobsSelected {
+		items, err := s.Jobs.MigrationJobs(ctx, i.SourceClusterID, scope.Namespace)
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		return items[a].ID < items[b].ID
-	})
+		sort.Slice(items, func(a, b int) bool {
+			if items[a].Namespace != items[b].Namespace {
+				return items[a].Namespace < items[b].Namespace
+			}
+			return items[a].ID < items[b].ID
+		})
+		archive.Jobs = items
+		for _, job := range items {
+			rep.Jobs = append(rep.Jobs, workloadJobItem(job))
+		}
+	}
+	if !rolesSelected && !kvSelected {
+		rep.Review = s.workloadSourceReview(i, archive, nil)
+		return archive, rep, nil, nil
+	}
 	vc, err := s.Vault.AdminClient(ctx, i.TargetClusterID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	mounts, err := vc.ListAuth(ctx)
-	if err != nil || mounts[i.AuthPath+"/"].Type != "jwt" || mounts[i.AuthPath+"/"].Accessor == "" {
-		return nil, nil, nil, badRequest("源 Vault 的 JWT Auth 挂载不可用")
-	}
-	archive := &workloadArchive{Version: workloadVersion, Namespace: scope.Namespace, MountAccessor: mounts[i.AuthPath+"/"].Accessor, Jobs: items, Policies: map[string]string{}}
-	rep := &WorkloadSource{Jobs: []WorkloadItem{}, Roles: []string{}, Paths: []string{}, Warnings: []string{}}
-	for _, j := range items {
-		rep.Jobs = append(rep.Jobs, workloadJobItem(j))
-	}
-	var list struct {
-		Data struct {
-			Keys []string `json:"keys"`
-		} `json:"data"`
-	}
-	err = vc.Request(ctx, "LIST", "auth/"+url.PathEscape(i.AuthPath)+"/role", nil, &list)
-	if err != nil && vault.StatusOf(err) != 404 {
-		return nil, nil, nil, badRequest("无法列出源 Vault JWT Role")
-	}
-	sort.Strings(list.Data.Keys)
-	for _, name := range list.Data.Keys {
-		var role struct {
-			Data map[string]any `json:"data"`
+	var inScope []*db.IntegrationRole
+	if rolesSelected {
+		mounts, err := vc.ListAuth(ctx)
+		if err != nil || mounts[i.AuthPath+"/"].Type != "jwt" || mounts[i.AuthPath+"/"].Accessor == "" {
+			return nil, nil, nil, badRequest("源 Vault 的 JWT Auth 挂载不可用")
 		}
-		if !workloadName.MatchString(name) || vc.Request(ctx, http.MethodGet, workloadRolePath(i.AuthPath, name), nil, &role) != nil || role.Data == nil {
-			return nil, nil, nil, badRequest("无法读取源 Vault JWT Role")
+		archive.MountAccessor = mounts[i.AuthPath+"/"].Accessor
+		var list struct {
+			Data struct {
+				Keys []string `json:"keys"`
+			} `json:"data"`
 		}
-		if role.Data["role_type"] != "jwt" || !workloadRoleInNamespace(role.Data, scope.Namespace) {
-			continue
+		err = vc.Request(ctx, "LIST", "auth/"+url.PathEscape(i.AuthPath)+"/role", nil, &list)
+		if err != nil && vault.StatusOf(err) != 404 {
+			return nil, nil, nil, badRequest("无法列出源 Vault JWT Role")
 		}
-		archive.Roles = append(archive.Roles, workloadRole{Name: name, Data: role.Data})
-		rep.Roles = append(rep.Roles, name)
+		sort.Strings(list.Data.Keys)
+		for _, name := range list.Data.Keys {
+			var role struct {
+				Data map[string]any `json:"data"`
+			}
+			if !workloadName.MatchString(name) || vc.Request(ctx, http.MethodGet, workloadRolePath(i.AuthPath, name), nil, &role) != nil || role.Data == nil {
+				return nil, nil, nil, badRequest("无法读取源 Vault JWT Role")
+			}
+			if role.Data["role_type"] != "jwt" || !workloadRoleInNamespace(role.Data, scope.Namespace) {
+				continue
+			}
+			archive.Roles = append(archive.Roles, workloadRole{Name: name, Data: role.Data})
+			rep.Roles = append(rep.Roles, name)
+		}
+		desired, err := db.ListRoles(ctx, s.DB.Reader, i.ID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		selected := make(map[string]bool, len(rep.Roles))
+		for _, name := range rep.Roles {
+			selected[name] = true
+		}
+		inScope = desired[:0]
+		for _, role := range desired {
+			if selected[role.RoleName] {
+				inScope = append(inScope, role)
+			}
+		}
+		for _, role := range archive.Roles {
+			for _, name := range workloadRolePolicies(role.Data) {
+				if name == "default" {
+					continue
+				}
+				if !workloadName.MatchString(name) || name == "root" || name == vault.AdminPolicyName {
+					return nil, nil, nil, badRequest("JWT Role 引用了不支持迁移的 Policy")
+				}
+				if _, exists := archive.Policies[name]; exists {
+					continue
+				}
+				policy, err := vc.GetPolicy(ctx, name)
+				if err != nil {
+					return nil, nil, nil, badRequest("无法读取 Vault Policy %s", name)
+				}
+				archive.Policies[name] = policy
+			}
+		}
 	}
-	desired, err := db.ListRoles(ctx, s.DB.Reader, i.ID)
-	if err != nil {
-		return nil, nil, nil, err
+	if !kvSelected {
+		rep.Review = s.workloadSourceReview(i, archive, nil)
+		return archive, rep, vc, nil
 	}
 	var dynamic bool
-	selected := make(map[string]bool, len(rep.Roles))
-	for _, name := range rep.Roles {
-		selected[name] = true
-	}
-	inScope := desired[:0]
-	for _, role := range desired {
-		if selected[role.RoleName] {
-			inScope = append(inScope, role)
-		}
-	}
-	for _, role := range archive.Roles {
-		for _, name := range workloadRolePolicies(role.Data) {
-			if name == "default" {
-				continue
-			}
-			if !workloadName.MatchString(name) || name == "root" || name == vault.AdminPolicyName {
-				return nil, nil, nil, badRequest("JWT Role 引用了不支持迁移的 Policy")
-			}
-			if _, exists := archive.Policies[name]; exists {
-				continue
-			}
-			policy, err := vc.GetPolicy(ctx, name)
-			if err != nil {
-				return nil, nil, nil, badRequest("无法读取 Vault Policy %s", name)
-			}
-			archive.Policies[name] = policy
-		}
-	}
-	rep.Paths, dynamic = workloadPaths(items, inScope, archive.Policies)
+	rep.Paths, dynamic = workloadPaths(archive.Jobs, inScope, archive.Policies)
 	kvMounts, err := vc.ListMounts(ctx)
 	if err != nil {
 		return nil, nil, nil, badRequest("无法读取源 Vault KV 挂载")
@@ -394,7 +414,7 @@ func (s *Workloads) workloadSourceReview(i *db.Integration, a *workloadArchive, 
 
 // SourcePreview prepares the export review without returning secret values.
 func (s *Workloads) SourcePreview(ctx context.Context, scope WorkloadScope) (*WorkloadSource, error) {
-	_, report, _, err := s.workloadSource(ctx, scope)
+	_, report, _, err := s.workloadSource(ctx, scope, nil)
 	return report, err
 }
 
@@ -403,38 +423,8 @@ func (s *Workloads) Export(ctx context.Context, actor audit.Actor, opt WorkloadE
 	if opt.Passphrase != "" && len(opt.Passphrase) < vaultbackup.MinPassphrase {
 		return nil, badRequest("迁移口令至少 %d 个字符", vaultbackup.MinPassphrase)
 	}
-	archive, report, vc, err := s.workloadSource(ctx, opt.WorkloadScope)
+	archive, err := s.collectWorkload(ctx, opt, nil)
 	if err != nil {
-		return nil, err
-	}
-	if !hmac.Equal([]byte(opt.Review), []byte(report.Review)) {
-		return nil, conflict("source_review_stale", "源资源已变化，请重新检查导出范围")
-	}
-	mounts, err := vc.ListMounts(ctx)
-	if err != nil {
-		return nil, badRequest("无法读取源 Vault KV 挂载")
-	}
-	seen := map[string]bool{}
-	for _, value := range opt.Paths {
-		mount, path, ok := splitWorkloadPath(value)
-		if !ok || mounts[mount+"/"].Type != "kv" || mounts[mount+"/"].Options["version"] != "2" {
-			return nil, badRequest("请填写已有的 KV v2 路径（mount/path）")
-		}
-		if seen[value] {
-			continue
-		}
-		seen[value] = true
-		secret, err := vc.KVReadMigrationData(ctx, mount, path)
-		if err != nil || secret == nil {
-			return nil, badRequest("无法读取 KV 路径 %s 的当前版本", value)
-		}
-		archive.Secrets = append(archive.Secrets, workloadKV{Path: value, Data: secret})
-	}
-	archive.Records, err = s.exportWorkloadRecords(ctx, opt.Include)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateWorkload(archive); err != nil {
 		return nil, err
 	}
 	plain, err := json.Marshal(archive)
@@ -453,12 +443,56 @@ func (s *Workloads) Export(ctx context.Context, actor audit.Actor, opt WorkloadE
 	return out.Bytes(), nil
 }
 
+// collectWorkload reads the selected live resources before the bundle is written.
+func (s *Workloads) collectWorkload(ctx context.Context, opt WorkloadExport, selection *Selection) (*workloadArchive, error) {
+	archive, report, vc, err := s.workloadSource(ctx, opt.WorkloadScope, selection)
+	if err != nil {
+		return nil, err
+	}
+	if (selection == nil || opt.Review != "") && !hmac.Equal([]byte(opt.Review), []byte(report.Review)) {
+		return nil, conflict("source_review_stale", "源资源已变化，请重新检查导出范围")
+	}
+	if len(opt.Paths) > 0 && (selection == nil || selection.has(SelectKV)) {
+		mounts, err := vc.ListMounts(ctx)
+		if err != nil {
+			return nil, badRequest("无法读取源 Vault KV 挂载")
+		}
+		seen := map[string]bool{}
+		for _, value := range opt.Paths {
+			mount, path, ok := splitWorkloadPath(value)
+			if !ok || mounts[mount+"/"].Type != "kv" || mounts[mount+"/"].Options["version"] != "2" {
+				return nil, badRequest("请填写已有的 KV v2 路径（mount/path）")
+			}
+			if seen[value] {
+				continue
+			}
+			seen[value] = true
+			secret, err := vc.KVReadMigrationData(ctx, mount, path)
+			if err != nil || secret == nil {
+				return nil, badRequest("无法读取 KV 路径 %s 的当前版本", value)
+			}
+			archive.Secrets = append(archive.Secrets, workloadKV{Path: value, Data: secret})
+		}
+	}
+	archive.Records, err = s.exportWorkloadRecords(ctx, opt.Include)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateWorkload(archive); err != nil {
+		return nil, err
+	}
+	return archive, nil
+}
+
 // openWorkload authenticates the payload and rejects unsupported or oversized archives.
 func openWorkload(data []byte, passphrase string) (*workloadArchive, error) {
 	if len(data) > MaxWorkloadBundle {
 		return nil, badRequest("工作负载迁移包超过大小上限")
 	}
 	// Accept only the KDF parameters emitted by this archive version.
+	if len(data) > 0 && data[0] == '{' {
+		return decodeWorkload(bytes.NewReader(data))
+	}
 	if len(data) >= 5 && data[4] == 1 && (len(data) < 15 || binary.BigEndian.Uint32(data[5:9]) != vaultbackup.DefaultTime ||
 		binary.BigEndian.Uint32(data[9:13]) != vaultbackup.DefaultMemory || data[13] != vaultbackup.DefaultThreads || data[14] != 16) {
 		return nil, badRequest("工作负载迁移包加密参数无效")
@@ -468,6 +502,11 @@ func openWorkload(data []byte, passphrase string) (*workloadArchive, error) {
 		return nil, badRequest("工作负载迁移包损坏、格式不符或口令有误")
 	}
 	defer body.Close()
+	return decodeWorkload(body)
+}
+
+// decodeWorkload checks the JSON payload of either bundle format.
+func decodeWorkload(body io.Reader) (*workloadArchive, error) {
 	var archive workloadArchive
 	dec := json.NewDecoder(io.LimitReader(body, MaxWorkloadBundle+1))
 	dec.DisallowUnknownFields()
@@ -492,7 +531,7 @@ func workloadFingerprint(value any) string {
 
 // validateWorkload checks resource refs and rejects duplicate or incomplete entries.
 func validateWorkload(a *workloadArchive) error {
-	if a.Version != workloadVersion || !workloadName.MatchString(a.MountAccessor) {
+	if a.Version != workloadVersion || (a.MountAccessor != "" || len(a.Roles)+len(a.Policies) > 0) && !workloadName.MatchString(a.MountAccessor) {
 		return badRequest("工作负载迁移包格式不受支持")
 	}
 	seen := map[string]bool{}

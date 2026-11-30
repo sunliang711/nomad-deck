@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,45 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 	}
 	if err := db.InsertAdmin(ctx, src.DB.Writer, &db.Admin{ID: "existing", Username: "existing-admin", PasswordHash: hash, Role: db.RoleAdmin, CreatedAt: now}); err != nil {
 		t.Fatal(err)
+	}
+	// Exercise the single-file selection through the control-plane bundle writer and reader.
+	migration := &Service{DB: src.DB, Keys: src.Keys, Audit: src.Audit, Ops: src.Ops, DataDir: src.Dir, Workloads: s}
+	link, err := s.workloadIntegration(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		selection       Selection
+		jobs, roles, kv int
+	}{
+		{Selection{Items: []string{SelectJobs}, WorkloadScope: WorkloadScope{NomadClusterID: src.Cluster.ID}}, 2, 0, 0},
+		{Selection{Items: []string{SelectRoles}, WorkloadScope: WorkloadScope{IntegrationID: source}}, 0, 1, 0},
+		{Selection{Items: []string{SelectKV}, WorkloadScope: WorkloadScope{VaultClusterID: link.TargetClusterID}, Paths: []string{"secret/app/demo"}}, 0, 0, 1},
+		{Selection{Items: []string{SelectJobs, SelectRoles, SelectKV, "admins"}, WorkloadScope: WorkloadScope{IntegrationID: source}, Paths: []string{"secret/app/demo"}}, 2, 1, 1},
+	} {
+		var out bytes.Buffer
+		manifest, err := migration.Export(ctx, ExportOptions{Selection: &tc.selection, Passphrase: "fixture-bundle-pass"}, &out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tables := []string{}
+		if tc.selection.has("admins") {
+			tables = append(tables, "admins")
+		}
+		if !slices.Equal(manifest.Tables, tables) || bytes.Contains(out.Bytes(), []byte("fixture-private")) {
+			t.Fatalf("unexpected selected bundle manifest: %v", manifest.Tables)
+		}
+		payload, err := ReadWorkloadBundle(io.NopCloser(bytes.NewReader(out.Bytes())), "fixture-bundle-pass")
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive, err := openWorkload(payload, "")
+		if err != nil || len(archive.Jobs) != tc.jobs || len(archive.Roles) != tc.roles || len(archive.Secrets) != tc.kv {
+			t.Fatalf("incorrect workload selection for %v: %v", tc.selection.Items, err)
+		}
+	}
+	if _, err := migration.Export(ctx, ExportOptions{Selection: &Selection{}}, io.Discard); err == nil {
+		t.Fatal("accepted an empty bundle selection")
 	}
 	review, err := s.SourcePreview(ctx, WorkloadScope{IntegrationID: source, Namespace: "*"})
 	if err != nil || len(review.Paths) != 1 || review.Paths[0] != "secret/app/demo" {

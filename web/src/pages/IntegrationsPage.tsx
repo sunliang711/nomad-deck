@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { apiDelete, apiGet, apiPost, apiPut } from '../lib/api';
+import { api, apiDelete, ApiError, apiGet, apiPost, apiPut } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import {
   buildCustomPolicyPreset,
@@ -79,6 +79,65 @@ const STAGE_LABELS: Record<string, { zh: string; en: string }> = {
   '4-vault-role': { zh: '4. Role 与 Policy', en: '4. Roles & Policies' },
   '5-login': { zh: '5. 真实任务登录验证', en: '5. Live Job Login Test' },
 };
+
+function RoleSecretPathStatus({ value, vaultId }: { value: string; vaultId?: string }) {
+  const { tr } = useI18n();
+  const { mount, path, isWildcard } = parseKVPath(value);
+  const canCheck = Boolean(vaultId && path && !isWildcard && !value.includes(','));
+  const [result, setResult] = useState<'checking' | 'exists' | 'missing' | 'unknown'>('checking');
+
+  useEffect(() => {
+    if (!canCheck || !vaultId) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ mount, path });
+    const timer = window.setTimeout(async () => {
+      try {
+        const { metadata } = await api<{
+          metadata?: {
+            current_version?: number;
+            versions?: Record<string, { deletion_time?: string; destroyed?: boolean }>;
+          };
+        }>(
+          `/api/v1/vault/${encodeURIComponent(vaultId)}/kv/metadata?${query}`,
+          { signal: controller.signal },
+          { skipAuthPrompt: true },
+        );
+        if (controller.signal.aborted) return;
+        const current = metadata?.current_version;
+        if (current === 0) {
+          setResult('missing');
+          return;
+        }
+        const version = current ? metadata?.versions?.[current] : undefined;
+        if (!version) {
+          setResult('unknown');
+          return;
+        }
+        const deleted = version.deletion_time && Date.parse(version.deletion_time) <= Date.now();
+        setResult(version.destroyed || deleted ? 'missing' : 'exists');
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setResult(error instanceof ApiError && error.status === 404 && error.code === 'not_found' ? 'missing' : 'unknown');
+        }
+      }
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canCheck, mount, path, vaultId]);
+
+  if (!value.trim()) return null;
+  const status = isWildcard ? 'wildcard' : canCheck ? result : 'unknown';
+  const statuses = {
+    checking: { tone: 'neutral', label: tr('检查中', 'Checking') },
+    exists: { tone: 'green', label: tr('已存在', 'Exists') },
+    missing: { tone: 'amber', label: tr('不存在', 'Missing') },
+    unknown: { tone: 'neutral', label: tr('无法确认', 'Could Not Verify') },
+    wildcard: { tone: 'blue', label: tr('通配路径', 'Wildcard Path') },
+  } as const;
+  return <span role="status" className="shrink-0"><Badge tone={statuses[status].tone}>{statuses[status].label}</Badge></span>;
+}
 
 export function IntegrationsPage() {
   const { isAdmin } = useAuth();
@@ -398,6 +457,15 @@ export function IntegrationsPage() {
     setShowRole(true);
   };
 
+  const updateRoleSecretPath = (index: number, value: string | null) => {
+    setRoleForm((prev) => {
+      const paths = prev.secret_paths.split('\n');
+      if (value === null) paths.splice(index, 1);
+      else paths[index] = value;
+      return { ...prev, secret_paths: paths.join('\n') };
+    });
+  };
+
   const applyCustomPolicyPreset = async (presetId: CustomPolicyPresetId) => {
     const { hcl, suggestedSecretPaths } = buildCustomPolicyPreset(presetId, {
       fallbackMount: vaultMounts[0] || 'secret',
@@ -694,6 +762,7 @@ export function IntegrationsPage() {
   ];
 
   // Role form live path preview
+  const roleSecretPathRows = roleForm.secret_paths.split('\n');
   const roleParsedPreviews = roleForm.secret_paths
     .split(/[,\r\n]+/)
     .map((s) => s.trim())
@@ -1468,13 +1537,19 @@ export function IntegrationsPage() {
               setRoleForm((prev) => {
                 const defaultMount = vaultMounts[0] || 'secret';
                 const previousDefaultPath = `${defaultMount}/apps/${prev.role_name.trim() || 'app'}`;
+                const paths = prev.secret_paths.split('\n');
+                const filled = paths.filter((path) => path.trim());
                 // 仅同步空路径或上一次的默认路径，保留用户自定义的内容。
                 const syncSecretPath = prev.policy_mode === 'explicit'
-                  && (!prev.secret_paths.trim() || prev.secret_paths === previousDefaultPath);
+                  && (filled.length === 0 || (filled.length === 1 && filled[0] === previousDefaultPath));
+                if (syncSecretPath) {
+                  const firstFilled = Math.max(paths.findIndex((path) => path.trim()), 0);
+                  paths[firstFilled] = `${defaultMount}/apps/${roleName.trim() || 'app'}`;
+                }
                 return {
                   ...prev,
                   role_name: roleName,
-                  secret_paths: syncSecretPath ? `${defaultMount}/apps/${roleName.trim() || 'app'}` : prev.secret_paths,
+                  secret_paths: syncSecretPath ? paths.join('\n') : prev.secret_paths,
                 };
               });
             }}
@@ -1502,20 +1577,54 @@ export function IntegrationsPage() {
                 onChange={(e) => setRoleForm({ ...roleForm, secret_paths: e.target.value })}
               />
             ) : (
-              <label className="block space-y-1.5">
-                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">{tr('允许读取的 Secret 路径', 'Allowed Secret Paths')}</span>
-                <textarea
-                  className="w-full resize-y rounded-lg border border-[#dce3ee] bg-white px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  rows={4}
-                  placeholder={'secret/apps/postgres\nsecret/apps/mysql\nsecret/apps/*'}
-                  required={!roleForm.custom_policy_hcl.trim()}
-                  value={roleForm.secret_paths}
-                  onChange={(e) => setRoleForm({ ...roleForm, secret_paths: e.target.value })}
-                />
+              <fieldset className="min-w-0 space-y-1.5">
+                <legend className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">{tr('允许读取的 Secret 路径', 'Allowed Secret Paths')}</legend>
+                {roleSecretPathRows.map((path, index) => (
+                  <div key={index} className="flex items-center gap-2">
+                    <input
+                      aria-label={tr(`Secret 路径 ${index + 1}`, `Secret Path ${index + 1}`)}
+                      className="min-w-0 flex-1 rounded-lg border border-[#dce3ee] bg-white px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      placeholder="secret/apps/postgres"
+                      required={index === 0 && roleParsedPreviews.length === 0 && !roleForm.custom_policy_hcl.trim()}
+                      value={path}
+                      onChange={(e) => updateRoleSecretPath(index, e.target.value)}
+                      onBlur={(e) => {
+                        const value = e.currentTarget.value;
+                        if (value.includes(',')) {
+                          updateRoleSecretPath(index, value.split(',').map((p) => p.trim()).filter(Boolean).join('\n'));
+                        }
+                      }}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData('text');
+                        if (!/[,\r\n]/.test(pasted)) return;
+                        e.preventDefault();
+                        const { value, selectionStart, selectionEnd } = e.currentTarget;
+                        const combined = value.slice(0, selectionStart ?? 0) + pasted + value.slice(selectionEnd ?? value.length);
+                        updateRoleSecretPath(index, combined.split(/[,\r\n]+/).map((p) => p.trim()).filter(Boolean).join('\n'));
+                      }}
+                    />
+                    <RoleSecretPathStatus
+                      key={JSON.stringify([selected?.target_cluster_id, path])}
+                      value={path}
+                      vaultId={selected?.target_cluster_id}
+                    />
+                    <Button
+                      size="sm"
+                      aria-label={tr(`删除 Secret 路径 ${index + 1}`, `Remove Secret Path ${index + 1}`)}
+                      onClick={() => updateRoleSecretPath(index, null)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                ))}
+                <Button size="sm" onClick={() => setRoleForm((prev) => ({ ...prev, secret_paths: `${prev.secret_paths}\n` }))}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  {tr('添加路径', 'Add Path')}
+                </Button>
                 <span className="block text-xs text-slate-500">
-                  {tr('格式「挂载名/密钥路径」，每行一条，也支持逗号分隔（不要写 data/）。注意：路径按精确匹配生效，不会自动包含子路径（如填 secret/apps 只能读 apps 本身，读不到 secret/apps/app）；需读子路径请写全路径，或末尾加 /* 放行整目录（如 secret/apps/*）。', 'Format: "<mount>/<path>", one per line or comma-separated (omit data/). Exact paths do not cover nested keys; use /* at the end (e.g. secret/apps/*) to allow a directory.')}
+                  {tr('格式为「挂载名/密钥路径」，可粘贴多行或逗号分隔的路径（省略 data/）。精确路径授权单个 Secret，末尾加 /* 可授权目录下的子路径（例如 secret/apps/*）。状态仅供参考，可以先保存 Role，再创建 Secret。', 'Use "<mount>/<path>" and omit data/. Paste multiple paths separated by newlines or commas. Exact paths grant access to one secret. Append /* (e.g. secret/apps/*) to allow child paths. You can save the role before creating the secret.')}
                 </span>
-              </label>
+              </fieldset>
             )}
             {vaultMounts.length > 0 && (
               <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">

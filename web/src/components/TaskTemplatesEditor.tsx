@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
-import { ChevronRight, FileCode2, Folder, FolderOpen, FolderPlus, Info, Plus, Search, Settings2, Trash2, X } from 'lucide-react';
+import { ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, FolderPlus, Info, Search, Settings2, Trash2, X } from 'lucide-react';
 import type { HCLDocument, NodePath } from '../lib/hclBuilder';
 import {
   getAttrExpr,
@@ -266,6 +266,22 @@ export function TaskTemplatesEditor(props: Props) {
       setCreationError(ex.message);
     }
   };
+  const renderCreateActions = (directory?: string) => {
+    if (props.readOnly) return null;
+    const fileLabel = directory === undefined ? tr('在顶层新建模板', 'Add a top-level template') : tr(`在 ${directory} 中新建模板`, `Add a template in ${directory}`);
+    const folderLabel = directory === undefined ? tr('新建顶层目录', 'Add a top-level directory') : tr(`在 ${directory} 中新建子目录`, `Add a subdirectory in ${directory}`);
+    const buttonClass = 'grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-indigo-100 hover:text-indigo-700 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500 dark:text-slate-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300';
+    return (
+      <div className="flex shrink-0 items-center gap-0.5 pr-1">
+        <button type="button" aria-label={fileLabel} title={fileLabel} onClick={() => beginCreate(directory ?? '.')} className={buttonClass}>
+          <FilePlus2 aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" aria-label={folderLabel} title={folderLabel} onClick={() => beginCreate(directory ?? '.', 'directory')} className={buttonClass}>
+          <FolderPlus aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  };
   const renderFile = (file: TemplateFileEntry) => {
     const env = parseLiteralBool(getAttrExpr(props.document, file.path, 'env')) ?? false;
     const mounting = templateFileMount(props.document, props.taskPath, file.path);
@@ -310,7 +326,7 @@ export function TaskTemplatesEditor(props: Props) {
             <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
             <span className="shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300" title={tr(`${files.length} 个直属文件`, `${files.length} direct files`)}>{files.length}</span>
           </button>
-          {!props.readOnly && directory && !directory.startsWith('/') && <button type="button" aria-label={tr(`在 ${directory} 中新建文件`, `Create file in ${directory}`)} title={tr('在此目录新建文件', 'Create file in this directory')} onClick={() => beginCreate(directory)} className="mr-1 shrink-0 rounded-md p-1 text-slate-500 hover:bg-indigo-100 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"><Plus className="h-3.5 w-3.5" /></button>}
+          {directory && (directory === '.' || parentDirectories.includes(directory)) && renderCreateActions(directory)}
         </div>
         <div id={contentsId} hidden={!expanded} className={`my-1 space-y-0.5 ${depth < 5 ? 'ml-2 border-l border-slate-200 pl-1.5 dark:border-slate-700' : ''}`}>
           {expanded && <>
@@ -323,25 +339,17 @@ export function TaskTemplatesEditor(props: Props) {
   };
   return (
     <div className="@container space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"><FolderOpen className="h-4 w-4" /></span>
-          <div className="min-w-0 space-y-1">
-            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{tr(`配置文件与环境变量模板（${templates.length}）`, `File & environment templates (${templates.length})`)}</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr(`${directoryCount} 个目录`, `${directoryCount} directories`)}</p>
-          </div>
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"><FolderOpen className="h-4 w-4" /></span>
+        <div className="min-w-0 space-y-1">
+          <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{tr(`配置文件与环境变量模板（${templates.length}）`, `File & environment templates (${templates.length})`)}</h3>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr(`${directoryCount} 个目录`, `${directoryCount} directories`)}</p>
         </div>
-        {!props.readOnly && (
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => beginCreate(activeDirectory && parentDirectories.includes(activeDirectory) ? activeDirectory : '.', 'directory')}><FolderPlus className="h-3.5 w-3.5" />{tr('新增目录', 'Add Directory')}</Button>
-            <Button size="sm" variant="primary" onClick={() => beginCreate(activeGroup?.directory || 'local')}><Plus className="h-3.5 w-3.5" />{tr('新增模板', 'Add Template')}</Button>
-          </div>
-        )}
       </div>
       {!props.readOnly && creation && (
         <div key={creation.kind} role="group" aria-label={creation.kind === 'directory' ? tr('新建模板目录', 'Create template directory') : tr('新建模板文件', 'Create template file')} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 dark:border-indigo-500/40 dark:bg-indigo-500/5">
           <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-200">
-            {creation.kind === 'directory' ? <><FolderPlus className="h-3.5 w-3.5" />{tr('新建模板目录', 'Create template directory')}</> : <><Plus className="h-3.5 w-3.5" />{tr('新建模板文件', 'Create template file')}</>}
+            {creation.kind === 'directory' ? <><FolderPlus className="h-3.5 w-3.5" />{tr('新建模板目录', 'Create template directory')}</> : <><FilePlus2 className="h-3.5 w-3.5" />{tr('新建模板文件', 'Create template file')}</>}
           </div>
           <div className="grid grid-cols-1 gap-2 @min-[480px]:grid-cols-2">
             {creation.kind === 'directory' ? (
@@ -363,27 +371,34 @@ export function TaskTemplatesEditor(props: Props) {
           <ErrorAlert message={creationError} onClose={() => setCreationError('')} />
         </div>
       )}
-      {active ? (
-        <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[clamp(240px,32cqw,320px)_minmax(0,1fr)]">
-          <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/30">
-            <div className="space-y-2 border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
-              <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <span>{tr('文件目录', 'File explorer')}</span>
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[clamp(240px,32cqw,320px)_minmax(0,1fr)]">
+        <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/30">
+          <div className={`space-y-2 px-3 py-2.5 ${active ? 'border-b border-slate-200 dark:border-slate-800' : ''}`}>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <span>{tr('文件目录', 'File explorer')}</span>
+              <div className="flex items-center gap-2">
                 <span aria-live="polite" className="text-[11px] font-normal tabular-nums text-slate-500 dark:text-slate-400">{query
                   ? tr(`${visibleFileCount} / ${templates.length} 个文件`, `${visibleFileCount} / ${templates.length} files`)
                   : tr(`${templates.length} 个文件`, `${templates.length} files`)}</span>
+                {renderCreateActions()}
               </div>
+            </div>
+            {active && (
               <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-500 focus-within:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:focus-within:border-indigo-400">
                 <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                 <input ref={searchInput} type="text" value={search} onChange={(event) => updateSearch(event.target.value)} placeholder={tr('筛选目录或文件名', 'Filter paths or filenames')} aria-label={tr('筛选目录或文件名', 'Filter paths or filenames')} className="h-8 min-w-0 flex-1 bg-transparent text-xs text-slate-800 outline-none placeholder:text-slate-500 dark:text-slate-100 dark:placeholder:text-slate-400" />
                 {search && <button type="button" onClick={() => { updateSearch(''); searchInput.current?.focus(); }} aria-label={tr('清除筛选', 'Clear filter')} className="shrink-0 rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-3.5 w-3.5" /></button>}
               </div>
-            </div>
+            )}
+          </div>
+          {active && (
             <div ref={fileList} role="group" aria-label={tr('模板文件列表', 'Template file list')} className="max-h-56 space-y-0.5 overflow-y-auto p-2 @min-[760px]:max-h-[min(30rem,52vh)]">
               {!visibleGroups.length && <p className="px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400">{tr('没有匹配的目录或文件', 'No matching directories or files')}</p>}
               {visibleRoots.map((node, nodeIndex) => renderDirectory(node, explorerId, nodeIndex))}
             </div>
-          </div>
+          )}
+        </div>
+        {active ? (
           <div className="@container min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700/80 dark:bg-slate-900/50 dark:shadow-none">
             <div className="flex items-center justify-between gap-3 rounded-t-xl border-b border-slate-200 bg-slate-50/70 px-3 py-3 sm:px-4 dark:border-slate-700/80 dark:bg-slate-800/40">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -400,8 +415,8 @@ export function TaskTemplatesEditor(props: Props) {
             </div>
             <TemplateEditor key={active.path.join('.')} {...props} path={active.path} beforeSwitch={beforeSwitch} />
           </div>
-        </div>
-      ) : <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-10 text-center dark:border-slate-700 dark:bg-slate-950/20"><FileCode2 className="h-7 w-7 text-slate-300 dark:text-slate-600" /><p className="text-xs text-slate-500">{tr('添加模板即可生成配置文件；普通配置无需绑定 Vault。', 'Add a template to generate a config file. Plain configuration does not require Vault.')}</p></div>}
+        ) : <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-10 text-center dark:border-slate-700 dark:bg-slate-950/20"><FileCode2 className="h-7 w-7 text-slate-300 dark:text-slate-600" /><p className="text-xs text-slate-500">{tr('添加模板即可生成配置文件；普通配置无需绑定 Vault。', 'Add a template to generate a config file. Plain configuration does not require Vault.')}</p></div>}
+      </div>
       <p className="flex items-start gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" /><span>{tr('同一目录挂载可提供多个文件；应用是否加载文件，取决于 include、import 等配置。', 'A directory mount can provide multiple files; loading depends on include, import, or other application configuration.')}</span></p>
     </div>
   );

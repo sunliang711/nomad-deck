@@ -3765,7 +3765,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
 
       {/* Main Canvas + Optional Sticky Live HCL Split Pane */}
       <div className={`grid gap-4 items-start ${showPreview && widePreview ? 'grid-cols-[minmax(0,1fr)_minmax(300px,30%)]' : 'grid-cols-1'}`}>
-        <div className="min-w-0">
+        <div className="@container min-w-0">
           {viewMode === 'tree' ? (
             renderTreeWorkspace()
           ) : !jobPath ? (
@@ -3777,7 +3777,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               </Button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[172px_minmax(0,1fr)] items-start">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[clamp(172px,24cqw,220px)_minmax(0,1fr)] items-start">
               {/* Left: Visual Blueprint Navigator */}
               <div className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/50 lg:sticky lg:top-20">
                 <div className="flex items-center justify-between px-1">
@@ -3809,25 +3809,23 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     <button
                       type="button"
                       onClick={() => selectInForm(jobPath)}
-                      className={`w-full rounded-xl border p-2.5 text-left transition ${
+                      className={`group/blueprint w-full rounded-xl border p-2.5 text-left transition ${
                         active
                           ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
                           : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold truncate">
-                          <Layers className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{jName}</span>
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                            active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                          }`}
-                        >
-                          {jType}
-                        </span>
-                      </div>
+                      <span className="flex items-start gap-1.5 font-mono text-xs font-semibold" title={jName}>
+                        <Layers className="mt-px h-3.5 w-3.5 shrink-0" />
+                        <span className="line-clamp-2 min-w-0 wrap-anywhere group-focus-visible/blueprint:line-clamp-none">{jName}</span>
+                      </span>
+                      <span
+                        className={`mt-1 ml-5 inline-block max-w-[calc(100%-1.25rem)] wrap-anywhere rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                          active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {jType}
+                      </span>
                     </button>
                   );
                 })()}
@@ -3836,73 +3834,45 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 <div className="space-y-2 pl-2 border-l-2 border-slate-200 dark:border-slate-800">
                   {groups.map((grp) => {
                     const grpSelected = formTarget.kind === 'group' && samePath(formTarget.path, grp.path);
-                    const count = parseLiteralNumber(getAttrExpr(document, grp.path, 'count')) ?? 1;
+                    const grpName = grp.label || 'group';
                     const grpPorts = listGroupPorts(document, grp.path);
                     const grpTasks = listChildBlocks(document, grp.path, 'task');
                     return (
                       <div key={grp.path.join('.')} className="space-y-1.5">
-                        <div
-                          role="button"
-                          tabIndex={0}
+                        <button
+                          type="button"
                           aria-pressed={grpSelected}
                           onClick={() => selectInForm(grp.path)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              selectInForm(grp.path);
-                            }
-                          }}
-                          className={`group cursor-pointer select-none rounded-xl border p-2.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 ${
+                          className={`group/blueprint w-full cursor-pointer select-none rounded-xl border p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 ${
                             grpSelected
                               ? 'border-indigo-500 bg-indigo-50 text-indigo-950 shadow-sm dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-100'
                               : 'border-slate-200/90 bg-white text-slate-700 hover:border-indigo-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800/60'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-                              <Boxes className="h-4 w-4 shrink-0 text-sky-500" />
-                              <span className="truncate font-mono text-xs font-semibold">{grp.label || 'group'}</span>
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                ×{count}
-                              </span>
-                              {!readOnly && (
-                                <button
-                                  type="button"
-                                  title={tr('向此任务组添加新任务', 'Add task to this group')}
-                                  aria-label={tr(`向 ${grp.label} 添加任务`, `Add task to ${grp.label}`)}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    const res = addReadyTask(document, grp.path);
-                                    commit(res.document, res.path);
-                                  }}
-                                  className="rounded p-0.5 text-slate-400 hover:bg-indigo-100 hover:text-indigo-600 dark:hover:bg-indigo-500/20"
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                          <span className="flex items-start gap-1.5" title={grpName}>
+                            <Boxes className="h-4 w-4 shrink-0 text-sky-500" />
+                            <span className="line-clamp-2 min-w-0 wrap-anywhere font-mono text-xs font-semibold group-focus-visible/blueprint:line-clamp-none">{grpName}</span>
+                          </span>
                           {grpPorts.length > 0 && (
-                            <div className="mt-1.5 flex flex-wrap gap-1">
+                            <span className="mt-1.5 flex flex-wrap gap-1">
                               {grpPorts.slice(0, 3).map((p) => (
                                 <span
                                   key={p.path.join('.')}
-                                  className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 dark:bg-sky-500/15 dark:text-sky-300"
+                                  className="min-w-0 wrap-anywhere rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 dark:bg-sky-500/15 dark:text-sky-300"
                                 >
                                   {p.label}
                                   {p.staticPort ? `:${p.staticPort}` : ''}
                                 </span>
                               ))}
-                            </div>
+                            </span>
                           )}
-                        </div>
+                        </button>
 
                         {/* Nested tasks */}
                         <div className="space-y-1 pl-2.5 border-l border-slate-200 dark:border-slate-800">
                           {grpTasks.map((tk) => {
                             const tkSelected = formTarget.kind === 'task' && samePath(formTarget.path, tk.path);
+                            const taskName = tk.label || 'task';
                             const drv = parseLiteralString(getAttrExpr(document, tk.path, 'driver')) || 'docker';
                             const resBlk = findChildBlock(document, tk.path, 'resources');
                             const cpu = resBlk ? parseLiteralNumber(getAttrExpr(document, resBlk.path, 'cpu')) : undefined;
@@ -3914,24 +3884,22 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                                 key={tk.path.join('.')}
                                 type="button"
                                 onClick={() => selectInForm(tk.path)}
-                                className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
+                                className={`group/blueprint w-full rounded-lg border px-2.5 py-2 text-left transition ${
                                   tkSelected
                                     ? 'border-indigo-500 bg-indigo-50 text-indigo-950 shadow-sm dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-100'
                                     : 'border-slate-200/80 bg-white/90 text-slate-700 hover:border-indigo-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800/60'
                                 }`}
                               >
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                                    {isShellDriver ? (
-                                      <SquareTerminal className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                                    ) : (
-                                      <Container className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                                    )}
-                                    <span className="truncate font-mono text-xs font-medium">{tk.label || 'task'}</span>
-                                  </span>
-                                  <span className="font-mono text-[10px] text-slate-400 shrink-0">{drv}</span>
-                                </div>
-                                <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                                <span className="flex items-start gap-1.5" title={taskName}>
+                                  {isShellDriver ? (
+                                    <SquareTerminal className="mt-px h-3.5 w-3.5 shrink-0 text-amber-500" />
+                                  ) : (
+                                    <Container className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                                  )}
+                                  <span className="line-clamp-2 min-w-0 wrap-anywhere font-mono text-xs font-medium group-focus-visible/blueprint:line-clamp-none">{taskName}</span>
+                                </span>
+                                <span className="mt-1 ml-5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                  <span className="min-w-0 wrap-anywhere font-mono text-slate-400">{drv}</span>
                                   {(cpu || mem) && (
                                     <span className="font-mono">
                                       {cpu ?? '-'}MHz/{mem ?? '-'}M
@@ -3942,7 +3910,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                                       Vault
                                     </span>
                                   )}
-                                </div>
+                                </span>
                               </button>
                             );
                           })}

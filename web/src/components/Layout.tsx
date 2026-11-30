@@ -93,12 +93,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { unreadCount: notifUnreadCount, unreadErrorCount: notifUnreadErrorCount, markHistoryRead } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(readSidebarCollapsed);
+  const [navTooltip, setNavTooltip] = useState<{ index: number; top: number } | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const navigation = useRef<HTMLElement>(null);
   const loc = useLocation();
   const navigate = useNavigate();
 
   const toggleCollapsed = () => {
+    setNavTooltip(null);
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -113,6 +115,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const currentItem = navItems.find((n) => (n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to))) || navItems[0];
   const currentItemLabel = isEn ? currentItem.labelEn : currentItem.label;
   const versionLabel = version && version !== 'dev' && !version.startsWith('v') ? `v${version}` : version || 'dev';
+
+  const showNavTooltip = (anchor: HTMLAnchorElement, index: number) => {
+    if (!collapsed) return;
+    const { top, height } = anchor.getBoundingClientRect();
+    setNavTooltip({ index, top: top + height / 2 });
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -241,7 +249,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </a>
         </div>
 
-        <nav aria-label={tr('主导航', 'Main navigation')} className={`flex-1 py-3 overflow-y-auto ${collapsed ? 'px-4 lg:px-2.5' : 'px-4'}`}>
+        <nav aria-label={tr('主导航', 'Main navigation')} onScroll={() => setNavTooltip(null)} className={`flex-1 py-3 overflow-y-auto ${collapsed ? 'px-4 lg:px-2.5' : 'px-4'}`}>
           {navItems.map((item, index) => {
             const Icon = item.icon;
             const itemLabel = isEn ? item.labelEn : item.label;
@@ -265,10 +273,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 )}
                 <a
                   href={item.to}
-                  title={collapsed ? itemLabel : undefined}
                   aria-label={itemLabel}
                   aria-current={isActive ? 'page' : undefined}
                   onClick={(e) => void handleNavClick(e, item.to)}
+                  onMouseEnter={(e) => showNavTooltip(e.currentTarget, index)}
+                  onMouseLeave={() => setNavTooltip(null)}
+                  onFocus={(e) => {
+                    if (e.currentTarget.matches(':focus-visible')) showNavTooltip(e.currentTarget, index);
+                  }}
+                  onBlur={() => setNavTooltip(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setNavTooltip(null);
+                  }}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 mb-1 rounded-xl text-[13px] transition ${
                     collapsed ? 'lg:justify-center lg:px-0' : ''
                   } ${
@@ -287,6 +303,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+
+        {/* Keep the tooltip outside the scroll container so it can extend past the sidebar. */}
+        {collapsed && navTooltip && (
+          <span
+            aria-hidden="true"
+            style={{ top: navTooltip.top }}
+            className="pointer-events-none absolute left-full ml-2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-100 shadow-lg dark:border-slate-600 dark:bg-slate-800 lg:block"
+          >
+            {isEn ? navItems[navTooltip.index].labelEn : navItems[navTooltip.index].label}
+          </span>
+        )}
 
         <div
           className={`rounded-xl bg-white/[0.04] flex items-center text-xs shrink-0 ${

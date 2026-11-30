@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
-import { Activity, AlertTriangle, CheckCircle2, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Server as ServerIcon, Trash2 } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Server as ServerIcon, Terminal, Trash2 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, apiPut, fmtBytes, fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { copyText as copyToClipboard } from '../lib/clipboard';
@@ -12,6 +12,7 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Drawer } from '../components/Drawer';
 import { CodeEditor } from '../components/CodeEditor';
+import { TerminalModal } from '../components/TerminalModal';
 import {
   dockerModeLabelOf,
   dockerStatusLabelOf,
@@ -114,6 +115,7 @@ export function InfraPage() {
   const [pushAndTest, setPushAndTest] = useState(true);
   const [pwResetNode, setPwResetNode] = useState<any>(null);
   const [detailNode, setDetailNode] = useState<any>(null);
+  const [terminalHost, setTerminalHost] = useState<{ id: string; name: string; address: string } | null>(null);
   const [detailProbe, setDetailProbe] = useState<any>(null);
   const [detailWarnings, setDetailWarnings] = useState<string[]>([]);
   const [detailClonePeers, setDetailClonePeers] = useState<string[]>([]);
@@ -854,6 +856,16 @@ export function InfraPage() {
                             </Button>
                           )}
                           {isAdmin && (
+                            <Button size="sm" onClick={() => {
+                              const host = String(n.host);
+                              const address = host.includes(':') ? `[${host}]` : host;
+                              setTerminalHost({ id: n.id, name: n.name, address: `${n.ssh_user}@${address}:${n.ssh_port}` });
+                            }}>
+                              <Terminal className="h-3.5 w-3.5" />
+                              {tr('打开终端', 'Open Terminal')}
+                            </Button>
+                          )}
+                          {isAdmin && (
                             <>
                             <Button
                               size="sm"
@@ -1059,6 +1071,14 @@ export function InfraPage() {
       )}
 
       {/* Generate SSH key modal */}
+      {isAdmin && terminalHost && (
+        <TerminalModal
+          open
+          host={terminalHost}
+          onClose={() => setTerminalHost(null)}
+        />
+      )}
+
       <Modal open={showGenKey} title={tr('生成 Ed25519 SSH 密钥对', 'Generate Ed25519 SSH Key Pair')} busy={formBusy} onClose={() => setShowGenKey(false)}>
         <form onSubmit={generateKey} className="space-y-4">
           <ErrorAlert message={err} onClose={() => setErr('')} />

@@ -231,6 +231,8 @@ func (a *API) Handler() http.Handler {
 				r.Put("/nodes/{id}/aliases", a.setNodeAliases)
 				r.Post("/nodes/{id}/push-key", a.pushNodeKey)
 				r.Post("/nodes/{id}/test", a.testNode)
+				r.Post("/nodes/{id}/terminal-ticket", a.hostTerminalTicket)
+				r.Get("/nodes/{id}/terminal", a.hostTerminal)
 				r.Post("/nodes/{id}/metrics", a.refreshNodeMetrics)
 				r.Post("/nodes/metrics/refresh", a.refreshAllNodeMetrics)
 				r.Post("/nodes/{id}/reset-fingerprint", a.resetNodeFingerprint)

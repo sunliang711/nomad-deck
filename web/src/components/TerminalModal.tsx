@@ -26,6 +26,10 @@ function strToB64(s: string): string {
   return btoa(bin);
 }
 
+type TerminalTarget =
+  | { clusterId: string; allocId: string; task: string; command?: string[]; action?: string; host?: never }
+  | { host: { id: string; name: string; address: string }; clusterId?: never; allocId?: never; task?: never; command?: never; action?: never };
+
 export function TerminalModal({
   open,
   onClose,
@@ -35,28 +39,26 @@ export function TerminalModal({
   command,
   action,
   title,
+  host,
 }: {
   open: boolean;
   onClose: () => void;
-  clusterId: string;
-  allocId: string;
-  task: string;
-  command?: string[];
-  action?: string;
   title?: string;
-}) {
+} & TerminalTarget) {
   const { tr } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const [err, setErr] = useState('');
   const [statusKey, setStatusKey] = useState<'connecting' | 'ticket' | 'ws' | 'connected' | 'closed' | 'failed'>('connecting');
   const [closeReason, setCloseReason] = useState('');
   const [revision, setRevision] = useState(0);
+  const hostId = host?.id;
+  const terminalTitle = title || (host ? tr(`SSH 终端 · ${host.name}`, `SSH Terminal · ${host.name}`) : tr(`交互式终端 (${task})`, `Interactive Terminal (${task})`));
 
   const statusText =
     statusKey === 'ticket'
       ? tr('正在申请一次性终端票据...', 'Requesting one-time terminal ticket...')
       : statusKey === 'ws'
-      ? tr('正在建立 WebSocket 终端...', 'Connecting WebSocket terminal...')
+      ? hostId ? tr('正在连接主机 SSH...', 'Connecting to host via SSH...') : tr('正在建立 WebSocket 终端...', 'Connecting WebSocket terminal...')
       : statusKey === 'connected'
       ? tr('已连接', 'Connected')
       : statusKey === 'closed'
@@ -66,8 +68,9 @@ export function TerminalModal({
       : tr('连接中...', 'Connecting...');
 
   useEffect(() => {
-    if (!open || !clusterId || !allocId || !task) return;
+    if (!open || (!hostId && (!clusterId || !allocId || !task))) return;
     let disposed = false;
+    let ready = false;
     let ws: WebSocket | null = null;
     let term: Terminal | null = null;
     let fit: FitAddon | null = null;
@@ -79,10 +82,9 @@ export function TerminalModal({
 
     (async () => {
       try {
-        const res = await apiPost<{ ticket: string }>(
-          `/api/v1/nomad/${clusterId}/allocs/${allocId}/exec-ticket`,
-          action ? { task, action } : { task, command: command && command.length ? command : ['/bin/sh'] },
-        );
+        const endpoint = hostId ? `/api/v1/nodes/${encodeURIComponent(hostId)}/terminal` : `/api/v1/nomad/${clusterId}/allocs/${allocId}/exec`;
+        const input = hostId ? undefined : action ? { task, action } : { task, command: command && command.length ? command : ['/bin/sh'] };
+        const res = await apiPost<{ ticket: string }>(`${endpoint}-ticket`, input);
         if (disposed || !containerRef.current) return;
 
         term = new Terminal({
@@ -96,19 +98,27 @@ export function TerminalModal({
         fit.fit();
 
         setStatusKey('ws');
-        ws = new WebSocket(wsURL(`/api/v1/nomad/${clusterId}/allocs/${allocId}/exec?ticket=${encodeURIComponent(res.ticket)}`));
+        ws = new WebSocket(wsURL(`${endpoint}?ticket=${encodeURIComponent(res.ticket)}`));
         ws.onopen = () => {
-          setStatusKey('connected');
+          if (disposed) return;
+          if (!hostId) {
+            ready = true;
+            setStatusKey('connected');
+          }
           if (term && ws?.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ version: 1, tty_size: { width: term.cols, height: term.rows } }));
           }
         };
         ws.onmessage = (ev) => {
-          if (!term) return;
+          if (disposed || !term) return;
           if (typeof ev.data === 'string') {
             try {
               const frame = JSON.parse(ev.data);
-              if (frame.stdout?.data) {
+              if (hostId && frame.ready) {
+                ready = true;
+                setStatusKey('connected');
+                term.focus();
+              } else if (frame.stdout?.data) {
                 term.write(b64ToBytes(frame.stdout.data));
               } else if (frame.stderr?.data) {
                 term.write(b64ToBytes(frame.stderr.data));
@@ -126,14 +136,16 @@ export function TerminalModal({
           }
         };
         ws.onclose = (ev) => {
+          if (disposed) return;
           setCloseReason(String(ev.reason || ev.code));
           setStatusKey('closed');
         };
         ws.onerror = () => {
+          if (disposed) return;
           setErr(tr('终端连接出错', 'Terminal connection error'));
         };
         term.onData((d) => {
-          if (ws?.readyState === WebSocket.OPEN) {
+          if (ready && ws?.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ stdin: { data: strToB64(d) } }));
           }
         });
@@ -145,6 +157,7 @@ export function TerminalModal({
         ro = new ResizeObserver(() => fit?.fit());
         ro.observe(containerRef.current);
       } catch (ex: any) {
+        if (disposed) return;
         setErr(ex?.message || tr('无法打开终端', 'Unable to open terminal'));
         setStatusKey('failed');
       }
@@ -156,18 +169,18 @@ export function TerminalModal({
       ws?.close();
       term?.dispose();
     };
-  }, [open, clusterId, allocId, task, action, JSON.stringify(command), revision]);
+  }, [open, clusterId, allocId, task, action, JSON.stringify(command), hostId, revision]);
 
   return (
-    <Modal open={open} title={title || tr(`交互式终端 (${task})`, `Interactive Terminal (${task})`)} onClose={onClose} wide>
+    <Modal open={open} title={terminalTitle} onClose={onClose} wide>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-          <span className="break-all">Allocation: {allocId}</span>
+          <span className="break-all">{host ? host.address : `Allocation: ${allocId}`}</span>
           <span role="status">{tr('状态：', 'Status: ')}{statusText}</span>
           {(err || statusKey === 'closed') && <Button size="sm" onClick={() => setRevision((value) => value + 1)}>{tr('重新连接', 'Reconnect')}</Button>}
         </div>
         <ErrorAlert message={err} />
-        <div ref={containerRef} className="h-[420px] w-full overflow-hidden rounded bg-slate-950 p-1" />
+        <div ref={containerRef} data-terminal-input={hostId ? '' : undefined} className="h-[420px] w-full overflow-hidden rounded bg-slate-950 p-1" />
       </div>
     </Modal>
   );

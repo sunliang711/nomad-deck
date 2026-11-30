@@ -97,8 +97,10 @@ export function isTopDialog(root: HTMLElement | null): boolean {
   return layers[layers.length - 1] === root;
 }
 
-export function isInsideVimEditor(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[data-vim-editor]') !== null;
+export function handlesDialogKey(target: EventTarget | null, key: 'Escape' | 'Tab'): boolean {
+  return target instanceof Element && (
+    target.closest('[data-terminal-input]') !== null || (key === 'Escape' && target.closest('[data-vim-editor]') !== null)
+  );
 }
 
 export function registerDialog(root: HTMLElement): () => void {

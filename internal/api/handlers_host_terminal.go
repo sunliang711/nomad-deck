@@ -1,0 +1,79 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/websocket"
+
+	"nomad-deck/internal/auth"
+	"nomad-deck/internal/db"
+)
+
+// hostTerminalTicket issues a one-time WebSocket ticket for a managed host.
+func (a *API) hostTerminalTicket(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r.Context())
+	ticket, err := a.Workbench.IssueHostTicket(r.Context(), p.Session.ID, p.Admin.ID, chi.URLParam(r, "id"))
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"ticket": ticket.ID, "expires_at": ticket.ExpiresAt})
+}
+
+// hostTerminal upgrades an authenticated, same-origin host terminal request.
+func (a *API) hostTerminal(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r.Context())
+	if !p.IsAdmin() {
+		a.writeErr(w, r, auth.ErrForbidden)
+		return
+	}
+	if !a.AllowedOrigins[strings.ToLower(r.Header.Get("Origin"))] {
+		writeError(w, http.StatusForbidden, "origin_rejected", "终端连接的来源不受信任")
+		return
+	}
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	node, err := db.GetNode(ctx, a.DB.Reader, id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "主机不存在")
+		return
+	}
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+
+	revoked, unsubscribe := a.Auth.Revocations.Subscribe(p.Session.ID)
+	defer unsubscribe()
+	// Recheck after subscribing so a concurrent logout cannot be missed.
+	session, err := db.GetSession(ctx, a.DB.Reader, p.Session.ID)
+	if errors.Is(err, db.ErrNotFound) || (err == nil && !session.ExpiresAt.After(a.DB.Now())) {
+		a.writeErr(w, r, auth.ErrUnauthenticated)
+		return
+	}
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	ticket, err := a.Workbench.RedeemHostTicket(r.URL.Query().Get("ticket"), p.Session.ID, p.Admin.ID, id)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool {
+		return a.AllowedOrigins[strings.ToLower(r.Header.Get("Origin"))]
+	}, ReadBufferSize: 16 << 10, WriteBufferSize: 16 << 10}
+	browser, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		a.Workbench.ReleaseTerminal(p.Session.ID)
+		return
+	}
+	terminalCtx, cancel := context.WithDeadline(ctx, session.ExpiresAt)
+	defer cancel()
+	a.Workbench.RelayHost(terminalCtx, a.actor(r), ticket, node, browser, revoked, a.Hosts.DialTerminal)
+}

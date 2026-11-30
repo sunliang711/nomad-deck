@@ -36,6 +36,7 @@ type Ticket struct {
 	AdminID   string
 	ClusterID string
 	AllocID   string
+	NodeID    string
 	Task      string
 	Command   []string
 	Action    string
@@ -116,15 +117,22 @@ func (s *Service) IssueTicket(ctx context.Context, sessionID, adminID, clusterID
 	if alloc.ClientStatus != "running" || alloc.TaskStates[in.Task].State != "running" {
 		return nil, conflict("task_not_running", "Task %s 未在运行", in.Task)
 	}
+	return s.issueTerminalTicket(&Ticket{SessionID: sessionID, AdminID: adminID, ClusterID: clusterID, AllocID: allocID,
+		Task: in.Task, Command: in.Command, Action: in.Action, JobID: alloc.JobID, Namespace: alloc.Namespace, Group: alloc.TaskGroup})
+}
+
+// issueTerminalTicket stores a short-lived authorization for the selected target.
+func (s *Service) issueTerminalTicket(t *Ticket) (*Ticket, error) {
 	b := make([]byte, 24)
-	_, _ = rand.Read(b)
-	t := &Ticket{ID: hex.EncodeToString(b), SessionID: sessionID, AdminID: adminID, ClusterID: clusterID, AllocID: allocID,
-		Task: in.Task, Command: in.Command, Action: in.Action, JobID: alloc.JobID, Namespace: alloc.Namespace, Group: alloc.TaskGroup,
-		ExpiresAt: time.Now().Add(TicketTTL)}
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	t.ID, t.ExpiresAt = hex.EncodeToString(b), now.Add(TicketTTL)
 	st := s.execs()
 	st.mu.Lock()
 	for id, x := range st.tickets {
-		if time.Now().After(x.ExpiresAt) {
+		if !now.Before(x.ExpiresAt) {
 			delete(st.tickets, id)
 		}
 	}
@@ -135,6 +143,13 @@ func (s *Service) IssueTicket(ctx context.Context, sessionID, adminID, clusterID
 
 // RedeemTicket consumes a ticket for the session that requested it.
 func (s *Service) RedeemTicket(id, sessionID, adminID, clusterID, allocID string) (*Ticket, error) {
+	return s.redeemTerminalTicket(id, sessionID, adminID, func(t *Ticket) bool {
+		return t.NodeID == "" && t.ClusterID == clusterID && t.AllocID == allocID
+	})
+}
+
+// redeemTerminalTicket consumes an authorization and reserves a terminal slot.
+func (s *Service) redeemTerminalTicket(id, sessionID, adminID string, matchesTarget func(*Ticket) bool) (*Ticket, error) {
 	st := s.execs()
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -143,7 +158,7 @@ func (s *Service) RedeemTicket(id, sessionID, adminID, clusterID, allocID string
 	switch {
 	case t == nil || time.Now().After(t.ExpiresAt):
 		return nil, &auth.Error{Status: 403, Code: "ticket_invalid", Message: "终端票据无效、已使用或已过期"}
-	case t.SessionID != sessionID || t.AdminID != adminID || t.ClusterID != clusterID || t.AllocID != allocID:
+	case t.SessionID != sessionID || t.AdminID != adminID || !matchesTarget(t):
 		return nil, &auth.Error{Status: 403, Code: "ticket_invalid", Message: "终端票据不属于当前会话"}
 	}
 	if st.sessions[sessionID] >= MaxTerminals {

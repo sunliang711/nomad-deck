@@ -5,7 +5,7 @@ import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
 import { useToast } from './Toast';
-import { createBackdropClickGuard, isInsideVimEditor, isTopDialog, registerDialog } from './dialogLayers';
+import { createBackdropClickGuard, handlesDialogKey, isTopDialog, registerDialog } from './dialogLayers';
 
 export function LocaleToggleButton() {
   const { locale, toggleLocale, tr } = useI18n();
@@ -1120,12 +1120,12 @@ function ModalDialog({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTopDialog(el)) return;
-      if (event.key === 'Escape' && !blockedRef.current && !isInsideVimEditor(event.target)) {
+      if (event.key === 'Escape' && !blockedRef.current && !handlesDialogKey(event.target, event.key)) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
       }
-      if (event.key === 'Tab') {
+      if (event.key === 'Tab' && !handlesDialogKey(event.target, event.key)) {
         const elements = focusable();
         const firstEl = elements[0];
         const lastEl = elements[elements.length - 1];

@@ -94,6 +94,9 @@ func Dial(ctx context.Context, t Target) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The SSH handshake must also stop when the terminal request is canceled.
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopCancel()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	} else {
@@ -107,6 +110,9 @@ func Dial(ctx context.Context, t Target) (*Client, error) {
 			return nil, mm
 		}
 		return nil, err
+	}
+	if !stopCancel() {
+		return nil, ctx.Err()
 	}
 	_ = conn.SetDeadline(time.Time{})
 	client := &Client{ssh: ssh.NewClient(c, chans, reqs), target: t, HostKeyFingerprint: observed}

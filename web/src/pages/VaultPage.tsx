@@ -116,6 +116,7 @@ export function VaultPage() {
   const [kvListedDir, setKvListedDir] = useState('');
   const [kvKeys, setKvKeys] = useState<string[]>([]);
   const [kvListing, setKvListing] = useState(false);
+  const kvReadSequence = useRef(0);
   const [kvItem, setKvItem] = useState<{ path: string; data: string; cas: number } | null>(null);
   const [kvEditMode, setKvEditMode] = useState<'form' | 'json'>('form');
   const [kvRows, setKvRows] = useState<Array<{ key: string; value: string }>>([]);
@@ -243,7 +244,15 @@ export function VaultPage() {
     }
   }, [selectedId, tr]);
 
+  const closeKVEditor = useCallback(() => {
+    kvReadSequence.current++;
+    setKvItem(null);
+    setKvRows([]);
+    setKvErr('');
+  }, []);
+
   const openKVEditor = (item: { path: string; data: string; cas: number }) => {
+    kvReadSequence.current++;
     setKvErr('');
     setKvItem(item);
     try {
@@ -264,6 +273,7 @@ export function VaultPage() {
     } catch {
       // Fall back to JSON editor if content isn't a flat object.
     }
+    setKvRows([]);
     setKvEditMode('json');
   };
 
@@ -298,7 +308,7 @@ export function VaultPage() {
       );
       toast.success(tr(`Secret「${cleanTarget}」已删除`, `Secret "${cleanTarget}" deleted`));
       if (kvItem && kvItem.path.trim().replace(/^\/+|\/+$/g, '') === cleanTarget) {
-        setKvItem(null);
+        closeKVEditor();
       }
       const parentDir = cleanTarget.includes('/') ? `${cleanTarget.slice(0, cleanTarget.lastIndexOf('/') + 1)}` : '';
       setKvPath(parentDir);
@@ -375,7 +385,7 @@ export function VaultPage() {
     setPolicyEdit({ name: '', rules: '' });
     setSelectedPolicy('');
     setPolicyIsNew(false);
-    setKvItem(null);
+    closeKVEditor();
     setKvKeys([]);
     setKvMount('');
     setKvPath('');
@@ -385,7 +395,7 @@ export function VaultPage() {
     setPolicies([]);
     setMounts([]);
     setCustodyData(null);
-  }, [selectedId]);
+  }, [selectedId, closeKVEditor]);
 
   useEffect(() => {
     void loadDetail();
@@ -961,6 +971,7 @@ export function VaultPage() {
                             value={kvMount}
                             onChange={(e) => {
                               const nextM = e.target.value;
+                              closeKVEditor();
                               setKvMount(nextM);
                               setKvPath('');
                               setKvListedDir('');
@@ -1050,10 +1061,15 @@ export function VaultPage() {
                                         void listKVKeys(kvMount, full);
                                         return;
                                       }
-                                      setKvPath(full);
-                                      if (!isAdmin) return;
+                                      if (!isAdmin) {
+                                        setKvPath(full);
+                                        return;
+                                      }
+                                      // Keep the directory listing separate from the secret being edited.
+                                      const readSequence = ++kvReadSequence.current;
                                       void apiGet(`/api/v1/vault/${selectedId}/kv/item?mount=${encodeURIComponent(kvMount)}&path=${encodeURIComponent(full)}`)
                                         .then((r) => {
+                                          if (readSequence !== kvReadSequence.current) return;
                                           const rawData = r.secret && 'data' in r.secret ? r.secret.data : r.secret;
                                           openKVEditor({
                                             path: full,
@@ -1061,7 +1077,9 @@ export function VaultPage() {
                                             cas: Number(r.secret?.metadata?.version ?? 0),
                                           });
                                         })
-                                        .catch((ex) => setErr(ex.message));
+                                        .catch((ex) => {
+                                          if (readSequence === kvReadSequence.current) setErr(ex.message);
+                                        });
                                     }}
                                     className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3.5 py-2.5 text-left"
                                   >
@@ -1366,7 +1384,7 @@ export function VaultPage() {
         open={Boolean(isAdmin && kvItem)}
         title={kvItem?.cas === 0 ? tr('新建 KV Secret', 'New KV Secret') : tr(`编辑 KV Secret：${kvItem?.path || ''}`, `Edit KV Secret: ${kvItem?.path || ''}`)}
         busy={kvSaving}
-        onClose={() => { setKvItem(null); setKvErr(''); }}
+        onClose={closeKVEditor}
         wide
       >
         {kvItem && (
@@ -1551,7 +1569,7 @@ export function VaultPage() {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <Button type="button" disabled={kvSaving} onClick={() => { setKvItem(null); setKvErr(''); }}>{tr('关闭', 'Close')}</Button>
+                <Button type="button" disabled={kvSaving} onClick={closeKVEditor}>{tr('关闭', 'Close')}</Button>
                 <Button
                   variant="primary"
                   loading={kvSaving}
@@ -1626,7 +1644,7 @@ export function VaultPage() {
               .then(async () => {
                 await loadManage();
                 setKvMount(kvMountForm.path.trim().replace(/^\/+|\/+$/g, ''));
-                setKvItem(null);
+                closeKVEditor();
                 setKvKeys([]);
                 setKvPath('');
                 setKvListedDir('');

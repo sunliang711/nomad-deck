@@ -120,7 +120,13 @@ const vimImeNormalModeExtension = Prec.highest([
 ]);
 
 function buildVimExtensions(enabled: boolean) {
-  return enabled ? [vimImeNormalModeExtension, vim({ status: true }), vimVisualLinePlugin] : [];
+  return enabled ? [
+    // Visual Block needs a separate selection or insertion cursor on each row.
+    EditorState.allowMultipleSelections.of(true),
+    vimImeNormalModeExtension,
+    vim({ status: true }),
+    vimVisualLinePlugin,
+  ] : [];
 }
 
 export function CodeEditor({

@@ -140,10 +140,11 @@ export const VIM_CHEATSHEET: VimCheatGroup[] = [
     titleZh: '模式切换',
     titleEn: 'Modes',
     items: [
-      { keys: 'i / I', descZh: '光标前 / 行首插入', descEn: 'Insert before cursor / line start' },
+      { keys: 'i / I', descZh: '光标前 / 首个非空字符前插入', descEn: 'Insert before cursor / first non-blank character' },
       { keys: 'a / A', descZh: '光标后 / 行尾追加', descEn: 'Append after cursor / line end' },
       { keys: 'o / O', descZh: '下方 / 上方新开一行', descEn: 'Open line below / above' },
       { keys: 'v / V / Ctrl-v', descZh: '字符 / 整行 / 列块可视选择', descEn: 'Char / line / block visual mode' },
+      { keys: 'Ctrl-v → I', descZh: '在块选区左边界批量插入（行首可先按 0）', descEn: 'Insert on each selected row at the block’s left edge (use 0 first for column one)' },
       { keys: 'r / R', descZh: '替换单字符 / 连续替换', descEn: 'Replace char / replace mode' },
       { keys: 'Esc', descZh: '返回 Normal 模式', descEn: 'Return to Normal mode' },
     ],

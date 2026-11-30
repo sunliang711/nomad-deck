@@ -38,6 +38,24 @@ type kvArchive struct {
 	Entries []kvArchiveEntry `json:"entries"`
 }
 
+// KVReadMigrationData preserves JSON numeric precision in portable workload archives.
+func (c *Client) KVReadMigrationData(ctx context.Context, mount, path string) (map[string]any, error) {
+	var response struct {
+		Data struct {
+			Data map[string]json.RawMessage `json:"data"`
+		} `json:"data"`
+	}
+	err := c.Request(ctx, http.MethodGet, escapePath(mount)+"/data/"+escapePath(path), nil, &response)
+	if err != nil || response.Data.Data == nil {
+		return nil, err
+	}
+	data := make(map[string]any, len(response.Data.Data))
+	for key, value := range response.Data.Data {
+		data[key] = value
+	}
+	return data, nil
+}
+
 // KVImportResult reports which writes succeeded or need attention. Paths are relative to the target directory.
 type KVImportResult struct {
 	Imported int      `json:"imported"`

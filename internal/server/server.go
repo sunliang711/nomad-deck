@@ -205,6 +205,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	}
 	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Proxy: proxy, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
+		WorkloadMigration: &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations},
 		SelfUpdate: selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, TrustedProxies: trusted,
 		HTTPS: cfg.TLS.Mode != config.TLSModeProxy || isHTTPS(cfg), Ready: &app.ready}
 	return app, nil

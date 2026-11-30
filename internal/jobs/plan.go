@@ -38,6 +38,7 @@ type planRecord struct {
 	EditMode        string
 	HCL             string
 	Variables       map[string]string
+	VariableSource  string
 	FormSpec        string
 	RendererVersion string
 	Source          string
@@ -472,8 +473,12 @@ func (s *Service) submit(ctx context.Context, actor audit.Actor, rec *planRecord
 	}
 	body := map[string]any{"Job": j, "EnforceIndex": true, "JobModifyIndex": rec.JobModifyIndex, "PolicyOverride": rec.PolicyOverride}
 	if rec.HCL != "" {
-		// The source only: variable values stay encrypted in NomadDeck.
-		body["Submission"] = map[string]any{"Source": rec.HCL, "Format": "hcl2"}
+		// NomadDeck variable flags stay encrypted locally. Preserve variable source already stored in Nomad.
+		submission := map[string]any{"Source": rec.HCL, "Format": "hcl2"}
+		if rec.VariableSource != "" {
+			submission["Variables"] = rec.VariableSource
+		}
+		body["Submission"] = submission
 	}
 	var resp struct {
 		EvalID         string `json:"EvalID"`

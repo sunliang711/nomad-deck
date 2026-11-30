@@ -45,6 +45,7 @@ type API struct {
 	Workbench    *workbench.Service
 	Cron         *cron.Scheduler
 	Migration    *migration.Service
+	WorkloadMigration *migration.Workloads
 	Backup       *backup.Service
 	Rotation     *rotation.Service
 	SelfUpdate   *selfupdate.Service
@@ -360,6 +361,12 @@ func (a *API) Handler() http.Handler {
 				r.Post("/migration/import/preview", a.migrationPreview)
 				r.Post("/migration/import/apply", a.migrationApply)
 				r.Post("/migration/activate", a.migrationActivate)
+				r.Post("/workload-migration/export/preview", a.workloadSourcePreview)
+				r.Post("/workload-migration/export", a.workloadExport)
+				r.Post("/workload-migration/import/preview", a.workloadImportPreview)
+				r.Post("/workload-migration/import/apply", a.workloadImportApply)
+				r.Get("/workload-migration/history", a.listWorkloadHistory)
+				r.Post("/workload-migration/history/{id}/download", a.downloadWorkloadHistory)
 				r.Get("/backup/config", a.getBackupConfig)
 				r.Put("/backup/config", a.putBackupConfig)
 				r.Post("/backup/targets/test", a.testBackupTarget)

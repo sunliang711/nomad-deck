@@ -1,0 +1,347 @@
+package migration
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"nomad-deck/internal/audit"
+	"nomad-deck/internal/crypto"
+	"nomad-deck/internal/db"
+	"nomad-deck/internal/integration"
+	"nomad-deck/internal/jobs"
+	"nomad-deck/internal/nomad"
+	"nomad-deck/internal/nomaddev"
+	"nomad-deck/internal/snapstore"
+	"nomad-deck/internal/vault"
+)
+
+// TestWorkloadCodec checks optional encryption and lossless KV encoding.
+func TestWorkloadCodec(t *testing.T) {
+	a := `{"version":1,"mount_accessor":"auth_jwt_source","namespace":"*","jobs":[],"secrets":[{"path":"secret/apps/demo","data":{"value":"fixture-private-value","exact":9007199254740993}}],"roles":[],"policies":{},"records":{}}`
+	for _, passphrase := range []string{"", "fixture-passphrase"} {
+		var bundle bytes.Buffer
+		if err := snapstore.SealStream(&bundle, strings.NewReader(a), workloadMagic, map[string]int{"version": 1}, passphrase); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(bundle.Bytes(), []byte("fixture-private-value")) != (passphrase == "") {
+			t.Fatal("incorrect plaintext visibility")
+		}
+		got, err := openWorkload(bundle.Bytes(), passphrase)
+		if err != nil || got.Secrets[0].Data["exact"] != json.Number("9007199254740993") {
+			t.Fatalf("lossless round trip: %v", err)
+		}
+		if passphrase != "" {
+			if _, err := openWorkload(bundle.Bytes(), ""); err == nil {
+				t.Fatal("accepted encrypted archive without its passphrase")
+			}
+			if _, err := openWorkload(bundle.Bytes(), "wrong-password"); err == nil {
+				t.Fatal("accepted incorrect passphrase")
+			}
+			bundle.Bytes()[9] ^= 1
+			if _, err := openWorkload(bundle.Bytes(), passphrase); err == nil {
+				t.Fatal("accepted unexpected KDF parameters")
+			}
+		}
+	}
+	for _, value := range []string{"secret/../x", "secret/a/*", "secret/a//b", "secret/a/%2F", "secret/a/"} {
+		if _, _, ok := splitWorkloadPath(value); ok {
+			t.Fatalf("accepted invalid path %q", value)
+		}
+	}
+	if validWorkloadPasswordHash("$argon2id$v=19$m=4000000,t=5,p=1$invalid$invalid") {
+		t.Fatal("accepted an unbounded login hash")
+	}
+}
+
+// workloadVaultDev launches a disposable local Vault without saving its token.
+func workloadVaultDev(t *testing.T, bin string) (*vault.Client, string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	listener.Close()
+	token := "workload-local-dev-token"
+	cmd := exec.Command(bin, "server", "-dev", "-dev-no-store-token", "-dev-root-token-id="+token, "-dev-listen-address="+addr)
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	c, err := vault.NewClient("http://"+addr, "", token, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		if h, err := c.Health(t.Context()); err == nil && h.Initialized && !h.Sealed {
+			return c, token
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("local Vault did not become ready")
+	return nil, ""
+}
+
+// workloadSeed links the test services in the source instance's temporary database.
+func workloadSeed(t *testing.T, d *nomaddev.Env, name, nodeID, nomadID, nomadURL string, vc *vault.Client, tok string) string {
+	t.Helper()
+	ctx := t.Context()
+	now := d.DB.Now()
+	vaultID := db.NewID()
+	integrationID := db.NewID()
+	err := d.DB.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := db.InsertCluster(ctx, tx, &db.Cluster{ID: vaultID, Name: name + "-vault", Type: "vault", Mode: "single", PublicAPIURL: vc.Addr, InitState: db.InitInitialized, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		if err := db.InsertClusterNode(ctx, tx, &db.ClusterNode{ID: db.NewID(), ClusterID: vaultID, ClusterType: "vault", NodeID: nodeID, Role: "voter", APIAddr: vc.Addr, InstallState: "installed", CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		custody := &db.VaultCustody{ClusterID: vaultID, KeyShares: 1, KeyThreshold: 1, UpdatedAt: now}
+		if err := db.InsertCustody(ctx, tx, custody); err != nil {
+			return err
+		}
+		custody.Initialized = true
+		var err error
+		if custody.AdminTokenEncrypted, err = d.Keys.EncryptString(tok, db.VaultAdminTokenAAD(vaultID)); err != nil {
+			return err
+		}
+		if err := db.SaveCustody(ctx, tx, custody, now); err != nil {
+			return err
+		}
+		if err := db.InsertIntegration(ctx, tx, &db.Integration{ID: integrationID, Name: name, Type: integration.TypeNomadVault, SourceClusterID: nomadID, TargetClusterID: vaultID,
+			AuthPath: "workload", ConfigJSON: fmt.Sprintf(`{"jwks_mode":"static","jwks_url":%q}`, nomadURL+"/.well-known/jwks.json"), CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE cluster_integrations SET nomad_side_enabled = 1 WHERE id = ?`, integrationID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.Get(nomadURL + "/.well-known/jwks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := integration.JWKSToPEM(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := []string{}
+	for _, key := range keys {
+		values = append(values, key)
+	}
+	if err := vc.Request(ctx, http.MethodPost, "sys/auth/workload", map[string]any{"type": "jwt", "description": "Managed by NomadDeck integration " + integrationID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := vc.Request(ctx, http.MethodPost, "auth/workload/config", map[string]any{"jwt_validation_pubkeys": values}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return integrationID
+}
+
+// TestWorkloadMigrationRoundTrip verifies writes against local Nomad and Vault processes.
+func TestWorkloadMigrationRoundTrip(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires local Nomad and Vault dev agents")
+	}
+	bin, err := exec.LookPath("vault")
+	if err != nil {
+		t.Skip("vault binary not found")
+	}
+	src, dst := nomaddev.Start(t), nomaddev.Start(t)
+	ctx := t.Context()
+	now := src.DB.Now()
+	dstCluster := *dst.Cluster
+	dstCluster.Name = "target-nomad"
+	dstCluster.PublicAPIURL = dst.Addr
+	dstCluster.AdminTokenEncrypted, err = src.Keys.EncryptString(dst.Token, db.ClusterAdminTokenAAD(dstCluster.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertCluster(ctx, src.DB.Writer, &dstCluster); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.DB.Writer.ExecContext(ctx, `INSERT INTO nodes (id, name, host, ssh_user, ssh_key_id, created_at, updated_at)
+		VALUES ('h2', 'target-dev', '127.0.0.2', 'root', 'k', ?, ?)`, db.FormatTime(now), db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertClusterNode(ctx, src.DB.Writer, &db.ClusterNode{ID: db.NewID(), ClusterID: dstCluster.ID, ClusterType: "nomad", NodeID: "h2", Role: nomad.RoleServerClient,
+		AdvertiseAddr: "127.0.0.1", APIAddr: dst.Addr, InstallState: "installed", NodeConfigJSON: `{"node_name":"dev"}`, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	sv, st := workloadVaultDev(t, bin)
+	dv, dt := workloadVaultDev(t, bin)
+	source := workloadSeed(t, src, "source", "h1", src.Cluster.ID, src.Addr, sv, st)
+	target := workloadSeed(t, src, "target", "h2", dstCluster.ID, dst.Addr, dv, dt)
+	js := &jobs.Service{DB: src.DB, Keys: src.Keys, Audit: src.Audit, Ops: src.Ops, Nomad: src.Nomad}
+	vs := &vault.Service{DB: src.DB, Keys: src.Keys, Audit: src.Audit}
+	is := &integration.Service{DB: src.DB, Keys: src.Keys, Nomad: src.Nomad, Vault: vs}
+	s := &Workloads{DB: src.DB, Keys: src.Keys, Audit: src.Audit, DataDir: src.Dir, Jobs: js, Nomad: src.Nomad, Vault: vs, Integrations: is}
+	actor := audit.Actor{ID: "fixture-admin", Name: "fixture"}
+	hcl := `job "archived" { datacenters = ["*"] group "g" { task "pause" { driver = "raw_exec" config { command = "/bin/true" } } } }`
+	job := jobs.Job{"ID": "archived", "Name": "archived", "Namespace": "default", "Type": "service", "Datacenters": []string{"*"}, "Stop": true, "TaskGroups": []any{
+		map[string]any{"Name": "g", "Count": 1, "Tasks": []any{map[string]any{"Name": "pause", "Driver": "raw_exec", "Config": map[string]any{"command": "/bin/true"}}}},
+	}}
+	if err := src.Raw().Request(ctx, http.MethodPost, "jobs", map[string]any{"Job": job, "Submission": map[string]any{"Source": hcl, "Format": "hcl2", "Variables": `message = "from-file"`, "VariableFlags": map[string]string{"key": "fixture"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	job["ID"], job["Name"] = "json-only", "json-only"
+	if err := src.Raw().Request(ctx, http.MethodPost, "jobs", map[string]any{"Job": job}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := sv.PutPolicy(ctx, "demo", `path "secret/data/app/demo" { capabilities = ["read"] }`); err != nil {
+		t.Fatal(err)
+	}
+	role := map[string]any{"role_type": "jwt", "bound_audiences": []string{"vault.io"}, "bound_claims": map[string]string{"nomad_namespace": "default"}, "user_claim": "sub", "token_policies": []string{"demo"}}
+	if err := sv.Request(ctx, http.MethodPost, "auth/workload/role/demo", role, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sv.KVWrite(ctx, "secret", "app/demo", true, map[string]any{"value": "fixture-private", "exact": json.Number("9007199254740993")}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dv.KVWrite(ctx, "secret", "app/demo", true, map[string]any{"value": "target-private"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.DB.Writer.ExecContext(ctx, `INSERT INTO cron_jobs(id, job_key, name, cron_expr, updated_at) VALUES ('src-job','archived-job','Archived schedule','0 0 * * *',?)`, db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.DB.Writer.ExecContext(ctx, `INSERT INTO cron_job_runs(id,cron_job_id,run_key,scheduled_for,trigger_type,status,started_at) VALUES ('old-run','src-job','old-key',?,'scheduled','success',?)`, db.FormatTime(now), db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := crypto.HashPassword("workload-test-account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertAdmin(ctx, src.DB.Writer, &db.Admin{ID: "existing", Username: "existing-admin", PasswordHash: hash, Role: db.RoleAdmin, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	review, err := s.SourcePreview(ctx, WorkloadScope{IntegrationID: source, Namespace: "*"})
+	if err != nil || len(review.Paths) != 1 || review.Paths[0] != "secret/app/demo" {
+		t.Fatalf("source preflight: %+v %v", review, err)
+	}
+	opt := WorkloadExport{WorkloadScope: WorkloadScope{IntegrationID: source, Namespace: "*"}, Review: review.Review, Paths: review.Paths, Include: []string{"admins", "cron_job_runs"}}
+	oldPolicy := `path "secret/data/app/demo" { capabilities = ["read"] }`
+	if err := sv.PutPolicy(ctx, "demo", oldPolicy+"\n# changed after review\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Export(ctx, actor, opt); err == nil {
+		t.Fatal("export accepted changed source policy")
+	}
+	if err := sv.PutPolicy(ctx, "demo", oldPolicy); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := s.Export(ctx, actor, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := openWorkload(bundle, "")
+	if err != nil || len(archive.Jobs) != 2 || len(archive.Roles) != 1 {
+		t.Fatalf("unexpected archive: %v", err)
+	}
+	for _, j := range archive.Jobs {
+		if !j.Stopped || (j.ID == "archived") != (j.HCL != "") {
+			t.Fatalf("incorrect job export for %s", j.ID)
+		}
+	}
+	if _, err := src.DB.Writer.ExecContext(ctx, `DELETE FROM cron_jobs WHERE id = 'src-job'`); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.Preview(ctx, actor, "session", target, "", bundle)
+	if err != nil || stale.Token == "" {
+		t.Fatalf("initial preflight: %+v %v", stale, err)
+	}
+	if _, err := dv.KVWrite(ctx, "secret", "app/demo", true, map[string]any{"value": "changed-target"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(ctx, actor, "session", target, stale.Token, "", bundle, []string{"kv:secret/app/demo"}); err == nil {
+		t.Fatal("accepted stale target preflight")
+	}
+	preview, err := s.Preview(ctx, actor, "session", target, "", bundle)
+	if err != nil || preview.Token == "" {
+		t.Fatalf("preflight: %+v %v", preview, err)
+	}
+	redacted, _ := json.Marshal(preview)
+	if bytes.Contains(redacted, []byte("fixture-private")) || bytes.Contains(redacted, []byte(hash)) {
+		t.Fatal("preview contains private data")
+	}
+	if _, err := s.Apply(ctx, actor, "wrong-session", target, preview.Token, "", bundle, nil); err == nil {
+		t.Fatal("accepted foreign preview")
+	}
+	result, err := s.Apply(ctx, actor, "session", target, preview.Token, "", bundle, nil)
+	if err != nil || result.Failed != "" || result.HistoryID == "" {
+		t.Fatalf("restore: %+v %v", result, err)
+	}
+	if _, err := s.Apply(ctx, actor, "session", target, preview.Token, "", bundle, nil); err == nil {
+		t.Fatal("accepted consumed preview")
+	}
+	for _, id := range []string{"archived", "json-only"} {
+		var j struct{ Stop bool }
+		if err := dst.Raw().Request(ctx, http.MethodGet, "job/"+id, nil, &j); err != nil || !j.Stop {
+			t.Fatalf("stopped job %s was not restored: %v", id, err)
+		}
+	}
+	var sub struct{ Source, Variables string }
+	if err := dst.Raw().Request(ctx, http.MethodGet, "job/archived/submission?version=0", nil, &sub); err != nil || sub.Source != hcl || sub.Variables != `message = "from-file"` {
+		t.Fatalf("HCL source and variables were not restored: %v", err)
+	}
+	secret, err := dv.KVReadMigrationData(ctx, "secret", "app/demo")
+	if err != nil || string(secret["value"].(json.RawMessage)) != `"changed-target"` {
+		t.Fatalf("unapproved secret was overwritten: %v", err)
+	}
+	if policy, err := dv.GetPolicy(ctx, "demo"); err != nil || policy != oldPolicy {
+		t.Fatalf("policy was not restored: %v", err)
+	}
+	var restoredRole struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := dv.Request(ctx, http.MethodGet, "auth/workload/role/demo", nil, &restoredRole); err != nil || len(workloadRolePolicies(restoredRole.Data)) != 1 || workloadRolePolicies(restoredRole.Data)[0] != "demo" {
+		t.Fatalf("JWT role was not restored: %v", err)
+	}
+	opt.Passphrase = "encrypted-fixture-passphrase"
+	encrypted, err := s.Export(ctx, actor, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encrypted, []byte("fixture-private")) {
+		t.Fatal("encrypted bundle contains plaintext KV values")
+	}
+	approve, err := s.Preview(ctx, actor, "session", target, opt.Passphrase, encrypted)
+	if err != nil || approve.Token == "" {
+		t.Fatalf("encrypted bundle preflight: %+v %v", approve, err)
+	}
+	if r, err := s.Apply(ctx, actor, "session", target, approve.Token, opt.Passphrase, encrypted, []string{"kv:secret/app/demo"}); err != nil || r.Failed != "" {
+		t.Fatalf("approved overwrite: %+v %v", r, err)
+	}
+	sourceSecret, err := sv.KVReadMigrationData(ctx, "secret", "app/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err = dv.KVReadMigrationData(ctx, "secret", "app/demo")
+	if err != nil || workloadFingerprint(secret) != workloadFingerprint(sourceSecret) {
+		t.Fatalf("restored secret differs from the data returned by Vault: %v", err)
+	}
+	history, err := s.HistoryData(ctx, result.HistoryID)
+	if err != nil || !bytes.Contains(history, []byte("Archived schedule")) {
+		t.Fatalf("unmatched schedule was not archived: %v", err)
+	}
+	if _, err := db.GetCronJobByKey(context.Background(), src.DB.Reader, "archived-job"); err != db.ErrNotFound {
+		t.Fatalf("history recreated a schedule: %v", err)
+	}
+}

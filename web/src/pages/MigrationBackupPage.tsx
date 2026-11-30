@@ -11,8 +11,10 @@ import {
   PageHeader,
   PasswordConfirmModal,
   SecretInput,
+  SectionTabs,
   Select,
 } from '../components/UI';
+import { WorkloadMigrationPanel } from './WorkloadMigrationPanel';
 
 const optionalTables = [
   { id: 'admins', label: '管理员账号（迁移可选）', labelEn: 'Admin Accounts (optional)' },
@@ -28,6 +30,7 @@ export function MigrationBackupPage() {
   const toast = useToast();
 
   const [err, setErr] = useState('');
+  const [migrationTab, setMigrationTab] = useState('workload');
 
   // Migration export/import state
   const [expPass, setExpPass] = useState('');
@@ -77,12 +80,18 @@ export function MigrationBackupPage() {
     <div className="space-y-5">
       <PageHeader
         title={tr('环境迁移', 'Migration')}
-        subtitle={tr('控制面数据打包导出（.ndbundle）、Dry-Run 预检导入与控制面激活', 'Export control plane bundle (.ndbundle), dry-run preview import, and activate')}
+        subtitle={tr('打包迁移工作负载，或导出与恢复控制面数据', 'Transfer workloads or export and restore control plane data')}
       />
+
+      <SectionTabs tabs={[
+        { id: 'workload', label: tr('工作负载迁移', 'Workload migration') },
+        { id: 'control', label: tr('控制面迁移', 'Control plane migration') },
+      ]} active={migrationTab} onChange={setMigrationTab} />
+      {migrationTab === 'workload' && <WorkloadMigrationPanel />}
 
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
-      <div className="space-y-5">
+      <div className="space-y-5" hidden={migrationTab !== 'control'}>
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-100 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-500/10 p-4 text-xs text-indigo-800 dark:text-indigo-200">
           <span className="font-semibold">{tr('迁移流程：', 'Workflow: ')}</span>
           <span>{tr('1. 导出迁移包（.ndbundle）', '1. Export bundle (.ndbundle)')}</span>

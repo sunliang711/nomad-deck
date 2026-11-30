@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { ChevronRight, FileCode2, FolderOpen, Info, Plus, Settings2, Trash2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
+import { ChevronRight, FileCode2, Folder, FolderOpen, Info, Plus, Search, Settings2, Trash2, X } from 'lucide-react';
 import type { HCLDocument, NodePath } from '../lib/hclBuilder';
 import {
   getAttrExpr,
@@ -183,9 +183,49 @@ export function TaskTemplatesEditor(props: Props) {
   const [selected, setSelected] = useState(0);
   const [newFile, setNewFile] = useState<{ directory: string; filename: string } | null>(null);
   const [newFileError, setNewFileError] = useState('');
+  const [search, setSearch] = useState('');
+  const [directoryOverride, setDirectoryOverride] = useState<{ directory: string | null } | null>();
   const beforeSwitch = useRef<(() => HCLDocument | null) | null>(null);
+  const fileList = useRef<HTMLDivElement>(null);
+  const selectedFile = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const explorerId = useId();
   const index = Math.min(selected, Math.max(0, templates.length - 1));
   const active = templates[index];
+  const activeDestinationExpression = active && getAttrExpr(props.document, active.path, 'destination');
+  const activeDestination = parseLiteralString(activeDestinationExpression);
+  const activeGroup = groups.find((group) => group.files.some((file) => file.index === index));
+  const activeDirectory = activeGroup && (activeGroup.directory ?? null);
+  const directoryCount = groups.filter((group) => group.directory !== undefined).length;
+  const fileLabel = (file: (typeof groups)[number]['files'][number]) => file.destination || tr(`模板 #${file.index + 1}`, `Template #${file.index + 1}`);
+  const expressionLabel = tr('路径表达式', 'Destination expressions');
+  const query = search.trim().toLowerCase();
+  const visibleGroups = query ? groups.flatMap((group) => {
+    const directory = group.directory === '' ? '/' : group.directory ?? expressionLabel;
+    if (directory.toLowerCase().includes(query)) return [group];
+    const files = group.files.filter((file) => fileLabel(file).toLowerCase().includes(query)
+      || (group.directory === undefined && getAttrExpr(props.document, file.path, 'destination')?.toLowerCase().includes(query)));
+    return files.length ? [{ ...group, files }] : [];
+  }) : groups;
+  const visibleFileCount = visibleGroups.reduce((count, group) => count + group.files.length, 0);
+  const defaultGroup = visibleGroups.find((group) => group.directory === activeGroup?.directory) ?? visibleGroups[0];
+  const expandedDirectory = directoryOverride === undefined ? defaultGroup && (defaultGroup.directory ?? null) : directoryOverride?.directory;
+  const updateSearch = (value: string) => {
+    setSearch(value);
+    setDirectoryOverride(undefined);
+    if (fileList.current) fileList.current.scrollTop = 0;
+  };
+  useEffect(() => setDirectoryOverride(undefined), [activeDirectory]);
+  useEffect(() => {
+    const list = fileList.current;
+    const file = selectedFile.current;
+    if (!list?.clientHeight || !file) return;
+    // Reveal the active file without scrolling the surrounding form.
+    const bounds = list.getBoundingClientRect();
+    const row = file.getBoundingClientRect();
+    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+  }, [activeDirectory, expandedDirectory, index, query]);
   const beginCreate = (directory: string) => {
     const next = active ? beforeSwitch.current?.() : props.document;
     if (!next) return;
@@ -205,10 +245,10 @@ export function TaskTemplatesEditor(props: Props) {
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"><FolderOpen className="h-4 w-4" /></span>
           <div className="min-w-0 space-y-1">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{tr(`配置文件与环境变量模板（${templates.length}）`, `File & environment templates (${templates.length})`)}</h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr(`${groups.length} 个目录 · 选择文件后编辑内容与渲染设置`, `${groups.length} directories · Select a file to edit its content and settings`)}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr(`${directoryCount} 个目录`, `${directoryCount} directories`)}</p>
           </div>
         </div>
-        {!props.readOnly && <Button size="sm" variant="primary" onClick={() => beginCreate(groups.find((group) => group.files.some((file) => file.index === index))?.directory || 'local')}><Plus className="h-3.5 w-3.5" />{tr('新增模板', 'Add Template')}</Button>}
+        {!props.readOnly && <Button size="sm" variant="primary" onClick={() => beginCreate(activeGroup?.directory || 'local')}><Plus className="h-3.5 w-3.5" />{tr('新增模板', 'Add Template')}</Button>}
       </div>
       {!props.readOnly && newFile && (
         <div role="group" aria-label={tr('新建模板文件', 'Create template file')} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 dark:border-indigo-500/40 dark:bg-indigo-500/5">
@@ -224,6 +264,7 @@ export function TaskTemplatesEditor(props: Props) {
               try {
                 props.onChange(addTemplateFileInDirectory(next, props.taskPath, newFile.directory, newFile.filename));
                 setSelected(templates.length);
+                updateSearch('');
                 setNewFile(null);
                 setNewFileError('');
               } catch (ex: any) {
@@ -236,47 +277,76 @@ export function TaskTemplatesEditor(props: Props) {
         </div>
       )}
       {active ? (
-        <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[240px_minmax(0,1fr)]">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[clamp(240px,32cqw,320px)_minmax(0,1fr)]">
           <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/30">
-            <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-3 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:text-slate-300">
-              <span>{tr('文件目录', 'File explorer')}</span>
-              <span className="font-normal text-slate-400">{tr(`${templates.length} 个文件`, `${templates.length} files`)}</span>
+            <div className="space-y-2 border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <span>{tr('文件目录', 'File explorer')}</span>
+                <span aria-live="polite" className="text-[11px] font-normal tabular-nums text-slate-500 dark:text-slate-400">{query
+                  ? tr(`${visibleFileCount} / ${templates.length} 个文件`, `${visibleFileCount} / ${templates.length} files`)
+                  : tr(`${templates.length} 个文件`, `${templates.length} files`)}</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-500 focus-within:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:focus-within:border-indigo-400">
+                <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                <input ref={searchInput} type="text" value={search} onChange={(event) => updateSearch(event.target.value)} placeholder={tr('筛选目录或文件名', 'Filter paths or filenames')} aria-label={tr('筛选目录或文件名', 'Filter paths or filenames')} className="h-8 min-w-0 flex-1 bg-transparent text-xs text-slate-800 outline-none placeholder:text-slate-500 dark:text-slate-100 dark:placeholder:text-slate-400" />
+                {search && <button type="button" onClick={() => { updateSearch(''); searchInput.current?.focus(); }} aria-label={tr('清除筛选', 'Clear filter')} className="shrink-0 rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-3.5 w-3.5" /></button>}
+              </div>
             </div>
-            <div role="group" aria-label={tr('模板文件列表', 'Template file list')} className="flex max-h-64 flex-col gap-4 overflow-y-auto p-2 @min-[760px]:max-h-[680px]">
-              {groups.map((group) => (
-                <div key={group.directory ?? '__expression__'} role="group" aria-label={group.directory ? tr(`目录 ${group.directory}`, `Directory ${group.directory}`) : tr('路径表达式', 'Destination expressions')} className="space-y-1">
-                  <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-slate-600 dark:text-slate-300">
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-                    <span className="min-w-0 flex-1 break-all font-mono text-[11px] font-medium">{group.directory || tr('路径表达式', 'Destination expressions')}</span>
-                    <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">{group.files.length}</span>
-                    {!props.readOnly && group.directory && <button type="button" aria-label={tr(`在 ${group.directory} 中新建文件`, `Create file in ${group.directory}`)} title={tr('在此目录新建文件', 'Create file in this directory')} onClick={() => beginCreate(group.directory!)} className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-indigo-100 hover:text-indigo-600 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"><Plus className="h-3.5 w-3.5" /></button>}
-                  </div>
-                  {group.files.map((file) => {
-                    const env = parseLiteralBool(getAttrExpr(props.document, file.path, 'env')) ?? false;
-                    const mounting = templateFileMount(props.document, props.taskPath, file.path);
-                    const label = file.destination || tr(`模板 #${file.index + 1}`, `Template #${file.index + 1}`);
-                    return (
-                      <button key={file.path.join('.')} type="button" aria-label={`${label} ${env ? tr('环境变量', 'Env') : tr('文件', 'File')}`} title={mounting.editable && (mounting.target || mounting.automaticTarget) && !env && docker ? `${label} → ${mounting.target || mounting.automaticTarget}` : label} aria-pressed={file.index === index} onClick={() => {
-                        const next = beforeSwitch.current?.();
-                        if (!next) return;
-                        if (next !== props.document) props.onChange(next);
-                        setSelected(file.index);
-                      }} className={`relative flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left text-xs ${file.index === index ? 'border-indigo-200 bg-white text-indigo-800 shadow-sm dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200' : 'border-transparent text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800/70'}`}>
-                        {file.index === index && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
-                        <FileCode2 className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${file.index === index ? 'text-indigo-500 dark:text-indigo-300' : 'text-slate-400 dark:text-slate-500'}`} />
-                        <span className="min-w-0 flex-1 space-y-1">
-                          <span className="block truncate font-mono font-medium">{label.split('/').at(-1)}</span>
-                          <span className={`flex items-center gap-1.5 text-[10px] ${docker && !mounting.editable && !env ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                            <span className={`h-1 w-1 shrink-0 rounded-full ${docker && !mounting.editable && !env ? 'bg-amber-400' : 'bg-indigo-400/70'}`} />
-                            {env ? tr('环境变量', 'Env') : !docker ? tr('文件', 'File') : !mounting.editable ? tr('挂载待确认', 'Review mounts') : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : mounting.automaticTarget ? tr('Nomad 自动提供', 'Provided by Nomad') : tr('路径待确认', 'Review path')}
-                          </span>
+            <div ref={fileList} role="group" aria-label={tr('模板文件列表', 'Template file list')} className="max-h-56 space-y-0.5 overflow-y-auto p-2 @min-[760px]:max-h-[min(30rem,52vh)]">
+              {!visibleGroups.length && <p className="px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400">{tr('没有匹配的目录或文件', 'No matching directories or files')}</p>}
+              {visibleGroups.map((group, groupIndex) => {
+                const directory = group.directory ?? null;
+                const directoryLabel = directory === '' ? '/' : directory ?? expressionLabel;
+                const separator = directoryLabel.lastIndexOf('/');
+                const folderName = directoryLabel.slice(separator + 1) || directoryLabel;
+                const folderParent = separator >= 0 && directoryLabel !== '/' ? directoryLabel.slice(0, separator + 1) : '';
+                const expanded = directory === expandedDirectory;
+                const current = directory === activeDirectory;
+                const FolderIcon = expanded ? FolderOpen : Folder;
+                const filesId = `${explorerId}-${groupIndex}`;
+                return (
+                  <div key={directory === null ? 'expression' : `directory:${directory}`}>
+                    <div className={`flex items-center rounded-lg ${current ? 'bg-indigo-50/80 dark:bg-indigo-500/10' : expanded ? 'bg-slate-100 dark:bg-slate-800/75' : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'}`}>
+                      <button type="button" aria-label={directory === null ? directoryLabel : tr(`目录 ${directoryLabel}`, `Directory ${directoryLabel}`)} aria-expanded={expanded} aria-controls={filesId} title={directoryLabel} onClick={() => setDirectoryOverride(expanded ? null : { directory })} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1.5 pr-2 pl-1.5 text-left text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500 ${current ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200'}`}>
+                        <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+                        <FolderIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium">{folderName}</span>
+                          {folderParent && <span className="block truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">{folderParent}</span>}
                         </span>
-                        {file.index === index && <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-400" />}
+                        <span className="shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">{group.files.length}</span>
                       </button>
-                    );
-                  })}
-                </div>
-              ))}
+                      {!props.readOnly && directory && <button type="button" aria-label={tr(`在 ${directory} 中新建文件`, `Create file in ${directory}`)} title={tr('在此目录新建文件', 'Create file in this directory')} onClick={() => beginCreate(directory)} className="mr-1 shrink-0 rounded-md p-1 text-slate-500 hover:bg-indigo-100 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"><Plus className="h-3.5 w-3.5" /></button>}
+                    </div>
+                    <div id={filesId} hidden={!expanded} className="my-1 ml-3 space-y-0.5 border-l border-slate-200 pl-1.5 dark:border-slate-700">
+                      {expanded && group.files.map((file) => {
+                        const env = parseLiteralBool(getAttrExpr(props.document, file.path, 'env')) ?? false;
+                        const mounting = templateFileMount(props.document, props.taskPath, file.path);
+                        const label = fileLabel(file);
+                        return (
+                          <button key={file.path.join('.')} ref={file.index === index ? selectedFile : undefined} type="button" aria-label={`${label} ${env ? tr('环境变量', 'Env') : tr('文件', 'File')}`} title={mounting.editable && (mounting.target || mounting.automaticTarget) && !env && docker ? `${label} → ${mounting.target || mounting.automaticTarget}` : label} aria-pressed={file.index === index} onClick={() => {
+                            const next = beforeSwitch.current?.();
+                            if (!next) return;
+                            if (next !== props.document) props.onChange(next);
+                            setSelected(file.index);
+                          }} className={`relative flex w-full items-start gap-1.5 rounded-lg border px-2 py-1.5 text-left text-xs ${file.index === index ? 'border-indigo-200 bg-white text-indigo-800 shadow-sm dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200' : 'border-transparent text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800/70'}`}>
+                            {file.index === index && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
+                            <FileCode2 className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${file.index === index ? 'text-indigo-500 dark:text-indigo-300' : 'text-slate-400 dark:text-slate-500'}`} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-mono font-medium">{label.split('/').at(-1)}</span>
+                              <span className={`flex items-center gap-1.5 text-[10px] ${docker && !mounting.editable && !env ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                                <span className={`h-1 w-1 shrink-0 rounded-full ${docker && !mounting.editable && !env ? 'bg-amber-400' : 'bg-indigo-400/70'}`} />
+                                {env ? tr('环境变量', 'Env') : !docker ? tr('文件', 'File') : !mounting.editable ? tr('挂载待确认', 'Review mounts') : mounting.inherited ? tr('目录挂载', 'Directory mount') : mounting.target ? tr('文件挂载', 'File mount') : mounting.automaticTarget ? tr('Nomad 自动提供', 'Provided by Nomad') : tr('路径待确认', 'Review path')}
+                              </span>
+                            </span>
+                            {file.index === index && <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-400" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
           <div className="@container min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700/80 dark:bg-slate-900/50 dark:shadow-none">
@@ -284,8 +354,8 @@ export function TaskTemplatesEditor(props: Props) {
               <div className="flex min-w-0 items-center gap-2.5">
                 <FileCode2 className="h-4 w-4 shrink-0 text-indigo-500 dark:text-indigo-400" />
                 <div className="min-w-0 space-y-0.5">
-                  <div className="truncate font-mono text-xs font-semibold text-slate-800 dark:text-slate-100">{(parseLiteralString(getAttrExpr(props.document, active.path, 'destination')) || tr(`模板 #${index + 1}`, `Template #${index + 1}`)).split('/').at(-1)}</div>
-                  <div className="truncate font-mono text-[10px] text-slate-400">{parseLiteralString(getAttrExpr(props.document, active.path, 'destination')) || tr('路径表达式', 'Destination expression')}</div>
+                  <div className="truncate font-mono text-xs font-semibold text-slate-800 dark:text-slate-100">{(activeDestination || tr(`模板 #${index + 1}`, `Template #${index + 1}`)).split('/').at(-1)}</div>
+                  <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400" title={activeDestination || activeDestinationExpression}>{activeDestination || tr('路径表达式', 'Destination expression')}</div>
                 </div>
               </div>
               {!props.readOnly && <Button size="sm" variant="ghost" className="!p-2 !text-slate-400 hover:!bg-rose-50 hover:!text-rose-600 dark:hover:!bg-rose-500/10 dark:hover:!text-rose-400" aria-label={tr('删除当前模板', 'Delete current template')} title={tr('删除当前模板', 'Delete current template')} onClick={() => {

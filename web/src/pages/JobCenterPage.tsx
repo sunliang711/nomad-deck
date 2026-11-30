@@ -19,7 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { apiDelete, apiDownload, apiGet, apiPost, fmtTime, openSSE } from '../lib/api';
+import { apiDelete, apiGet, apiPost, fmtTime, openSSE } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { applyVaultToTask, type HCLDocument, type NodePath } from '../lib/hclBuilder';
 import {
@@ -60,6 +60,7 @@ import {
 import { CodeEditor } from '../components/CodeEditor';
 import { ItemSwitcher } from '../components/ItemSwitcher';
 import { VisualJobBuilder, type VisualJobBuilderHandle } from '../components/VisualJobBuilder';
+import { JobExportModal, type JobExportScope } from '../components/JobExportModal';
 import { JobRuntimePanel, type JobRuntimeRef } from '../components/JobRuntimePanel';
 import { JobPreflightPanel } from '../components/JobPreflightPanel';
 import { JobUsagePanel } from '../components/JobUsagePanel';
@@ -97,6 +98,7 @@ export function JobCenterPage() {
   const [namespace, setNamespace] = useState(queryNamespace || 'default');
   const [jobs, setJobs] = useState<any[]>([]);
   const [templates, setTemplates] = useState<any[]>([]);
+  const [exportScope, setExportScope] = useState<JobExportScope | null>(null);
 
   // Active top-level tab: 'list' (Runtime Jobs & inline detail), 'builder' (Composer), 'templates' (Library)
   const pageTab = resolveJobCenterTab(searchParams);
@@ -800,13 +802,12 @@ export function JobCenterPage() {
             {isAdmin && clusterId && (
               <>
                 <Button
-                  onClick={() =>
-                    void apiDownload(
-                      `/api/v1/nomad/${clusterId}/job-ops/export`,
-                      { namespace: effectiveBuilderNamespace },
-                      'nomad-jobs.zip',
-                    ).catch((ex) => toast.error(ex.message))
-                  }
+                  disabled={!selectedCluster || needsDeployment}
+                  onClick={() => setExportScope({
+                    clusterId,
+                    clusterName: selectedCluster.name,
+                    namespace: pageTab === 'builder' ? effectiveBuilderNamespace : namespace,
+                  })}
                 >
                   <Download className="h-4 w-4" />
                   <span>{tr('导出 HCL', 'Export HCL')}</span>
@@ -1703,6 +1704,8 @@ export function JobCenterPage() {
           </Card>
         </div>
       )}
+
+      {isAdmin && exportScope && <JobExportModal scope={exportScope} onClose={() => setExportScope(null)} />}
 
       {/* Docker Compose Import Modal */}
       <Modal open={showCompose} title={tr('导入 Docker Compose 转 HCL', 'Import Docker Compose to HCL')} onClose={() => setShowCompose(false)} wide>

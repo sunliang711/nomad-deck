@@ -152,8 +152,15 @@ func (s *Service) DeleteTemplate(ctx context.Context, actor audit.Actor, id stri
 
 // ExportInput selects jobs to export.
 type ExportInput struct {
-	Namespace string   `json:"namespace"` // "" or "*" = all
-	JobIDs    []string `json:"job_ids"`
+	Namespace string         `json:"namespace"` // "" or "*" = all
+	JobIDs    []string       `json:"job_ids"`
+	JobRefs   []ExportJobRef `json:"job_refs,omitempty"` // Exact job selection across namespaces.
+}
+
+// ExportJobRef identifies a job by its namespace and ID.
+type ExportJobRef struct {
+	Namespace string `json:"namespace"`
+	JobID     string `json:"job_id"`
 }
 
 func safeName(s string) string {
@@ -164,9 +171,33 @@ func safeName(s string) string {
 // verified local archive) as <namespace>/<job>.nomad.hcl, or the Job JSON as
 // <namespace>/<job>.nomad.json when no HCL exists.
 func (s *Service) Export(ctx context.Context, actor audit.Actor, clusterID string, in ExportInput, w io.Writer) error {
+	if in.JobRefs != nil && (len(in.JobRefs) == 0 || len(in.JobIDs) > 0) {
+		return badRequest("job_refs 必须包含至少一个 Job，且不能与 job_ids 同时使用")
+	}
+	wantRefs := make(map[ExportJobRef]struct{}, len(in.JobRefs))
+	for _, ref := range in.JobRefs {
+		if err := validRef(ref.Namespace, ref.JobID); err != nil {
+			return err
+		}
+		wantRefs[ref] = struct{}{}
+	}
 	stubs, err := s.List(ctx, clusterID, ListFilter{Namespace: in.Namespace})
 	if err != nil {
 		return err
+	}
+	if len(wantRefs) > 0 {
+		// Resolve every selection before writing the ZIP so stale selections do not produce partial downloads.
+		selected := make([]JobStub, 0, len(wantRefs))
+		for _, st := range stubs {
+			ref := ExportJobRef{Namespace: st.Namespace, JobID: st.ID}
+			if _, ok := wantRefs[ref]; ok && st.ParentID == "" {
+				selected = append(selected, st)
+			}
+		}
+		if len(selected) != len(wantRefs) {
+			return &auth.Error{Status: 404, Code: "export_job_not_found", Message: "部分所选 Job 已不存在或不在导出范围内，请重新选择"}
+		}
+		stubs = selected
 	}
 	want := map[string]bool{}
 	for _, id := range in.JobIDs {

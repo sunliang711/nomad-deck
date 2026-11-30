@@ -61,7 +61,7 @@ const navItems = [
   { to: '/nomad', label: 'Nomad 集群', labelEn: 'Nomad Clusters', icon: Boxes, group: 'workspace' },
   { to: '/vault', label: 'Vault 集群', labelEn: 'Vault Clusters', icon: Shield, group: 'workspace' },
   { to: '/integrations', label: '集群联动', labelEn: 'Integrations', icon: Link2, group: 'workspace' },
-  { to: '/jobs', label: 'Nomad Job 中心', labelEn: 'Nomad Job Center', icon: FileCode2, group: 'workspace' },
+  { to: '/jobs', label: 'Job 中心', labelEn: 'Job Center', icon: FileCode2, group: 'workspace' },
   { to: '/cron', label: '定时任务', labelEn: 'Cron Jobs', icon: Clock, group: 'admin' },
   { to: '/audit', label: '审计日志', labelEn: 'Audit Logs', icon: ScrollText, group: 'admin' },
   { to: '/migration-backup', label: '环境迁移', labelEn: 'Migration', icon: ArchiveRestore, group: 'admin' },

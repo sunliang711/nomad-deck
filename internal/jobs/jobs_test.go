@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -247,6 +249,72 @@ func TestPlanApplyLifecycle(t *testing.T) {
 	zr, _ := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	if len(zr.File) != 1 || zr.File[0].Name != "default/web.nomad.hcl" {
 		t.Fatalf("export: %v", zr.File)
+	}
+}
+
+// TestExportJobSelection checks archive contents for exact and legacy export filters.
+func TestExportJobSelection(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.s.Nomad.PutNamespace(ctx, e.caller.Actor, e.cl.ID, nomad.Namespace{Name: "team-a"}, true); err != nil {
+		t.Fatal(err)
+	}
+	defaultWeb := ExportJobRef{Namespace: "default", JobID: "web"}
+	teamWeb := ExportJobRef{Namespace: "team-a", JobID: "web"}
+	worker := ExportJobRef{Namespace: "team-a", JobID: "worker"}
+	for _, ref := range []ExportJobRef{defaultWeb, teamWeb, worker} {
+		hcl := strings.Replace(webHCL, `job "web" {`, fmt.Sprintf("job %q {\n  namespace = %q", ref.JobID, ref.Namespace), 1)
+		p := e.plan(PlanInput{InputType: "hcl", HCL: hcl, Namespace: ref.Namespace, Variables: map[string]string{"password": "test"}})
+		if p.Namespace != ref.Namespace {
+			t.Fatalf("planned job %q in namespace %q, want %q", ref.JobID, p.Namespace, ref.Namespace)
+		}
+		if _, err := e.s.Apply(ctx, e.caller, e.cl.ID, p.PlanID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const defaultHCL = "default/web.nomad.hcl"
+	const teamHCL = "team-a/web.nomad.hcl"
+	const workerHCL = "team-a/worker.nomad.hcl"
+	for _, tc := range []struct {
+		name     string
+		in       ExportInput
+		files    []string
+		wantCode string
+	}{
+		{name: "same ID in another namespace", in: ExportInput{Namespace: "*", JobRefs: []ExportJobRef{teamWeb}}, files: []string{teamHCL}},
+		{name: "multiple selections", in: ExportInput{Namespace: "*", JobRefs: []ExportJobRef{defaultWeb, worker, defaultWeb}}, files: []string{defaultHCL, workerHCL}},
+		{name: "all in namespace", in: ExportInput{Namespace: "team-a"}, files: []string{teamHCL, workerHCL}},
+		{name: "all across namespaces", in: ExportInput{Namespace: "*"}, files: []string{defaultHCL, teamHCL, workerHCL}},
+		{name: "legacy IDs", in: ExportInput{JobIDs: []string{"web"}}, files: []string{defaultHCL, teamHCL}},
+		{name: "outside scope", in: ExportInput{Namespace: "team-a", JobRefs: []ExportJobRef{teamWeb, defaultWeb}}, wantCode: "export_job_not_found"},
+		{name: "empty selection", in: ExportInput{JobRefs: []ExportJobRef{}}, wantCode: "invalid_argument"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			err := e.s.Export(ctx, e.caller.Actor, e.cl.ID, tc.in, &buf)
+			if code(err) != tc.wantCode {
+				t.Fatalf("export error = %v, want code %q", err, tc.wantCode)
+			}
+			if tc.wantCode != "" {
+				if buf.Len() != 0 {
+					t.Fatal("invalid selection produced a download")
+				}
+				return
+			}
+			zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := make([]string, 0, len(zr.File))
+			for _, f := range zr.File {
+				files = append(files, f.Name)
+			}
+			slices.Sort(files)
+			if !slices.Equal(files, tc.files) {
+				t.Errorf("exported %v, want %v", files, tc.files)
+			}
+		})
 	}
 }
 

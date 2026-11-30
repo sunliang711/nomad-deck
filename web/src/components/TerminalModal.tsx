@@ -91,7 +91,7 @@ export function TerminalModal({
         const password = pendingPasswordRef.current;
         pendingPasswordRef.current = '';
         const res = hostId
-          ? await apiPost<{ ticket: string }>(`${endpoint}-ticket`, password ? { current_password: password } : undefined)
+          ? await apiPost<{ ticket: string }>(`${endpoint}-ticket`, password ? { current_password: password } : {})
           : await apiPost<{ ticket: string }>(`${endpoint}-ticket`, action ? { task, action } : { task, command: command && command.length ? command : ['/bin/sh'] });
         if (disposed || !containerRef.current) return;
         // xterm measures its container synchronously when it opens.

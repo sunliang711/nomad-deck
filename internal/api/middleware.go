@@ -67,9 +67,17 @@ func (a *API) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 
 // decodeJSON reads a size-limited JSON body, rejecting unknown fields.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSONBody(w, r, v, false)
+}
+
+// decodeJSONBody permits initial EOF only for endpoints with an optional body.
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, v any, allowEmpty bool) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		if allowEmpty && errors.Is(err, io.EOF) {
+			return true
+		}
 		writeError(w, http.StatusBadRequest, "invalid_json", "请求体不是合法的 JSON："+err.Error())
 		return false
 	}

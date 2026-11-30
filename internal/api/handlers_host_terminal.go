@@ -20,7 +20,7 @@ func (a *API) hostTerminalTicket(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		CurrentPassword string `json:"current_password"`
 	}
-	if r.Body != nil && r.Body != http.NoBody && !decodeJSON(w, r, &req) {
+	if r.Body != nil && !decodeJSONBody(w, r, &req, true) {
 		return
 	}
 	if err := a.Auth.VerifyHostTerminalPassword(r.Context(), p, req.CurrentPassword); err != nil {

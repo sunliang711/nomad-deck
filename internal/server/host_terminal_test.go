@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -63,11 +64,64 @@ func TestHostTerminalPasswordWindow(t *testing.T) {
 		return ticket
 	}
 	const required = "terminal_password_required"
+	// Use chunked framing so the server reads an empty body from a non-sentinel reader.
+	issueChunked := func(t *testing.T, payload string, wantStatus int, wantCode string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, e.srv.URL+base+"-ticket", io.NopCloser(strings.NewReader(payload)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.TransferEncoding = []string{"chunked"}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-CSRF-Token", admin.csrf)
+		resp, err := admin.http.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != wantStatus || errCode(body) != wantCode {
+			t.Fatalf("terminal ticket status=%d body=%v, want %d %q", resp.StatusCode, body, wantStatus, wantCode)
+		}
+		ticket, _ := body["ticket"].(string)
+		if (resp.StatusCode == http.StatusOK) != (ticket != "") {
+			t.Fatalf("unexpected ticket presence for status %d", resp.StatusCode)
+		}
+	}
+	t.Run("chunked empty body requires password", func(t *testing.T) {
+		issueChunked(t, "", http.StatusForbidden, required)
+	})
+	t.Run("empty object requires password", func(t *testing.T) {
+		issueChunked(t, "{}", http.StatusForbidden, required)
+	})
 	issue(admin, base, "", http.StatusForbidden, required)
 	issue(admin, base, "wrong-fixture-password", http.StatusForbidden, "wrong_current_password")
 	issue(admin, base, adminPass, http.StatusTooManyRequests, "terminal_password_rate_limited")
 	advance(2 * time.Second)
 	issue(admin, base, adminPass, http.StatusOK, "")
+	t.Run("chunked empty body issues ticket after verification", func(t *testing.T) {
+		issueChunked(t, "", http.StatusOK, "")
+	})
+	t.Run("empty object issues ticket after verification", func(t *testing.T) {
+		issueChunked(t, "{}", http.StatusOK, "")
+	})
+	for _, tt := range []struct {
+		name    string
+		payload string
+	}{
+		{"truncated JSON", `{"current_password":`},
+		{"unknown field", `{"unexpected":true}`},
+		{"multiple JSON values", `{} {}`},
+		{"oversized body", strings.Repeat(" ", (1<<20)+1)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			issueChunked(t, tt.payload, http.StatusBadRequest, "invalid_json")
+		})
+	}
 	other := e.client()
 	if other.login("root", adminPass) != http.StatusOK {
 		t.Fatal("second admin login failed")

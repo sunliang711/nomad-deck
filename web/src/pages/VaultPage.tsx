@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronRight, Copy, ExternalLink, Folder, KeyRound, Link2, Lock, Plus, RefreshCw, Shield, Sparkles, Trash2, Unlock } from 'lucide-react';
+import { ArrowRight, ChevronRight, Copy, Download, ExternalLink, Folder, KeyRound, Link2, Lock, Plus, RefreshCw, Shield, Sparkles, Trash2, Unlock, Upload } from 'lucide-react';
 import { apiDelete, apiDownload, apiGet, apiPost, apiPut, apiUpload, fmtBytes, fmtTime } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { buildTemplateData, parseKVPath } from '../lib/vaultHelpers';
@@ -42,6 +42,7 @@ import { CodeEditor } from '../components/CodeEditor';
 import { ItemSwitcher } from '../components/ItemSwitcher';
 import { UninstallClusterModal, type UninstallPlan } from '../components/UninstallClusterModal';
 import { ClusterCreateModal } from '../components/ClusterCreateModal';
+import { VaultKVArchiveModal, type VaultKVArchiveTarget } from '../components/VaultKVArchiveModal';
 import { isLoopbackAddress } from '../lib/net';
 
 function generateRandomSecret(length = 24): string {
@@ -116,6 +117,8 @@ export function VaultPage() {
   const [kvListedDir, setKvListedDir] = useState('');
   const [kvKeys, setKvKeys] = useState<string[]>([]);
   const [kvListing, setKvListing] = useState(false);
+  const [kvArchive, setKvArchive] = useState<VaultKVArchiveTarget | null>(null);
+  const kvListSequence = useRef(0);
   const kvReadSequence = useRef(0);
   const [kvItem, setKvItem] = useState<{ path: string; data: string; cas: number } | null>(null);
   const [kvEditMode, setKvEditMode] = useState<'form' | 'json'>('form');
@@ -225,13 +228,18 @@ export function VaultPage() {
       setKvKeys([]);
       return;
     }
+    if (selectionRef.current !== selectedId) return;
+    const sequence = ++kvListSequence.current;
+    const isCurrent = () => selectionRef.current === selectedId && kvListSequence.current === sequence;
     setKvListing(true);
     const normalizedDir = pathStr.trim().replace(/^\/+|\/+$/g, '');
     try {
       const r = await apiGet(`/api/v1/vault/${selectedId}/kv/list?mount=${encodeURIComponent(mountName)}&path=${encodeURIComponent(pathStr)}`);
+      if (!isCurrent()) return;
       setKvListedDir(normalizedDir);
       setKvKeys(r.keys || []);
     } catch (ex: any) {
+      if (!isCurrent()) return;
       // Empty path in Vault KV v2 may return 404 when no keys exist yet.
       if (String(ex?.message || '').includes('404')) {
         setKvListedDir(normalizedDir);
@@ -240,7 +248,7 @@ export function VaultPage() {
         setErr(ex?.message || tr('读取密钥目录失败', 'Failed to list secret directory'));
       }
     } finally {
-      setKvListing(false);
+      if (isCurrent()) setKvListing(false);
     }
   }, [selectedId, tr]);
 
@@ -377,6 +385,7 @@ export function VaultPage() {
   }, [selectedId]);
 
   const cluster = clusters.find((c) => c.id === selectedId);
+  const canTransferKV = !kvListing && mounts.some((mount) => mount.path === kvMount && mount.version === 2);
 
   useEffect(() => {
     setRootToken('');
@@ -386,6 +395,8 @@ export function VaultPage() {
     setSelectedPolicy('');
     setPolicyIsNew(false);
     closeKVEditor();
+    setKvArchive(null);
+    setKvListing(false);
     setKvKeys([]);
     setKvMount('');
     setKvPath('');
@@ -909,7 +920,7 @@ export function VaultPage() {
                 <SectionTabs
                   variant="underline"
                   tabs={[
-                    { id: 'kv', label: tr('应用密钥 · KV v2', 'Secrets · KV v2'), badge: mounts.length },
+                    { id: 'kv', label: 'KV', badge: mounts.length },
                     { id: 'policies', label: 'ACL Policies', badge: policies.length },
                     { id: 'auth', label: tr('Auth 认证方法', 'Auth Methods'), badge: auths.length },
                   ]}
@@ -932,6 +943,14 @@ export function VaultPage() {
                         <Button size="sm" onClick={() => setShowKVMount(true)}>
                           <Plus className="h-3.5 w-3.5" />
                           <span>{tr('启用 KV v2 挂载', 'Enable KV v2 Mount')}</span>
+                        </Button>
+                        <Button size="sm" disabled={!canTransferKV} onClick={() => setKvArchive({ operation: 'export', clusterId: selectedId, mount: kvMount, directory: kvListedDir })}>
+                          <Download className="h-3.5 w-3.5" />
+                          <span>{tr('导出', 'Export')}</span>
+                        </Button>
+                        <Button size="sm" disabled={!canTransferKV} onClick={() => setKvArchive({ operation: 'import', clusterId: selectedId, mount: kvMount, directory: kvListedDir })}>
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>{tr('导入', 'Import')}</span>
                         </Button>
                         <Button
                           size="sm"
@@ -1634,6 +1653,16 @@ export function VaultPage() {
           toast.success(tr('集群配置已创建，请继续部署服务', 'Cluster config created. Continue to deploy.'));
         }}
       />
+
+      {kvArchive && kvArchive.clusterId === selectedId && (
+        <VaultKVArchiveModal
+          target={kvArchive}
+          onClose={() => setKvArchive(null)}
+          onImported={() => {
+            if (selectionRef.current === kvArchive.clusterId) void listKVKeys(kvArchive.mount, kvArchive.directory);
+          }}
+        />
+      )}
 
       <Modal open={showKVMount} title={tr('启用 KV v2 挂载', 'Enable KV v2 Mount')} onClose={() => setShowKVMount(false)}>
         <form

@@ -284,6 +284,8 @@ func (a *API) Handler() http.Handler {
 				r.Get("/vault/{id}/kv/item", a.vaultKVRead)
 				r.Put("/vault/{id}/kv/item", a.vaultKVWrite)
 				r.Delete("/vault/{id}/kv/item", a.vaultKVDelete)
+				r.Post("/vault/{id}/kv/export", a.vaultKVExport)
+				r.Post("/vault/{id}/kv/import", a.vaultKVImport)
 
 				r.Post("/nomad/{id}/namespaces", a.nomadPutNamespace(true))
 				r.Put("/nomad/{id}/namespaces/{name}", a.nomadPutNamespace(false))

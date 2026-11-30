@@ -111,6 +111,8 @@ export const ACTION_LABELS_ZH: Record<string, string> = {
   'vault.kv_write': '写入 Vault KV 密钥',
   'vault.kv_read': '读取 Vault KV 密钥',
   'vault.kv_delete': '删除 Vault KV 密钥',
+  'vault.kv_export': '导出 Vault KV 密钥',
+  'vault.kv_import': '导入 Vault KV 密钥',
 
   // 联动 / Job / 定时 / 设置 / 灾备
   'integration.create': '新建集群联动',
@@ -260,6 +262,8 @@ export const ACTION_LABELS_EN: Record<string, string> = {
   'vault.kv_write': 'Write Vault KV Secret',
   'vault.kv_read': 'Read Vault KV Secret',
   'vault.kv_delete': 'Delete Vault KV Secret',
+  'vault.kv_export': 'Export Vault KV Secrets',
+  'vault.kv_import': 'Import Vault KV Secrets',
 
   'integration.create': 'Create Integration',
   'integration.update': 'Update Integration',

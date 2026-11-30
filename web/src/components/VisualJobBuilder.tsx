@@ -413,6 +413,69 @@ function StringListEditor({
   );
 }
 
+const DOCKER_NETWORK_MODES = ['bridge', 'host', 'none'];
+
+function DockerNetworkModeField({
+  mode,
+  groupUsesBridge,
+  readOnly,
+  onChange,
+}: {
+  mode: string | undefined;
+  groupUsesBridge: boolean;
+  readOnly: boolean;
+  onChange: (mode: string | undefined) => void;
+}) {
+  const { tr } = useI18n();
+  const [draft, setDraft] = useState<{ text: string; mode: string | undefined } | null>(null);
+  // Keep the custom input open while typing through a preset or clearing the field.
+  if (draft && draft.mode !== mode) setDraft(null);
+  const showCustom = draft !== null || (mode !== undefined && !DOCKER_NETWORK_MODES.includes(mode));
+
+  return (
+    <>
+      <Select
+        label={tr('容器网络模式 (config.network_mode)', 'Container Network Mode (config.network_mode)')}
+        disabled={readOnly}
+        value={showCustom ? 'custom' : mode ?? 'default'}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (next === 'custom') {
+            setDraft({ text: '', mode });
+          } else {
+            setDraft(null);
+            onChange(next === 'default' ? undefined : next);
+          }
+        }}
+      >
+        <option value="default">{tr('默认（由 Nomad 决定）', 'Default (Nomad-managed)')}</option>
+        {DOCKER_NETWORK_MODES.map((preset) => <option key={preset} value={preset}>{preset}</option>)}
+        <option value="custom">{tr('自定义', 'Custom')}</option>
+      </Select>
+      {groupUsesBridge && (
+        <p className="text-xs text-slate-500">{tr('任务组使用 bridge。选择「默认」可加入任务组共享网络。', 'Select Default to join the shared network of the bridge-mode task group.')}</p>
+      )}
+      {showCustom && (
+        <Input
+          label={tr('自定义 Docker 网络模式', 'Custom Docker Network Mode')}
+          placeholder={tr('例如 app-network', 'e.g. app-network')}
+          className="font-mono"
+          disabled={readOnly}
+          autoFocus={draft !== null}
+          value={draft?.text ?? mode ?? ''}
+          onChange={(event) => {
+            const text = event.target.value;
+            const next = text.trim() || undefined;
+            setDraft({ text, mode: next });
+            onChange(next);
+          }}
+          onBlur={() => setDraft(null)}
+        />
+      )}
+    </>
+  );
+}
+
 type FormSection = 'base' | 'network' | 'storage' | 'secrets' | 'advanced';
 
 function SectionBox({
@@ -474,7 +537,6 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
   const [customKind, setCustomKind] = useState<'attribute' | 'block'>('attribute');
   const [customDcInput, setCustomDcInput] = useState('');
   const [showDockerAdv, setShowDockerAdv] = useState(false);
-  const dockerNetworkModeListId = React.useId();
   const [showVaultWizardInline, setShowVaultWizardInline] = useState(false);
   const [undo, setUndo] = useState<HCLDocument[]>([]);
   const [redo, setRedo] = useState<HCLDocument[]>([]);
@@ -2265,7 +2327,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     const editableDockerNetworkMode = !rawDockerConfig && (dockerNetworkModeExpression === undefined
       || (dockerNetworkMode !== undefined && !/\$\{|%\{/.test(dockerNetworkMode)));
     const groupNetwork = findChildBlock(document, gPath, 'network');
-    const groupUsesBridge = groupNetwork && parseLiteralString(getAttrExpr(document, groupNetwork.path, 'mode')) === 'bridge';
+    const groupUsesBridge = Boolean(groupNetwork && parseLiteralString(getAttrExpr(document, groupNetwork.path, 'mode')) === 'bridge');
     const dockerPortExpression = getAttrNode(cfgBody, 'ports')?.expression;
     const dockerPortList = parseLiteralStringList(dockerPortExpression);
     const dockerPorts = dockerPortList || [];
@@ -2556,30 +2618,28 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               </Button>
             )}
           >
-            <div className="max-w-md">
-              <Input
-                label={tr('容器网络模式 (config.network_mode)', 'Container Network Mode (config.network_mode)')}
-                placeholder={editableDockerNetworkMode ? tr('留空使用默认网络', 'Leave blank for default networking') : undefined}
-                hint={!editableDockerNetworkMode
-                  ? tr('当前值使用 HCL 表达式，可在高级结构树中编辑。', 'This value uses an HCL expression. Edit it in AST Tree.')
-                  : groupUsesBridge
-                    ? tr('任务组使用 bridge，留空可加入任务组共享网络。', 'Leave this blank to join the shared network of the bridge-mode task group.')
-                    : tr('可选择常用模式，或输入自定义 Docker 网络名。', 'Select a common mode or enter a custom Docker network name.')}
-                className="font-mono"
-                list={editableDockerNetworkMode ? dockerNetworkModeListId : undefined}
-                disabled={readOnly}
-                readOnly={!editableDockerNetworkMode}
-                value={dockerNetworkMode ?? dockerNetworkModeExpression ?? ''}
-                onChange={(event) => {
-                  const mode = event.target.value.trim();
-                  commit(setTaskConfigAttr(document, tPath, 'network_mode', mode ? JSON.stringify(mode) : null));
-                }}
-              />
-              <datalist id={dockerNetworkModeListId}>
-                <option value="bridge" />
-                <option value="host" />
-                <option value="none" />
-              </datalist>
+            <div className="max-w-md space-y-2">
+              {editableDockerNetworkMode ? (
+                <DockerNetworkModeField
+                  key={tPath.join('.')}
+                  mode={dockerNetworkMode}
+                  groupUsesBridge={groupUsesBridge}
+                  readOnly={readOnly}
+                  onChange={(mode) => {
+                    if (mode === dockerNetworkMode) return;
+                    commit(setTaskConfigAttr(document, tPath, 'network_mode', mode === undefined ? null : JSON.stringify(mode)));
+                  }}
+                />
+              ) : (
+                <Input
+                  label={tr('容器网络模式 (config.network_mode)', 'Container Network Mode (config.network_mode)')}
+                  hint={tr('当前值使用 HCL 表达式，可在高级结构树中编辑。', 'This value uses an HCL expression. Edit it in AST Tree.')}
+                  className="font-mono"
+                  disabled={readOnly}
+                  readOnly
+                  value={dockerNetworkModeExpression ?? ''}
+                />
+              )}
             </div>
             {/* 1-click Group port binding */}
             <div className="space-y-1.5">

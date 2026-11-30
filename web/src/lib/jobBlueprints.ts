@@ -144,8 +144,8 @@ export const STARTER_SAMPLES: JobBlueprint[] = [
       {
         title: '按文件维护站点配置',
         titleEn: 'Manage sites by file',
-        detail: '主 Caddyfile 通过 import 加载站点与公共片段。在「环境与密钥」添加 local/caddy-sites/名称.caddy 模板即可增加站点，公共命名片段放在 local/caddy-snippets/ 下；目录挂载已配置，模板变更沿用 restart。修改后先验证并提交 Job。',
-        detailEn: 'The main Caddyfile imports sites and shared snippets. Add local/caddy-sites/name.caddy templates in Environment & Secrets and keep named snippets under local/caddy-snippets/. Directory mounts are configured; template changes restart the task. Validate and submit the Job after editing.',
+        detail: '主 Caddyfile 通过 import 加载站点与公共片段。在「环境与模板」添加 local/caddy-sites/名称.caddy 模板即可增加站点，公共命名片段放在 local/caddy-snippets/ 下；目录挂载已配置，模板变更沿用 restart。修改后先验证并提交 Job。',
+        detailEn: 'The main Caddyfile imports sites and shared snippets. Add local/caddy-sites/name.caddy templates in Environment & Templates and keep named snippets under local/caddy-snippets/. Directory mounts are configured; template changes restart the task. Validate and submit the Job after editing.',
         optional: true,
       },
       {
@@ -475,8 +475,8 @@ EOT
       {
         title: '按文件维护网关配置',
         titleEn: 'Manage gateway configuration by file',
-        detail: '在「环境与密钥」选择对应模板，分别编辑主配置、上游、站点、TLS 和代理参数。新增站点可添加 local/gateway/sites/名称.conf 模板，现有目录挂载与 include 会加载它；修改后先验证并提交 Job。',
-        detailEn: 'Select a template in Environment & Secrets to edit the main config, upstreams, sites, TLS, or proxy settings. Add sites as local/gateway/sites/name.conf; the directory mount and include load them. Validate and submit the Job after editing.',
+        detail: '在「环境与模板」选择对应模板，分别编辑主配置、上游、站点、TLS 和代理参数。新增站点可添加 local/gateway/sites/名称.conf 模板，现有目录挂载与 include 会加载它；修改后先验证并提交 Job。',
+        detailEn: 'Select a template in Environment & Templates to edit the main config, upstreams, sites, TLS, or proxy settings. Add sites as local/gateway/sites/name.conf; the directory mount and include load them. Validate and submit the Job after editing.',
         optional: true,
       },
       {
@@ -706,8 +706,8 @@ EOT
       {
         title: '按文件维护网关配置',
         titleEn: 'Manage gateway configuration by file',
-        detail: '在「环境与密钥」选择对应模板，分别编辑主配置、上游、站点、TLS 和代理参数。新增站点可添加 local/gateway/sites/名称.conf 模板，现有目录挂载与 include 会加载它；修改后先验证并提交 Job。',
-        detailEn: 'Select a template in Environment & Secrets to edit the main config, upstreams, sites, TLS, or proxy settings. Add sites as local/gateway/sites/name.conf; the directory mount and include load them. Validate and submit the Job after editing.',
+        detail: '在「环境与模板」选择对应模板，分别编辑主配置、上游、站点、TLS 和代理参数。新增站点可添加 local/gateway/sites/名称.conf 模板，现有目录挂载与 include 会加载它；修改后先验证并提交 Job。',
+        detailEn: 'Select a template in Environment & Templates to edit the main config, upstreams, sites, TLS, or proxy settings. Add sites as local/gateway/sites/name.conf; the directory mount and include load them. Validate and submit the Job after editing.',
         optional: true,
       },
       {

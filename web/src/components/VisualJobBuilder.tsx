@@ -770,7 +770,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
       { id: 'base', label: tr('基础', 'Basics') },
       { id: 'network', label: tr('网络与服务', 'Networking & Services') },
       { id: 'storage', label: tr('存储', 'Storage') },
-      ...(kind === 'task' ? [{ id: 'secrets' as const, label: tr('环境与密钥', 'Environment & Secrets') }] : []),
+      ...(kind === 'task' ? [{ id: 'secrets' as const, label: tr('环境与模板', 'Environment & Templates') }] : []),
       { id: 'advanced', label: tr('高级设置', 'Advanced') },
     ];
     return (
@@ -1491,9 +1491,9 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
         >
           {netBlk && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-slate-500">{tr('网络模式：', 'Network Mode:')}</span>
+              <span className="text-slate-500">{tr('任务组网络模式', 'Task Group Network Mode')}</span>
               {[
-                { id: '', label: tr('默认 (host)', 'Default (host)') },
+                { id: '', label: tr('默认 host（省略 mode）', 'Default host (omit mode)') },
                 { id: 'host', label: 'host' },
                 { id: 'bridge', label: tr('bridge (需 CNI)', 'bridge (requires CNI)') },
               ].map((m) => (
@@ -1501,6 +1501,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   key={m.id || 'default'}
                   type="button"
                   disabled={readOnly}
+                  aria-pressed={netMode === m.id}
                   onClick={() => commit(setAttrExpr(document, netBlk.path, 'mode', m.id ? JSON.stringify(m.id) : null))}
                   className={`rounded-lg border px-2.5 py-1 text-[11px] ${
                     netMode === m.id
@@ -1511,6 +1512,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   {m.label}
                 </button>
               ))}
+              <p className="basis-full text-[11px] text-slate-500 dark:text-slate-400">{tr('在 Linux 上，组级模式为 host 时，Docker 容器默认使用 Docker 的 bridge 网络，可通过任务的 config.network_mode 指定。', 'On Linux, Docker tasks use the Docker bridge by default in group host mode. Set config.network_mode on the task to override it.')}</p>
             </div>
           )}
 

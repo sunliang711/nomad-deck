@@ -23,8 +23,9 @@ interface Props {
   onEditTree: (path: NodePath) => void;
 }
 
-type CreationDraft = { kind: 'file'; directory: string; filename: string }
-  | { kind: 'directory'; directory: string; name: string; filename: string };
+type CreationDraft = { directory: string | undefined; filename: string } & (
+  { kind: 'file' } | { kind: 'directory'; name: string }
+);
 
 function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTree, beforeSwitch }: Props & { path: NodePath; beforeSwitch: MutableRefObject<(() => HCLDocument | null) | null> }) {
   const { tr } = useI18n();
@@ -191,6 +192,9 @@ export function TaskTemplatesEditor(props: Props) {
   const beforeSwitch = useRef<(() => HCLDocument | null) | null>(null);
   const fileList = useRef<HTMLDivElement>(null);
   const selectedFile = useRef<HTMLButtonElement>(null);
+  const focusCreatedFile = useRef(false);
+  const creationTrigger = useRef<HTMLButtonElement | null>(null);
+  const creationForm = useRef<HTMLFormElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const explorerId = useId();
   const index = Math.min(selected, Math.max(0, templates.length - 1));
@@ -202,8 +206,6 @@ export function TaskTemplatesEditor(props: Props) {
   const directoryOverrides = directoryView?.activeDirectory === activeDirectory ? directoryView?.overrides : undefined;
   const tree = templateFileTree(groups);
   const directoryCount = tree.directories.size - Number(tree.directories.has(undefined));
-  const parentDirectories = [...tree.directories.keys()].filter((directory): directory is string => !!directory
-    && directory.split('/').every((part) => part && part !== '.' && part !== '..')).sort((left, right) => left.localeCompare(right));
   const fileLabel = (file: TemplateFileEntry) => file.destination || tr(`模板 #${file.index + 1}`, `Template #${file.index + 1}`);
   const expressionLabel = tr('路径表达式', 'Destination expressions');
   const query = search.trim().toLowerCase();
@@ -226,6 +228,10 @@ export function TaskTemplatesEditor(props: Props) {
     const list = fileList.current;
     const file = selectedFile.current;
     if (!list?.clientHeight || !file) return;
+    if (focusCreatedFile.current) {
+      focusCreatedFile.current = false;
+      file.focus({ preventScroll: true });
+    }
     // Reveal the active file without scrolling the surrounding form.
     const bounds = list.getBoundingClientRect();
     const row = file.getBoundingClientRect();
@@ -236,16 +242,25 @@ export function TaskTemplatesEditor(props: Props) {
     setCreation(draft);
     setCreationError('');
   };
-  const beginCreate = (directory: string, kind: CreationDraft['kind'] = 'file') => {
-    const next = active ? beforeSwitch.current?.() : props.document;
-    if (!next) return;
-    if (next !== props.document) props.onChange(next);
+  const cancelCreate = () => {
+    updateCreation(null);
+    creationTrigger.current?.focus({ preventScroll: true });
+  };
+  const beginCreate = (directory: string | undefined, kind: CreationDraft['kind'], trigger: HTMLButtonElement) => {
+    creationTrigger.current = trigger;
+    if (creation?.directory === directory && creation?.kind === kind) {
+      creationForm.current?.querySelector('input')?.focus();
+      return;
+    }
+    if (directory !== undefined) {
+      setDirectoryView({ activeDirectory, overrides: new Map(directoryOverrides).set(directory, true) });
+    }
     if (kind === 'directory') {
       updateCreation({ kind, directory, name: '', filename: 'app.conf' });
       return;
     }
-    const files = templateFileGroups(next, props.taskPath).find((group) => group.directory === directory)?.files || [];
-    const extension = files.find((file) => !parseLiteralBool(getAttrExpr(next, file.path, 'env')))?.destination?.match(/(\.[^./]+)$/)?.[1] || '.conf';
+    const files = groups.find((group) => group.directory === (directory ?? '.'))?.files || [];
+    const extension = files.find((file) => !parseLiteralBool(getAttrExpr(props.document, file.path, 'env')))?.destination?.match(/(\.[^./]+)$/)?.[1] || '.conf';
     const names = new Set(files.map((file) => file.destination?.split('/').at(-1)));
     let filename = `app${extension}`;
     for (let suffix = 2; names.has(filename); suffix++) filename = `app-${suffix}${extension}`;
@@ -253,14 +268,19 @@ export function TaskTemplatesEditor(props: Props) {
   };
   const create = (draft: CreationDraft) => {
     const next = active ? beforeSwitch.current?.() : props.document;
-    if (!next) return;
+    if (!next) {
+      setCreationError(tr('请先修正当前模板的路径或挂载设置。', 'Fix the current template’s path or mount settings first.'));
+      return;
+    }
     try {
+      const directory = draft.directory ?? '.';
       const updated = draft.kind === 'directory'
-        ? addTemplateDirectory(next, props.taskPath, draft.directory, draft.name, draft.filename)
-        : addTemplateFileInDirectory(next, props.taskPath, draft.directory, draft.filename);
+        ? addTemplateDirectory(next, props.taskPath, directory, draft.name, draft.filename)
+        : addTemplateFileInDirectory(next, props.taskPath, directory, draft.filename);
+      focusCreatedFile.current = true;
       props.onChange(updated);
       setSelected(templates.length);
-      updateSearch('');
+      if (search) updateSearch('');
       updateCreation(null);
     } catch (ex: any) {
       setCreationError(ex.message);
@@ -273,13 +293,39 @@ export function TaskTemplatesEditor(props: Props) {
     const buttonClass = 'grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-indigo-100 hover:text-indigo-700 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500 dark:text-slate-400 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300';
     return (
       <div className="flex shrink-0 items-center gap-0.5 pr-1">
-        <button type="button" aria-label={fileLabel} title={fileLabel} onClick={() => beginCreate(directory ?? '.')} className={buttonClass}>
+        <button type="button" aria-label={fileLabel} title={fileLabel} onClick={(event) => beginCreate(directory, 'file', event.currentTarget)} className={buttonClass}>
           <FilePlus2 aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
-        <button type="button" aria-label={folderLabel} title={folderLabel} onClick={() => beginCreate(directory ?? '.', 'directory')} className={buttonClass}>
+        <button type="button" aria-label={folderLabel} title={folderLabel} onClick={(event) => beginCreate(directory, 'directory', event.currentTarget)} className={buttonClass}>
           <FolderPlus aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       </div>
+    );
+  };
+  const renderCreation = (directory?: string) => {
+    if (props.readOnly || !creation || creation.directory !== directory) return null;
+    const heading = creation.kind === 'directory' ? tr('新建模板目录', 'Create template directory') : tr('新建模板文件', 'Create template file');
+    return (
+      <form key={creation.kind} ref={creationForm} aria-label={heading} className="space-y-2 rounded-lg border border-indigo-200 bg-white p-2 dark:border-indigo-500/40 dark:bg-slate-900" onSubmit={(event) => {
+        event.preventDefault();
+        create(creation);
+      }} onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          cancelCreate();
+        }
+      }}>
+        {creation.kind === 'directory' && (
+          <Input label={tr('目录名', 'Directory name')} className="!px-2 !py-1.5 font-mono !text-xs" autoFocus value={creation.name} placeholder="sites" onChange={(event) => updateCreation({ ...creation, name: event.target.value })} />
+        )}
+        <Input label={creation.kind === 'directory' ? tr('首个文件名', 'First filename') : tr('新文件名', 'New filename')} className="!px-2 !py-1.5 font-mono !text-xs" autoFocus={creation.kind === 'file'} value={creation.filename} onChange={(event) => updateCreation({ ...creation, filename: event.target.value })} />
+        <div className="flex flex-wrap gap-1">
+          <Button type="submit" size="sm" variant="primary">{creation.kind === 'directory' ? tr('创建目录', 'Create directory') : tr('创建文件', 'Create file')}</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={cancelCreate}>{tr('取消', 'Cancel')}</Button>
+        </div>
+        <ErrorAlert message={creationError} onClose={() => setCreationError('')} />
+      </form>
     );
   };
   const renderFile = (file: TemplateFileEntry) => {
@@ -312,13 +358,16 @@ export function TaskTemplatesEditor(props: Props) {
     const name = pathLabel.split('/').at(-1) || pathLabel;
     const current = !!activeGroup && directory === activeGroup.directory;
     const inActiveBranch = current || (directory !== undefined && (activeGroup?.directory?.startsWith(`${directory}/`) ?? false));
-    const expanded = directoryOverrides?.get(directory) ?? (Boolean(query) || inActiveBranch);
+    const creatingHere = !!creation && directory !== undefined && creation.directory === directory;
+    const expanded = creatingHere || (directoryOverrides?.get(directory) ?? (Boolean(query) || inActiveBranch));
+    const canCreate = !!directory && (directory === '.' || directory.split('/').every((part) => part && part !== '.' && part !== '..'));
     const FolderIcon = expanded ? FolderOpen : Folder;
     const contentsId = `${parentId}-${siblingIndex}`;
     return (
       <div key={directory === undefined ? 'expression' : `directory:${directory}`}>
         <div className={`flex items-center rounded-lg ${current ? 'bg-indigo-50/80 dark:bg-indigo-500/10' : expanded ? 'bg-slate-100 dark:bg-slate-800/75' : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'}`}>
           <button type="button" aria-label={directory === undefined ? pathLabel : tr(`目录 ${pathLabel}`, `Directory ${pathLabel}`)} aria-expanded={expanded} aria-controls={contentsId} title={pathLabel} onClick={() => {
+            if (expanded && directory !== undefined && (creatingHere || creation?.directory?.startsWith(`${directory}/`))) updateCreation(null);
             setDirectoryView({ activeDirectory, overrides: new Map(directoryOverrides).set(directory, !expanded) });
           }} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1.5 pr-2 pl-1.5 text-left text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500 ${current ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200'}`}>
             <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
@@ -326,10 +375,11 @@ export function TaskTemplatesEditor(props: Props) {
             <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
             <span className="shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300" title={tr(`${files.length} 个直属文件`, `${files.length} direct files`)}>{files.length}</span>
           </button>
-          {directory && (directory === '.' || parentDirectories.includes(directory)) && renderCreateActions(directory)}
+          {canCreate && renderCreateActions(directory)}
         </div>
         <div id={contentsId} hidden={!expanded} className={`my-1 space-y-0.5 ${depth < 5 ? 'ml-2 border-l border-slate-200 pl-1.5 dark:border-slate-700' : ''}`}>
           {expanded && <>
+            {creatingHere && renderCreation(directory)}
             {children.map((child, childIndex) => renderDirectory(child, contentsId, childIndex, depth + 1))}
             {files.map(renderFile)}
           </>}
@@ -346,31 +396,6 @@ export function TaskTemplatesEditor(props: Props) {
           <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr(`${directoryCount} 个目录`, `${directoryCount} directories`)}</p>
         </div>
       </div>
-      {!props.readOnly && creation && (
-        <div key={creation.kind} role="group" aria-label={creation.kind === 'directory' ? tr('新建模板目录', 'Create template directory') : tr('新建模板文件', 'Create template file')} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 dark:border-indigo-500/40 dark:bg-indigo-500/5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-200">
-            {creation.kind === 'directory' ? <><FolderPlus className="h-3.5 w-3.5" />{tr('新建模板目录', 'Create template directory')}</> : <><FilePlus2 className="h-3.5 w-3.5" />{tr('新建模板文件', 'Create template file')}</>}
-          </div>
-          <div className="grid grid-cols-1 gap-2 @min-[480px]:grid-cols-2">
-            {creation.kind === 'directory' ? (
-              <>
-                <Select label={tr('父目录', 'Parent directory')} value={creation.directory} onChange={(event) => updateCreation({ ...creation, directory: event.target.value })}>
-                  <option value=".">{tr('顶层目录', 'Top level')}</option>
-                  {parentDirectories.map((directory) => <option key={directory} value={directory}>{directory}</option>)}
-                </Select>
-                <Input label={tr('目录名', 'Directory name')} autoFocus value={creation.name} placeholder="sites" onChange={(event) => updateCreation({ ...creation, name: event.target.value })} />
-              </>
-            ) : <Input label={tr('渲染目录', 'Destination directory')} value={creation.directory} onChange={(event) => updateCreation({ ...creation, directory: event.target.value })} />}
-            <Input label={creation.kind === 'directory' ? tr('首个文件名', 'First filename') : tr('新文件名', 'New filename')} autoFocus={creation.kind === 'file'} value={creation.filename} onChange={(event) => updateCreation({ ...creation, filename: event.target.value })} />
-          </div>
-          {creation.kind === 'directory' && <p className="text-[11px] text-slate-600 dark:text-slate-400">{tr('目录会随首个模板文件保存到草稿。', 'The directory is saved to the draft with its first template file.')}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => create(creation)}>{creation.kind === 'directory' ? tr('创建目录', 'Create directory') : tr('创建文件', 'Create file')}</Button>
-            <Button size="sm" variant="ghost" onClick={() => updateCreation(null)}>{tr('取消', 'Cancel')}</Button>
-          </div>
-          <ErrorAlert message={creationError} onClose={() => setCreationError('')} />
-        </div>
-      )}
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[clamp(240px,32cqw,320px)_minmax(0,1fr)]">
         <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/30">
           <div className={`space-y-2 px-3 py-2.5 ${active ? 'border-b border-slate-200 dark:border-slate-800' : ''}`}>
@@ -383,6 +408,7 @@ export function TaskTemplatesEditor(props: Props) {
                 {renderCreateActions()}
               </div>
             </div>
+            {renderCreation()}
             {active && (
               <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-500 focus-within:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:focus-within:border-indigo-400">
                 <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />

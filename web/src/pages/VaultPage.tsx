@@ -544,8 +544,8 @@ export function VaultPage() {
                   ? [{ id: 'ops', label: tr('集群运维', 'Cluster Ops'), title: tr('版本升级、证书续期与 CA 轮换、集群体检、状态核对及卸载等运维操作', 'Rolling upgrade, cert renewal & CA rotation, cluster doctor, reconcile, and uninstall operations') }]
                   : []),
                 { id: 'custody', label: tr('初始化与密钥托管', 'Init & Key Custody'), title: tr('控制面托管 Vault Unseal Key（Shamir 门限分片）与短时效运维 Token，支持自动解封、Rekey 轮换及签发临时 Root Token', 'Control plane custodies Shamir unseal shares and short-lived admin tokens for auto-unseal, rekeying, and emergency root tokens') },
-                { id: 'snapshots', label: tr('Raft 快照', 'Raft Snapshots'), badge: snapshots.length, title: tr('对 Vault Integrated Storage (Raft) 后端状态执行一致性快照备份与在线恢复', 'Take consistent Raft storage snapshots and perform online restores') },
                 { id: 'manage', label: 'Auth / Policy / KV', title: tr('管理 Vault 认证挂载（Userpass/JWT/AppRole）、HCL 权限策略（Policy）以及 KV v2 密钥引擎', 'Manage Vault Auth methods, HCL policies, and KV v2 secret engines') },
+                { id: 'snapshots', label: tr('Raft 快照', 'Raft Snapshots'), badge: snapshots.length, title: tr('对 Vault Integrated Storage (Raft) 后端状态执行一致性快照备份与在线恢复', 'Take consistent Raft storage snapshots and perform online restores') },
               ]}
               active={tab}
               onChange={setTab}

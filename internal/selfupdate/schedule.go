@@ -306,6 +306,7 @@ func (s *Service) reconcileUpgradingSchedule(ctx context.Context, sc *Schedule) 
 	}
 }
 
+// pollScheduleOnce checks for a matching release and submits the scheduled upgrade when it is available.
 func (s *Service) pollScheduleOnce(ctx context.Context, sc *Schedule) {
 	s.mu.Lock()
 	fresh, err := s.GetSchedule(ctx)
@@ -349,7 +350,7 @@ func (s *Service) pollScheduleOnce(ctx context.Context, sc *Schedule) {
 	var triggerErr error
 	if picked != nil {
 		actor := audit.Actor{ID: "schedule:" + schedID, Name: createdBy}
-		task, terr := s.startUpgradeWithRelease(ctx, actor, picked, useProxy, schedID)
+		task, terr := s.startUpgradeWithRelease(ctx, actor, picked, useProxy, fresh)
 		if terr != nil {
 			triggerErr = terr
 		} else {

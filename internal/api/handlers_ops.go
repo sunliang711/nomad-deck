@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/oklog/ulid/v2"
 
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/ops"
@@ -28,6 +29,7 @@ type taskView struct {
 	Intent       json.RawMessage `json:"intent"`
 	TriggeredBy  string          `json:"triggered_by"`
 	CreatedAt    any             `json:"created_at"`
+	ScheduledAt  any             `json:"scheduled_at,omitempty"`
 	StartedAt    any             `json:"started_at"`
 	FinishedAt   any             `json:"finished_at"`
 	ErrorMessage string          `json:"error_message"`
@@ -40,10 +42,33 @@ func rawOr(s string) json.RawMessage {
 	return json.RawMessage("{}")
 }
 
+// scheduledUpgradeTime returns the booking time stored on an upgrade task.
+func scheduledUpgradeTime(t *db.OperationTask) time.Time {
+	if t.Action != "system.self_update" {
+		return time.Time{}
+	}
+	var params struct {
+		ScheduleID  string `json:"schedule_id"`
+		ScheduledAt string `json:"scheduled_at"`
+	}
+	if err := json.Unmarshal([]byte(t.ParamsRedactedJSON), &params); err != nil || params.ScheduleID == "" {
+		return time.Time{}
+	}
+	if bookedAt := db.ParseTime(params.ScheduledAt); !bookedAt.IsZero() {
+		return bookedAt
+	}
+	// Older scheduled upgrades only persist the ID generated when the schedule was created.
+	if id, err := ulid.ParseStrict(params.ScheduleID); err == nil {
+		return ulid.Time(id.Time())
+	}
+	return time.Time{}
+}
+
+// taskOf converts a task into the list and detail API representation.
 func taskOf(t *db.OperationTask) taskView {
 	return taskView{ID: t.ID, Action: t.Action, TargetType: t.TargetType, TargetID: t.TargetID, LockMode: t.LockMode,
 		Status: t.Status, Params: rawOr(t.ParamsRedactedJSON), Intent: rawOr(t.IntentJSON), TriggeredBy: t.TriggeredBy,
-		CreatedAt: fmtTime(t.CreatedAt), StartedAt: fmtTime(t.StartedAt), FinishedAt: fmtTime(t.FinishedAt),
+		CreatedAt: fmtTime(t.CreatedAt), ScheduledAt: fmtTime(scheduledUpgradeTime(t)), StartedAt: fmtTime(t.StartedAt), FinishedAt: fmtTime(t.FinishedAt),
 		ErrorMessage: t.ErrorMessage}
 }
 

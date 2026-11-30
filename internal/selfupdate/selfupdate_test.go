@@ -473,6 +473,17 @@ func TestScheduledUpgradeAndProxyEnforcement(t *testing.T) {
 	if got.Status != SchedUpgrading || got.TaskID == "" {
 		t.Fatalf("expected upgrading schedule, got %+v", got)
 	}
+	task, err := db.GetTask(ctx, svc.DB.Reader, got.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var params map[string]any
+	if err := json.Unmarshal([]byte(task.ParamsRedactedJSON), &params); err != nil {
+		t.Fatal(err)
+	}
+	if params["schedule_id"] != sc.ID || params["scheduled_at"] != db.FormatTime(sc.CreatedAt) {
+		t.Fatalf("unexpected booking metadata: %+v", params)
+	}
 	// Cancel while upgrading must fail.
 	if _, err := svc.CancelSchedule(ctx, audit.Actor{Name: "root"}); err == nil {
 		t.Fatal("cancel while upgrading must fail")

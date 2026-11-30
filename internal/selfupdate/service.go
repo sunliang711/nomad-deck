@@ -442,7 +442,8 @@ func (s *Service) startUpgradeAsync(ctx context.Context, actor audit.Actor, targ
 	return task, nil
 }
 
-func (s *Service) startUpgradeWithRelease(ctx context.Context, actor audit.Actor, rel *ReleaseInfo, useProxy bool, scheduleID string) (*db.OperationTask, error) {
+// startUpgradeWithRelease submits the resolved scheduled upgrade and preserves when it was booked.
+func (s *Service) startUpgradeWithRelease(ctx context.Context, actor audit.Actor, rel *ReleaseInfo, useProxy bool, schedule *Schedule) (*db.OperationTask, error) {
 	client, _, err := s.Proxy.Client(ctx, useProxy, 5*time.Minute)
 	if errors.Is(err, netx.ErrProxyNotConfigured) {
 		return nil, &auth.Error{Status: 400, Code: "proxy_not_configured", Message: "尚未配置系统代理"}
@@ -473,7 +474,8 @@ func (s *Service) startUpgradeWithRelease(ctx context.Context, actor audit.Actor
 			"from_version": s.CurrentVersion,
 			"to_version":   rel.Version,
 			"use_proxy":    useProxy,
-			"schedule_id":  scheduleID,
+			"schedule_id":  schedule.ID,
+			"scheduled_at": db.FormatTime(schedule.CreatedAt),
 		},
 		Run: func(rctx context.Context, t *ops.Task) error {
 			return s.runUpgradeTask(rctx, actor, t, rel, rel.Version, client, useProxy)

@@ -40,8 +40,20 @@ describe('i18n helpers', () => {
     assert.equal(formatDuration(90, 'zh'), '1 分钟 30 秒');
     assert.equal(formatDuration(90, 'en'), '1m 30s');
     assert.equal(formatDuration(7200, 'en'), '2h');
-    assert.equal(formatTaskDuration('2026-01-01T00:00:00Z', '2026-01-01T00:02:05Z', null, 0, 'en'), '2m 5s');
-    assert.equal(formatTaskDuration('2026-01-01T00:00:00Z', '2026-01-01T00:02:05Z', null, 0, 'zh'), '2 分 5 秒');
+    const task = { status: 'success', started_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:02:05Z' };
+    assert.equal(formatTaskDuration(task, 0, 'en'), '2m 5s');
+    assert.equal(formatTaskDuration(task, 0, 'zh'), '2 分 5 秒');
+  });
+
+  it('calculates execution time without adding the appointment wait or the time since completion', () => {
+    const now = Date.parse('2026-01-01T00:16:30Z');
+    const scheduled = { scheduled_at: '2025-12-31T23:50:00Z', created_at: '2025-12-31T23:59:00Z' };
+    const started_at = '2026-01-01T00:00:00Z';
+    assert.equal(formatTaskDuration({ ...scheduled, status: 'pending' }, now, 'zh'), '—');
+    assert.equal(formatTaskDuration({ ...scheduled, status: 'cancelled', finished_at: '2026-01-01T00:03:00Z' }, now, 'zh'), '—');
+    assert.equal(formatTaskDuration({ ...scheduled, status: 'success', started_at }, now, 'zh'), '—');
+    assert.equal(formatTaskDuration({ ...scheduled, status: 'success', started_at, finished_at: '2026-01-01T00:03:00Z' }, now, 'zh'), '3 分 0 秒');
+    assert.equal(formatTaskDuration({ ...scheduled, status: 'running', started_at }, now, 'zh'), '16 分 30 秒');
   });
 
   it('describes cron schedules in both locales', () => {

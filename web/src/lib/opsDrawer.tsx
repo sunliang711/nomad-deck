@@ -19,6 +19,7 @@ export interface OperationSummary {
   status: string;
   triggered_by: string;
   created_at?: string | null;
+  scheduled_at?: string | null;
   started_at?: string | null;
   finished_at?: string | null;
   error_message?: string;
@@ -59,6 +60,17 @@ const Ctx = createContext<OpsDrawerCtx>({
   close: () => {},
 });
 
+function OperationTimes({ task }: { task: OperationSummary }) {
+  const { locale, tr } = useI18n();
+  return (
+    <>
+      {task.scheduled_at && <span>{tr('预约时间：', 'Scheduled at: ')}{fmtTime(task.scheduled_at, locale)}</span>}
+      <span>{tr('开始时间：', 'Started at: ')}{fmtTime(task.started_at, locale)}</span>
+      <span>{tr('完成时间：', 'Finished at: ')}{fmtTime(task.finished_at, locale)}</span>
+    </>
+  );
+}
+
 export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
   const { user, authenticated } = useAuth();
   const { locale, tr } = useI18n();
@@ -71,9 +83,9 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
   const [loadingTasks, setLoadingTasks] = useState(false);
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
 
-  const [detailTask, setDetailTask] = useState<OperationSummary | null>(null);
+  const [loadedTask, setLoadedTask] = useState<OperationSummary | null>(null);
   const [steps, setSteps] = useState<Array<{ id?: string; name: string; status: string; error?: string }>>([]);
-  const [taskStatus, setTaskStatus] = useState('');
+  const [completionStatus, setCompletionStatus] = useState('');
   const [logs, setLogs] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -214,39 +226,44 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!target || target.kind === 'list') return;
-    setDetailTask(null);
+    setLoadedTask(null);
     setSteps([]);
-    setTaskStatus('');
+    setCompletionStatus('');
     setLogs('');
     setAutoScroll(true);
     let stop: (() => void) | undefined;
+    let request = 0;
 
     if (target.kind === 'task') {
       markRead([target.taskId]);
-      void apiGet<{ operation: OperationSummary; steps: any[] }>(`/api/v1/operations/${target.taskId}`)
-        .then((res) => {
-          const op = res.operation || null;
-          const st = op?.status || '';
-          if (st) {
-            knownStatusRef.current.set(target.taskId, st);
-            if (!isTaskActiveStatus(st)) {
-              deliveredRef.current.add(target.taskId);
-              trackedRef.current.delete(target.taskId);
-              if (isTaskFailureStatus(st)) markRead([target.taskId]);
+      const loadTask = () => {
+        const current = ++request;
+        void apiGet<{ operation: OperationSummary; steps: any[] }>(`/api/v1/operations/${target.taskId}`)
+          .then((res) => {
+            if (current !== request) return;
+            const op = res.operation || null;
+            const st = op?.status || '';
+            if (st) {
+              knownStatusRef.current.set(target.taskId, st);
+              if (!isTaskActiveStatus(st)) {
+                deliveredRef.current.add(target.taskId);
+                trackedRef.current.delete(target.taskId);
+                if (isTaskFailureStatus(st)) markRead([target.taskId]);
+              }
             }
-          }
-          setDetailTask(op);
-          setTaskStatus(st);
-          setSteps(
-            (res.steps || []).map((s) => ({
-              id: s.id,
-              name: s.name,
-              status: s.status,
-              error: s.error_message,
-            })),
-          );
-        })
-        .catch(() => {});
+            setLoadedTask(op);
+            setSteps(
+              (res.steps || []).map((s) => ({
+                id: s.id,
+                name: s.name,
+                status: s.status,
+                error: s.error_message,
+              })),
+            );
+          })
+          .catch(() => {});
+      };
+      loadTask();
 
       stop = openSSE(`/api/v1/operations/${target.taskId}/stream`, {
         onEvent: (ev, data) => {
@@ -263,17 +280,16 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
             });
           } else if (ev === 'log' && data?.data) {
             setLogs((prev) => prev + data.data);
-          } else if (ev === 'done' && data) {
-            const doneStatus = data.status || 'done';
+          } else if (ev === 'done' && data?.status && !isTaskActiveStatus(data.status)) {
+            const doneStatus = data.status;
             deliveredRef.current.add(target.taskId);
             trackedRef.current.delete(target.taskId);
             if (isTaskFailureStatus(doneStatus)) {
               markRead([target.taskId]);
             }
-            setTaskStatus(doneStatus);
-            setDetailTask((prev) =>
-              prev ? { ...prev, status: doneStatus || prev.status, error_message: data.error || prev.error_message, finished_at: new Date().toISOString() } : prev,
-            );
+            setCompletionStatus(doneStatus);
+            // A replayed done event may arrive long after the recorded completion.
+            loadTask();
             if (data.error) {
               setLogs((prev) => prev + `\n[${tr('完成', 'Done')}: ${doneStatus}] ${data.error}\n`);
             }
@@ -303,7 +319,10 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
       );
     }
 
-    return () => stop?.();
+    return () => {
+      request++;
+      stop?.();
+    };
   }, [markRead, refreshTasks, target, tr]);
 
   useEffect(() => {
@@ -362,6 +381,17 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const selectedId = target?.kind === 'task' ? target.taskId : undefined;
+  const listedTask = selectedId ? tasks.find((task) => task.id === selectedId) : undefined;
+  const taskDetail = loadedTask?.id === selectedId ? loadedTask : null;
+  let detailTask = taskDetail || listedTask;
+  if (listedTask && taskDetail && isTaskActiveStatus(taskDetail.status)) {
+    if (!isTaskActiveStatus(listedTask.status) || (!taskDetail.started_at && listedTask.started_at)) {
+      detailTask = listedTask;
+    }
+  }
+  const detailStatus = completionStatus || detailTask?.status;
+
   const drawerTitle =
     target?.kind === 'list' ? (
       <>
@@ -372,7 +402,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
       <>
         <TerminalIcon className="h-4 w-4 text-indigo-500 shrink-0" />
         <span className="truncate">{target.title || formatActionLabel(detailTask?.action || '', locale)}</span>
-        {taskStatus && <StatusBadge value={taskStatus} />}
+        {detailStatus && <StatusBadge value={detailStatus} />}
       </>
     ) : (
       <>
@@ -387,7 +417,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
         ? tr(`${runningCount} 个任务正在后台执行，切走页面不会中断`, `${runningCount} task(s) running in the background; navigating away will not interrupt them`)
         : tr('当前没有运行中的后台任务，展示最近任务记录', 'No active background tasks; showing recent task records')
       : target?.kind === 'task'
-      ? `${tr('任务 ID', 'Task ID')}: ${target.taskId}${detailTask ? ` · ${tr('耗时', 'Duration')} ${formatTaskDuration(detailTask.started_at, detailTask.finished_at, detailTask.created_at, nowMs, locale)}` : ''}`
+      ? `${tr('任务 ID', 'Task ID')}: ${target.taskId}${detailTask ? ` · ${tr('耗时', 'Duration')} ${formatTaskDuration({ ...detailTask, status: detailStatus || detailTask.status }, nowMs, locale)}` : ''}`
       : tr('实时流式输出（SSH journalctl）', 'Live streaming output (SSH journalctl)');
 
   return (
@@ -584,8 +614,8 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-0.5">
                               <span>{tr('触发人：', 'Triggered by: ')}{t.triggered_by || '-'}</span>
-                              <span>{tr('开始：', 'Started: ')}{fmtTime(t.started_at || t.created_at, locale)}</span>
-                              <span>{tr('耗时：', 'Duration: ')}{formatTaskDuration(t.started_at, t.finished_at, t.created_at, nowMs, locale)}</span>
+                              <OperationTimes task={t} />
+                              <span>{tr('耗时：', 'Duration: ')}{formatTaskDuration(t, nowMs, locale)}</span>
                             </div>
                             {t.error_message && (
                               <div className="text-xs text-rose-600 dark:text-rose-400 line-clamp-2 break-words">
@@ -614,6 +644,11 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
             )
           ) : (
             <>
+              {target.kind === 'task' && detailTask && (
+                <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-b border-slate-200 bg-white px-6 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  <OperationTimes task={detailTask} />
+                </div>
+              )}
               {target.kind === 'task' && detailTask?.error_message && (
                 <div className="px-6 py-2.5 bg-rose-50 dark:bg-rose-950/60 border-b border-rose-200/80 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200 shrink-0 break-words">
                   {detailTask.error_message}

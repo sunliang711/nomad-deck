@@ -374,17 +374,16 @@ export function isTaskFailureStatus(status: string): boolean {
 }
 
 export function formatTaskDuration(
-  startedAt?: string | null,
-  finishedAt?: string | null,
-  createdAt?: string | null,
+  task: { status: string; started_at?: string | null; finished_at?: string | null },
   nowMs = Date.now(),
   locale: Locale = getLocale(),
 ): string {
-  const startRaw = startedAt || createdAt;
-  if (!startRaw) return '—';
-  const start = Date.parse(startRaw);
+  const { status, started_at, finished_at } = task;
+  if (!started_at) return '—';
+  const start = Date.parse(started_at);
   if (!Number.isFinite(start)) return '—';
-  const end = finishedAt ? Date.parse(finishedAt) : nowMs;
+  if (!finished_at && status !== 'running') return '—';
+  const end = finished_at ? Date.parse(finished_at) : nowMs;
   if (!Number.isFinite(end)) return '—';
   const seconds = Math.max(0, Math.floor((end - start) / 1000));
   if (locale === 'en') {

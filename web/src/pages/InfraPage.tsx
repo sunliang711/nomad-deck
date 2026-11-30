@@ -739,7 +739,8 @@ export function InfraPage() {
                     const cpuPct = typeof n.cpu_percent === 'number' && n.cpu_percent >= 0 ? n.cpu_percent : null;
                     const memPct = typeof n.mem_percent === 'number' && n.mem_percent >= 0 ? n.mem_percent : null;
                     const dockerModeLabel = dockerModeLabelOf(n.docker_mode, locale);
-                    const dockerStatusLabel = dockerStatusLabelOf(n.docker_status, locale);
+                    const dockerRunning = n.docker_status === 'running' || n.docker_status === 'active';
+                    const dockerStatusLabel = dockerRunning ? dockerStatusLabelOf(n.docker_status, locale) : tr('未运行', 'Not Running');
                     const osDisplay = formatHostOS(n.os_info, n.arch);
                     return (
                     <tr key={n.id}>
@@ -821,14 +822,15 @@ export function InfraPage() {
                         </div>
                       </td>
                       <td className="py-3.5 pr-4 whitespace-nowrap">
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <Badge tone={n.docker_mode === 'absent' ? 'neutral' : 'blue'}>{dockerModeLabel}</Badge>
-                            {n.docker_version && <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">{n.docker_version}</span>}
-                          </div>
-                          {dockerStatusLabel && (
-                            <div className="mt-0.5 text-[11px] text-slate-500">{dockerStatusLabel}</div>
-                          )}
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            role="img"
+                            aria-label={dockerStatusLabel}
+                            title={dockerStatusLabel}
+                            className={`h-2 w-2 shrink-0 rounded-full ${dockerRunning ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                          />
+                          <Badge tone={n.docker_mode === 'absent' ? 'neutral' : 'blue'}>{dockerModeLabel}</Badge>
+                          {n.docker_version && <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">{n.docker_version}</span>}
                         </div>
                       </td>
                       <td className="py-3.5 text-right">

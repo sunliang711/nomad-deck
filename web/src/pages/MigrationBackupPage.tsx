@@ -25,7 +25,7 @@ export function MigrationBackupPage() {
 
   // Migration export/import state
   const [expPass, setExpPass] = useState('');
-  const [expSelection, setExpSelection] = useState<BundleSelection>({ items: [] });
+  const [expSelection, setExpSelection] = useState<BundleSelection>({ items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'] });
   const [impPass, setImpPass] = useState('');
   const [impStrategy, setImpStrategy] = useState<'replace' | 'merge'>('replace');
   const [impFile, setImpFile] = useState<File | null>(null);

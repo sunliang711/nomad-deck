@@ -798,6 +798,10 @@ func (r *replacer) row(ctx context.Context, table string, row map[string]any) (b
 	if table == "system_settings" && localSetting(db.RowString(row, "key")) {
 		return false, nil
 	}
+	// Keep the current name when restoring the built-in task from an older bundle.
+	if table == "cron_jobs" && db.RowString(row, "job_key") == db.SafeKeepBackupJobKey && db.RowString(row, "is_builtin") == "1" {
+		row["name"] = db.SafeKeepBackupJobName
+	}
 	if table == "operation_task_steps" {
 		if lp := db.RowString(row, "log_path"); lp != "" {
 			if _, err := r.s.logTarget(lp); err != nil {

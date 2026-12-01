@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { CodeEditor } from './CodeEditor';
-import { Input, Select } from './UI';
+import { Button, Input, Select } from './UI';
 
 export type BundleSelection = { items: string[]; integration_id?: string; nomad_cluster_id?: string; vault_cluster_id?: string; namespace?: string; paths?: string[] };
 
@@ -36,6 +36,8 @@ export function workloadScopeType(items: string[]) {
 
 export function BundleSelectionFields({ value, onChange }: { value: BundleSelection; onChange: (value: BundleSelection) => void }) {
   const { tr } = useI18n();
+  const scopeId = useId();
+  const [scopeOpen, setScopeOpen] = useState(true);
   const [integrations, setIntegrations] = useState<Array<{ id: string; name: string }>>([]);
   const [clusters, setClusters] = useState<Array<{ id: string; name: string; type: string }>>([]);
   const [loadError, setLoadError] = useState('');
@@ -60,12 +62,19 @@ export function BundleSelectionFields({ value, onChange }: { value: BundleSelect
       {options.map(([id, zh, en]) => <label key={id} className="flex items-center gap-2">
         <input type="checkbox" checked={value.items.includes(id)} onChange={(e) => {
           const items = e.target.checked ? [...value.items, id] : value.items.filter((item) => item !== id);
-          onChange(workloadScopeType(items) === scopeType ? { ...value, items }
+          const nextScopeType = workloadScopeType(items);
+          // Collapse the source fields for local options without clearing the selected source.
+          if (!workloadScopeType([id])) setScopeOpen(false);
+          else if (e.target.checked || nextScopeType !== scopeType) setScopeOpen(true);
+          onChange(nextScopeType === scopeType ? { ...value, items }
             : { ...value, items, integration_id: '', nomad_cluster_id: '', vault_cluster_id: '' });
         }} />{tr(zh, en)}
       </label>)}
     </div>
-    {scopeType && <>
+    {scopeType && <Button size="sm" aria-expanded={scopeOpen} aria-controls={scopeId} onClick={() => setScopeOpen(!scopeOpen)}>
+      {scopeOpen ? tr('收起数据来源', 'Hide data source') : tr('配置数据来源', 'Configure data source')}
+    </Button>}
+    {scopeType && <div id={scopeId} hidden={!scopeOpen} className="space-y-3">
       {loadError && <p role="alert">{loadError}</p>}
       <Select label={scopeType === 'integration' ? tr('源 Nomad → Vault 联动', 'Source Nomad → Vault integration')
         : tr('源集群', 'Source cluster')} value={value[scopeField] || ''}
@@ -83,6 +92,6 @@ export function BundleSelectionFields({ value, onChange }: { value: BundleSelect
           onChange({ ...value, paths: text.split(/\r?\n/).map((path) => path.trim()).filter(Boolean) });
         }} height="105px" label={tr('Vault KV v2 路径', 'Vault KV v2 paths')} textarea={{ rows: 4, spellCheck: false }} />
       </div>}
-    </>}
+    </div>}
   </fieldset>;
 }

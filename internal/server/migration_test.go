@@ -94,6 +94,14 @@ func TestMigrationReplace(t *testing.T) {
 		t.Fatalf("proxy: %d %v", code, b)
 	}
 	cid := seedSource(t, src, sroot, "src")
+	// Simulate a bundle from a release that used the old built-in job name.
+	oldBackup := &db.CronJob{
+		ID: db.NewID(), JobKey: db.SafeKeepBackupJobKey, Name: "控制面灾备备份", CronExpr: "27 8 * * *",
+		OverlapPolicy: "skip_if_running", MisfirePolicy: "skip", IsBuiltin: true, UpdatedAt: src.app.DB.Now(),
+	}
+	if err := db.InsertCronJob(ctx, src.app.DB.Writer, oldBackup); err != nil {
+		t.Fatal(err)
+	}
 	// A finished task with a step log travels with the history.
 	logDir := src.app.Ops.LogDir("T1")
 	_ = os.MkdirAll(logDir, 0o700)
@@ -170,6 +178,10 @@ func TestMigrationReplace(t *testing.T) {
 	code, b = droot.do("POST", "/api/v1/migration/import/apply", map[string]any{"preview_token": token, "current_password": adminPass}, nil)
 	if code != 200 {
 		t.Fatalf("apply: %d %v", code, b)
+	}
+	backupJob, err := db.GetCronJobByKey(ctx, dst.app.DB.Reader, db.SafeKeepBackupJobKey)
+	if err != nil || backupJob.Name != "备份到SafeKeep" || backupJob.ID != oldBackup.ID || backupJob.CronExpr != oldBackup.CronExpr || backupJob.Enabled != oldBackup.Enabled {
+		t.Fatalf("restore built-in backup job: %+v, %v", backupJob, err)
 	}
 	// Every session ended; the source account signs in.
 	if code, _ := droot.do("GET", "/api/v1/auth/sessions", nil, nil); code != 401 {

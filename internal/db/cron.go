@@ -17,6 +17,13 @@ const (
 	RunSkipped = "skipped"
 )
 
+const (
+	// SafeKeepBackupJobKey identifies the built-in SafeKeep backup job.
+	SafeKeepBackupJobKey = "control_plane_backup"
+	// SafeKeepBackupJobName is the display name for the built-in SafeKeep backup job.
+	SafeKeepBackupJobName = "备份到SafeKeep"
+)
+
 // CronJob is a platform scheduled job.
 type CronJob struct {
 	ID             string    `json:"id"`

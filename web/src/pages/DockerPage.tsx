@@ -117,6 +117,7 @@ export function DockerPage() {
     stopped_containers: false,
   });
   const [selectedImageRefs, setSelectedImageRefs] = useState<Set<string>>(() => new Set());
+  const [imageListOpen, setImageListOpen] = useState(true);
   const [imageFilter, setImageFilter] = useState<'all' | 'cleanable' | 'dangling'>('all');
   const [imageQuery, setImageQuery] = useState('');
   const [pruneBusy, setPruneBusy] = useState(false);
@@ -1281,15 +1282,28 @@ export function DockerPage() {
                                 </strong>
                               </span>
                             </div>
-                            <Badge tone={selectedImagesSummary.count > 0 ? 'amber' : 'neutral'}>
-                              {tr(
-                                `已勾选 ${selectedImagesSummary.count} 个 · 约 ${formatDockerBytes(selectedImagesSummary.uniqueBytes)}`,
-                                `${selectedImagesSummary.count} selected · ~${formatDockerBytes(selectedImagesSummary.uniqueBytes)}`,
-                              )}
-                            </Badge>
+                            <div className="flex items-center gap-2">
+                              <Badge tone={selectedImagesSummary.count > 0 ? 'amber' : 'neutral'}>
+                                {tr(
+                                  `已勾选 ${selectedImagesSummary.count} 个 · 约 ${formatDockerBytes(selectedImagesSummary.uniqueBytes)}`,
+                                  `${selectedImagesSummary.count} selected · ~${formatDockerBytes(selectedImagesSummary.uniqueBytes)}`,
+                                )}
+                              </Badge>
+                              <button
+                                type="button"
+                                aria-expanded={imageListOpen}
+                                onClick={() => setImageListOpen((v) => !v)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                <span>{imageListOpen ? tr('收起列表', 'Collapse') : tr('展开列表', 'Expand')}</span>
+                                {imageListOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          {imageListOpen && (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {(
                                 [
@@ -1468,6 +1482,8 @@ export function DockerPage() {
                                 </table>
                               </div>
                             </div>
+                          )}
+                            </>
                           )}
                         </div>
 

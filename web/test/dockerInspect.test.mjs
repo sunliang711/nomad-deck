@@ -1,0 +1,118 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  formatDockerBytes,
+  imageTargetRef,
+  imageUsageStatus,
+  isDanglingImage,
+  isImageSelectable,
+  summarizeImages,
+  summarizeSelectedImages,
+  summarizeVolumes,
+} from '../src/lib/dockerInspect.ts';
+
+describe('dockerInspect helpers', () => {
+  it('formats byte counts using 1000-based SI units', () => {
+    assert.equal(formatDockerBytes(0), '0 B');
+    assert.equal(formatDockerBytes(512), '512 B');
+    assert.equal(formatDockerBytes(1500), '1.5 kB');
+    assert.equal(formatDockerBytes(240_000_000), '240 MB');
+    assert.equal(formatDockerBytes(1_250_000_000), '1.25 GB');
+  });
+
+  it('derives safe image target references and usage status', () => {
+    const runningImg = {
+      id: 'abc123def456',
+      repository: 'postgres',
+      tag: '16-alpine',
+      size: '240MB',
+      size_bytes: 240_000_000,
+      created: '2 weeks ago',
+      in_use: true,
+      running_containers: ['postgres-1'],
+    };
+    const stoppedImg = {
+      id: '999888777666',
+      repository: 'redis',
+      tag: '7-alpine',
+      size: '100MB',
+      size_bytes: 100_000_000,
+      created: '5 days ago',
+      in_use: true,
+      stopped_containers: ['redis-old'],
+    };
+    const danglingImg = {
+      id: 'deadbeef0001',
+      repository: '<none>',
+      tag: '<none>',
+      size: '60MB',
+      size_bytes: 60_000_000,
+      created: '1 month ago',
+      in_use: false,
+    };
+
+    assert.equal(imageTargetRef(runningImg), 'postgres:16-alpine');
+    assert.equal(imageTargetRef(danglingImg), 'deadbeef0001');
+    assert.equal(isDanglingImage(danglingImg), true);
+    assert.equal(isDanglingImage(runningImg), false);
+
+    assert.equal(imageUsageStatus(runningImg), 'running');
+    assert.equal(imageUsageStatus(stoppedImg), 'stopped');
+    assert.equal(imageUsageStatus(danglingImg), 'dangling');
+
+    assert.equal(isImageSelectable(runningImg, true), false);
+    assert.equal(isImageSelectable(stoppedImg, false), false);
+    assert.equal(isImageSelectable(stoppedImg, true), true);
+    assert.equal(isImageSelectable(danglingImg, false), true);
+  });
+
+  it('deduplicates shared image IDs when summarizing sizes and selections', () => {
+    const images = [
+      {
+        id: 'abc123def456',
+        repository: 'app',
+        tag: 'v1',
+        size: '200MB',
+        size_bytes: 200_000_000,
+        created: '1 day ago',
+      },
+      {
+        id: 'abc123def456',
+        repository: 'app',
+        tag: 'latest',
+        size: '200MB',
+        size_bytes: 200_000_000,
+        created: '1 day ago',
+      },
+      {
+        id: 'deadbeef0001',
+        repository: '<none>',
+        tag: '<none>',
+        size: '50MB',
+        size_bytes: 50_000_000,
+        created: '3 days ago',
+      },
+    ];
+
+    const all = summarizeImages(images);
+    assert.equal(all.count, 3);
+    assert.equal(all.rawBytes, 450_000_000);
+    assert.equal(all.uniqueBytes, 250_000_000);
+    assert.equal(all.hasSharedIDs, true);
+
+    const sel = summarizeSelectedImages(images, new Set(['app:v1', 'deadbeef0001']));
+    assert.equal(sel.count, 2);
+    assert.equal(sel.uniqueBytes, 250_000_000);
+    assert.deepEqual(sel.targets, ['app:v1', 'deadbeef0001']);
+  });
+
+  it('summarizes volume counts, unlinked volumes, and total bytes', () => {
+    const summary = summarizeVolumes([
+      { name: 'pg-data', driver: 'local', links: 1, size: '240MB', size_bytes: 240_000_000 },
+      { name: 'orphan-cache', driver: 'local', links: 0, size: '120MB', size_bytes: 120_000_000 },
+    ]);
+    assert.equal(summary.count, 2);
+    assert.equal(summary.unlinkedCount, 1);
+    assert.equal(summary.totalBytes, 360_000_000);
+  });
+});

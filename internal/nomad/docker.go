@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"sort"
@@ -1598,11 +1599,26 @@ type DockerDFRow struct {
 
 // DockerImageItem represents an image reported by `docker images`.
 type DockerImageItem struct {
-	ID         string `json:"id"`
-	Repository string `json:"repository"`
-	Tag        string `json:"tag"`
+	ID                string   `json:"id"`
+	Repository        string   `json:"repository"`
+	Tag               string   `json:"tag"`
+	Size              string   `json:"size"`
+	SizeBytes         int64    `json:"size_bytes"`
+	Created           string   `json:"created"`
+	InUse             bool     `json:"in_use"`
+	RunningContainers []string `json:"running_containers,omitempty"`
+	StoppedContainers []string `json:"stopped_containers,omitempty"`
+}
+
+// DockerVolumeItem represents a local Docker volume and its disk usage metadata.
+type DockerVolumeItem struct {
+	Name       string `json:"name"`
+	Driver     string `json:"driver"`
+	Mountpoint string `json:"mountpoint,omitempty"`
+	Scope      string `json:"scope,omitempty"`
+	Links      int    `json:"links"`
 	Size       string `json:"size"`
-	Created    string `json:"created"`
+	SizeBytes  int64  `json:"size_bytes"`
 }
 
 // DockerContainerItem represents a container on a host, tagged with Nomad metadata when present.
@@ -1619,25 +1635,92 @@ type DockerContainerItem struct {
 
 // DockerInspectView is the live runtime inspection snapshot of a host's Docker Engine.
 type DockerInspectView struct {
-	NodeID         string                `json:"node_id"`
-	Mode           string                `json:"mode"`
-	Status         string                `json:"status"`
-	Version        string                `json:"version"`
-	DiskUsage      []DockerDFRow         `json:"disk_usage"`
-	Images         []DockerImageItem     `json:"images"`
-	Containers     []DockerContainerItem `json:"containers"`
-	ActualConfig   string                `json:"actual_config"`
-	ExpectedConfig string                `json:"expected_config"`
-	ConfigPath     string                `json:"config_path"`
-	InspectError   string                `json:"inspect_error,omitempty"`
+	NodeID            string                `json:"node_id"`
+	Mode              string                `json:"mode"`
+	Status            string                `json:"status"`
+	Version           string                `json:"version"`
+	DiskUsage         []DockerDFRow         `json:"disk_usage"`
+	Images            []DockerImageItem     `json:"images"`
+	TotalImagesSize   string                `json:"total_images_size"`
+	TotalImagesBytes  int64                 `json:"total_images_bytes"`
+	Volumes           []DockerVolumeItem    `json:"volumes"`
+	TotalVolumesSize  string                `json:"total_volumes_size"`
+	TotalVolumesBytes int64                 `json:"total_volumes_bytes"`
+	Containers        []DockerContainerItem `json:"containers"`
+	ActualConfig      string                `json:"actual_config"`
+	ExpectedConfig    string                `json:"expected_config"`
+	ConfigPath        string                `json:"config_path"`
+	InspectError      string                `json:"inspect_error,omitempty"`
 }
 
 // DockerPruneInput selects safe, explicit cleanup scopes for a host.
 type DockerPruneInput struct {
-	DanglingImages    bool `json:"dangling_images"`
-	UnusedImages      bool `json:"unused_images"`
-	BuildCache        bool `json:"build_cache"`
-	StoppedContainers bool `json:"stopped_containers"`
+	DanglingImages    bool     `json:"dangling_images"`
+	UnusedImages      bool     `json:"unused_images"`
+	BuildCache        bool     `json:"build_cache"`
+	StoppedContainers bool     `json:"stopped_containers"`
+	Images            []string `json:"images,omitempty"`
+}
+
+var (
+	reDockerSize        = regexp.MustCompile(`(?i)^\s*([0-9]+(?:\.[0-9]+)?)\s*(b|kb|mb|gb|tb|pb|kib|mib|gib|tib|pib)?\s*$`)
+	reDockerImageTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]*$`)
+)
+
+func parseDockerSizeBytes(s string) int64 {
+	m := reDockerSize.FindStringSubmatch(strings.TrimSpace(s))
+	if len(m) < 2 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	var mult float64 = 1
+	switch strings.ToLower(m[2]) {
+	case "", "b":
+		mult = 1
+	case "kb":
+		mult = 1e3
+	case "mb":
+		mult = 1e6
+	case "gb":
+		mult = 1e9
+	case "tb":
+		mult = 1e12
+	case "pb":
+		mult = 1e15
+	case "kib":
+		mult = 1024
+	case "mib":
+		mult = 1024 * 1024
+	case "gib":
+		mult = 1024 * 1024 * 1024
+	case "tib":
+		mult = 1024 * 1024 * 1024 * 1024
+	case "pib":
+		mult = 1024 * 1024 * 1024 * 1024 * 1024
+	}
+	return int64(math.Round(v * mult))
+}
+
+func formatDockerBytes(n int64) string {
+	if n <= 0 {
+		return "0 B"
+	}
+	units := []string{"B", "kB", "MB", "GB", "TB", "PB"}
+	v := float64(n)
+	idx := 0
+	for v >= 1000 && idx < len(units)-1 {
+		v /= 1000
+		idx++
+	}
+	if idx == 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	s := strconv.FormatFloat(v, 'f', 2, 64)
+	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	return s + " " + units[idx]
 }
 
 func redactConfigCredentials(s string) string {
@@ -1678,6 +1761,17 @@ echo "__ND_IMAGES__"
 docker images --format '{{json .}}' 2>/dev/null || true
 echo "__ND_CONTAINERS__"
 docker ps -a --no-trunc --format '{{.ID}}	{{.Names}}	{{.Image}}	{{.State}}	{{.Status}}	{{.Label "com.hashicorp.nomad.alloc_id"}}	{{.Label "com.hashicorp.nomad.job_id"}}' 2>/dev/null || true
+echo "__ND_CONTAINER_IMAGES__"
+cids=$(docker ps -aq 2>/dev/null || true)
+if [ -n "$cids" ]; then
+  docker inspect --format '{{.Id}}	{{.Image}}' $cids 2>/dev/null || true
+fi
+echo "__ND_VOLUMES__"
+docker volume ls --format '{{json .}}' 2>/dev/null || true
+echo "__ND_DF_VOLUMES__"
+if ! docker system df -v --format '{{range .Volumes}}{{.Name}}{{"\t"}}{{.Links}}{{"\t"}}{{.Size}}{{println}}{{end}}' 2>/dev/null; then
+  docker system df -v 2>/dev/null | awk '/^Local Volumes space usage:/{flag=1;next} /^Build Cache|^Images space usage:|^Containers space usage:/{flag=0} flag && NF==3 && $1 != "VOLUME"{print $1 "\t" $2 "\t" $3}' || true
+fi
 echo "__ND_ACTUAL__"
 `
 
@@ -1688,11 +1782,71 @@ func dockerInspectScript(configPath string) string {
 	return dockerInspectScriptPrefix + "cat " + sshx.Quote(configPath) + " 2>/dev/null || true\n"
 }
 
-func parseDockerInspectOutput(raw string) ([]DockerDFRow, []DockerImageItem, []DockerContainerItem, string) {
+type dockerInspectParsed struct {
+	DiskUsage         []DockerDFRow
+	Images            []DockerImageItem
+	TotalImagesSize   string
+	TotalImagesBytes  int64
+	Volumes           []DockerVolumeItem
+	TotalVolumesSize  string
+	TotalVolumesBytes int64
+	Containers        []DockerContainerItem
+	ActualConfig      string
+}
+
+func shortContainerID(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func imageHexMatch(a, b string) bool {
+	ha := strings.TrimPrefix(strings.TrimSpace(a), "sha256:")
+	hb := strings.TrimPrefix(strings.TrimSpace(b), "sha256:")
+	if len(ha) < 6 || len(hb) < 6 {
+		return false
+	}
+	return strings.HasPrefix(ha, hb) || strings.HasPrefix(hb, ha)
+}
+
+func containerRefMatchesImage(ref string, img DockerImageItem) bool {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false
+	}
+	if imageHexMatch(ref, img.ID) {
+		return true
+	}
+	if img.Repository == "" || img.Repository == "<none>" || img.Tag == "" || img.Tag == "<none>" {
+		return false
+	}
+	if ref == img.Repository+":"+img.Tag {
+		return true
+	}
+	return img.Tag == "latest" && ref == img.Repository
+}
+
+func parseDockerInspectOutput(raw string) dockerInspectParsed {
 	df := []DockerDFRow{}
 	images := []DockerImageItem{}
 	containers := []DockerContainerItem{}
+	containerImageMap := map[string]string{}
+	volOrder := []string{}
+	volMap := map[string]*DockerVolumeItem{}
+	hasDFVolumeSize := false
 	var actualLines []string
+
+	ensureVol := func(name string) *DockerVolumeItem {
+		if v, ok := volMap[name]; ok {
+			return v
+		}
+		v := &DockerVolumeItem{Name: name}
+		volMap[name] = v
+		volOrder = append(volOrder, name)
+		return v
+	}
 
 	section := ""
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
@@ -1706,6 +1860,15 @@ func parseDockerInspectOutput(raw string) ([]DockerDFRow, []DockerImageItem, []D
 			continue
 		case "__ND_CONTAINERS__":
 			section = "containers"
+			continue
+		case "__ND_CONTAINER_IMAGES__":
+			section = "container_images"
+			continue
+		case "__ND_VOLUMES__":
+			section = "volumes"
+			continue
+		case "__ND_DF_VOLUMES__":
+			section = "df_volumes"
 			continue
 		case "__ND_ACTUAL__":
 			section = "actual"
@@ -1749,6 +1912,7 @@ func parseDockerInspectOutput(raw string) ([]DockerDFRow, []DockerImageItem, []D
 					Repository: m.Repository,
 					Tag:        m.Tag,
 					Size:       m.Size,
+					SizeBytes:  parseDockerSizeBytes(m.Size),
 					Created:    m.CreatedSince,
 				})
 			}
@@ -1768,12 +1932,8 @@ func parseDockerInspectOutput(raw string) ([]DockerDFRow, []DockerImageItem, []D
 			if len(parts) > 6 {
 				jobID = strings.TrimSpace(parts[6])
 			}
-			shortID := strings.TrimSpace(parts[0])
-			if len(shortID) > 12 {
-				shortID = shortID[:12]
-			}
 			containers = append(containers, DockerContainerItem{
-				ID:             shortID,
+				ID:             shortContainerID(parts[0]),
 				Name:           strings.TrimSpace(parts[1]),
 				Image:          strings.TrimSpace(parts[2]),
 				State:          strings.TrimSpace(parts[3]),
@@ -1782,18 +1942,148 @@ func parseDockerInspectOutput(raw string) ([]DockerDFRow, []DockerImageItem, []D
 				NomadJobID:     jobID,
 				IsNomadManaged: allocID != "" || jobID != "",
 			})
+		case "container_images":
+			if trimmed == "" {
+				continue
+			}
+			parts := strings.Split(line, "\t")
+			if len(parts) < 2 {
+				continue
+			}
+			cid := shortContainerID(parts[0])
+			imgID := strings.TrimSpace(parts[1])
+			if cid != "" && imgID != "" {
+				containerImageMap[cid] = imgID
+			}
+		case "volumes":
+			if trimmed == "" {
+				continue
+			}
+			var m struct {
+				Name       string `json:"Name"`
+				Driver     string `json:"Driver"`
+				Mountpoint string `json:"Mountpoint"`
+				Scope      string `json:"Scope"`
+			}
+			if json.Unmarshal([]byte(trimmed), &m) == nil && m.Name != "" {
+				v := ensureVol(m.Name)
+				v.Driver = m.Driver
+				v.Mountpoint = m.Mountpoint
+				v.Scope = m.Scope
+			}
+		case "df_volumes":
+			if trimmed == "" {
+				continue
+			}
+			parts := strings.Split(line, "\t")
+			if len(parts) < 3 {
+				continue
+			}
+			name := strings.TrimSpace(parts[0])
+			if name == "" {
+				continue
+			}
+			links, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+			sizeStr := strings.TrimSpace(parts[2])
+			v := ensureVol(name)
+			v.Links = links
+			v.Size = sizeStr
+			v.SizeBytes = parseDockerSizeBytes(sizeStr)
+			if sizeStr != "" {
+				hasDFVolumeSize = true
+			}
 		case "actual":
 			actualLines = append(actualLines, line)
 		}
 	}
+
+	// Link containers to images so the UI can distinguish active vs cleanable images.
+	for _, c := range containers {
+		isRunning := strings.EqualFold(c.State, "running") || strings.EqualFold(c.State, "restarting") || strings.EqualFold(c.State, "paused")
+		cName := c.Name
+		if cName == "" {
+			cName = c.ID
+		}
+		cImgID := containerImageMap[c.ID]
+		for i := range images {
+			matched := false
+			if cImgID != "" {
+				matched = imageHexMatch(cImgID, images[i].ID)
+			} else {
+				matched = containerRefMatchesImage(c.Image, images[i])
+			}
+			if !matched {
+				continue
+			}
+			images[i].InUse = true
+			if isRunning {
+				images[i].RunningContainers = append(images[i].RunningContainers, cName)
+			} else {
+				images[i].StoppedContainers = append(images[i].StoppedContainers, cName)
+			}
+		}
+	}
+
+	// Deduplicate total image size by image ID so multi-tagged images are not double-counted.
+	seenImgIDs := map[string]bool{}
+	var totalImagesBytes int64
+	for idx, img := range images {
+		key := strings.TrimPrefix(strings.TrimSpace(img.ID), "sha256:")
+		if key == "" {
+			key = fmt.Sprintf("idx:%d", idx)
+		}
+		if seenImgIDs[key] {
+			continue
+		}
+		seenImgIDs[key] = true
+		totalImagesBytes += img.SizeBytes
+	}
+
+	volumes := make([]DockerVolumeItem, 0, len(volOrder))
+	var totalVolumesBytes int64
+	for _, name := range volOrder {
+		v := *volMap[name]
+		if v.Size == "" {
+			v.Size = "-"
+		}
+		totalVolumesBytes += v.SizeBytes
+		volumes = append(volumes, v)
+	}
+	sort.Slice(volumes, func(i, j int) bool {
+		if volumes[i].SizeBytes != volumes[j].SizeBytes {
+			return volumes[i].SizeBytes > volumes[j].SizeBytes
+		}
+		return volumes[i].Name < volumes[j].Name
+	})
+
+	totalVolumesSize := formatDockerBytes(totalVolumesBytes)
+	if len(volumes) > 0 && !hasDFVolumeSize {
+		for _, row := range df {
+			if strings.EqualFold(row.Type, "Local Volumes") && row.Size != "" {
+				totalVolumesSize = row.Size
+				break
+			}
+		}
+	}
+
 	actual := redactConfigCredentials(strings.TrimSpace(strings.Join(actualLines, "\n")))
 	if actual != "" {
 		actual += "\n"
 	}
-	return df, images, containers, actual
+	return dockerInspectParsed{
+		DiskUsage:         df,
+		Images:            images,
+		TotalImagesSize:   formatDockerBytes(totalImagesBytes),
+		TotalImagesBytes:  totalImagesBytes,
+		Volumes:           volumes,
+		TotalVolumesSize:  totalVolumesSize,
+		TotalVolumesBytes: totalVolumesBytes,
+		Containers:        containers,
+		ActualConfig:      actual,
+	}
 }
 
-// InspectDocker collects live disk usage, images, containers, and daemon config
+// InspectDocker collects live disk usage, images, volumes, containers, and daemon config
 // from a host over a single read-only SSH probe.
 func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*DockerInspectView, error) {
 	d, err := s.loadDockerHost(ctx, nodeID)
@@ -1802,15 +2092,18 @@ func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*DockerInsp
 	}
 	cfgPath, expected := s.expectedDockerConfigText(ctx, d, d.node.DockerMode)
 	out := &DockerInspectView{
-		NodeID:         d.node.ID,
-		Mode:           d.node.DockerMode,
-		Status:         d.node.DockerStatus,
-		Version:        d.node.DockerVersion,
-		DiskUsage:      []DockerDFRow{},
-		Images:         []DockerImageItem{},
-		Containers:     []DockerContainerItem{},
-		ExpectedConfig: expected,
-		ConfigPath:     cfgPath,
+		NodeID:           d.node.ID,
+		Mode:             d.node.DockerMode,
+		Status:           d.node.DockerStatus,
+		Version:          d.node.DockerVersion,
+		DiskUsage:        []DockerDFRow{},
+		Images:           []DockerImageItem{},
+		TotalImagesSize:  "0 B",
+		Volumes:          []DockerVolumeItem{},
+		TotalVolumesSize: "0 B",
+		Containers:       []DockerContainerItem{},
+		ExpectedConfig:   expected,
+		ConfigPath:       cfgPath,
 	}
 	if d.node.DockerMode == "absent" {
 		return out, nil
@@ -1828,7 +2121,39 @@ func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*DockerInsp
 		}
 	}
 	if r != nil {
-		out.DiskUsage, out.Images, out.Containers, out.ActualConfig = parseDockerInspectOutput(string(r.Stdout))
+		parsed := parseDockerInspectOutput(string(r.Stdout))
+		out.DiskUsage = parsed.DiskUsage
+		out.Images = parsed.Images
+		out.TotalImagesSize = parsed.TotalImagesSize
+		out.TotalImagesBytes = parsed.TotalImagesBytes
+		out.Volumes = parsed.Volumes
+		out.TotalVolumesSize = parsed.TotalVolumesSize
+		out.TotalVolumesBytes = parsed.TotalVolumesBytes
+		out.Containers = parsed.Containers
+		out.ActualConfig = parsed.ActualConfig
+	}
+	return out, nil
+}
+
+func validateDockerImageTargets(refs []string) ([]string, error) {
+	seen := make(map[string]bool, len(refs))
+	out := make([]string, 0, len(refs))
+	for _, raw := range refs {
+		ref := strings.TrimSpace(raw)
+		if ref == "" {
+			continue
+		}
+		if strings.HasPrefix(ref, "-") || !reDockerImageTarget.MatchString(ref) {
+			return nil, badRequest("存在非法的镜像引用：%s", ref)
+		}
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		out = append(out, ref)
+	}
+	if len(refs) > 0 && len(out) == 0 {
+		return nil, badRequest("指定的镜像列表不能为空")
 	}
 	return out, nil
 }
@@ -1844,16 +2169,34 @@ func buildDockerPruneScript(in DockerPruneInput) string {
 	} else if in.DanglingImages {
 		cmds = append(cmds, `echo "=== 清理悬空镜像 (dangling) ==="`, `docker image prune -f`)
 	}
+	if len(in.Images) > 0 {
+		cmds = append(cmds, `echo "=== 清理指定镜像 ==="`, `_nd_img_fail=0`)
+		for _, img := range in.Images {
+			q := sshx.Quote(img)
+			cmds = append(cmds, fmt.Sprintf(
+				`if docker image inspect %s >/dev/null 2>&1; then docker image rm %s || _nd_img_fail=1; else printf '跳过已不存在的镜像: %%s\n' %s; fi`,
+				q, q, q,
+			))
+		}
+	}
 	if in.BuildCache {
 		cmds = append(cmds, `echo "=== 清理构建缓存 ==="`, `docker builder prune -f`)
 	}
 	cmds = append(cmds, `echo "=== 清理后空间占用 ==="`, `docker system df`)
+	if len(in.Images) > 0 {
+		cmds = append(cmds, `if [ "${_nd_img_fail:-0}" -ne 0 ]; then exit 1; fi`)
+	}
 	return "set -e\n" + strings.Join(cmds, "\n") + "\n"
 }
 
 // PruneDocker executes selected non-volume Docker cleanup actions on a host.
 func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID string, in DockerPruneInput) (*db.OperationTask, error) {
-	if !in.DanglingImages && !in.UnusedImages && !in.BuildCache && !in.StoppedContainers {
+	images, err := validateDockerImageTargets(in.Images)
+	if err != nil {
+		return nil, err
+	}
+	in.Images = images
+	if !in.DanglingImages && !in.UnusedImages && !in.BuildCache && !in.StoppedContainers && len(in.Images) == 0 {
 		return nil, badRequest("请至少选择一项需要清理的资源")
 	}
 	d, err := s.loadDockerHost(ctx, nodeID)
@@ -1864,18 +2207,23 @@ func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID str
 		return nil, conflict("docker_absent", "主机尚未安装 Docker Engine")
 	}
 	script := buildDockerPruneScript(in)
+	params := map[string]any{
+		"dangling_images":    in.DanglingImages,
+		"unused_images":      in.UnusedImages,
+		"build_cache":        in.BuildCache,
+		"stopped_containers": in.StoppedContainers,
+		"images_count":       len(in.Images),
+	}
+	if len(in.Images) > 0 {
+		params["images"] = in.Images
+	}
 	task, err := s.Ops.Submit(ctx, ops.Spec{
 		Action:      "docker.prune",
 		TargetType:  "node",
 		TargetID:    nodeID,
 		Locks:       s.dockerLocks(d),
 		TriggeredBy: actor.Name,
-		Params: map[string]any{
-			"dangling_images":    in.DanglingImages,
-			"unused_images":      in.UnusedImages,
-			"build_cache":        in.BuildCache,
-			"stopped_containers": in.StoppedContainers,
-		},
+		Params:      params,
 		Run: func(ctx context.Context, t *ops.Task) error {
 			nc, err := s.dockerRemote().Open(ctx, t, nodeID, "清理 Docker 冗余资源")
 			if err != nil {
@@ -1895,15 +2243,20 @@ func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID str
 	if err != nil {
 		return nil, err
 	}
+	summary := map[string]any{
+		"dangling_images":    in.DanglingImages,
+		"unused_images":      in.UnusedImages,
+		"build_cache":        in.BuildCache,
+		"stopped_containers": in.StoppedContainers,
+		"images_count":       len(in.Images),
+	}
+	if len(in.Images) > 0 {
+		summary["images"] = in.Images
+	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{
 		Actor: actor, Action: "docker.prune", ResourceType: "node", ResourceID: nodeID,
 		ResourceName: d.node.Name, OperationTaskID: task.ID,
-		Summary: map[string]any{
-			"dangling_images":    in.DanglingImages,
-			"unused_images":      in.UnusedImages,
-			"build_cache":        in.BuildCache,
-			"stopped_containers": in.StoppedContainers,
-		},
+		Summary: summary,
 	})
 	return task, nil
 }

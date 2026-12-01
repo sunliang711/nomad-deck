@@ -242,16 +242,59 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 	}
 }
 
+func TestDockerSizeHelpers(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+	}{
+		{"0B", 0},
+		{"512B", 512},
+		{"1.5kB", 1500},
+		{"240MB", 240_000_000},
+		{"1.25GB", 1_250_000_000},
+		{"2MiB", 2 * 1024 * 1024},
+		{"N/A", 0},
+	}
+	for _, tc := range cases {
+		if got := parseDockerSizeBytes(tc.in); got != tc.want {
+			t.Fatalf("parseDockerSizeBytes(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+	if got := formatDockerBytes(0); got != "0 B" {
+		t.Fatalf("formatDockerBytes(0) = %q", got)
+	}
+	if got := formatDockerBytes(1_250_000_000); got != "1.25 GB" {
+		t.Fatalf("formatDockerBytes(1.25GB) = %q", got)
+	}
+	if got := formatDockerBytes(240_000_000); got != "240 MB" {
+		t.Fatalf("formatDockerBytes(240MB) = %q", got)
+	}
+}
+
 func TestParseDockerInspectOutput(t *testing.T) {
 	raw := strings.Join([]string{
 		"__ND_DF__",
 		`{"Type":"Images","TotalCount":"4","Active":"2","Size":"1.2GB","Reclaimable":"450MB (37%)"}`,
+		`{"Type":"Local Volumes","TotalCount":"2","Active":"1","Size":"360MB","Reclaimable":"120MB (33%)"}`,
 		`{"Type":"Build Cache","TotalCount":"3","Active":"0","Size":"120MB","Reclaimable":"120MB"}`,
 		"__ND_IMAGES__",
-		`{"ID":"sha256:abc123","Repository":"postgres","Tag":"16-alpine","Size":"240MB","CreatedSince":"2 weeks ago"}`,
+		`{"ID":"abc123def456","Repository":"postgres","Tag":"16-alpine","Size":"240MB","CreatedSince":"2 weeks ago"}`,
+		`{"ID":"abc123def456","Repository":"postgres","Tag":"latest","Size":"240MB","CreatedSince":"2 weeks ago"}`,
+		`{"ID":"999888777666","Repository":"redis","Tag":"7-alpine","Size":"100MB","CreatedSince":"5 days ago"}`,
+		`{"ID":"deadbeef0001","Repository":"<none>","Tag":"<none>","Size":"60MB","CreatedSince":"1 month ago"}`,
 		"__ND_CONTAINERS__",
 		"abcdef1234567890\tpostgres-123\tpostgres:16-alpine\trunning\tUp 3 hours\talloc-111\tpostgres",
-		"fedcba0987654321\tnomad-deck\tghcr.io/foo/nomad-deck:v0.6.2\trunning\tUp 2 days\t\t",
+		"fedcba0987654321\tnomad-deck\tghcr.io/foo/nomad-deck:v0.6.2\texited\tExited (0) 2 days ago\t\t",
+		"1122334455667788\tredis-old\tredis:7-alpine\texited\tExited (0) 1 day ago\t\t",
+		"__ND_CONTAINER_IMAGES__",
+		"abcdef1234567890\tsha256:abc123def4560000000000000000000000000000000000000000000000000000",
+		"1122334455667788\tsha256:9998887776660000000000000000000000000000000000000000000000000000",
+		"__ND_VOLUMES__",
+		`{"Name":"pg-data","Driver":"local","Mountpoint":"/var/lib/docker/volumes/pg-data/_data","Scope":"local"}`,
+		`{"Name":"cache-vol","Driver":"local","Mountpoint":"/var/lib/docker/volumes/cache-vol/_data","Scope":"local"}`,
+		"__ND_DF_VOLUMES__",
+		"cache-vol\t0\t120MB",
+		"pg-data\t1\t240MB",
 		"__ND_ACTUAL__",
 		`{`,
 		`  "proxies": {`,
@@ -260,24 +303,50 @@ func TestParseDockerInspectOutput(t *testing.T) {
 		`}`,
 	}, "\n")
 
-	df, images, containers, actual := parseDockerInspectOutput(raw)
-	if len(df) != 2 || df[0].Type != "Images" || df[1].Reclaimable != "120MB" {
-		t.Fatalf("unexpected df: %+v", df)
+	parsed := parseDockerInspectOutput(raw)
+	if len(parsed.DiskUsage) != 3 || parsed.DiskUsage[0].Type != "Images" || parsed.DiskUsage[2].Reclaimable != "120MB" {
+		t.Fatalf("unexpected df: %+v", parsed.DiskUsage)
 	}
-	if len(images) != 1 || images[0].Repository != "postgres" || images[0].Tag != "16-alpine" {
-		t.Fatalf("unexpected images: %+v", images)
+	if len(parsed.Images) != 4 || parsed.Images[0].Repository != "postgres" || parsed.Images[0].Tag != "16-alpine" {
+		t.Fatalf("unexpected images: %+v", parsed.Images)
 	}
-	if len(containers) != 2 {
-		t.Fatalf("unexpected containers len: %d", len(containers))
+	if !parsed.Images[0].InUse || len(parsed.Images[0].RunningContainers) != 1 || parsed.Images[0].RunningContainers[0] != "postgres-123" {
+		t.Fatalf("expected postgres image to be linked to running container: %+v", parsed.Images[0])
 	}
-	if !containers[0].IsNomadManaged || containers[0].NomadJobID != "postgres" {
-		t.Fatalf("expected Nomad container to be marked managed: %+v", containers[0])
+	if !parsed.Images[2].InUse || len(parsed.Images[2].StoppedContainers) != 1 || parsed.Images[2].StoppedContainers[0] != "redis-old" {
+		t.Fatalf("expected redis image to be linked to stopped container: %+v", parsed.Images[2])
 	}
-	if containers[1].IsNomadManaged || containers[1].ID != "fedcba098765" {
-		t.Fatalf("expected standalone container to be marked unmanaged: %+v", containers[1])
+	if parsed.Images[3].InUse {
+		t.Fatalf("expected dangling image to be unused: %+v", parsed.Images[3])
 	}
-	if strings.Contains(actual, "supersecret") || !strings.Contains(actual, "http://***@10.0.0.2:3128") {
-		t.Fatalf("expected proxy credentials redacted in actual config: %s", actual)
+	// Total image bytes must deduplicate shared image ID abc123def456 (240 + 100 + 60 = 400 MB).
+	if parsed.TotalImagesBytes != 400_000_000 || parsed.TotalImagesSize != "400 MB" {
+		t.Fatalf("unexpected total image size: bytes=%d size=%q", parsed.TotalImagesBytes, parsed.TotalImagesSize)
+	}
+	if len(parsed.Volumes) != 2 {
+		t.Fatalf("unexpected volumes len: %d", len(parsed.Volumes))
+	}
+	// Sorted by SizeBytes descending: pg-data (240MB) first, cache-vol (120MB) second.
+	if parsed.Volumes[0].Name != "pg-data" || parsed.Volumes[0].Links != 1 || parsed.Volumes[0].SizeBytes != 240_000_000 {
+		t.Fatalf("unexpected first volume: %+v", parsed.Volumes[0])
+	}
+	if parsed.Volumes[1].Name != "cache-vol" || parsed.Volumes[1].Links != 0 || parsed.Volumes[1].SizeBytes != 120_000_000 {
+		t.Fatalf("unexpected second volume: %+v", parsed.Volumes[1])
+	}
+	if parsed.TotalVolumesBytes != 360_000_000 || parsed.TotalVolumesSize != "360 MB" {
+		t.Fatalf("unexpected total volumes size: bytes=%d size=%q", parsed.TotalVolumesBytes, parsed.TotalVolumesSize)
+	}
+	if len(parsed.Containers) != 3 {
+		t.Fatalf("unexpected containers len: %d", len(parsed.Containers))
+	}
+	if !parsed.Containers[0].IsNomadManaged || parsed.Containers[0].NomadJobID != "postgres" {
+		t.Fatalf("expected Nomad container to be marked managed: %+v", parsed.Containers[0])
+	}
+	if parsed.Containers[1].IsNomadManaged || parsed.Containers[1].ID != "fedcba098765" {
+		t.Fatalf("expected standalone container to be marked unmanaged: %+v", parsed.Containers[1])
+	}
+	if strings.Contains(parsed.ActualConfig, "supersecret") || !strings.Contains(parsed.ActualConfig, "http://***@10.0.0.2:3128") {
+		t.Fatalf("expected proxy credentials redacted in actual config: %s", parsed.ActualConfig)
 	}
 }
 
@@ -287,6 +356,7 @@ func TestBuildDockerPruneScript(t *testing.T) {
 		UnusedImages:      true,
 		BuildCache:        true,
 		StoppedContainers: true,
+		Images:            []string{"redis:7-alpine", "deadbeef0001"},
 	})
 	if !strings.Contains(script, "docker container prune -f") {
 		t.Fatalf("missing container prune: %s", script)
@@ -294,11 +364,25 @@ func TestBuildDockerPruneScript(t *testing.T) {
 	if !strings.Contains(script, "docker image prune -a -f") {
 		t.Fatalf("unused_images should run -a -f: %s", script)
 	}
+	if !strings.Contains(script, "docker image rm 'redis:7-alpine'") || !strings.Contains(script, "docker image rm 'deadbeef0001'") {
+		t.Fatalf("missing selective image rm: %s", script)
+	}
 	if !strings.Contains(script, "docker builder prune -f") {
 		t.Fatalf("missing builder prune: %s", script)
 	}
 	if strings.Contains(script, "volume prune") {
 		t.Fatalf("prune script must never prune volumes automatically: %s", script)
+	}
+
+	if _, err := validateDockerImageTargets([]string{"--force"}); err == nil {
+		t.Fatalf("expected flag-like image target to fail validation")
+	}
+	if _, err := validateDockerImageTargets([]string{"nginx:latest;rm -rf /"}); err == nil {
+		t.Fatalf("expected shell metacharacters in image target to fail validation")
+	}
+	got, err := validateDockerImageTargets([]string{" nginx:latest ", "nginx:latest", "sha256:abc123"})
+	if err != nil || len(got) != 2 || got[0] != "nginx:latest" || got[1] != "sha256:abc123" {
+		t.Fatalf("unexpected validated targets: %v err=%v", got, err)
 	}
 }
 

@@ -78,6 +78,12 @@ export function summarizeOriginProgress(origins: WorkloadOrigin[], states: Recor
   return { total: origins.length, completed, ready, blocked };
 }
 
+// selectableConflictKeys returns keys of preview items that can be toggled for overwrite.
+export function selectableConflictKeys(preview: WorkloadPreview | null): string[] {
+  if (!preview) return [];
+  return preview.items.filter((item) => Boolean(item.conflict && !item.skip)).map((item) => item.key);
+}
+
 export function workloadActionLabels(scope: WorkloadScopeType, tr: (zh: string, en: string) => string) {
   if (scope === 'vault') {
     return {

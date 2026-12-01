@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   emptyOriginState,
   getOriginStatus,
+  selectableConflictKeys,
   sortWorkloadOrigins,
   summarizeOriginProgress,
   workloadActionLabels,
@@ -48,5 +49,22 @@ describe('workloadMigration helpers', () => {
     assert.equal(workloadActionLabels('vault', zh).applyButton, '恢复该 Vault 数据');
     assert.equal(workloadActionLabels('nomad', zh).applyButton, '恢复该 Nomad Job');
     assert.equal(workloadActionLabels('integration', zh).applyButton, '恢复联动资源');
+  });
+
+  it('extracts only non-skipped conflict item keys for select-all overwrite actions', () => {
+    assert.deepEqual(selectableConflictKeys(null), []);
+    assert.deepEqual(
+      selectableConflictKeys({
+        blocked: [],
+        warnings: [],
+        items: [
+          { key: 'kv:secret/new', name: 'secret/new', kind: 'kv' },
+          { key: 'policy:default', name: 'default', kind: 'policy', conflict: true, skip: true },
+          { key: 'policy:demo', name: 'demo', kind: 'policy', conflict: true },
+          { key: 'role:jwt-nomad/web', name: 'jwt-nomad/web', kind: 'role', conflict: true },
+        ],
+      }),
+      ['policy:demo', 'role:jwt-nomad/web'],
+    );
   });
 });

@@ -6,6 +6,7 @@ import type { WorkloadScopeType } from '../lib/bundleSelection';
 import {
   emptyOriginState,
   getOriginStatus,
+  selectableConflictKeys,
   sortWorkloadOrigins,
   summarizeOriginProgress,
   workloadActionLabels,
@@ -44,6 +45,7 @@ function OriginRestoreCard({
   state,
   onSelectTarget,
   onToggleOverwrite,
+  onSetOverwrite,
   onClearError,
   onInspect,
   onRequestConfirm,
@@ -54,6 +56,7 @@ function OriginRestoreCard({
   state: OriginImportState;
   onSelectTarget: (target: string) => void;
   onToggleOverwrite: (key: string, checked: boolean) => void;
+  onSetOverwrite: (keys: string[]) => void;
   onClearError: () => void;
   onInspect: () => void;
   onRequestConfirm: () => void;
@@ -61,6 +64,8 @@ function OriginRestoreCard({
   const { tr } = useI18n();
   const labels = workloadActionLabels(scope, tr);
   const status = getOriginStatus(state);
+  const conflictKeys = selectableConflictKeys(state.preview);
+  const selectedConflictCount = conflictKeys.filter((k) => state.overwrite.includes(k)).length;
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-950/40">
@@ -99,6 +104,32 @@ function OriginRestoreCard({
               {state.preview.warnings.map((message) => (
                 <p key={message}>{message}</p>
               ))}
+            </div>
+          )}
+          {conflictKeys.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/60">
+              <span className="text-slate-600 dark:text-slate-300">
+                {tr(
+                  `冲突项覆盖：已选 ${selectedConflictCount} / ${conflictKeys.length}`,
+                  `Overwrite conflicts: ${selectedConflictCount} / ${conflictKeys.length} selected`,
+                )}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  disabled={state.busy || selectedConflictCount === conflictKeys.length}
+                  onClick={() => onSetOverwrite(conflictKeys)}
+                >
+                  {tr('全选', 'Select All')}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={state.busy || selectedConflictCount === 0}
+                  onClick={() => onSetOverwrite([])}
+                >
+                  {tr('全不选', 'Select None')}
+                </Button>
+              </div>
             </div>
           )}
           <ul className="max-h-56 divide-y divide-slate-200/80 overflow-auto rounded-lg border border-slate-200/80 bg-white px-2.5 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900/60">
@@ -309,6 +340,7 @@ export function WorkloadMigrationPanel({
                     : prev.overwrite.filter((k) => k !== itemKey),
                 }))
               }
+              onSetOverwrite={(overwrite) => patchState(origin.id, (prev) => ({ ...prev, overwrite }))}
               onClearError={() => patchState(origin.id, (prev) => ({ ...prev, error: '' }))}
               onInspect={() => void inspectOrigin(origin.id, origin.id)}
               onRequestConfirm={() => setConfirmCtx({ key: origin.id, sourceId: origin.id, title: `${labels.confirmTitle} · ${origin.name}` })}
@@ -343,6 +375,7 @@ export function WorkloadMigrationPanel({
                 : prev.overwrite.filter((k) => k !== itemKey),
             }))
           }
+          onSetOverwrite={(overwrite) => patchState(LEGACY_KEY, (prev) => ({ ...prev, overwrite }))}
           onClearError={() => patchState(LEGACY_KEY, (prev) => ({ ...prev, error: '' }))}
           onInspect={() => void inspectOrigin(LEGACY_KEY)}
           onRequestConfirm={() =>

@@ -1621,16 +1621,24 @@ type DockerVolumeItem struct {
 	SizeBytes  int64  `json:"size_bytes"`
 }
 
+// DockerPortMapping represents a published host endpoint for a container port.
+type DockerPortMapping struct {
+	HostIP        string `json:"host_ip"`
+	HostPort      string `json:"host_port"`
+	ContainerPort string `json:"container_port"`
+}
+
 // DockerContainerItem represents a container on a host, tagged with Nomad metadata when present.
 type DockerContainerItem struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Image         string `json:"image"`
-	State         string `json:"state"`
-	Status        string `json:"status"`
-	NomadAllocID  string `json:"nomad_alloc_id,omitempty"`
-	NomadJobID    string `json:"nomad_job_id,omitempty"`
-	IsNomadManaged bool  `json:"is_nomad_managed"`
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	Image          string              `json:"image"`
+	State          string              `json:"state"`
+	Status         string              `json:"status"`
+	NomadAllocID   string              `json:"nomad_alloc_id,omitempty"`
+	NomadJobID     string              `json:"nomad_job_id,omitempty"`
+	IsNomadManaged bool                `json:"is_nomad_managed"`
+	PortMappings   []DockerPortMapping `json:"port_mappings,omitempty"`
 }
 
 // DockerInspectView is the live runtime inspection snapshot of a host's Docker Engine.
@@ -1764,7 +1772,7 @@ docker ps -a --no-trunc --format '{{.ID}}	{{.Names}}	{{.Image}}	{{.State}}	{{.St
 echo "__ND_CONTAINER_IMAGES__"
 cids=$(docker ps -aq 2>/dev/null || true)
 if [ -n "$cids" ]; then
-  docker inspect --format '{{.Id}}	{{.Image}}' $cids 2>/dev/null || true
+  docker inspect --type container --format '{{.Id}}	{{.Image}}	{{json .NetworkSettings.Ports}}	{{json .HostConfig.PortBindings}}' $cids 2>/dev/null || true
 fi
 echo "__ND_VOLUMES__"
 docker volume ls --format '{{json .}}' 2>/dev/null || true
@@ -1828,11 +1836,47 @@ func containerRefMatchesImage(ref string, img DockerImageItem) bool {
 	return img.Tag == "latest" && ref == img.Repository
 }
 
+func parseDockerPortMappings(raw string) []DockerPortMapping {
+	var bindings map[string][]struct {
+		HostIP   string `json:"HostIp"`
+		HostPort string `json:"HostPort"`
+	}
+	if json.Unmarshal([]byte(raw), &bindings) != nil {
+		return nil
+	}
+	ports := make([]string, 0, len(bindings))
+	for port := range bindings {
+		ports = append(ports, port)
+	}
+	sort.Strings(ports)
+
+	var mappings []DockerPortMapping
+	for _, port := range ports {
+		for _, binding := range bindings[port] {
+			// A dynamic binding or port range has no concrete endpoint until Docker assigns it.
+			hostPort, err := strconv.ParseUint(binding.HostPort, 10, 16)
+			if err != nil || hostPort == 0 {
+				continue
+			}
+			mappings = append(mappings, DockerPortMapping{
+				HostIP:        binding.HostIP,
+				HostPort:      binding.HostPort,
+				ContainerPort: port,
+			})
+		}
+	}
+	return mappings
+}
+
 func parseDockerInspectOutput(raw string) dockerInspectParsed {
 	df := []DockerDFRow{}
 	images := []DockerImageItem{}
 	containers := []DockerContainerItem{}
-	containerImageMap := map[string]string{}
+	containerDetails := map[string]struct {
+		imageID         string
+		runtimePorts    string
+		configuredPorts string
+	}{}
 	volOrder := []string{}
 	volMap := map[string]*DockerVolumeItem{}
 	hasDFVolumeSize := false
@@ -1933,7 +1977,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 				jobID = strings.TrimSpace(parts[6])
 			}
 			containers = append(containers, DockerContainerItem{
-				ID:             shortContainerID(parts[0]),
+				ID:             strings.TrimSpace(parts[0]),
 				Name:           strings.TrimSpace(parts[1]),
 				Image:          strings.TrimSpace(parts[2]),
 				State:          strings.TrimSpace(parts[3]),
@@ -1950,10 +1994,17 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 			if len(parts) < 2 {
 				continue
 			}
-			cid := shortContainerID(parts[0])
-			imgID := strings.TrimSpace(parts[1])
-			if cid != "" && imgID != "" {
-				containerImageMap[cid] = imgID
+			cid := strings.TrimSpace(parts[0])
+			if cid != "" {
+				details := containerDetails[cid]
+				details.imageID = strings.TrimSpace(parts[1])
+				if len(parts) > 2 {
+					details.runtimePorts = parts[2]
+				}
+				if len(parts) > 3 {
+					details.configuredPorts = parts[3]
+				}
+				containerDetails[cid] = details
 			}
 		case "volumes":
 			if trimmed == "" {
@@ -1998,13 +2049,21 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 	}
 
 	// Link containers to images so the UI can distinguish active vs cleanable images.
-	for _, c := range containers {
+	for j := range containers {
+		c := &containers[j]
+		details := containerDetails[c.ID]
+		c.ID = shortContainerID(c.ID)
 		isRunning := strings.EqualFold(c.State, "running") || strings.EqualFold(c.State, "restarting") || strings.EqualFold(c.State, "paused")
 		cName := c.Name
 		if cName == "" {
 			cName = c.ID
 		}
-		cImgID := containerImageMap[c.ID]
+		c.PortMappings = parseDockerPortMappings(details.runtimePorts)
+		if !isRunning && len(c.PortMappings) == 0 {
+			// Stopped containers can lose their runtime mappings but retain fixed bindings.
+			c.PortMappings = parseDockerPortMappings(details.configuredPorts)
+		}
+		cImgID := details.imageID
 		for i := range images {
 			matched := false
 			if cImgID != "" {

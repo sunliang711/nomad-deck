@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatDockerBytes,
+  formatDockerPortMapping,
   imageTargetRef,
   imageUsageStatus,
   isDanglingImage,
@@ -18,6 +19,12 @@ describe('dockerInspect helpers', () => {
     assert.equal(formatDockerBytes(1500), '1.5 kB');
     assert.equal(formatDockerBytes(240_000_000), '240 MB');
     assert.equal(formatDockerBytes(1_250_000_000), '1.25 GB');
+  });
+
+  it('formats published IPv4, IPv6 and unspecified host endpoints', () => {
+    assert.equal(formatDockerPortMapping({ host_ip: '127.0.0.1', host_port: '8080', container_port: '80/tcp' }), '127.0.0.1:8080 → 80/tcp');
+    assert.equal(formatDockerPortMapping({ host_ip: '::', host_port: '5353', container_port: '53/udp' }), '[::]:5353 → 53/udp');
+    assert.equal(formatDockerPortMapping({ host_ip: '', host_port: '8080', container_port: '80/tcp' }), '*:8080 → 80/tcp');
   });
 
   it('derives safe image target references and usage status', () => {

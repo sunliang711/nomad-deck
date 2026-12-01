@@ -28,6 +28,12 @@ export interface InspectVolume {
   size_bytes: number;
 }
 
+export interface InspectPortMapping {
+  host_ip: string;
+  host_port: string;
+  container_port: string;
+}
+
 export interface InspectContainer {
   id: string;
   name: string;
@@ -37,6 +43,7 @@ export interface InspectContainer {
   nomad_alloc_id?: string;
   nomad_job_id?: string;
   is_nomad_managed: boolean;
+  port_mappings?: InspectPortMapping[];
 }
 
 export interface InspectResult {
@@ -56,6 +63,12 @@ export interface InspectResult {
   expected_config: string;
   config_path: string;
   inspect_error?: string;
+}
+
+export function formatDockerPortMapping(mapping: InspectPortMapping): string {
+  const ip = mapping.host_ip || '*';
+  const host = ip.includes(':') ? `[${ip}]` : ip;
+  return `${host}:${mapping.host_port} → ${mapping.container_port}`;
 }
 
 export type ImageUsageKind = 'running' | 'stopped' | 'dangling' | 'unused';

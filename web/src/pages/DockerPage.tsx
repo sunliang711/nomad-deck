@@ -20,6 +20,7 @@ import {
 import { apiGet, apiPost, apiPut } from '../lib/api';
 import {
   formatDockerBytes,
+  formatDockerPortMapping,
   imageTargetRef,
   imageUsageStatus,
   isDanglingImage,
@@ -27,6 +28,7 @@ import {
   summarizeImages,
   summarizeSelectedImages,
   summarizeVolumes,
+  type ImageUsageKind,
   type InspectImage,
   type InspectResult,
 } from '../lib/dockerInspect';
@@ -63,6 +65,7 @@ import {
 } from '../components/UI';
 
 type DockerTab = 'hosts' | 'config' | 'inspect' | 'clusters';
+type DiskDetails = 'images' | 'containers' | 'local-volumes';
 
 interface UpgradePlanItem {
   node_id: string;
@@ -110,7 +113,7 @@ export function DockerPage() {
   const [inspectData, setInspectData] = useState<InspectResult | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectErr, setInspectErr] = useState('');
-  const [showVolumeDetails, setShowVolumeDetails] = useState(false);
+  const [diskDetails, setDiskDetails] = useState<Partial<Record<DiskDetails, boolean>>>({});
   const [pruneOpts, setPruneOpts] = useState({
     build_cache: false,
     stopped_containers: false,
@@ -253,7 +256,7 @@ export function DockerPage() {
           return new Set(Array.from(cur).filter((ref) => validRefs.has(ref)));
         });
         if (!isSameNodeRefresh) {
-          setShowVolumeDetails(false);
+          setDiskDetails({});
           setImageFilter('cleanable');
           setImageQuery('');
         }
@@ -575,6 +578,15 @@ export function DockerPage() {
     inspectData.mode !== 'absent' &&
     normalizeText(inspectData.actual_config) !== '' &&
     normalizeText(inspectData.actual_config) === normalizeText(inspectData.expected_config);
+
+  const renderImageUsageBadge = (usage: ImageUsageKind) => {
+    switch (usage) {
+      case 'running': return <Badge tone="neutral">{tr('使用中', 'In use')}</Badge>;
+      case 'stopped': return <Badge tone="amber">{tr('停止容器引用', 'Stopped ref.')}</Badge>;
+      case 'dangling': return <Badge tone="amber">{tr('悬空', 'Dangling')}</Badge>;
+      case 'unused': return <Badge tone="green">{tr('可清理', 'Cleanable')}</Badge>;
+    }
+  };
 
   const orphanContainers = useMemo(
     () => (inspectData?.containers || []).filter((c) => !c.is_nomad_managed),
@@ -1001,7 +1013,7 @@ export function DockerPage() {
                       />
                     )}
 
-                    {/* Disk Usage Cards + Local Volumes Details */}
+                    {/* Disk Usage Cards and Details */}
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
@@ -1020,51 +1032,40 @@ export function DockerPage() {
                       ) : (
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                           {inspectData.disk_usage.map((row) => {
-                            const isLocalVol = row.type.toLowerCase() === 'local volumes';
-                            if (isLocalVol) {
-                              return (
-                                <button
-                                  key={row.type}
-                                  type="button"
-                                  aria-expanded={showVolumeDetails}
-                                  onClick={() => setShowVolumeDetails((v) => !v)}
-                                  className={`text-left rounded-xl border p-3 transition cursor-pointer ${
-                                    showVolumeDetails
-                                      ? 'border-indigo-300 bg-indigo-50/40 dark:border-indigo-500/50 dark:bg-indigo-500/10'
-                                      : 'border-slate-200/80 bg-slate-50/70 hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-indigo-500/40'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{row.type}</span>
-                                    <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                                      <span>
-                                        {showVolumeDetails
-                                          ? tr('收起详情', 'Hide details')
-                                          : tr(`查看详情 (${inspectVolumes.length})`, `Details (${inspectVolumes.length})`)}
-                                      </span>
-                                      {showVolumeDetails ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                                    </span>
-                                  </div>
-                                  <div className="mt-1 text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                                    {row.size || '0B'}
-                                  </div>
-                                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
-                                    <span>
-                                      {tr(`总数 ${row.total_count} · 活跃 ${row.active}`, `Total ${row.total_count} · Active ${row.active}`)}
-                                    </span>
-                                    <span className="font-medium text-emerald-700 dark:text-emerald-300">
-                                      {tr('可回收：', 'Reclaimable: ')}{row.reclaimable || '0B'}
-                                    </span>
-                                  </div>
-                                </button>
-                              );
-                            }
+                            const type = row.type.toLowerCase();
+                            const detail = type === 'local volumes' ? 'local-volumes' : type;
+                            const counts: Record<DiskDetails, number> = {
+                              images: inspectImages.length,
+                              containers: inspectData.containers.length,
+                              'local-volumes': inspectVolumes.length,
+                            };
+                            const hasDetails = detail === 'images' || detail === 'containers' || detail === 'local-volumes';
+                            const expanded = hasDetails && !!diskDetails[detail];
+                            const CardTag = hasDetails ? 'button' : 'div';
                             return (
-                              <div
+                              <CardTag
                                 key={row.type}
-                                className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50"
+                                {...(hasDetails && {
+                                  type: 'button' as const,
+                                  'aria-expanded': expanded,
+                                  'aria-controls': expanded ? `docker-${detail}-details` : undefined,
+                                  onClick: () => setDiskDetails((current) => ({ ...current, [detail]: !current[detail] })),
+                                })}
+                                className={`rounded-xl border p-3 ${hasDetails ? 'cursor-pointer text-left transition hover:border-indigo-300 dark:hover:border-indigo-500/40' : ''} ${
+                                  expanded
+                                    ? 'border-indigo-300 bg-indigo-50/40 dark:border-indigo-500/50 dark:bg-indigo-500/10'
+                                    : 'border-slate-200/80 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/50'
+                                }`}
                               >
-                                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{row.type}</div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{row.type}</span>
+                                  {hasDetails && (
+                                    <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                                      <span>{expanded ? tr('收起详情', 'Hide details') : tr(`查看详情 (${counts[detail]})`, `Details (${counts[detail]})`)}</span>
+                                      {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="mt-1 text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100">{row.size || '0B'}</div>
                                 <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
                                   <span>
@@ -1074,14 +1075,135 @@ export function DockerPage() {
                                     {tr('可回收：', 'Reclaimable: ')}{row.reclaimable || '0B'}
                                   </span>
                                 </div>
-                              </div>
+                              </CardTag>
                             );
                           })}
                         </div>
                       )}
 
-                      {showVolumeDetails && (
-                        <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
+                      {/* Read-only image inventory */}
+                      {diskDetails.images && (
+                        <div id="docker-images-details" className="min-w-0 rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {tr(`本地镜像清单（${inspectImages.length}）`, `Local Images (${inspectImages.length})`)}
+                            </div>
+                            <span className="font-mono text-xs text-slate-600 dark:text-slate-300">
+                              {tr('总大小：', 'Total: ')}
+                              {inspectData.total_images_size || formatDockerBytes(allImagesSummary.uniqueBytes)}
+                            </span>
+                          </div>
+                          {inspectImages.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-700">
+                              {tr('当前宿主机没有本地镜像。', 'No local images found on this host.')}
+                            </div>
+                          ) : (
+                            <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/60">
+                              <table className="w-full min-w-[640px] text-left text-xs">
+                                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-950">
+                                  <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                                    <th className="px-3 py-2">{tr('镜像仓库', 'Repository')}</th>
+                                    <th className="px-3 py-2">{tr('标签', 'Tag')}</th>
+                                    <th className="px-3 py-2">{tr('状态', 'Status')}</th>
+                                    <th className="px-3 py-2">{tr('大小', 'Size')}</th>
+                                    <th className="px-3 py-2">{tr('创建时间', 'Created')}</th>
+                                    <th className="px-3 py-2">{tr('镜像 ID', 'Image ID')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                                  {inspectImages.map((img, idx) => (
+                                    <tr key={`${img.id}-${img.repository}-${img.tag}-${idx}`}>
+                                      <td className="px-3 py-2 font-mono text-slate-800 dark:text-slate-200">{img.repository}</td>
+                                      <td className="px-3 py-2">
+                                        <Badge tone={img.tag === '<none>' ? 'amber' : 'neutral'}>{img.tag}</Badge>
+                                      </td>
+                                      <td className="px-3 py-2 whitespace-nowrap">{renderImageUsageBadge(imageUsageStatus(img))}</td>
+                                      <td className="px-3 py-2 font-mono tabular-nums text-slate-700 dark:text-slate-300">{img.size}</td>
+                                      <td className="px-3 py-2 text-slate-500">{img.created}</td>
+                                      <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{img.id}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Containers (Nomad vs Orphan) */}
+                      {diskDetails.containers && (
+                        <div id="docker-containers-details" className="min-w-0 rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {tr(`宿主机容器清单（${inspectData.containers.length}）`, `Host Containers (${inspectData.containers.length})`)}
+                            </div>
+                            {orphanContainers.length > 0 && (
+                              <Badge tone="amber">
+                                <span className="inline-flex items-center gap-1">
+                                  <ShieldAlert className="h-3 w-3" />
+                                  {tr(`发现 ${orphanContainers.length} 个非 Nomad 容器`, `${orphanContainers.length} non-Nomad container(s)`)}
+                                </span>
+                              </Badge>
+                            )}
+                          </div>
+                          {inspectData.containers.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-700">
+                              {tr('当前宿主机没有任何容器（运行中或已停止）。', 'No containers found on this host.')}
+                            </div>
+                          ) : (
+                            <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/60">
+                              <table className="w-full min-w-[800px] text-left text-xs">
+                                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-950">
+                                  <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                                    <th className="px-3 py-2">{tr('容器名称 / ID', 'Container / ID')}</th>
+                                    <th className="px-3 py-2">{tr('镜像', 'Image')}</th>
+                                    <th className="px-3 py-2">{tr('状态', 'State')}</th>
+                                    <th className="px-3 py-2">{tr('归属来源', 'Ownership')}</th>
+                                    <th className="px-3 py-2">{tr('端口映射', 'Port Mappings')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                                  {inspectData.containers.map((c) => (
+                                    <tr key={c.id}>
+                                      <td className="px-3 py-2.5">
+                                        <div className="font-medium text-slate-900 dark:text-slate-100">{c.name || '-'}</div>
+                                        <div className="font-mono text-[11px] text-slate-500">{c.id}</div>
+                                      </td>
+                                      <td className="px-3 py-2.5 font-mono text-slate-700 dark:text-slate-300">{c.image}</td>
+                                      <td className="px-3 py-2.5">
+                                        <StatusBadge value={c.state} />
+                                        <div className="mt-0.5 text-[11px] text-slate-500">{c.status}</div>
+                                      </td>
+                                      <td className="px-3 py-2.5">
+                                        {c.is_nomad_managed ? (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <Badge tone="blue">Nomad</Badge>
+                                            {c.nomad_job_id && (
+                                              <Link to="/jobs" className="font-mono text-indigo-600 hover:underline dark:text-indigo-400">
+                                                {c.nomad_job_id}
+                                              </Link>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <Badge tone="amber">{tr('非 Nomad / 外部容器', 'Non-Nomad / External')}</Badge>
+                                        )}
+                                      </td>
+                                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                                        {c.port_mappings?.length ? c.port_mappings.map((mapping, idx) => (
+                                          <div key={idx}>{formatDockerPortMapping(mapping)}</div>
+                                        )) : '—'}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {diskDetails['local-volumes'] && (
+                        <div id="docker-local-volumes-details" className="rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2 text-xs">
                               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
@@ -1101,7 +1223,7 @@ export function DockerPage() {
                             </div>
                             <button
                               type="button"
-                              onClick={() => setShowVolumeDetails(false)}
+                              onClick={() => setDiskDetails((current) => ({ ...current, 'local-volumes': false }))}
                               className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                             >
                               <span>{tr('收起', 'Collapse')}</span>
@@ -1319,15 +1441,7 @@ export function DockerPage() {
                                           </details>
                                         </td>
                                         <td className="px-1 py-2 align-top sm:px-2">
-                                          {usage === 'running' ? (
-                                            <Badge tone="neutral">{tr('使用中', 'In use')}</Badge>
-                                          ) : usage === 'stopped' ? (
-                                            <Badge tone="amber">{tr('停止容器引用', 'Stopped ref.')}</Badge>
-                                          ) : usage === 'dangling' ? (
-                                            <Badge tone="amber">{tr('悬空', 'Dangling')}</Badge>
-                                          ) : (
-                                            <Badge tone="green">{tr('可清理', 'Cleanable')}</Badge>
-                                          )}
+                                          {renderImageUsageBadge(usage)}
                                         </td>
                                         <td className="whitespace-nowrap px-2 py-2 text-right align-top font-mono tabular-nums text-slate-700 sm:px-3 dark:text-slate-300">
                                           {img.size}
@@ -1468,116 +1582,6 @@ export function DockerPage() {
                       </div>
                     </div>
 
-                    {/* Containers (Nomad vs Orphan) */}
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {tr(`宿主机容器清单（${inspectData.containers.length}）`, `Host Containers (${inspectData.containers.length})`)}
-                        </div>
-                        {orphanContainers.length > 0 && (
-                          <Badge tone="amber">
-                            <span className="inline-flex items-center gap-1">
-                              <ShieldAlert className="h-3 w-3" />
-                              {tr(`发现 ${orphanContainers.length} 个非 Nomad 容器`, `${orphanContainers.length} non-Nomad container(s)`)}
-                            </span>
-                          </Badge>
-                        )}
-                      </div>
-                      {inspectData.containers.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-700">
-                          {tr('当前宿主机没有任何容器（运行中或已停止）。', 'No containers found on this host.')}
-                        </div>
-                      ) : (
-                        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                          <table className="w-full min-w-[680px] text-left text-xs">
-                            <thead className="bg-slate-50/80 dark:bg-slate-950/60">
-                              <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                                <th className="px-3 py-2">{tr('容器名称 / ID', 'Container / ID')}</th>
-                                <th className="px-3 py-2">{tr('镜像', 'Image')}</th>
-                                <th className="px-3 py-2">{tr('状态', 'State')}</th>
-                                <th className="px-3 py-2">{tr('归属来源', 'Ownership')}</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                              {inspectData.containers.map((c) => (
-                                <tr key={c.id}>
-                                  <td className="px-3 py-2.5">
-                                    <div className="font-medium text-slate-900 dark:text-slate-100">{c.name || '-'}</div>
-                                    <div className="font-mono text-[11px] text-slate-500">{c.id}</div>
-                                  </td>
-                                  <td className="px-3 py-2.5 font-mono text-slate-700 dark:text-slate-300">{c.image}</td>
-                                  <td className="px-3 py-2.5">
-                                    <StatusBadge value={c.state} />
-                                    <div className="mt-0.5 text-[11px] text-slate-500">{c.status}</div>
-                                  </td>
-                                  <td className="px-3 py-2.5">
-                                    {c.is_nomad_managed ? (
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <Badge tone="blue">Nomad</Badge>
-                                        {c.nomad_job_id && (
-                                          <Link to="/jobs" className="font-mono text-indigo-600 hover:underline dark:text-indigo-400">
-                                            {c.nomad_job_id}
-                                          </Link>
-                                        )}
-                                      </div>
-                                    ) : (
-                                      <Badge tone="amber">{tr('非 Nomad / 外部容器', 'Non-Nomad / External')}</Badge>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Images (read-only view for non-admin users; admins manage images in Safe Resource Prune above) */}
-                    {!isAdmin && (
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                            {tr(`本地镜像清单（${inspectImages.length}）`, `Local Images (${inspectImages.length})`)}
-                          </div>
-                          <span className="font-mono text-xs text-slate-600 dark:text-slate-300">
-                            {tr('总大小：', 'Total: ')}
-                            {inspectData.total_images_size || formatDockerBytes(allImagesSummary.uniqueBytes)}
-                          </span>
-                        </div>
-                        {inspectImages.length === 0 ? (
-                          <div className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-700">
-                            {tr('当前宿主机没有本地镜像。', 'No local images found on this host.')}
-                          </div>
-                        ) : (
-                          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                            <table className="w-full min-w-[640px] text-left text-xs">
-                              <thead className="bg-slate-50/80 dark:bg-slate-950/60">
-                                <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                                  <th className="px-3 py-2">{tr('镜像仓库', 'Repository')}</th>
-                                  <th className="px-3 py-2">{tr('标签', 'Tag')}</th>
-                                  <th className="px-3 py-2">{tr('大小', 'Size')}</th>
-                                  <th className="px-3 py-2">{tr('创建时间', 'Created')}</th>
-                                  <th className="px-3 py-2">{tr('镜像 ID', 'Image ID')}</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                {inspectImages.map((img, idx) => (
-                                  <tr key={`${img.id}-${img.repository}-${img.tag}-${idx}`}>
-                                    <td className="px-3 py-2 font-mono text-slate-800 dark:text-slate-200">{img.repository}</td>
-                                    <td className="px-3 py-2">
-                                      <Badge tone={img.tag === '<none>' ? 'amber' : 'neutral'}>{img.tag}</Badge>
-                                    </td>
-                                    <td className="px-3 py-2 font-mono tabular-nums text-slate-700 dark:text-slate-300">{img.size}</td>
-                                    <td className="px-3 py-2 text-slate-500">{img.created}</td>
-                                    <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{img.id}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
                 )}
               </Card>

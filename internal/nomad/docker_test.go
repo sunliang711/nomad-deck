@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -287,8 +288,9 @@ func TestParseDockerInspectOutput(t *testing.T) {
 		"fedcba0987654321\tnomad-deck\tghcr.io/foo/nomad-deck:v0.6.2\texited\tExited (0) 2 days ago\t\t",
 		"1122334455667788\tredis-old\tredis:7-alpine\texited\tExited (0) 1 day ago\t\t",
 		"__ND_CONTAINER_IMAGES__",
-		"abcdef1234567890\tsha256:abc123def4560000000000000000000000000000000000000000000000000000",
-		"1122334455667788\tsha256:9998887776660000000000000000000000000000000000000000000000000000",
+		"abcdef1234567890\tsha256:abc123def4560000000000000000000000000000000000000000000000000000\t" + `{"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"8080"},{"HostIp":"::","HostPort":"8080"}],"53/udp":[{"HostIp":"0.0.0.0","HostPort":"54053"}],"443/tcp":null}` + "\t" + `{"80/tcp":[{"HostIp":"","HostPort":""}]}`,
+		"fedcba0987654321\tsha256:unknown\t" + `{"8080/tcp":null}` + "\tnull",
+		"1122334455667788\tsha256:9998887776660000000000000000000000000000000000000000000000000000\t{}\t" + `{"6379/tcp":[{"HostIp":"127.0.0.1","HostPort":"16379"}],"8080/tcp":[{"HostIp":"","HostPort":"0"}],"8081/tcp":[{"HostIp":"","HostPort":"18081-18089"}]}`,
 		"__ND_VOLUMES__",
 		`{"Name":"pg-data","Driver":"local","Mountpoint":"/var/lib/docker/volumes/pg-data/_data","Scope":"local"}`,
 		`{"Name":"cache-vol","Driver":"local","Mountpoint":"/var/lib/docker/volumes/cache-vol/_data","Scope":"local"}`,
@@ -344,6 +346,20 @@ func TestParseDockerInspectOutput(t *testing.T) {
 	}
 	if parsed.Containers[1].IsNomadManaged || parsed.Containers[1].ID != "fedcba098765" {
 		t.Fatalf("expected standalone container to be marked unmanaged: %+v", parsed.Containers[1])
+	}
+	wantPorts := [][]DockerPortMapping{
+		{
+			{HostIP: "0.0.0.0", HostPort: "54053", ContainerPort: "53/udp"},
+			{HostIP: "127.0.0.1", HostPort: "8080", ContainerPort: "80/tcp"},
+			{HostIP: "::", HostPort: "8080", ContainerPort: "80/tcp"},
+		},
+		nil,
+		{{HostIP: "127.0.0.1", HostPort: "16379", ContainerPort: "6379/tcp"}},
+	}
+	for i, want := range wantPorts {
+		if got := parsed.Containers[i].PortMappings; !slices.Equal(got, want) {
+			t.Errorf("container %s port mappings = %+v, want %+v", parsed.Containers[i].Name, got, want)
+		}
 	}
 	if strings.Contains(parsed.ActualConfig, "supersecret") || !strings.Contains(parsed.ActualConfig, "http://***@10.0.0.2:3128") {
 		t.Fatalf("expected proxy credentials redacted in actual config: %s", parsed.ActualConfig)

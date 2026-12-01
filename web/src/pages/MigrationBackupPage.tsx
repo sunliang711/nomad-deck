@@ -179,33 +179,40 @@ export function MigrationBackupPage() {
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {tr('预检报告', 'Preview Report')}（SHA256: <code className="font-mono">{previewRep.bundle_sha256?.slice(0, 12)}…</code>）
                 </div>
-                {previewRep.manifest?.tables?.length > 0 && <>
-                <div className="text-slate-600 dark:text-slate-300">
-                  {tr('导入后可登录账号：', 'Accounts after import: ')}
-                  {(previewRep.login_accounts || []).map((a: any) => `${a.username}(${a.role})`).join(isEn ? ', ' : '、')}
-                </div>
-                <pre className="max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-slate-100">
-                  {JSON.stringify(previewRep.tables, null, 2)}
-                </pre>
-                <Button
-                  variant="danger"
-                  onClick={() =>
-                    setPwAction({
-                      title: tr(`确认执行 ${previewRep.strategy} 还原`, `Confirm ${previewRep.strategy} Restore`),
-                      description: tr('还原后现有会话将全部失效，需重新登录并激活控制面。', 'All active sessions will be invalidated after restore; sign in again and activate the control plane.'),
-                      run: async (pw) => {
-                        await apiPost('/api/v1/migration/import/apply', {
-                          preview_token: previewRep.preview_token,
-                          current_password: pw,
-                        });
-                        window.location.reload();
-                      },
-                    })
-                  }
-                >
-                  {tr('还原所选控制面数据', 'Restore selected control-plane data')}
-                </Button>
-                </>}
+                {previewRep.manifest?.tables?.length > 0 && (
+                  <section className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-medium text-slate-900 dark:text-slate-100">
+                        {tr('控制面数据还原（与工作负载恢复独立执行）', 'Restore Control-Plane Data (independent of workload restore)')}
+                      </h3>
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-300">
+                      {tr('导入后可登录账号：', 'Accounts after import: ')}
+                      {(previewRep.login_accounts || []).map((a: any) => `${a.username}(${a.role})`).join(isEn ? ', ' : '、')}
+                    </div>
+                    <pre className="max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-slate-100">
+                      {JSON.stringify(previewRep.tables, null, 2)}
+                    </pre>
+                    <Button
+                      variant="danger"
+                      onClick={() =>
+                        setPwAction({
+                          title: tr(`确认执行 ${previewRep.strategy} 还原`, `Confirm ${previewRep.strategy} Restore`),
+                          description: tr('还原后现有会话将全部失效，需重新登录并激活控制面。', 'All active sessions will be invalidated after restore; sign in again and activate the control plane.'),
+                          run: async (pw) => {
+                            await apiPost('/api/v1/migration/import/apply', {
+                              preview_token: previewRep.preview_token,
+                              current_password: pw,
+                            });
+                            window.location.reload();
+                          },
+                        })
+                      }
+                    >
+                      {tr('还原所选控制面数据', 'Restore selected control-plane data')}
+                    </Button>
+                  </section>
+                )}
                 {impFile && previewRep.manifest?.selected_items?.some((item: string) => ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'].includes(item)) && (
                   <WorkloadMigrationPanel key={previewRep.bundle_sha256} file={impFile} passphrase={impPass} items={previewRep.manifest.selected_items} origins={previewRep.workload_origins} />
                 )}

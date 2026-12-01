@@ -109,8 +109,6 @@ type Platform struct {
 	// ValidateBackupTarget verifies that targetID exists.
 	ValidateBackupTarget    func(ctx context.Context, targetID string) error
 	ValidateBackupSelection func(context.Context, *migration.Selection) error
-	// Offsite copies a fresh snapshot to the backup targets.
-	Offsite func(ctx context.Context, r *Run, snap *db.Snapshot, clusterName string) error
 	// SelfUpdateCheck queries the latest release.
 	SelfUpdateCheck func(ctx context.Context) (string, error)
 }
@@ -404,9 +402,9 @@ func (p *Platform) snapshotAll(s *Scheduler) Handler {
 	}
 }
 
-// snapshotTask runs one operation task that snapshots each cluster under
-// its shared cluster lock, copies it off-site and rotates old scheduled
-// snapshots under the exclusive snapshot-store lock.
+// snapshotTask runs one operation task that snapshots each cluster locally
+// under its shared cluster lock and rotates old scheduled snapshots under the
+// exclusive snapshot-store lock.
 func (p *Platform) snapshotTask(ctx context.Context, s *Scheduler, r *Run, targets []*db.Cluster, action, targetID, trigger string) (string, error) {
 	var mu sync.Mutex
 	var done, failed []string
@@ -457,19 +455,6 @@ func (p *Platform) snapshotOne(ctx context.Context, s *Scheduler, r *Run, t *ops
 	r.Logf("集群 %s：快照 %s（%d 字节）", c.Name, snap.ID, snap.SizeBytes)
 	step.Finish(nil, nil)
 	var errs []error
-	if p.Offsite != nil {
-		st, _ := t.Step(fmt.Sprintf("集群 %s：写入异地备份目标", c.Name), "")
-		err := p.Offsite(ctx, r, snap, c.Name)
-		if st != nil {
-			if err == nil {
-				st.Logf("可移植快照归档已写入备份目标并回读校验")
-			}
-			st.Finish(err, nil)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("异地备份失败：%w", err))
-		}
-	}
 	if trigger == "scheduled" {
 		st, _ := t.Step(fmt.Sprintf("集群 %s：轮转本地快照", c.Name), "")
 		n, err := p.rotateSnapshots(ctx, s, c.ID)

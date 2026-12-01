@@ -1,7 +1,7 @@
-import { legacySelection, toggleBundleItem, workloadScopeType, type BundleSelection } from '../lib/bundleSelection';
+import { defaultBundleSelection, legacySelection, toggleBundleItem, workloadScopeType, type BundleSelection } from '../lib/bundleSelection';
 import { useI18n } from '../lib/i18n';
 
-export { legacySelection, workloadScopeType, type BundleSelection };
+export { defaultBundleSelection, legacySelection, workloadScopeType, type BundleSelection };
 
 const options = [
   ['nomad_jobs', 'Nomad Job 当前定义', 'Current Nomad Job definitions'],

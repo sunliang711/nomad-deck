@@ -10,7 +10,7 @@ import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Drawer } from '../components/Drawer';
-import { BundleSelectionFields, legacySelection, type BundleSelection } from '../components/BundleSelection';
+import { BundleSelectionFields, defaultBundleSelection, type BundleSelection } from '../components/BundleSelection';
 import {
   Button,
   EmptyState,
@@ -220,7 +220,7 @@ export function CronPage() {
   const [showDrModal, setShowDrModal] = useState(false);
   const [bkPass, setBkPass] = useState('');
   const [bkPassTouched, setBkPassTouched] = useState(false);
-  const [bkSelection, setBkSelection] = useState<BundleSelection>({ items: [] });
+  const [bkSelection, setBkSelection] = useState<BundleSelection>(defaultBundleSelection);
   const [drTargets, setDrTargets] = useState<any[]>([]);
   const [skForm, setSkForm] = useState<any>({ ...defaultSafeKeepTarget });
   const [skTest, setSkTest] = useState<any>(null);
@@ -354,7 +354,7 @@ export function CronPage() {
       enabled: true,
       retention: '',
       payload_type: 'cluster_snapshot',
-      backup_selection: { items: [] } as BundleSelection,
+      backup_selection: defaultBundleSelection(),
       cluster_id: clusters[0]?.id || '',
       target_id: safekeepTargets[0]?.id || '',
       integration_id: integrations[0]?.id || '',
@@ -382,7 +382,15 @@ export function CronPage() {
       enabled: Boolean(j.enabled),
       retention: j.config?.retention || '',
       payload_type: j.payload?.type || 'cluster_snapshot',
-      backup_selection: { items: (j.payload?.selection || backupCfg?.selection || legacySelection(backupCfg?.include_history)).items },
+      backup_selection: {
+        items: [
+          ...(j.payload?.selection?.items?.length
+            ? j.payload.selection.items
+            : backupCfg?.selection?.items?.length
+              ? backupCfg.selection.items
+              : defaultBundleSelection().items),
+        ],
+      },
       cluster_id: j.payload?.cluster_id || '',
       target_id: j.payload?.target_id || '',
       integration_id: '',
@@ -582,7 +590,7 @@ export function CronPage() {
     setBkPass('');
     setBkPassTouched(false);
     setDrTargets(backupCfg?.targets || []);
-    setBkSelection(backupCfg?.selection || legacySelection(backupCfg?.include_history));
+    setBkSelection(backupCfg?.selection?.items?.length ? backupCfg.selection : defaultBundleSelection());
     const firstSK = (backupCfg?.targets || []).find((t: any) => t.type === 'safekeep');
     setSkForm(firstSK ? { ...defaultSafeKeepTarget, ...firstSK, safekeep_api_key: '' } : { ...defaultSafeKeepTarget });
     setSkTest(null);

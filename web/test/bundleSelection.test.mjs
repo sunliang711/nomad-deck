@@ -1,12 +1,21 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  defaultBundleSelection,
   legacySelection,
   toggleBundleItem,
   workloadScopeType,
 } from '../src/lib/bundleSelection.ts';
 
 describe('bundleSelection helpers', () => {
+  it('returns the same default workload selection as system migration', () => {
+    const first = defaultBundleSelection();
+    const second = defaultBundleSelection();
+    assert.deepEqual(first, { items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'] });
+    first.items.push('admins');
+    assert.deepEqual(second, { items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'] });
+  });
+
   it('resolves target types for legacy bundles', () => {
     assert.equal(workloadScopeType(['system_settings']), '');
     assert.equal(workloadScopeType(['nomad_jobs']), 'nomad');

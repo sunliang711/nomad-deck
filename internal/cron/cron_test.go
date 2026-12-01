@@ -382,6 +382,18 @@ func TestSnapshotAndHealthJobs(t *testing.T) {
 		if task.Status != db.TaskSuccess || task.Action != "cron.raft_snapshot_backup" {
 			t.Fatalf("linked task: %+v", task)
 		}
+		steps, err := db.ListSteps(ctx, dev.DB.Reader, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(steps) != 2 {
+			t.Fatalf("expected only local snapshot and rotation steps, got %d: %+v", len(steps), steps)
+		}
+		for _, st := range steps {
+			if strings.Contains(st.Name, "异地") {
+				t.Fatalf("raft_snapshot_backup must stay local-only, unexpected step: %+v", st)
+			}
+		}
 	}
 	snaps, _ := db.ListSnapshots(ctx, dev.DB.Reader, dev.Cluster.ID)
 	scheduled := 0

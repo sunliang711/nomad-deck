@@ -13,7 +13,7 @@ import {
   SecretInput,
   Select,
 } from '../components/UI';
-import { BundleSelectionFields, type BundleSelection } from '../components/BundleSelection';
+import { BundleSelectionFields, defaultBundleSelection, type BundleSelection } from '../components/BundleSelection';
 import { WorkloadMigrationPanel } from './WorkloadMigrationPanel';
 
 export function MigrationBackupPage() {
@@ -25,7 +25,7 @@ export function MigrationBackupPage() {
 
   // Migration export/import state
   const [expPass, setExpPass] = useState('');
-  const [expSelection, setExpSelection] = useState<BundleSelection>({ items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'] });
+  const [expSelection, setExpSelection] = useState<BundleSelection>(defaultBundleSelection);
   const [impPass, setImpPass] = useState('');
   const [impStrategy, setImpStrategy] = useState<'replace' | 'merge'>('replace');
   const [impFile, setImpFile] = useState<File | null>(null);

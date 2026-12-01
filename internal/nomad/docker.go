@@ -110,22 +110,8 @@ func (c *DockerConfig) validate() error {
 	if c.LogMaxFile < 0 || c.LogMaxFile > 100 {
 		return badRequest("日志 max-file 需在 1～100 之间")
 	}
-	if p := c.PullProxy; p != nil {
-		switch p.Mode {
-		case "none", "system":
-		case "custom":
-			u, err := url.Parse(p.URL)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" && u.Path != "/" {
-				return badRequest("镜像拉取代理地址需为 http(s)://主机:端口，认证信息单独填写")
-			}
-		default:
-			return badRequest("镜像拉取代理模式需为 none、system 或 custom")
-		}
-		for _, h := range p.NoProxy {
-			if !reNoProxy.MatchString(h) {
-				return badRequest("no-proxy 条目 %q 不合法", h)
-			}
-		}
+	if err := validateProxySetting(c.PullProxy, "镜像拉取代理"); err != nil {
+		return err
 	}
 	return nil
 }
@@ -226,48 +212,7 @@ func dockerTarget(n *db.Node) (release.DockerTarget, error) {
 // pullProxyURL resolves the effective pull proxy to a URL with credentials
 // ("" for none).
 func (s *Service) pullProxyURL(ctx context.Context, d *dockerHost, p *PullProxy) (string, []string, error) {
-	mode := ""
-	var noProxy []string
-	if p != nil {
-		mode = p.Mode
-		noProxy = p.NoProxy
-	}
-	if mode == "none" {
-		return "", nil, nil
-	}
-	if mode == "" {
-		if !s.Proxy.UseByDefault(ctx, netx.SettingUseForDockerPull) {
-			return "", nil, nil
-		}
-		mode = "system"
-	}
-	if mode == "system" {
-		cfg, pass, err := s.Proxy.Load(ctx)
-		if err != nil {
-			return "", nil, err
-		}
-		if cfg == nil || cfg.Host == "" {
-			return "", nil, badRequest("镜像拉取代理选择了沿用系统代理，但尚未配置系统代理")
-		}
-		if cfg.Type == "socks5" {
-			return "", nil, badRequest("系统代理为 SOCKS5，Docker 镜像拉取代理需要 HTTP(S) 代理")
-		}
-		return cfg.URL(pass).String(), noProxy, nil
-	}
-	u, err := url.Parse(p.URL)
-	if err != nil {
-		return "", nil, err
-	}
-	if p.Username != "" {
-		pass := ""
-		if p.PasswordEncrypted != "" {
-			if pass, err = s.Keys.DecryptString(p.PasswordEncrypted, d.proxyAAD); err != nil {
-				return "", nil, err
-			}
-		}
-		u.User = url.UserPassword(p.Username, pass)
-	}
-	return strings.TrimRight(u.String(), "/"), p.NoProxy, nil
+	return resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForDockerPull, d.proxyAAD, "Docker 镜像拉取代理")
 }
 
 // noProxyList is the no-proxy list: loopback, the Nomad cluster members
@@ -314,12 +259,14 @@ func RenderDaemonJSON(c DockerConfig, proxyURL string, noProxy []string, include
 	return append(b, '\n'), nil
 }
 
-// RenderProxyDropIn renders the systemd drop-in carrying the pull proxy of
-// an external Docker installation.
+// RenderProxyDropIn renders the systemd drop-in carrying the proxy
+// environment variables (both uppercase and lowercase) for a service.
 func RenderProxyDropIn(proxyURL string, noProxy []string) string {
 	q := func(k, v string) string { return strconv.Quote(k + "=" + v) }
-	return fmt.Sprintf("%s\n[Service]\nEnvironment=%s %s %s\n", ManagedMark, q("HTTP_PROXY", proxyURL), q("HTTPS_PROXY", proxyURL),
-		q("NO_PROXY", strings.Join(noProxy, ",")))
+	np := strings.Join(noProxy, ",")
+	return fmt.Sprintf("%s\n[Service]\nEnvironment=%s %s %s %s %s %s\n", ManagedMark,
+		q("HTTP_PROXY", proxyURL), q("HTTPS_PROXY", proxyURL), q("NO_PROXY", np),
+		q("http_proxy", proxyURL), q("https_proxy", proxyURL), q("no_proxy", np))
 }
 
 // ---- Scripts ----
@@ -1232,24 +1179,7 @@ type DockerConfigInput struct {
 
 // applyPassword stores a new custom proxy password, or keeps the old one.
 func (s *Service) applyPassword(cfg *DockerConfig, old *PullProxy, pass *string, aad string) error {
-	if cfg.PullProxy == nil || cfg.PullProxy.Mode != "custom" {
-		if cfg.PullProxy != nil {
-			cfg.PullProxy.PasswordEncrypted, cfg.PullProxy.Username = "", ""
-		}
-		return nil
-	}
-	cfg.PullProxy.PasswordEncrypted = ""
-	switch {
-	case pass != nil && *pass != "":
-		enc, err := s.Keys.EncryptString(*pass, aad)
-		if err != nil {
-			return err
-		}
-		cfg.PullProxy.PasswordEncrypted = enc
-	case pass == nil && old != nil:
-		cfg.PullProxy.PasswordEncrypted = old.PasswordEncrypted
-	}
-	return nil
+	return applyProxyPassword(&cfg.PullProxy, old, pass, aad, s.Keys)
 }
 
 // UpdateDockerConfig stores a host's overrides and applies them: managed
@@ -1393,54 +1323,12 @@ func (s *Service) TestPullProxy(ctx context.Context, actor audit.Actor, nodeID s
 	if len(eff.RegistryMirrors) > 0 {
 		registry = strings.TrimRight(eff.RegistryMirrors[0], "/") + "/v2/"
 	}
-	res := &ProxyTestResult{Registry: registry}
-	n, c, err := s.remote().Connect(ctx, nodeID)
+	res, err := s.probeProxyFromHost(ctx, nodeID, registry, proxyURL, "镜像仓库返回 HTTP %d")
 	if err != nil {
 		return nil, err
 	}
-	var probe struct {
-		Tools map[string]bool `json:"tools"`
-	}
-	_ = json.Unmarshal([]byte(n.ProbeJSON), &probe)
-	var cmd string
-	switch {
-	case probe.Tools["curl"]:
-		cmd = "curl -sS -o /dev/null -w '%{http_code}' --max-time 20 " + sshx.Quote(registry)
-	case probe.Tools["wget"]:
-		cmd = "wget -S -O /dev/null --timeout=20 --tries=1 " + sshx.Quote(registry) + " 2>&1 | awk '/^  HTTP\\//{c=$2} END{print c}'"
-	default:
-		return nil, conflict("no_http_client", "主机上没有 curl 或 wget，无法从节点测试代理")
-	}
-	script := "export NO_PROXY= no_proxy=; " + cmd
-	var opts sshx.RunOptions
-	if proxyURL != "" {
-		script = `IFS= read -r _nd_p; export HTTPS_PROXY="$_nd_p" HTTP_PROXY="$_nd_p" https_proxy="$_nd_p" http_proxy="$_nd_p" NO_PROXY= no_proxy=; ` + cmd
-		opts.Stdin = strings.NewReader(proxyURL + "\n")
-	}
-	start := time.Now()
-	r, err := c.Run(ctx, script, opts)
-	res.DurationMS = time.Since(start).Milliseconds()
-	out := ""
-	if r != nil {
-		out = strings.TrimSpace(string(r.Stdout))
-	}
-	res.StatusCode, _ = strconv.Atoi(out)
-	switch {
-	case res.StatusCode == 407:
-		res.Error = "代理要求认证或认证失败（HTTP 407）"
-	case res.StatusCode >= 200 && res.StatusCode < 500:
-		res.OK = true
-	case err != nil:
-		msg := err.Error()
-		if r != nil && len(r.Stderr) > 0 {
-			msg = strings.TrimSpace(string(r.Stderr))
-		}
-		res.Error = audit.RedactString(reURLCreds.ReplaceAllString(msg, "${1}***@"))
-	default:
-		res.Error = fmt.Sprintf("镜像仓库返回 HTTP %d", res.StatusCode)
-	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "docker.proxy_test", ResourceType: "node", ResourceID: nodeID,
-		ResourceName: n.Name, Summary: map[string]any{"ok": res.OK, "status": res.StatusCode, "mode": proxyMode(cfg.PullProxy)}})
+		ResourceName: d.node.Name, Summary: map[string]any{"ok": res.OK, "status": res.StatusCode, "mode": proxyMode(cfg.PullProxy)}})
 	return res, nil
 }
 

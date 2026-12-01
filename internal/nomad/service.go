@@ -74,6 +74,8 @@ type Settings struct {
 	CNIVersion  string `json:"cni_version,omitempty"`
 	Version     string `json:"version,omitempty"`
 	UseProxy    *bool  `json:"use_proxy,omitempty"`
+	// ArtifactProxy configures Nomad client artifact download proxy defaults.
+	ArtifactProxy *PullProxy `json:"artifact_proxy,omitempty"`
 	// DockerDefaults are the cluster default Docker Engine settings.
 	DockerDefaults json.RawMessage `json:"docker_defaults,omitempty"`
 	// Consul is reserved for a future Consul integration (65-consul.hcl).
@@ -105,6 +107,7 @@ type ClientSettings struct {
 	RawExec      bool              `json:"raw_exec"`
 	Denylist     []string          `json:"driver_denylist,omitempty"`
 	CNI          bool              `json:"cni"`
+	ArtifactProxy *PullProxy       `json:"artifact_proxy,omitempty"`
 	// CPUTotalCompute overrides the fingerprinted CPU capacity (MHz) on
 	// hosts where Nomad cannot detect the CPU frequency.
 	CPUTotalCompute int `json:"cpu_total_compute,omitempty"`
@@ -396,6 +399,13 @@ func validateClient(c *ClientSettings) error {
 	}
 	if c.Docker.AuthConfig != "" && !reHostPath.MatchString(c.Docker.AuthConfig) {
 		return badRequest("私有仓库认证文件路径不合法")
+	}
+	c.ArtifactProxy = normalizeProxyMode(c.ArtifactProxy)
+	if err := validateProxySetting(c.ArtifactProxy, "Artifact 拉取代理"); err != nil {
+		return err
+	}
+	if c.ArtifactProxy != nil {
+		c.ArtifactProxy.PasswordEncrypted = ""
 	}
 	return nil
 }

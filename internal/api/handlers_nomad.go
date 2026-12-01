@@ -71,6 +71,23 @@ func (a *API) updateNodeConfig(w http.ResponseWriter, r *http.Request) {
 	taskOrNoContent(w, t)
 }
 
+func (a *API) testNomadArtifactProxy(w http.ResponseWriter, r *http.Request) {
+	var in nomad.ArtifactProxyTestInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	c, ok := a.nomadCluster(w, r)
+	if !ok {
+		return
+	}
+	res, err := a.Nomad.TestArtifactProxy(r.Context(), a.actor(r), c.ID, chi.URLParam(r, "node_id"), in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": res})
+}
+
 func (a *API) addNomadHostVolume(w http.ResponseWriter, r *http.Request) {
 	var in nomad.AddHostVolumeInput
 	if !decodeJSON(w, r, &in) {

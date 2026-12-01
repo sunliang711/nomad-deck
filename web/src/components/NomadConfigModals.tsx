@@ -5,6 +5,14 @@ import { apiGet, apiPost, apiPut } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
+import {
+  artifactProxyDraftFrom,
+  buildArtifactProxyPayload,
+  emptyArtifactProxyDraft,
+  isArtifactProxyDraftEqual,
+  type ArtifactProxyDraft,
+} from '../lib/artifactProxy';
+import { ArtifactProxyFields, type ArtifactProxyTestResult } from './ArtifactProxyFields';
 import { CodeEditor } from './CodeEditor';
 import { dockerModeLabelOf, dockerStatusLabelOf } from './DockerManageModal';
 import { Badge, Button, Card, ErrorAlert, Input, Modal, Select, StatusBadge, TermLabel } from './UI';
@@ -1047,8 +1055,11 @@ export function NomadClusterSettingsPanel({
   const [vaultUIURL, setVaultUIURL] = useState('');
   const [jobGC, setJobGC] = useState('');
   const [execEnabled, setExecEnabled] = useState(true);
+  const [artifactProxy, setArtifactProxy] = useState<ArtifactProxyDraft>(emptyArtifactProxyDraft);
+  const [artifactProxyResetKey, setArtifactProxyResetKey] = useState(0);
   const [customHCL, setCustomHCL] = useState('');
   const [nomadProxyEnabled, setNomadProxyEnabled] = useState(false);
+  const [systemArtifactProxyEnabled, setSystemArtifactProxyEnabled] = useState(false);
   const [confirmSingle, setConfirmSingle] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -1069,6 +1080,8 @@ export function NomadClusterSettingsPanel({
     setVaultUIURL(ui.vault_ui_url || '');
     setJobGC(st.job_gc_threshold || '');
     setExecEnabled(st.exec_enabled !== false);
+    setArtifactProxy(artifactProxyDraftFrom(st.artifact_proxy));
+    setArtifactProxyResetKey((k) => k + 1);
     setCustomHCL(st.custom_hcl || '');
     setConfirmSingle(false);
     setErr('');
@@ -1083,13 +1096,20 @@ export function NomadClusterSettingsPanel({
       .then((r) => setCniVersions((r.versions || []) as string[]))
       .catch(() => setCniVersions([]));
     void apiGet('/api/v1/settings')
-      .then((r) => setNomadProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad'] ?? r.settings?.['proxy.use_for_releases'])))
-      .catch(() => setNomadProxyEnabled(false));
+      .then((r) => {
+        setNomadProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad'] ?? r.settings?.['proxy.use_for_releases']));
+        setSystemArtifactProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad_artifact']));
+      })
+      .catch(() => {
+        setNomadProxyEnabled(false);
+        setSystemArtifactProxyEnabled(false);
+      });
   }, []);
 
   const st = cluster?.settings || {};
   const ui = st.ui || {};
   const initTelemetry = telemetryDraftFromSettings(st);
+  const initArtifactProxy = artifactProxyDraftFrom(st.artifact_proxy);
   const isDirty = Boolean(
     cluster &&
       (cniVersion !== (st.cni_version || '') ||
@@ -1101,6 +1121,7 @@ export function NomadClusterSettingsPanel({
         vaultUIURL !== (ui.vault_ui_url || '') ||
         jobGC !== (st.job_gc_threshold || '') ||
         execEnabled !== (st.exec_enabled !== false) ||
+        !isArtifactProxyDraftEqual(artifactProxy, initArtifactProxy) ||
         customHCL !== (st.custom_hcl || '') ||
         JSON.stringify(telemetryDraft) !== JSON.stringify(initTelemetry)),
   );
@@ -1117,6 +1138,7 @@ export function NomadClusterSettingsPanel({
         ...buildTelemetryPayload(telemetryDraft),
         job_gc_threshold: jobGC.trim(),
         exec_enabled: execEnabled,
+        ...buildArtifactProxyPayload(artifactProxy),
         custom_hcl: customHCL,
         confirm_single_node: confirmSingle,
         ui: {
@@ -1205,6 +1227,14 @@ export function NomadClusterSettingsPanel({
           )}
         </div>
         <TelemetryFields value={telemetryDraft} onChange={setTelemetryDraft} />
+        <ArtifactProxyFields
+          scope="cluster"
+          value={artifactProxy}
+          onChange={setArtifactProxy}
+          resetKey={artifactProxyResetKey}
+          disabled={busy}
+          systemEnabled={systemArtifactProxyEnabled}
+        />
         <CustomHCLSection scope="cluster" value={customHCL} onChange={setCustomHCL} />
         {isSingleDeployed && (
           <label className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 cursor-pointer">
@@ -1258,7 +1288,11 @@ export function NomadNodeConfigModal({
   const [reinstallCNI, setReinstallCNI] = useState(false);
   const [extraSANs, setExtraSANs] = useState('');
   const [customHCL, setCustomHCL] = useState('');
+  const [artifactProxy, setArtifactProxy] = useState<ArtifactProxyDraft>(emptyArtifactProxyDraft);
   const [nomadProxyEnabled, setNomadProxyEnabled] = useState(false);
+  const [systemArtifactProxyEnabled, setSystemArtifactProxyEnabled] = useState(false);
+  const [testingArtifactProxy, setTestingArtifactProxy] = useState(false);
+  const [artifactProxyTestResult, setArtifactProxyTestResult] = useState<ArtifactProxyTestResult | null>(null);
   const [confirmSingle, setConfirmSingle] = useState(false);
   const [dockerInfo, setDockerInfo] = useState<any>(null);
   const [dockerLoading, setDockerLoading] = useState(false);
@@ -1291,6 +1325,8 @@ export function NomadNodeConfigModal({
     setCniVersion(cluster.settings?.cni_version || '');
     setReinstallCNI(false);
     setExtraSANs(Array.isArray(member.config?.extra_sans) ? member.config.extra_sans.join(', ') : '');
+    setArtifactProxy(artifactProxyDraftFrom(member.config?.artifact_proxy));
+    setArtifactProxyTestResult(null);
     setCustomHCL(member.config?.custom_hcl || '');
     setConfirmSingle(false);
     setDockerInfo(null);
@@ -1301,8 +1337,14 @@ export function NomadNodeConfigModal({
         .then((r) => setCniVersions((r.versions || []) as string[]))
         .catch(() => setCniVersions([]));
       void apiGet('/api/v1/settings')
-        .then((r) => setNomadProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad'] ?? r.settings?.['proxy.use_for_releases'])))
-        .catch(() => setNomadProxyEnabled(false));
+        .then((r) => {
+          setNomadProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad'] ?? r.settings?.['proxy.use_for_releases']));
+          setSystemArtifactProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad_artifact']));
+        })
+        .catch(() => {
+          setNomadProxyEnabled(false);
+          setSystemArtifactProxyEnabled(false);
+        });
       void refreshDockerInfo();
     }
   }, [open, cluster, member, isClient, refreshDockerInfo]);
@@ -1330,7 +1372,9 @@ export function NomadNodeConfigModal({
         .split(/[\n,]+/)
         .map((s) => s.trim())
         .filter(Boolean);
-      const clientPayload = isClient ? buildClientSettingsPayload(draft) : {};
+      const clientPayload = isClient
+        ? { ...buildClientSettingsPayload(draft), ...buildArtifactProxyPayload(artifactProxy) }
+        : {};
       const res = await apiPut(`/api/v1/clusters/${cluster.id}/nodes/${member.node_id}/config`, {
         ...clientPayload,
         extra_sans: sans.length > 0 ? sans : undefined,
@@ -1344,6 +1388,24 @@ export function NomadNodeConfigModal({
       setErr(ex?.message || tr('更新节点配置失败', 'Failed to update node config'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleTestArtifactProxy = async () => {
+    if (!cluster || !member) return;
+    setTestingArtifactProxy(true);
+    setArtifactProxyTestResult(null);
+    setErr('');
+    try {
+      const res = await apiPost(
+        `/api/v1/clusters/${cluster.id}/nodes/${member.node_id}/artifact-proxy/test`,
+        buildArtifactProxyPayload(artifactProxy),
+      );
+      setArtifactProxyTestResult(res?.result || null);
+    } catch (ex: any) {
+      setErr(ex?.message || tr('测试 Artifact 代理失败', 'Failed to test Artifact proxy'));
+    } finally {
+      setTestingArtifactProxy(false);
     }
   };
 
@@ -1465,6 +1527,24 @@ export function NomadNodeConfigModal({
             placeholder={tr('例如 nomad-node.internal, 192.168.10.20', 'e.g. nomad-node.internal, 192.168.10.20')}
             value={extraSANs}
             onChange={(e) => setExtraSANs(e.target.value)}
+          />
+        )}
+
+        {isClient && (
+          <ArtifactProxyFields
+            scope="node"
+            value={artifactProxy}
+            onChange={(next) => {
+              setArtifactProxy(next);
+              setArtifactProxyTestResult(null);
+            }}
+            resetKey={`${member?.node_id || ''}:${open ? 1 : 0}`}
+            disabled={busy}
+            systemEnabled={systemArtifactProxyEnabled}
+            clusterMode={cluster?.settings?.artifact_proxy?.mode || ''}
+            onTest={() => void handleTestArtifactProxy()}
+            testing={testingArtifactProxy}
+            testResult={artifactProxyTestResult}
           />
         )}
 

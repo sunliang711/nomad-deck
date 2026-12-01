@@ -110,7 +110,7 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_releases": true}, nil); code != 400 || errCode(b) != "proxy_not_configured" {
 		t.Fatalf("enabling proxy.use_for_releases without proxy must fail: %d %v", code, b)
 	}
-	for _, k := range []string{"proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_self_update"} {
+	for _, k := range []string{"proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_self_update"} {
 		if code, b := root.do("PUT", "/api/v1/settings", map[string]any{k: true}, nil); code != 400 || errCode(b) != "proxy_not_configured" {
 			t.Fatalf("enabling %s without proxy must fail: %d %v", k, code, b)
 		}
@@ -141,6 +141,9 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_docker_pull": true}, nil); code != 400 {
 		t.Fatalf("enabling proxy.use_for_docker_pull with socks5 must fail: %d %v", code, b)
 	}
+	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_nomad_artifact": true}, nil); code != 400 {
+		t.Fatalf("enabling proxy.use_for_nomad_artifact with socks5 must fail: %d %v", code, b)
+	}
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{
 		"proxy.use_for_releases":       true,
 		"proxy.use_for_nomad":          true,
@@ -157,13 +160,19 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if strings.Contains(raw, "proxy-secret") || !strings.HasPrefix(raw, "nd1:") {
 		t.Fatalf("proxy password must be encrypted: %s", raw)
 	}
-	// Omitting the password keeps it; HTTP proxy allows proxy.use_for_docker_pull.
+	// Omitting the password keeps it; HTTP proxy allows proxy.use_for_docker_pull and proxy.use_for_nomad_artifact.
 	root.do("PUT", "/api/v1/settings/proxy", map[string]any{"enabled": true, "type": "http", "host": "10.0.0.1", "port": 3128, "username": "u"}, nil)
-	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_docker_pull": true}, nil); code != 200 {
-		t.Fatalf("enable proxy.use_for_docker_pull under http must succeed: %d %v", code, b)
+	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_docker_pull": true, "proxy.use_for_nomad_artifact": true}, nil); code != 200 {
+		t.Fatalf("enable proxy.use_for_docker_pull & proxy.use_for_nomad_artifact under http must succeed: %d %v", code, b)
 	}
 	if code, b := root.do("POST", "/api/v1/settings/proxy/sync-docker", map[string]any{}, nil); code != 200 {
 		t.Fatalf("sync-docker: %d %v", code, b)
+	}
+	if code, b := root.do("GET", "/api/v1/settings/proxy/sync-nomad-artifact/preview", nil, nil); code != 200 || b["count"].(float64) != 0 {
+		t.Fatalf("preview sync-nomad-artifact: %d %v", code, b)
+	}
+	if code, b := root.do("POST", "/api/v1/settings/proxy/sync-nomad-artifact", map[string]any{}, nil); code != 200 {
+		t.Fatalf("sync-nomad-artifact: %d %v", code, b)
 	}
 	_, b = root.do("GET", "/api/v1/settings/proxy", nil, nil)
 	if b["proxy"].(map[string]any)["password_set"] != true {
@@ -179,7 +188,7 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	}
 	_, stRes := root.do("GET", "/api/v1/settings", nil, nil)
 	st := stRes["settings"].(map[string]any)
-	for _, k := range []string{"proxy.use_for_releases", "proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_self_update"} {
+	for _, k := range []string{"proxy.use_for_releases", "proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_self_update"} {
 		if st[k] != false {
 			t.Fatalf("disabling proxy must clear %s: %v", k, st)
 		}

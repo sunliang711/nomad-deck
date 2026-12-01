@@ -46,7 +46,10 @@ func seedAllEncrypted(t *testing.T, d *db.DB, keys *crypto.Keyring, snapPath str
 			admin_token_encrypted, config_json, created_at, updated_at) VALUES ('c1', 'c', 'vault', 'single', ?, ?, ?, ?, ?, ?, ?, ?)`,
 			[]any{enc("ca", db.ClusterCAKeyAAD("c1")), enc("client", db.ClusterClientKeyAAD("c1")), enc("gossip", db.ClusterGossipKeyAAD("c1")),
 				enc("pending", db.ClusterGossipPendingAAD("c1")), enc("token", db.ClusterAdminTokenAAD("c1")),
-				`{"docker_defaults":{"pull_proxy":{"password_encrypted":"` + enc("cluster-proxy", db.ClusterPullProxyAAD("c1")) + `"}}}`, now, now}},
+				`{"docker_defaults":{"pull_proxy":{"password_encrypted":"` + enc("cluster-proxy", db.ClusterPullProxyAAD("c1")) + `"}},"artifact_proxy":{"password_encrypted":"` + enc("cluster-artifact-proxy", db.ClusterArtifactProxyAAD("c1")) + `"}}`, now, now}},
+		{`INSERT INTO cluster_nodes (id, cluster_id, cluster_type, node_id, role, advertise_addr, api_addr, cluster_addr, node_config_json, created_at, updated_at)
+			VALUES ('cn1', 'c1', 'vault', 'n1', 'server_client', '10.0.0.1', 'https://10.0.0.1:4646', '', ?, ?, ?)`,
+			[]any{`{"artifact_proxy":{"url":"http://p:3128","password_encrypted":"` + enc("node-artifact-proxy", db.NodeArtifactProxyAAD("cn1")) + `"}}`, now, now}},
 		{`INSERT INTO vault_secrets_custody (cluster_id, bootstrap_root_token_encrypted, admin_token_encrypted, updated_at) VALUES ('c1', ?, ?, ?)`,
 			[]any{enc("root", db.VaultRootTokenAAD("c1")), enc("vault-admin", db.VaultAdminTokenAAD("c1")), now}},
 		{`INSERT INTO vault_unseal_key_generations (cluster_id, generation, key_shares, key_threshold, unseal_keys_encrypted, state, created_at)

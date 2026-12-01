@@ -28,6 +28,7 @@ const (
 	SettingUseForVault         = "proxy.use_for_vault"
 	SettingUseForDockerInstall = "proxy.use_for_docker_install"
 	SettingUseForDockerPull    = "proxy.use_for_docker_pull"
+	SettingUseForNomadArtifact = "proxy.use_for_nomad_artifact"
 	SettingUseForSelfUpdate    = "proxy.use_for_self_update"
 	SettingUseForReleases      = "proxy.use_for_releases" // legacy alias
 )

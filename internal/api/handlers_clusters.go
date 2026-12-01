@@ -52,7 +52,16 @@ func clusterOf(c *db.Cluster) clusterView {
 		Settings: sanitizeClusterSettings(c.ConfigJSON), CreatedAt: fmtTime(c.CreatedAt)}
 }
 
-func sanitizeClusterSettings(raw string) json.RawMessage {
+func redactProxyField(parent map[string]any, field string) {
+	if p, ok := parent[field].(map[string]any); ok {
+		if enc, _ := p["password_encrypted"].(string); enc != "" {
+			p["password_set"] = true
+		}
+		delete(p, "password_encrypted")
+	}
+}
+
+func sanitizeJSONWithProxy(raw string, extraFn func(map[string]any)) json.RawMessage {
 	if strings.TrimSpace(raw) == "" {
 		return json.RawMessage("{}")
 	}
@@ -60,19 +69,27 @@ func sanitizeClusterSettings(raw string) json.RawMessage {
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
 		return json.RawMessage("{}")
 	}
-	if dd, ok := m["docker_defaults"].(map[string]any); ok {
-		if pp, ok := dd["pull_proxy"].(map[string]any); ok {
-			if enc, _ := pp["password_encrypted"].(string); enc != "" {
-				pp["password_set"] = true
-			}
-			delete(pp, "password_encrypted")
-		}
-	}
+	extraFn(m)
 	b, err := json.Marshal(m)
 	if err != nil {
 		return json.RawMessage("{}")
 	}
 	return b
+}
+
+func sanitizeClusterSettings(raw string) json.RawMessage {
+	return sanitizeJSONWithProxy(raw, func(m map[string]any) {
+		if dd, ok := m["docker_defaults"].(map[string]any); ok {
+			redactProxyField(dd, "pull_proxy")
+		}
+		redactProxyField(m, "artifact_proxy")
+	})
+}
+
+func sanitizeMemberConfig(raw string) json.RawMessage {
+	return sanitizeJSONWithProxy(raw, func(m map[string]any) {
+		redactProxyField(m, "artifact_proxy")
+	})
 }
 
 type memberView struct {
@@ -98,7 +115,7 @@ func memberOf(m *db.ClusterNode) memberView {
 	return memberView{NodeID: m.NodeID, Name: m.NodeName, Host: m.NodeHost, Role: m.Role, AdvertiseAddr: m.AdvertiseAddr,
 		APIAddr: m.APIAddr, ClusterAddr: m.ClusterAddr, InstallState: m.InstallState, InstalledVersion: m.InstalledVersion,
 		ServiceStatus: m.ServiceStatus, RaftRole: m.RaftRole, IsVoter: m.IsVoter, IsSealed: m.IsSealed,
-		Config: json.RawMessage(m.NodeConfigJSON), CertExpiresAt: fmtTime(m.CertExpiresAt), LastSyncedAt: fmtTime(m.LastSyncedAt)}
+		Config: sanitizeMemberConfig(m.NodeConfigJSON), CertExpiresAt: fmtTime(m.CertExpiresAt), LastSyncedAt: fmtTime(m.LastSyncedAt)}
 }
 
 func strictJSON(body []byte, v any) error {

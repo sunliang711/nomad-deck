@@ -161,17 +161,26 @@ cat %[1]s/tls/agent.pem 2>/dev/null || true`, sshx.Quote(dir), gen, ConfigLink))
 // switched back atomically and the member restarted again.
 func (s *Service) applyAndVerify(ctx context.Context, cl *nomadCluster, nc *cluster.NodeCtx, gi *genInput, m *db.ClusterNode) error {
 	prev := memberConfig(m)
+	prevDropIn := s.readProxyDropIn(ctx, nc)
 	if err := s.applyGeneration(ctx, nc, gi, m); err != nil {
 		return err
 	}
-	err := s.restartAndRecover(ctx, cl, nc, m)
-	if err == nil || prev.ConfigGeneration == 0 {
+	err := s.applyProxyDropIn(ctx, gi.cl, gi.members, nc, m)
+	if err == nil {
+		err = s.restartAndRecover(ctx, cl, nc, m)
+	}
+	if err == nil {
+		return nil
+	}
+	if prev.ConfigGeneration == 0 {
+		_ = s.writeProxyDropIn(ctx, nc, prevDropIn)
 		return err
 	}
-	nc.Step.Logf("验活失败（%v），切回配置代际 %d", err, prev.ConfigGeneration)
+	nc.Step.Logf("验活或配置应用失败（%v），切回配置代际 %d", err, prev.ConfigGeneration)
 	if rerr := s.switchGeneration(ctx, nc, m, prev.ConfigGeneration); rerr != nil {
 		return fmt.Errorf("验活失败且切回上一代际失败：%v；原因：%w", rerr, err)
 	}
+	_ = s.writeProxyDropIn(ctx, nc, prevDropIn)
 	newer := memberConfig(m)
 	prev.ConfigGeneration = newer.ConfigGeneration
 	setMemberConfig(m, prev)
@@ -288,6 +297,7 @@ func (s *Service) NodeJoin(ctx context.Context, actor audit.Actor, clusterID, no
 	for _, m := range clients(mustMembers(ctx, s, clusterID)) {
 		defaults = memberConfig(m).ClientSettings // new clients inherit the settings of an existing client
 		defaults.HostVolumes = nil
+		defaults.ArtifactProxy = nil
 		break
 	}
 	var m *db.ClusterNode
@@ -672,7 +682,7 @@ func (s *Service) removeServer(ctx context.Context, cl *nomadCluster, nc *cluste
 // allocations and removes the managed layout.
 const wipeScript = `systemctl disable --now nomad.service >/dev/null 2>&1 || true
 awk '{print $2}' /proc/mounts | grep -E '^` + DataDir + `/' | sort -r | while read -r mp; do umount -l "$mp" 2>/dev/null || true; done
-rm -f ` + UnitFile + ` ` + SystemLink + ` ` + SysctlFile + `
+rm -f ` + UnitFile + ` ` + SystemLink + ` ` + SysctlFile + ` ` + NomadProxyDropIn + `
 rm -rf -- ` + Base + `
 systemctl daemon-reload
 echo "nomad removed from host"
@@ -755,11 +765,12 @@ func (s *Service) NodeService(ctx context.Context, actor audit.Actor, clusterID,
 // NodeConfigInput updates the managed client configuration of a member.
 type NodeConfigInput struct {
 	ClientSettings
-	ExtraSANs     []string `json:"extra_sans"`
-	CustomHCL     *string  `json:"custom_hcl"`
-	ReinstallCNI  bool     `json:"reinstall_cni"`
-	UseProxy      *bool    `json:"use_proxy"`
-	ConfirmSingle bool     `json:"confirm_single_node"`
+	ArtifactProxyPassword *string  `json:"artifact_proxy_password"`
+	ExtraSANs             []string `json:"extra_sans"`
+	CustomHCL             *string  `json:"custom_hcl"`
+	ReinstallCNI          bool     `json:"reinstall_cni"`
+	UseProxy              *bool    `json:"use_proxy"`
+	ConfirmSingle         bool     `json:"confirm_single_node"`
 }
 
 // UpdateNodeConfig stores a member's managed configuration and, when the
@@ -779,11 +790,11 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 	if err != nil {
 		return nil, err
 	}
-	if !IsClient(m.Role) && (in.CNI || in.RawExec || len(in.HostVolumes) > 0 || len(in.HostNetworks) > 0 || len(in.Meta) > 0 || in.NodePool != "") {
-		return nil, badRequest("纯 Server 节点不支持 Client 配置")
-	}
 	if err := validateClient(&in.ClientSettings); err != nil {
 		return nil, err
+	}
+	if !IsClient(m.Role) && (in.CNI || in.RawExec || len(in.HostVolumes) > 0 || len(in.HostNetworks) > 0 || len(in.Meta) > 0 || in.NodePool != "" || in.ArtifactProxy != nil) {
+		return nil, badRequest("纯 Server 节点不支持 Client 配置")
 	}
 	for _, h := range in.ExtraSANs {
 		if !validAddr(h) {
@@ -810,6 +821,15 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 	old := memberConfig(m)
 	next := old
 	next.ClientSettings, next.ExtraSANs = in.ClientSettings, in.ExtraSANs
+	if IsClient(m.Role) {
+		p, err := s.prepareArtifactProxyInput(ctx, in.ClientSettings.ArtifactProxy, old.ArtifactProxy, in.ArtifactProxyPassword, db.NodeArtifactProxyAAD(m.ID))
+		if err != nil {
+			return nil, err
+		}
+		next.ArtifactProxy = p
+	} else {
+		next.ArtifactProxy = nil
+	}
 	if in.CustomHCL != nil {
 		next.CustomHCL = strings.TrimSpace(*in.CustomHCL)
 	}
@@ -824,6 +844,13 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 	}
 	if err := s.requireOperable(cl); err != nil {
 		return nil, err
+	}
+	if IsClient(m.Role) {
+		setMemberConfig(m, next)
+		if _, _, err := s.effectiveArtifactProxy(ctx, cl, members, m); err != nil {
+			return nil, err
+		}
+		setMemberConfig(m, old)
 	}
 	var hc *cluster.HTTPClient
 	if in.CNI && (!old.CNI || in.ReinstallCNI) {
@@ -1078,16 +1105,18 @@ func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *no
 
 // SettingsInput updates cluster-level settings.
 type SettingsInput struct {
-	PublicAPIURL     *string            `json:"public_api_url"`
-	UI               *UISettings        `json:"ui"`
-	DisableTelemetry *bool              `json:"disable_telemetry"`
-	Telemetry        *TelemetrySettings `json:"telemetry"`
-	JobGCThreshold   *string            `json:"job_gc_threshold"`
-	ExecEnabled      *bool              `json:"exec_enabled"`
-	CNIVersion       *string            `json:"cni_version"`
-	CustomHCL        *string            `json:"custom_hcl"`
-	UseProxy         *bool              `json:"use_proxy"`
-	ConfirmSingle    bool               `json:"confirm_single_node"`
+	PublicAPIURL          *string            `json:"public_api_url"`
+	UI                    *UISettings        `json:"ui"`
+	DisableTelemetry      *bool              `json:"disable_telemetry"`
+	Telemetry             *TelemetrySettings `json:"telemetry"`
+	JobGCThreshold        *string            `json:"job_gc_threshold"`
+	ExecEnabled           *bool              `json:"exec_enabled"`
+	CNIVersion            *string            `json:"cni_version"`
+	ArtifactProxy         *PullProxy         `json:"artifact_proxy"`
+	ArtifactProxyPassword *string            `json:"artifact_proxy_password"`
+	CustomHCL             *string            `json:"custom_hcl"`
+	UseProxy              *bool              `json:"use_proxy"`
+	ConfirmSingle         bool               `json:"confirm_single_node"`
 }
 
 // UpdateSettings stores cluster settings. Settings rendered into node
@@ -1174,6 +1203,16 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 			cniChanged, rollout = true, true
 		}
 	}
+	if in.ArtifactProxy != nil {
+		nextProxy, err := s.prepareArtifactProxyInput(ctx, in.ArtifactProxy, cl.Settings.ArtifactProxy, in.ArtifactProxyPassword, db.ClusterArtifactProxyAAD(cl.ID))
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(nextProxy, cl.Settings.ArtifactProxy) {
+			cl.Settings.ArtifactProxy = nextProxy
+			rollout = true
+		}
+	}
 	if in.UseProxy != nil && *in.UseProxy {
 		configured, err := s.Proxy.Configured(ctx)
 		if err != nil {
@@ -1188,6 +1227,13 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 	if rollout && deployed {
 		if err := s.requireOperable(cl); err != nil {
 			return nil, err
+		}
+		for _, m := range members {
+			if m.InstallState == "installed" && IsClient(m.Role) {
+				if _, _, err := s.effectiveArtifactProxy(ctx, cl, members, m); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if cniChanged {
 			if hc, err = cluster.NewHTTPClient(ctx, s.Proxy, in.UseProxy); err != nil {
@@ -1299,6 +1345,23 @@ func (s *Service) RollbackGeneration(ctx context.Context, actor audit.Actor, clu
 			}
 			if err := s.switchGeneration(ctx, nc, m, prev); err != nil {
 				return err
+			}
+			hasProxy, err := nc.Run(ctx, fmt.Sprintf(`[ -f %s ] && echo 1 || echo 0`, sshx.Quote(GenerationDir(prev)+"/"+ArtifactProxyFile)))
+			if err != nil {
+				return fmt.Errorf("检查代际 %d 代理片段失败：%w", prev, err)
+			}
+			if strings.TrimSpace(hasProxy) == "1" {
+				if proxyURL, noProxy, perr := s.effectiveArtifactProxy(ctx, cl, members, m); perr == nil && proxyURL != "" {
+					if werr := s.writeProxyDropIn(ctx, nc, RenderProxyDropIn(proxyURL, noProxy)); werr != nil {
+						return fmt.Errorf("恢复 Artifact 代理 drop-in 失败：%w", werr)
+					}
+				} else if s.readProxyDropIn(ctx, nc) == "" {
+					nc.Step.Logf("上一代际包含 %s，但当前配置未解析出代理地址且节点无既有 drop-in，请按需重新保存代理配置", ArtifactProxyFile)
+				}
+			} else {
+				if werr := s.writeProxyDropIn(ctx, nc, ""); werr != nil {
+					return fmt.Errorf("清理 Artifact 代理 drop-in 失败：%w", werr)
+				}
 			}
 			return s.restartAndRecover(ctx, cl, nc, m)
 		}})

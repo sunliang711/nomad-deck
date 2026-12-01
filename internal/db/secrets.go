@@ -54,6 +54,16 @@ func ClusterPullProxyAAD(clusterID string) string {
 	return "clusters.config_json.docker_defaults.pull_proxy:" + clusterID
 }
 
+// NodeArtifactProxyAAD binds a Nomad member's artifact proxy password.
+func NodeArtifactProxyAAD(memberID string) string {
+	return "cluster_nodes.node_config_json.artifact_proxy:" + memberID
+}
+
+// ClusterArtifactProxyAAD binds a Nomad cluster's default artifact proxy password.
+func ClusterArtifactProxyAAD(clusterID string) string {
+	return "clusters.config_json.artifact_proxy:" + clusterID
+}
+
 // SecretColumns lists every encrypted location by table.
 var SecretColumns = []SecretColumn{
 	{Field: "system_settings.value", Table: "system_settings", Column: "value",
@@ -67,6 +77,10 @@ var SecretColumns = []SecretColumn{
 	{Field: "clusters.admin_token_encrypted", Table: "clusters", Column: "admin_token_encrypted", AAD: byID(ClusterAdminTokenAAD)},
 	{Field: "clusters.config_json.docker_defaults.pull_proxy.password_encrypted", Table: "clusters", Column: "config_json",
 		JSONPath: []string{"docker_defaults", "pull_proxy", "password_encrypted"}, AAD: byID(ClusterPullProxyAAD)},
+	{Field: "clusters.config_json.artifact_proxy.password_encrypted", Table: "clusters", Column: "config_json",
+		JSONPath: []string{"artifact_proxy", "password_encrypted"}, AAD: byID(ClusterArtifactProxyAAD)},
+	{Field: "cluster_nodes.node_config_json.artifact_proxy.password_encrypted", Table: "cluster_nodes", Column: "node_config_json",
+		JSONPath: []string{"artifact_proxy", "password_encrypted"}, AAD: byID(NodeArtifactProxyAAD)},
 	{Field: "nodes.docker_config_json.pull_proxy.password_encrypted", Table: "nodes", Column: "docker_config_json",
 		JSONPath: []string{"pull_proxy", "password_encrypted"}, AAD: byID(NodePullProxyAAD)},
 	{Field: "vault_secrets_custody.bootstrap_root_token_encrypted", Table: "vault_secrets_custody", Column: "bootstrap_root_token_encrypted",

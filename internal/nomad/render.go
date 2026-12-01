@@ -150,6 +150,7 @@ type NodeConfig struct {
 	RawExec          bool
 	Denylist         []string
 	CNI              bool
+	ArtifactProxy    bool
 	CPUTotal         int
 	ClusterCustomHCL string
 	NodeCustomHCL    string
@@ -412,6 +413,12 @@ func RenderCNI() string {
 	return fmt.Sprintf("%s\nclient {\n  cni_path       = %q\n  cni_config_dir = %q\n}\n", ManagedMark, CNIBinDir, CNIConfDir)
 }
 
+// RenderArtifactProxy renders 84-artifact-proxy.hcl so Nomad client's
+// sandboxed artifact downloader inherits proxy environment variables.
+func RenderArtifactProxy() string {
+	return ManagedMark + "\nclient {\n  artifact {\n    set_environment_variables = \"http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,no_proxy,NO_PROXY\"\n  }\n}\n"
+}
+
 const maxCustomHCLBytes = 64 << 10
 
 var (
@@ -551,6 +558,9 @@ func RenderFiles(c NodeConfig) ([]GenerationFile, error) {
 		}
 		if c.CNI {
 			files = append(files, GenerationFile{Name: "83-cni.hcl", Content: []byte(RenderCNI())})
+		}
+		if c.ArtifactProxy {
+			files = append(files, GenerationFile{Name: ArtifactProxyFile, Content: []byte(RenderArtifactProxy())})
 		}
 	}
 	if strings.TrimSpace(c.ClusterCustomHCL) != "" {

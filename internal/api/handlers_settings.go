@@ -163,6 +163,7 @@ var settingDefs = map[string]settingDef{
 	netx.SettingUseForVault:          {Default: false, Validate: boolVal},
 	netx.SettingUseForDockerInstall:  {Default: false, Validate: boolVal},
 	netx.SettingUseForDockerPull:     {Default: false, Validate: boolVal},
+	netx.SettingUseForNomadArtifact: {Default: false, Validate: boolVal},
 	netx.SettingUseForSelfUpdate:     {Default: false, Validate: boolVal},
 	"release.mirror_url":           {Default: "", Validate: optHTTPURL},
 	"release.pgp_public_key": {Default: "", Validate: func(raw json.RawMessage) (any, error) {
@@ -266,6 +267,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		netx.SettingUseForVault,
 		netx.SettingUseForDockerInstall,
 		netx.SettingUseForDockerPull,
+		netx.SettingUseForNomadArtifact,
 		netx.SettingUseForSelfUpdate,
 	}
 	anyProxy := false
@@ -287,6 +289,10 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if vals[netx.SettingUseForDockerPull] == true && cfg.Type == "socks5" {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "系统代理为 SOCKS5，Docker 镜像拉取代理需要 HTTP(S) 代理")
+			return
+		}
+		if vals[netx.SettingUseForNomadArtifact] == true && cfg.Type == "socks5" {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "系统代理为 SOCKS5，Nomad Artifact 下载代理需要 HTTP(S) 代理")
 			return
 		}
 	}
@@ -378,6 +384,7 @@ func (a *API) putProxy(w http.ResponseWriter, r *http.Request) {
 				netx.SettingUseForVault,
 				netx.SettingUseForDockerInstall,
 				netx.SettingUseForDockerPull,
+				netx.SettingUseForNomadArtifact,
 				netx.SettingUseForSelfUpdate,
 			} {
 				if err := db.PutSettingJSON(r.Context(), tx, k, false, now); err != nil {
@@ -385,8 +392,11 @@ func (a *API) putProxy(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else if cfg != nil && cfg.Type == "socks5" {
-			if err := db.PutSettingJSON(r.Context(), tx, netx.SettingUseForDockerPull, false, a.DB.NowString()); err != nil {
-				return err
+			now := a.DB.NowString()
+			for _, k := range []string{netx.SettingUseForDockerPull, netx.SettingUseForNomadArtifact} {
+				if err := db.PutSettingJSON(r.Context(), tx, k, false, now); err != nil {
+					return err
+				}
 			}
 		}
 		summary := map[string]any{"enabled": in.Enabled}
@@ -456,6 +466,38 @@ func (a *API) syncDockerProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	taskIDs, err := a.Nomad.SyncDockerSystemProxy(r.Context(), a.actor(r))
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"task_ids": taskIDs, "count": len(taskIDs)})
+}
+
+func (a *API) previewSyncNomadArtifactProxy(w http.ResponseWriter, r *http.Request) {
+	if a.Nomad == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"count": 0, "clusters": []string{}, "requires_single_confirm": false})
+		return
+	}
+	p, err := a.Nomad.PreviewArtifactProxySync(r.Context())
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (a *API) syncNomadArtifactProxy(w http.ResponseWriter, r *http.Request) {
+	if a.Nomad == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"task_ids": []string{}, "count": 0})
+		return
+	}
+	var in struct {
+		ConfirmSingle bool `json:"confirm_single_node"`
+	}
+	if r.ContentLength > 0 && !decodeJSON(w, r, &in) {
+		return
+	}
+	taskIDs, err := a.Nomad.SyncNomadArtifactSystemProxy(r.Context(), a.actor(r), in.ConfirmSingle)
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

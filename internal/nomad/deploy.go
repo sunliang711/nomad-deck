@@ -172,6 +172,13 @@ func (s *Service) nodeConfig(gi *genInput, m *db.ClusterNode, gen int) NodeConfi
 // and the CA bundle.
 func (s *Service) buildGeneration(ctx context.Context, gi *genInput, m *db.ClusterNode, n *db.Node, gen int, current *pki.Material) ([]GenerationFile, *pki.Material, error) {
 	nc := s.nodeConfig(gi, m, gen)
+	if IsClient(m.Role) {
+		proxyURL, _, err := s.effectiveArtifactProxy(ctx, gi.cl, gi.members, m)
+		if err != nil {
+			return nil, nil, err
+		}
+		nc.ArtifactProxy = proxyURL != ""
+	}
 	if gi.extra != nil {
 		nc.Extra = gi.extra[m.ID]
 	} else if s.ExtraFiles != nil {
@@ -699,6 +706,9 @@ func (s *Service) installNode(ctx context.Context, t *ops.Task, gi *genInput, m 
 		if _, err := nc.Run(ctx, HostVolumeScript(mc.HostVolumes)); err != nil {
 			return fmt.Errorf("create host volume directories: %w", err)
 		}
+	}
+	if err := s.applyProxyDropIn(ctx, gi.cl, gi.members, nc, m); err != nil {
+		return err
 	}
 	if err := s.applyGeneration(ctx, nc, gi, m); err != nil {
 		return err

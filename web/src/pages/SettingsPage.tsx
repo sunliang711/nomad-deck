@@ -5,6 +5,7 @@ import { apiGet, apiPost, apiPut } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { buildTabSearchParams, resolveTabParam } from '../lib/selectionMemory';
 import { useI18n } from '../lib/i18n';
+import { useOpsDrawer } from '../lib/opsDrawer';
 import { CodeEditor } from '../components/CodeEditor';
 import { useToast } from '../components/Toast';
 import { useConfirm, type BeforeNavigateDetail } from '../components/ConfirmDialog';
@@ -80,6 +81,7 @@ export function SettingsPage() {
   const { isEn, tr } = useI18n();
   const toast = useToast();
   const askConfirm = useConfirm();
+  const { openTask, openTaskList } = useOpsDrawer();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const validTabs = ['general', 'releases', 'clusters', 'proxy', 'security'] as const;
@@ -113,6 +115,7 @@ export function SettingsPage() {
     use_for_vault: false,
     use_for_docker_install: false,
     use_for_docker_pull: false,
+    use_for_nomad_artifact: false,
     use_for_self_update: false,
   });
   const [savedProxySnap, setSavedProxySnap] = useState('');
@@ -152,6 +155,7 @@ export function SettingsPage() {
       use_for_vault: Boolean(p.use_for_vault),
       use_for_docker_install: Boolean(p.use_for_docker_install),
       use_for_docker_pull: Boolean(p.use_for_docker_pull),
+      use_for_nomad_artifact: Boolean(p.use_for_nomad_artifact),
       use_for_self_update: Boolean(p.use_for_self_update),
     });
 
@@ -183,6 +187,7 @@ export function SettingsPage() {
         use_for_vault: Boolean(nextSettings['proxy.use_for_vault'] ?? legacyReleases),
         use_for_docker_install: Boolean(nextSettings['proxy.use_for_docker_install'] ?? legacyReleases),
         use_for_docker_pull: Boolean(nextSettings['proxy.use_for_docker_pull']),
+        use_for_nomad_artifact: Boolean(nextSettings['proxy.use_for_nomad_artifact']),
         use_for_self_update: Boolean(nextSettings['proxy.use_for_self_update']),
       };
       setProxy(nextProxy);
@@ -312,6 +317,7 @@ export function SettingsPage() {
         !prev.use_for_vault &&
         !prev.use_for_docker_install &&
         !prev.use_for_docker_pull &&
+        !prev.use_for_nomad_artifact &&
         !prev.use_for_self_update
       ) {
         return {
@@ -321,6 +327,7 @@ export function SettingsPage() {
           use_for_vault: true,
           use_for_docker_install: true,
           use_for_docker_pull: false,
+          use_for_nomad_artifact: false,
           use_for_self_update: true,
         };
       }
@@ -334,7 +341,45 @@ export function SettingsPage() {
     'proxy.use_for_vault': false,
     'proxy.use_for_docker_install': false,
     'proxy.use_for_docker_pull': false,
+    'proxy.use_for_nomad_artifact': false,
     'proxy.use_for_self_update': false,
+  };
+
+  const syncNomadArtifactIfNeeded = async (shouldSync: boolean): Promise<string> => {
+    if (!shouldSync) return '';
+    try {
+      const pv = await apiGet('/api/v1/settings/proxy/sync-nomad-artifact/preview');
+      const count = Number(pv?.count || 0);
+      if (count === 0) return '';
+      const clusterList = Array.isArray(pv?.clusters) && pv.clusters.length > 0 ? `（${pv.clusters.join('、')}）` : '';
+      const singleNote = pv?.requires_single_confirm
+        ? tr('（包含单机集群，重启期间会短暂中断 API 与调度）', ' (includes single-node cluster; brief API/scheduling interruption)')
+        : '';
+      const ok = await askConfirm(
+        tr(
+          `检测到 ${count} 个跟随系统 Artifact 代理的 Nomad 集群${clusterList}${singleNote}。是否立即滚动重启这些集群的 Client 节点使其生效？`,
+          `Found ${count} Nomad cluster(s) following system Artifact proxy${clusterList}${singleNote}. Roll out and restart client nodes now?`,
+        ),
+        {
+          title: tr('同步 Nomad Artifact 代理', 'Sync Nomad Artifact Proxy'),
+          confirmText: tr('立即同步并重启', 'Sync & Restart Now'),
+        },
+      );
+      if (!ok) {
+        return tr('；Nomad Artifact 代理将在下次节点配置下发时生效', '; Nomad Artifact proxy will apply on next node config rollout');
+      }
+      const res = await apiPost('/api/v1/settings/proxy/sync-nomad-artifact', { confirm_single_node: true });
+      const tasks = Array.isArray(res?.task_ids) ? res.task_ids : [];
+      if (tasks.length === 1) {
+        openTask(tasks[0], tr('同步 Nomad Artifact 代理', 'Sync Nomad Artifact Proxy'));
+      } else if (tasks.length > 1) {
+        openTaskList();
+      }
+      return tr(`，已触发 ${tasks.length} 个 Nomad 集群滚动同步 Artifact 代理`, `; started Artifact proxy sync on ${tasks.length} Nomad cluster(s)`);
+    } catch (ex: any) {
+      toast.error(ex?.message || tr('检查或同步 Nomad Artifact 代理失败', 'Failed to sync Nomad Artifact proxy'));
+      return '';
+    }
   };
 
   const saveProxy = async (e: React.FormEvent) => {
@@ -344,6 +389,7 @@ export function SettingsPage() {
     try {
       const prev = savedProxySnap ? JSON.parse(savedProxySnap) : {};
       const prevDockerPull = Boolean(prev.use_for_docker_pull);
+      const prevNomadArtifact = Boolean(prev.use_for_nomad_artifact);
       const proxyEndpointChanged =
         prev.mode !== proxy.mode ||
         prev.type !== proxy.type ||
@@ -359,11 +405,13 @@ export function SettingsPage() {
         let syncMsg = '';
         if (prevDockerPull) {
           const syncRes = await apiPost('/api/v1/settings/proxy/sync-docker', {});
-          if (syncRes.count > 0) syncMsg = tr(`，已同步更新 ${syncRes.count} 台主机 Docker 镜像代理`, `; synced Docker pull proxy on ${syncRes.count} host(s)`);
+          if (syncRes.count > 0) syncMsg += tr(`，已同步更新 ${syncRes.count} 台主机 Docker 镜像代理`, `; synced Docker pull proxy on ${syncRes.count} host(s)`);
         }
+        syncMsg += await syncNomadArtifactIfNeeded(true);
         toast.success(tr(`已切换为直连模式（已关闭下载代理）${syncMsg}`, `Switched to Direct mode (download proxy disabled)${syncMsg}`));
       } else {
         const useDockerPull = proxy.type !== 'socks5' && Boolean(proxy.use_for_docker_pull);
+        const useNomadArtifact = proxy.type !== 'socks5' && Boolean(proxy.use_for_nomad_artifact);
         await apiPut('/api/v1/settings/proxy', proxyPayload(true));
         await apiPut('/api/v1/settings', {
           'proxy.use_for_releases': Boolean(proxy.use_for_nomad || proxy.use_for_vault || proxy.use_for_docker_install),
@@ -371,13 +419,15 @@ export function SettingsPage() {
           'proxy.use_for_vault': Boolean(proxy.use_for_vault),
           'proxy.use_for_docker_install': Boolean(proxy.use_for_docker_install),
           'proxy.use_for_docker_pull': useDockerPull,
+          'proxy.use_for_nomad_artifact': useNomadArtifact,
           'proxy.use_for_self_update': Boolean(proxy.use_for_self_update),
         });
         let syncMsg = '';
         if (useDockerPull !== prevDockerPull || (useDockerPull && proxyEndpointChanged)) {
           const syncRes = await apiPost('/api/v1/settings/proxy/sync-docker', {});
-          if (syncRes.count > 0) syncMsg = tr(`，已向 ${syncRes.count} 台 Docker 主机下发镜像代理配置`, `; pushed pull proxy config to ${syncRes.count} Docker host(s)`);
+          if (syncRes.count > 0) syncMsg += tr(`，已向 ${syncRes.count} 台 Docker 主机下发镜像代理配置`, `; pushed pull proxy config to ${syncRes.count} Docker host(s)`);
         }
+        syncMsg += await syncNomadArtifactIfNeeded(useNomadArtifact !== prevNomadArtifact || proxyEndpointChanged);
         toast.success(tr(`下载代理与适用范围已保存${syncMsg}`, `Download proxy & scope saved${syncMsg}`));
       }
       await load();
@@ -408,7 +458,8 @@ export function SettingsPage() {
       if (prevDockerPull) {
         await apiPost('/api/v1/settings/proxy/sync-docker', {});
       }
-      toast.success(tr('已清空下载代理配置', 'Download proxy config cleared'));
+      const syncMsg = await syncNomadArtifactIfNeeded(true);
+      toast.success(tr(`已清空下载代理配置${syncMsg}`, `Download proxy config cleared${syncMsg}`));
       await load();
     } catch (ex: any) {
       toast.error(ex?.message || tr('清空代理失败', 'Failed to clear proxy'));
@@ -683,6 +734,7 @@ export function SettingsPage() {
                                 ...proxy,
                                 type: nextType,
                                 use_for_docker_pull: nextType === 'socks5' ? false : proxy.use_for_docker_pull,
+                                use_for_nomad_artifact: nextType === 'socks5' ? false : proxy.use_for_nomad_artifact,
                               });
                             }}
                           >
@@ -810,6 +862,22 @@ export function SettingsPage() {
                             disabled={!isAdmin || proxy.type === 'socks5'}
                             onChange={(v) => setProxy({ ...proxy, use_for_docker_pull: v })}
                             label={tr('Docker 拉取容器镜像使用系统代理', 'Use proxy for Docker pulls')}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-4 py-2.5">
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Nomad 任务拉取 Artifact', 'Nomad Task Artifact Downloads')}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {proxy.type === 'socks5'
+                                ? tr('Nomad Artifact 下载代理仅支持 HTTP / HTTPS 代理，SOCKS5 下不可用', 'Nomad Artifact proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
+                                : tr('为 Nomad Client 配置 HTTP(S) Artifact 下载代理（同时影响 raw_exec 默认代理环境）', 'Configure HTTP(S) Artifact proxy on Nomad Clients (also inherited by raw_exec)')}
+                            </div>
+                          </div>
+                          <Switch
+                            checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_nomad_artifact)}
+                            disabled={!isAdmin || proxy.type === 'socks5'}
+                            onChange={(v) => setProxy({ ...proxy, use_for_nomad_artifact: v })}
+                            label={tr('Nomad 任务拉取 Artifact 使用系统代理', 'Use proxy for Nomad Artifacts')}
                           />
                         </div>
                         <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">

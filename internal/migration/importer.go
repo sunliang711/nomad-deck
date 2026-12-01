@@ -61,17 +61,18 @@ type Account struct {
 
 // Report is the dry-run result of an import.
 type Report struct {
-	PreviewToken  string           `json:"preview_token"`
-	ExpiresAt     time.Time        `json:"expires_at"`
-	Strategy      string           `json:"strategy"`
-	BundleSHA256  string           `json:"bundle_sha256"`
-	Manifest      *Manifest        `json:"manifest"`
-	Tables        []TableImpact    `json:"tables"`
-	Retained      []RetainedImpact `json:"retained_cleanup"`
-	LoginAccounts []Account        `json:"login_accounts"`
-	Reused        []string         `json:"reused,omitempty"`
-	Renamed       []string         `json:"renamed,omitempty"`
-	Warnings      []string         `json:"warnings"`
+	PreviewToken    string            `json:"preview_token"`
+	ExpiresAt       time.Time         `json:"expires_at"`
+	Strategy        string            `json:"strategy"`
+	BundleSHA256    string            `json:"bundle_sha256"`
+	Manifest        *Manifest         `json:"manifest"`
+	Tables          []TableImpact     `json:"tables"`
+	Retained        []RetainedImpact  `json:"retained_cleanup"`
+	LoginAccounts   []Account         `json:"login_accounts"`
+	Reused          []string          `json:"reused,omitempty"`
+	Renamed         []string          `json:"renamed,omitempty"`
+	Warnings        []string          `json:"warnings"`
+	WorkloadOrigins *[]WorkloadOrigin `json:"workload_origins,omitempty"`
 }
 
 type preview struct {
@@ -90,15 +91,16 @@ type preview struct {
 
 // scan holds what a preview learns from the bundle.
 type scan struct {
-	rows       map[string]int
-	ids        map[string]map[string]bool // table -> primary ids
-	admins     []map[string]any
-	sshKeys    []map[string]any
-	nodes      []map[string]any
-	clusters   []map[string]any
-	members    []map[string]any
-	nameRows   map[string][]string // uniqueNames table -> names
-	customCron int
+	rows            map[string]int
+	ids             map[string]map[string]bool // table -> primary ids
+	admins          []map[string]any
+	sshKeys         []map[string]any
+	nodes           []map[string]any
+	clusters        []map[string]any
+	members         []map[string]any
+	nameRows        map[string][]string // uniqueNames table -> names
+	customCron      int
+	workloadOrigins *[]WorkloadOrigin
 }
 
 // CleanupTempImports removes leftover uploaded bundle files from previous runs.
@@ -240,7 +242,20 @@ func (s *Service) scanBundle(ctx context.Context, path, passphrase string) (*sca
 			}
 			return nil
 		},
-		Workloads: func(r io.Reader) error { return decodeWorkloadEntry(r, selection) },
+		Workloads: func(r io.Reader) error {
+			a, err := decodeWorkloadEntry(r, selection)
+			if err != nil {
+				return err
+			}
+			if a.Version == allWorkloadsVersion {
+				origins := make([]WorkloadOrigin, 0, len(a.Sources))
+				for _, group := range a.Sources {
+					origins = append(origins, group.WorkloadOrigin)
+				}
+				sc.workloadOrigins = &origins
+			}
+			return nil
+		},
 		Row: func(table string, row map[string]any) error {
 			sc.rows[table]++
 			if id := db.RowString(row, "id"); id != "" {
@@ -304,7 +319,7 @@ func notIn(col string, set map[string]bool) (string, []any) {
 }
 
 func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy string) (*Report, error) {
-	rep := &Report{Manifest: m, Warnings: []string{}, Retained: []RetainedImpact{}, LoginAccounts: []Account{}}
+	rep := &Report{Manifest: m, WorkloadOrigins: sc.workloadOrigins, Warnings: []string{}, Retained: []RetainedImpact{}, LoginAccounts: []Account{}}
 	if strategy == StrategyReplace {
 		for _, t := range m.Tables {
 			ti := TableImpact{Table: t, InBundle: sc.rows[t], Replaced: s.count(ctx, `SELECT COUNT(*) FROM `+t)}

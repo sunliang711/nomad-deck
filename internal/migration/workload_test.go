@@ -233,20 +233,48 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 	if err := db.InsertAdmin(ctx, src.DB.Writer, &db.Admin{ID: "existing", Username: "existing-admin", PasswordHash: hash, Role: db.RoleAdmin, CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	// Exercise the single-file selection through the control-plane bundle writer and reader.
+	// Exercise full exports with two clusters of each type and reusable resource names.
 	migration := &Service{DB: src.DB, Keys: src.Keys, Audit: src.Audit, Ops: src.Ops, DataDir: src.Dir, Workloads: s}
 	link, err := s.workloadIntegration(ctx, source)
 	if err != nil {
 		t.Fatal(err)
 	}
+	destination, err := s.workloadIntegration(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range []*vault.Client{sv, dv} {
+		if err := client.Request(ctx, http.MethodPost, "sys/mounts/apps/shared/kv", map[string]any{"type": "kv", "options": map[string]string{"version": "2"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Request(ctx, http.MethodPost, "sys/auth/teams/secondary", map[string]any{"type": "jwt"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := sv.KVWrite(ctx, "apps/shared/kv", "nested/tree/x+y", true, map[string]any{"value": "fixture-nested"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sv.KVWrite(ctx, "secret", "app/deleted", true, map[string]any{"value": "fixture-deleted"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := sv.Request(ctx, http.MethodDelete, "secret/data/app/deleted", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	secondaryRole := map[string]any{
+		"role_type": "jwt", "bound_audiences": []string{"vault.io"}, "user_claim": "sub", "token_policies": []string{"demo", "default"},
+	}
+	if err := sv.Request(ctx, http.MethodPost, "auth/teams/secondary/role/demo", secondaryRole, nil); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		selection       Selection
 		jobs, roles, kv int
+		origins         int
 	}{
-		{Selection{Items: []string{SelectJobs}, WorkloadScope: WorkloadScope{NomadClusterID: src.Cluster.ID}}, 2, 0, 0},
-		{Selection{Items: []string{SelectRoles}, WorkloadScope: WorkloadScope{IntegrationID: source}}, 0, 1, 0},
-		{Selection{Items: []string{SelectKV}, WorkloadScope: WorkloadScope{VaultClusterID: link.TargetClusterID}, Paths: []string{"secret/app/demo"}}, 0, 0, 1},
-		{Selection{Items: []string{SelectJobs, SelectRoles, SelectKV, "admins"}, WorkloadScope: WorkloadScope{IntegrationID: source}, Paths: []string{"secret/app/demo"}}, 2, 1, 1},
+		{Selection{Items: []string{SelectJobs}}, 2, 0, 0, 2},
+		{Selection{Items: []string{SelectRoles}}, 0, 2, 0, 2},
+		{Selection{Items: []string{SelectKV}}, 0, 0, 3, 2},
+		{Selection{Items: []string{SelectJobs, SelectRoles, SelectKV, "admins"}, WorkloadScope: WorkloadScope{IntegrationID: "removed-link", Namespace: "legacy"}, Paths: []string{"obsolete/path"}}, 2, 2, 3, 4},
 	} {
 		var out bytes.Buffer
 		manifest, err := migration.Export(ctx, ExportOptions{Selection: &tc.selection, Passphrase: "fixture-bundle-pass"}, &out)
@@ -265,8 +293,49 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		archive, err := openWorkload(payload, "")
-		if err != nil || len(archive.Jobs) != tc.jobs || len(archive.Roles) != tc.roles || len(archive.Secrets) != tc.kv {
-			t.Fatalf("incorrect workload selection for %v: %v", tc.selection.Items, err)
+		if err != nil || archive.Version != allWorkloadsVersion || len(archive.Sources) != tc.origins {
+			t.Fatalf("incorrect workload sources for %v: %v", tc.selection.Items, err)
+		}
+		var jobs, roles, kv int
+		for _, group := range archive.Sources {
+			jobs += len(group.Workload.Jobs)
+			roles += len(group.Workload.Roles)
+			kv += len(group.Workload.Secrets)
+		}
+		if jobs != tc.jobs || roles != tc.roles || kv != tc.kv {
+			t.Fatalf("incorrect resources for %v: jobs=%d, roles=%d, kv=%d", tc.selection.Items, jobs, roles, kv)
+		}
+		if !tc.selection.has("admins") {
+			continue
+		}
+		dryRun, err := migration.Preview(ctx, "grouped", actor.ID, bytes.NewReader(out.Bytes()), "fixture-bundle-pass", StrategyMerge)
+		if err != nil || dryRun.WorkloadOrigins == nil || len(*dryRun.WorkloadOrigins) != tc.origins {
+			t.Fatalf("grouped origins not visible in bundle dry-run: %v", err)
+		}
+		if _, err := s.Preview(ctx, actor, "grouped", "nomad:"+dstCluster.ID, link.TargetClusterID, "", payload); err == nil {
+			t.Fatal("accepted target of the wrong cluster type")
+		}
+		vaultTarget := "vault:" + destination.TargetClusterID
+		preview, err := s.Preview(ctx, actor, "grouped", vaultTarget, link.TargetClusterID, "", payload)
+		if err != nil || preview.Token == "" || len(preview.Items) != 6 {
+			t.Fatalf("grouped Vault preview: %v, %v", preview, err)
+		}
+		if _, err := s.Apply(ctx, actor, "grouped", vaultTarget, destination.TargetClusterID, preview.Token, "", payload, nil); err == nil {
+			t.Fatal("accepted a different source than previewed")
+		}
+		result, err := s.Apply(ctx, actor, "grouped", vaultTarget, link.TargetClusterID, preview.Token, "", payload, nil)
+		if err != nil || result.Failed != "" || len(result.Applied) != 4 || !slices.Equal(result.Skipped, []string{"kv:secret/app/demo", "policy:default"}) {
+			t.Fatalf("grouped Vault restore: %v, %v", result, err)
+		}
+		if _, err := dv.KVReadMigrationData(ctx, "apps/shared/kv", "nested/tree/x+y"); err != nil {
+			t.Fatal(err)
+		}
+		// Keep the first mount's role and policy absent for the original v1 restore assertions.
+		if err := dv.Request(ctx, http.MethodDelete, "auth/workload/role/demo", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := dv.Request(ctx, http.MethodDelete, "sys/policies/acl/demo", nil, nil); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if _, err := migration.Export(ctx, ExportOptions{Selection: &Selection{}}, io.Discard); err == nil {
@@ -303,17 +372,17 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 	if _, err := src.DB.Writer.ExecContext(ctx, `DELETE FROM cron_jobs WHERE id = 'src-job'`); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := s.Preview(ctx, actor, "session", target, "", bundle)
+	stale, err := s.Preview(ctx, actor, "session", target, "", "", bundle)
 	if err != nil || stale.Token == "" {
 		t.Fatalf("initial preflight: %+v %v", stale, err)
 	}
 	if _, err := dv.KVWrite(ctx, "secret", "app/demo", true, map[string]any{"value": "changed-target"}, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Apply(ctx, actor, "session", target, stale.Token, "", bundle, []string{"kv:secret/app/demo"}); err == nil {
+	if _, err := s.Apply(ctx, actor, "session", target, "", stale.Token, "", bundle, []string{"kv:secret/app/demo"}); err == nil {
 		t.Fatal("accepted stale target preflight")
 	}
-	preview, err := s.Preview(ctx, actor, "session", target, "", bundle)
+	preview, err := s.Preview(ctx, actor, "session", target, "", "", bundle)
 	if err != nil || preview.Token == "" {
 		t.Fatalf("preflight: %+v %v", preview, err)
 	}
@@ -321,14 +390,14 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 	if bytes.Contains(redacted, []byte("fixture-private")) || bytes.Contains(redacted, []byte(hash)) {
 		t.Fatal("preview contains private data")
 	}
-	if _, err := s.Apply(ctx, actor, "wrong-session", target, preview.Token, "", bundle, nil); err == nil {
+	if _, err := s.Apply(ctx, actor, "wrong-session", target, "", preview.Token, "", bundle, nil); err == nil {
 		t.Fatal("accepted foreign preview")
 	}
-	result, err := s.Apply(ctx, actor, "session", target, preview.Token, "", bundle, nil)
+	result, err := s.Apply(ctx, actor, "session", target, "", preview.Token, "", bundle, nil)
 	if err != nil || result.Failed != "" || result.HistoryID == "" {
 		t.Fatalf("restore: %+v %v", result, err)
 	}
-	if _, err := s.Apply(ctx, actor, "session", target, preview.Token, "", bundle, nil); err == nil {
+	if _, err := s.Apply(ctx, actor, "session", target, "", preview.Token, "", bundle, nil); err == nil {
 		t.Fatal("accepted consumed preview")
 	}
 	for _, id := range []string{"archived", "json-only"} {
@@ -362,11 +431,11 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 	if bytes.Contains(encrypted, []byte("fixture-private")) {
 		t.Fatal("encrypted bundle contains plaintext KV values")
 	}
-	approve, err := s.Preview(ctx, actor, "session", target, opt.Passphrase, encrypted)
+	approve, err := s.Preview(ctx, actor, "session", target, "", opt.Passphrase, encrypted)
 	if err != nil || approve.Token == "" {
 		t.Fatalf("encrypted bundle preflight: %+v %v", approve, err)
 	}
-	if r, err := s.Apply(ctx, actor, "session", target, approve.Token, opt.Passphrase, encrypted, []string{"kv:secret/app/demo"}); err != nil || r.Failed != "" {
+	if r, err := s.Apply(ctx, actor, "session", target, "", approve.Token, opt.Passphrase, encrypted, []string{"kv:secret/app/demo"}); err != nil || r.Failed != "" {
 		t.Fatalf("approved overwrite: %+v %v", r, err)
 	}
 	sourceSecret, err := sv.KVReadMigrationData(ctx, "secret", "app/demo")

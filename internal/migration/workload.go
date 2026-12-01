@@ -33,8 +33,9 @@ import (
 )
 
 const (
-	workloadMagic   = "NDWL"
-	workloadVersion = 1
+	workloadMagic       = "NDWL"
+	workloadVersion     = 1
+	allWorkloadsVersion = 2
 	// MaxWorkloadBundle bounds portable bundles processed in memory.
 	MaxWorkloadBundle = 64 << 20
 )
@@ -78,24 +79,28 @@ type WorkloadExport struct {
 }
 
 type workloadKV struct {
-	Path string         `json:"path"`
-	Data map[string]any `json:"data"`
+	Mount string         `json:"mount,omitempty"`
+	Path  string         `json:"path"`
+	Data  map[string]any `json:"data"`
 }
 
 type workloadRole struct {
-	Name string         `json:"name"`
-	Data map[string]any `json:"data"`
+	Mount string         `json:"mount,omitempty"`
+	Name  string         `json:"name"`
+	Data  map[string]any `json:"data"`
 }
 
 type workloadArchive struct {
-	Version       int                 `json:"version"`
-	Namespace     string              `json:"namespace"`
-	MountAccessor string              `json:"mount_accessor"`
-	Jobs          []jobs.MigrationJob `json:"jobs"`
-	Secrets       []workloadKV        `json:"secrets"`
-	Roles         []workloadRole      `json:"roles"`
-	Policies      map[string]string   `json:"policies"`
-	Records       workloadRecords     `json:"records"`
+	Version       int                          `json:"version"`
+	Namespace     string                       `json:"namespace"`
+	MountAccessor string                       `json:"mount_accessor"`
+	Jobs          []jobs.MigrationJob          `json:"jobs"`
+	Secrets       []workloadKV                 `json:"secrets"`
+	Roles         []workloadRole               `json:"roles"`
+	Policies      map[string]string            `json:"policies"`
+	Records       workloadRecords              `json:"records"`
+	AuthMounts    map[string]workloadAuthMount `json:"auth_mounts,omitempty"`
+	Sources       []workloadSourceGroup        `json:"sources,omitempty"`
 }
 
 // WorkloadSource lists only identifiers and formats for the export review.
@@ -132,7 +137,7 @@ func splitWorkloadPath(value string) (string, string, bool) {
 
 // workloadRolePath builds an endpoint under the selected JWT auth mount.
 func workloadRolePath(mount, name string) string {
-	return "auth/" + url.PathEscape(mount) + "/role/" + url.PathEscape(name)
+	return "auth/" + escapeWorkloadPath(mount) + "/role/" + url.PathEscape(name)
 }
 
 // workloadRolePolicies normalizes both current and legacy Vault role fields.
@@ -531,9 +536,17 @@ func workloadFingerprint(value any) string {
 
 // validateWorkload checks resource refs and rejects duplicate or incomplete entries.
 func validateWorkload(a *workloadArchive) error {
-	if a.Version != workloadVersion || (a.MountAccessor != "" || len(a.Roles)+len(a.Policies) > 0) && !workloadName.MatchString(a.MountAccessor) {
+	if a.Version == allWorkloadsVersion {
+		return validateWorkloadSources(a)
+	}
+	if a.Version != workloadVersion || len(a.Sources)+len(a.AuthMounts) != 0 || (a.MountAccessor != "" || len(a.Roles)+len(a.Policies) > 0) && !workloadName.MatchString(a.MountAccessor) {
 		return badRequest("工作负载迁移包格式不受支持")
 	}
+	return validateWorkloadResources(a, false)
+}
+
+// validateWorkloadResources validates the identities of resources within one source.
+func validateWorkloadResources(a *workloadArchive, all bool) error {
 	seen := map[string]bool{}
 	for _, j := range a.Jobs {
 		key := "job:" + j.Namespace + "/" + j.ID
@@ -543,25 +556,36 @@ func validateWorkload(a *workloadArchive) error {
 		seen[key] = true
 	}
 	for _, kv := range a.Secrets {
-		key := "kv:" + kv.Path
-		if _, _, ok := splitWorkloadPath(kv.Path); !ok || kv.Data == nil || seen[key] {
+		key := kv.item().Key
+		_, _, valid := splitWorkloadPath(kv.Path)
+		if all {
+			valid = validWorkloadPath(kv.Mount) && validWorkloadPath(kv.Path)
+		} else {
+			valid = valid && kv.Mount == ""
+		}
+		if !valid || kv.Data == nil || seen[key] {
 			return badRequest("工作负载迁移包包含无效或重复 KV 路径")
 		}
 		seen[key] = true
 	}
 	for name := range a.Policies {
-		if !workloadName.MatchString(name) || name == "root" || name == "default" || name == vault.AdminPolicyName {
+		if all && !validWorkloadSegment(name) || !all && (!workloadName.MatchString(name) || protectedWorkloadPolicy(name)) {
 			return badRequest("工作负载迁移包包含无效或受保护的 Policy")
 		}
 	}
 	for _, r := range a.Roles {
-		key := "role:" + r.Name
-		if !workloadName.MatchString(r.Name) || seen[key] || r.Data["role_type"] != "jwt" {
+		key := r.item().Key
+		valid := r.Mount == "" && workloadName.MatchString(r.Name) && r.Data["role_type"] == "jwt"
+		if all {
+			_, knownMount := a.AuthMounts[r.Mount]
+			valid = knownMount && validWorkloadSegment(r.Name) && (r.Data["role_type"] == "jwt" || r.Data["role_type"] == "oidc")
+		}
+		if !valid || seen[key] {
 			return badRequest("工作负载迁移包包含无效或重复 JWT Role")
 		}
 		seen[key] = true
 		for _, name := range workloadRolePolicies(r.Data) {
-			if _, ok := a.Policies[name]; !ok && name != "default" {
+			if _, ok := a.Policies[name]; !ok && (all || name != "default") {
 				return badRequest("工作负载迁移包缺少 Role 引用的 Policy")
 			}
 		}

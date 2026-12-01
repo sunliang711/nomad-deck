@@ -207,7 +207,7 @@ export function MigrationBackupPage() {
                 </Button>
                 </>}
                 {impFile && previewRep.manifest?.selected_items?.some((item: string) => ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'].includes(item)) && (
-                  <WorkloadMigrationPanel key={previewRep.bundle_sha256} file={impFile} passphrase={impPass} items={previewRep.manifest.selected_items} />
+                  <WorkloadMigrationPanel key={previewRep.bundle_sha256} file={impFile} passphrase={impPass} items={previewRep.manifest.selected_items} origins={previewRep.workload_origins} />
                 )}
               </div>
             )}

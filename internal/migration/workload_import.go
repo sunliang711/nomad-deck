@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,14 +44,15 @@ type WorkloadPreview struct {
 }
 
 type workloadConfirmation struct {
-	admin, session, target, bundle, state string
-	expires                               time.Time
+	admin, session, target, source, bundle, state string
+	expires                                       time.Time
 }
 
 type workloadTarget struct {
 	integration *db.Integration
 	vault       *vault.Client
 	accessor    string
+	accessors   map[string]string
 }
 
 // workloadItem returns a stable choice key for an import resource.
@@ -79,30 +82,46 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 			rep.Blocked = append(rep.Blocked, "目标 Vault JWT 信任检查未通过，请先检查联动状态和配置")
 		}
 	}
+	if len(a.AuthMounts) > 0 {
+		rep.Warnings = append(rep.Warnings, "会使用目标 Vault 已有的 JWT 认证配置，请确认目标挂载信任预期的签发方")
+	}
 	var mounts map[string]vault.Mount
-	if a.MountAccessor != "" || len(a.Secrets) > 0 {
+	if a.MountAccessor != "" || len(a.AuthMounts) > 0 || len(a.Secrets) > 0 {
 		t.vault, err = s.Vault.AdminClient(ctx, i.TargetClusterID)
 		if err != nil {
 			return nil, nil, badRequest("无法连接目标 Vault")
 		}
-		if a.MountAccessor != "" {
+		if a.MountAccessor != "" || len(a.AuthMounts) > 0 {
 			authMounts, err := t.vault.ListAuth(ctx)
 			if err != nil {
 				return nil, nil, badRequest("无法读取目标 Vault JWT 挂载")
 			}
-			t.accessor = authMounts[i.AuthPath+"/"].Accessor
-			if t.accessor == "" {
-				rep.Blocked = append(rep.Blocked, "目标 JWT 挂载没有可用的访问器")
+			if a.MountAccessor != "" {
+				t.accessor = authMounts[i.AuthPath+"/"].Accessor
+				if t.accessor == "" {
+					rep.Blocked = append(rep.Blocked, "目标 JWT 挂载没有可用的访问器")
+				}
+			}
+			t.accessors = make(map[string]string, len(a.AuthMounts))
+			for path, source := range a.AuthMounts {
+				mount := authMounts[path+"/"]
+				if mount.Type != source.Type || !workloadName.MatchString(mount.Accessor) {
+					rep.Blocked = append(rep.Blocked, "目标 Vault 缺少匹配的 JWT 挂载 "+path)
+					continue
+				}
+				t.accessors[path] = mount.Accessor
 			}
 		}
-		mounts, err = t.vault.ListMounts(ctx)
-		if err != nil {
-			return nil, nil, badRequest("无法读取目标 Vault KV 挂载")
+		if a.MountAccessor != "" || len(a.Secrets) > 0 {
+			mounts, err = t.vault.ListMounts(ctx)
+			if err != nil {
+				return nil, nil, badRequest("无法读取目标 Vault KV 挂载")
+			}
 		}
 	}
 	for _, kv := range a.Secrets {
-		item := workloadItem("kv", kv.Path)
-		mount, path, _ := splitWorkloadPath(kv.Path)
+		item := kv.item()
+		mount, path := kv.location()
 		if mounts[mount+"/"].Type != "kv" || mounts[mount+"/"].Options["version"] != "2" {
 			rep.Blocked = append(rep.Blocked, "目标 Vault 缺少 KV v2 挂载 "+mount)
 		} else {
@@ -115,13 +134,18 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 				}
 				item.state = workloadFingerprint(meta)
 			} else if vault.StatusOf(err) != 404 {
-				return nil, nil, badRequest("无法检查目标 KV 路径 %s", kv.Path)
+				return nil, nil, badRequest("无法检查目标 KV 路径 %s", item.Name)
 			}
 		}
 		rep.Items = append(rep.Items, item)
 	}
 	for name := range a.Policies {
 		item := workloadItem("policy", name)
+		if protectedWorkloadPolicy(name) {
+			item.Skip = true
+			rep.Items = append(rep.Items, item)
+			continue
+		}
 		policy, err := t.vault.GetPolicy(ctx, name)
 		if err == nil {
 			item.Conflict, item.state = true, workloadFingerprint(policy)
@@ -130,20 +154,24 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 		}
 		rep.Items = append(rep.Items, item)
 	}
-	if t.accessor != "" {
-		for _, role := range a.Roles {
-			item := workloadItem("role", role.Name)
-			var data struct {
-				Data map[string]any `json:"data"`
-			}
-			err := t.vault.Request(ctx, http.MethodGet, workloadRolePath(i.AuthPath, role.Name), nil, &data)
-			if err == nil && data.Data != nil {
-				item.Conflict, item.state = true, workloadFingerprint(data.Data)
-			} else if err != nil && vault.StatusOf(err) != 404 {
-				return nil, nil, badRequest("无法检查目标 Vault Role %s", role.Name)
-			}
-			rep.Items = append(rep.Items, item)
+	for _, role := range a.Roles {
+		mount := role.Mount
+		if mount == "" && t.accessor != "" {
+			mount = i.AuthPath
+		} else if t.accessors[mount] == "" {
+			continue
 		}
+		item := role.item()
+		var data struct {
+			Data map[string]any `json:"data"`
+		}
+		err := t.vault.Request(ctx, http.MethodGet, workloadRolePath(mount, role.Name), nil, &data)
+		if err == nil && data.Data != nil {
+			item.Conflict, item.state = true, workloadFingerprint(data.Data)
+		} else if err != nil && vault.StatusOf(err) != 404 {
+			return nil, nil, badRequest("无法检查目标 Vault Role %s", item.Name)
+		}
+		rep.Items = append(rep.Items, item)
 	}
 	if len(a.Jobs) > 0 {
 		namespaces, err := s.Nomad.ListNamespaces(ctx, i.SourceClusterID)
@@ -212,7 +240,7 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 
 // workloadState fingerprints all targets behind an import preview.
 func workloadState(rep *WorkloadPreview, t *workloadTarget) string {
-	state := []any{t.integration.SourceClusterID, t.integration.TargetClusterID, t.integration.AuthPath, t.accessor}
+	state := []any{t.integration.SourceClusterID, t.integration.TargetClusterID, t.integration.AuthPath, t.accessor, t.accessors}
 	for _, item := range rep.Items {
 		state = append(state, []any{item.Key, item.Conflict, item.Skip, item.state, item.index})
 	}
@@ -220,8 +248,8 @@ func workloadState(rep *WorkloadPreview, t *workloadTarget) string {
 }
 
 // Preview binds approval to this session, archive and inspected target state.
-func (s *Workloads) Preview(ctx context.Context, actor audit.Actor, session, target, passphrase string, data []byte) (*WorkloadPreview, error) {
-	a, err := openWorkload(data, passphrase)
+func (s *Workloads) Preview(ctx context.Context, actor audit.Actor, session, target, sourceID, passphrase string, data []byte) (*WorkloadPreview, error) {
+	a, err := workloadForRestore(data, passphrase, target, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +276,7 @@ func (s *Workloads) Preview(ctx context.Context, actor audit.Actor, session, tar
 	if s.previews == nil {
 		s.previews = map[string]workloadConfirmation{}
 	}
-	s.previews[rep.Token] = workloadConfirmation{admin: actor.ID, session: session, target: target, bundle: workloadFingerprint(data), state: workloadState(rep, t), expires: now.Add(PreviewTTL)}
+	s.previews[rep.Token] = workloadConfirmation{admin: actor.ID, session: session, target: target, source: sourceID, bundle: workloadFingerprint(data), state: workloadState(rep, t), expires: now.Add(PreviewTTL)}
 	return rep, nil
 }
 
@@ -261,14 +289,14 @@ type WorkloadApplyResult struct {
 }
 
 // Apply performs approved writes with KV CAS and Nomad modify-index protection.
-func (s *Workloads) Apply(ctx context.Context, actor audit.Actor, session, target, token, passphrase string, data []byte, overwrite []string) (*WorkloadApplyResult, error) {
+func (s *Workloads) Apply(ctx context.Context, actor audit.Actor, session, target, sourceID, token, passphrase string, data []byte, overwrite []string) (*WorkloadApplyResult, error) {
 	if !s.applyMu.TryLock() {
 		return nil, conflict("workload_import_busy", "另一个工作负载导入正在执行")
 	}
 	defer s.applyMu.Unlock()
 	s.mu.Lock()
 	p, ok := s.previews[token]
-	if ok && p.admin == actor.ID && p.session == session && p.target == target {
+	if ok && p.admin == actor.ID && p.session == session && p.target == target && p.source == sourceID {
 		delete(s.previews, token)
 	} else {
 		ok = false
@@ -277,7 +305,7 @@ func (s *Workloads) Apply(ctx context.Context, actor audit.Actor, session, targe
 	if !ok || time.Now().After(p.expires) || p.bundle != workloadFingerprint(data) {
 		return nil, conflict("preview_invalid", "预检已失效，请重新预检")
 	}
-	a, err := openWorkload(data, passphrase)
+	a, err := workloadForRestore(data, passphrase, target, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,16 +369,15 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 			if item.Conflict && (err != nil || item.state != workloadFingerprint(current)) || !item.Conflict && vault.StatusOf(err) != 404 {
 				return conflict("preview_stale", "目标 Vault Policy 已变化")
 			}
-			policy := strings.ReplaceAll(a.Policies[name], "identity.entity.aliases."+a.MountAccessor+".", "identity.entity.aliases."+t.accessor+".")
-			return t.vault.PutPolicy(ctx, name, policy)
+			return t.vault.PutPolicy(ctx, name, restoreWorkloadPolicy(a, t, name))
 		}) {
 			return out
 		}
 	}
 	for _, kv := range a.Secrets {
-		key := "kv:" + kv.Path
+		key := kv.item().Key
 		if !write(key, func() error {
-			mount, path, _ := splitWorkloadPath(kv.Path)
+			mount, path := kv.location()
 			_, err := t.vault.KVWrite(ctx, mount, path, true, kv.Data, int(items[key].index))
 			return err
 		}) {
@@ -358,9 +385,14 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 		}
 	}
 	for _, role := range a.Roles {
-		if !write("role:"+role.Name, func() error {
-			item := items["role:"+role.Name]
-			endpoint := workloadRolePath(t.integration.AuthPath, role.Name)
+		key := role.item().Key
+		if !write(key, func() error {
+			item := items[key]
+			mount := role.Mount
+			if mount == "" {
+				mount = t.integration.AuthPath
+			}
+			endpoint := workloadRolePath(mount, role.Name)
 			var current struct {
 				Data map[string]any `json:"data"`
 			}
@@ -394,4 +426,42 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 		}
 	}
 	return out
+}
+
+// workloadForRestore selects exactly one source cluster and enforces the target type.
+func workloadForRestore(data []byte, passphrase, target, sourceID string) (*workloadArchive, error) {
+	a, err := openWorkload(data, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	if a.Version == workloadVersion && sourceID == "" {
+		return a, nil
+	}
+	for _, group := range a.Sources {
+		if group.ID != sourceID {
+			continue
+		}
+		if !strings.HasPrefix(target, group.Type+":") {
+			return nil, badRequest("请选择与源集群同类型的目标集群")
+		}
+		return &group.Workload, nil
+	}
+	return nil, badRequest("请选择迁移包内的源集群")
+}
+
+// protectedWorkloadPolicy identifies policies owned by Vault or the control plane.
+func protectedWorkloadPolicy(name string) bool {
+	return name == "root" || name == "default" || name == vault.AdminPolicyName
+}
+
+// restoreWorkloadPolicy rewrites source JWT accessors without cascading replacements.
+func restoreWorkloadPolicy(a *workloadArchive, t *workloadTarget, name string) string {
+	if a.MountAccessor != "" {
+		return strings.ReplaceAll(a.Policies[name], "identity.entity.aliases."+a.MountAccessor+".", "identity.entity.aliases."+t.accessor+".")
+	}
+	var pairs []string
+	for _, mount := range slices.Sorted(maps.Keys(a.AuthMounts)) {
+		pairs = append(pairs, "identity.entity.aliases."+a.AuthMounts[mount].Accessor+".", "identity.entity.aliases."+t.accessors[mount]+".")
+	}
+	return strings.NewReplacer(pairs...).Replace(a.Policies[name])
 }

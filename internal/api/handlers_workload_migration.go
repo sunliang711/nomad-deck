@@ -86,7 +86,7 @@ func (a *API) workloadImportPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFrom(r.Context())
-	report, err := a.WorkloadMigration.Preview(r.Context(), a.actor(r), p.Session.ID, r.FormValue("integration_id"), r.FormValue("passphrase"), data)
+	report, err := a.WorkloadMigration.Preview(r.Context(), a.actor(r), p.Session.ID, r.FormValue("integration_id"), r.FormValue("source_cluster_id"), r.FormValue("passphrase"), data)
 	if err != nil {
 		a.writeErr(w, r, err)
 		return
@@ -107,7 +107,7 @@ func (a *API) workloadImportApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFrom(r.Context())
-	result, err := a.WorkloadMigration.Apply(r.Context(), a.actor(r), p.Session.ID, r.FormValue("integration_id"), r.FormValue("preview_token"), r.FormValue("passphrase"), data, overwrite)
+	result, err := a.WorkloadMigration.Apply(r.Context(), a.actor(r), p.Session.ID, r.FormValue("integration_id"), r.FormValue("source_cluster_id"), r.FormValue("preview_token"), r.FormValue("passphrase"), data, overwrite)
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

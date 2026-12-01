@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"nomad-deck/internal/audit"
+	"nomad-deck/internal/db"
 	"nomad-deck/internal/migration"
+	"nomad-deck/internal/vault"
 )
 
 func strPtr(s string) *string { return &s }
@@ -165,7 +167,15 @@ func TestSafeKeepStoreAndRevealAndCronBackup(t *testing.T) {
 	}
 
 	// Trigger scheduled control-plane backup directly to SafeKeep target.
-	summary, err := svc.CronBackupTarget(ctx, nil, "tgt_sk1", "", &migration.Selection{Items: []string{"audit_logs"}})
+	svc.Migration.Workloads = &migration.Workloads{DB: svc.DB, Vault: &vault.Service{DB: svc.DB, Keys: svc.Keys}}
+	seedStandaloneBackupVault(t, svc, "one")
+	seedStandaloneBackupVault(t, svc, "two")
+	selection := &migration.Selection{
+		Items:         []string{"audit_logs", migration.SelectKV},
+		WorkloadScope: migration.WorkloadScope{VaultClusterID: "one"},
+		Paths:         []string{"secret/old-filter"},
+	}
+	summary, err := svc.CronBackupTarget(ctx, nil, "tgt_sk1", "", selection)
 	if err != nil {
 		t.Fatalf("CronBackupTarget failed: %v", err)
 	}
@@ -201,10 +211,83 @@ func TestSafeKeepStoreAndRevealAndCronBackup(t *testing.T) {
 		t.Fatalf("scheduled backup selection was not isolated: manifest=%+v err=%v", manifest, err)
 	}
 
+	workloads, err := migration.ReadWorkloadBundle(io.NopCloser(bytes.NewReader(raw)), pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var grouped struct {
+		Sources []struct {
+			ID       string `json:"id"`
+			Workload struct {
+				Secrets []struct {
+					Path string            `json:"path"`
+					Data map[string]string `json:"data"`
+				} `json:"secrets"`
+			} `json:"workload"`
+		} `json:"sources"`
+	}
+	if err := json.Unmarshal(workloads, &grouped); err != nil || len(grouped.Sources) != 2 {
+		t.Fatalf("scheduled backup must include both standalone Vault clusters: %v", err)
+	}
+	for _, source := range grouped.Sources {
+		secrets := source.Workload.Secrets
+		if len(secrets) != 1 || secrets[0].Path != "app" || secrets[0].Data["source"] != source.ID {
+			t.Fatalf("unexpected scheduled backup contents for cluster %s", source.ID)
+		}
+	}
+
 	// Also test PutAndVerify mismatch detection cleanly.
 	tmp := filepath.Join(t.TempDir(), "dummy.bin")
 	_ = os.WriteFile(tmp, []byte("hello"), 0o600)
 	if _, err := st.PutAndVerify(ctx, "control-plane", "dummy.bin", tmp, strings.Repeat("0", 64), 5); err == nil {
 		t.Fatal("expected sha mismatch error")
+	}
+}
+
+// seedStandaloneBackupVault registers a mock Vault without a Nomad integration.
+func seedStandaloneBackupVault(t *testing.T, svc *Service, id string) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/sys/health":
+			_, _ = io.WriteString(w, `{"initialized":true,"sealed":false,"standby":false}`)
+		case r.Header.Get("X-Vault-Token") != "fixture-token":
+			w.WriteHeader(http.StatusForbidden)
+		case r.URL.Path == "/v1/sys/mounts":
+			_, _ = io.WriteString(w, `{"data":{"secret/":{"type":"kv","options":{"version":"2"}}}}`)
+		case r.Method == "LIST" && r.URL.Path == "/v1/secret/metadata/":
+			_, _ = io.WriteString(w, `{"data":{"keys":["app"]}}`)
+		case r.URL.Path == "/v1/secret/data/app":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"data": map[string]string{"source": id}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	ctx, now := t.Context(), svc.DB.Now()
+	if err := db.InsertCluster(ctx, svc.DB.Writer, &db.Cluster{ID: id, Name: id, Type: "vault", Mode: "single", InitState: db.InitInitialized, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertSSHKey(ctx, svc.DB.Writer, &db.SSHKey{ID: "key-" + id, Name: id, Algorithm: "ed25519", PublicKey: "fixture", PrivateKeyEncrypted: "fixture", Fingerprint: id, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Writer.ExecContext(ctx, `INSERT INTO nodes(id,name,host,ssh_user,ssh_key_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`, "node-"+id, id, id+".test", "fixture", "key-"+id, db.FormatTime(now), db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertClusterNode(ctx, svc.DB.Writer, &db.ClusterNode{ID: "member-" + id, ClusterID: id, ClusterType: "vault", NodeID: "node-" + id, Role: "voter", APIAddr: server.URL, InstallState: "installed", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	custody := &db.VaultCustody{ClusterID: id, KeyShares: 1, KeyThreshold: 1, UpdatedAt: now}
+	if err := db.InsertCustody(ctx, svc.DB.Writer, custody); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	custody.Initialized = true
+	custody.AdminTokenEncrypted, err = svc.Keys.EncryptString("fixture-token", db.VaultAdminTokenAAD(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveCustody(ctx, svc.DB.Writer, custody, now); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -50,7 +50,6 @@ type Service struct {
 type ExportOptions struct {
 	Kind       string
 	Selection  *Selection
-	Review     string
 	Include    []string // optional tables
 	Passphrase string
 	CreatedBy  string
@@ -108,7 +107,7 @@ func (s *Service) Export(ctx context.Context, opt ExportOptions, w io.Writer) (*
 		}
 		tables, err = selectedTables(opt.Selection.Items)
 		if err == nil && opt.Selection.HasWorkloads() {
-			workloads, err = s.marshalSelectedWorkloads(ctx, *opt.Selection, opt.Review)
+			workloads, err = s.marshalSelectedWorkloads(ctx, *opt.Selection)
 		}
 	}
 	if err != nil {

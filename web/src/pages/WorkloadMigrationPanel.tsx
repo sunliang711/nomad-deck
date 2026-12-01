@@ -12,10 +12,14 @@ type Preview = {
 };
 type Result = { applied: string[]; skipped: string[]; failed?: string };
 
-export function WorkloadMigrationPanel({ file, passphrase, items }: { file: File; passphrase: string; items: string[] }) {
+type Origin = { id: string; name: string; type: 'nomad' | 'vault' };
+
+// WorkloadMigrationPanel restores one source cluster at a time from a grouped bundle.
+export function WorkloadMigrationPanel({ file, passphrase, items, origins }: { file: File; passphrase: string; items: string[]; origins?: Origin[] }) {
   const { tr } = useI18n();
   const [links, setLinks] = useState<Array<{ id: string; name: string }>>([]);
-  const scopeType = workloadScopeType(items);
+  const [source, setSource] = useState(origins?.length === 1 ? origins[0].id : '');
+  const scopeType = origins ? origins.find((origin) => origin.id === source)?.type : workloadScopeType(items);
   const [target, setTarget] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [overwrite, setOverwrite] = useState<string[]>([]);
@@ -24,7 +28,9 @@ export function WorkloadMigrationPanel({ file, passphrase, items }: { file: File
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState('');
   const fields: Array<[string, string]> = [['integration_id', target], ['passphrase', passphrase]];
+  if (origins) fields.push(['source_cluster_id', source]);
   useEffect(() => {
+    if (!scopeType) return;
     const controller = new AbortController();
     const options = { signal: controller.signal };
     const request = scopeType === 'integration'
@@ -45,13 +51,21 @@ export function WorkloadMigrationPanel({ file, passphrase, items }: { file: File
   return <section className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
     <h3 className="font-medium">{tr('从当前迁移包恢复 Job 和 Vault 数据', 'Restore Job and Vault data from this bundle')}</h3>
     <ErrorAlert message={error} onClose={() => setError('')} />
-    <Select label={scopeType === 'integration' ? tr('目标联动', 'Target integration') : tr('目标集群', 'Target cluster')} value={target} disabled={busy} onChange={(e) => {
+    {origins?.length === 0 && <p>{tr('包内没有工作负载来源。', 'This bundle contains no workload sources.')}</p>}
+    {origins && origins.length > 0 && <Select label={tr('包内源集群', 'Bundle source cluster')} value={source} disabled={busy} onChange={(e) => {
+      setSource(e.target.value); setTarget(''); setPreview(null); setOverwrite([]); setResult(null); setError('');
+      if (e.target.value !== source && origins.find((origin) => origin.id === e.target.value)?.type !== scopeType) setLinks([]);
+    }}>
+      <option value="">{tr('请选择源集群', 'Select a source cluster')}</option>
+      {origins.map((origin) => <option key={origin.id} value={origin.id}>{origin.name} ({origin.type === 'nomad' ? 'Nomad' : 'Vault'})</option>)}
+    </Select>}
+    {scopeType && <><Select label={scopeType === 'integration' ? tr('目标联动', 'Target integration') : tr('目标集群', 'Target cluster')} value={target} disabled={busy} onChange={(e) => {
       setTarget(e.target.value); setPreview(null); setOverwrite([]); setResult(null);
     }}>
       <option value="">{tr('请选择目标', 'Select a target')}</option>
       {links.map((link) => <option key={link.id} value={link.id}>{link.name}</option>)}
     </Select>
-    <Button disabled={busy || !target} loading={busy} onClick={() => void inspect()}>{tr('预检目标资源', 'Preview target resources')}</Button>
+    <Button disabled={busy || !target} loading={busy} onClick={() => void inspect()}>{tr('预检目标资源', 'Preview target resources')}</Button></>}
     {preview && <>
       {preview.blocked.map((message) => <ErrorAlert key={message} message={message} />)}
       {preview.warnings.map((message) => <p key={message}>{message}</p>)}

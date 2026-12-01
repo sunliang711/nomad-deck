@@ -20,6 +20,7 @@ const (
 // Selection describes the exact data to include in a portable bundle.
 type Selection struct {
 	Items []string `json:"items"`
+	// Older scheduled jobs may still send source filters. Full exports use Items only.
 	WorkloadScope
 	Paths []string `json:"paths,omitempty"`
 }
@@ -80,23 +81,8 @@ func (s *Service) ValidateSelection(ctx context.Context, selection *Selection) e
 	if _, err := selectedTables(selection.Items); err != nil {
 		return err
 	}
-	if selection.HasWorkloads() {
-		if s.Workloads == nil {
-			return badRequest("工作负载迁移服务不可用")
-		}
-		if _, err := s.Workloads.resolveWorkloadScope(ctx, selection.WorkloadScope, selection.has(SelectJobs), selection.has(SelectKV), selection.has(SelectRoles)); err != nil {
-			return err
-		}
-	}
-	if selection.has(SelectKV) {
-		if len(selection.Paths) == 0 {
-			return badRequest("请填写需要备份的 Vault KV v2 路径")
-		}
-		for _, path := range selection.Paths {
-			if _, _, ok := splitWorkloadPath(path); !ok {
-				return badRequest("请填写具体 KV v2 路径（mount/path）")
-			}
-		}
+	if selection.HasWorkloads() && s.Workloads == nil {
+		return badRequest("工作负载迁移服务不可用")
 	}
 	return nil
 }
@@ -135,7 +121,8 @@ func ReadWorkloadBundle(src io.ReadCloser, passphrase string) ([]byte, error) {
 			if err != nil {
 				return err
 			}
-			return decodeWorkloadEntry(bytes.NewReader(data), selection)
+			_, err = decodeWorkloadEntry(bytes.NewReader(data), selection)
+			return err
 		},
 	})
 	if err != nil {
@@ -148,23 +135,29 @@ func ReadWorkloadBundle(src io.ReadCloser, passphrase string) ([]byte, error) {
 }
 
 // decodeWorkloadEntry checks that an entry contains only its declared categories.
-func decodeWorkloadEntry(r io.Reader, selection Selection) error {
+func decodeWorkloadEntry(r io.Reader, selection Selection) (*workloadArchive, error) {
 	a, err := decodeWorkload(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !selection.has(SelectJobs) && len(a.Jobs) > 0 ||
-		!selection.has(SelectKV) && len(a.Secrets) > 0 ||
-		!selection.has(SelectRoles) && (len(a.Roles) > 0 || len(a.Policies) > 0) ||
-		len(a.Records.Accounts) > 0 || a.Records.History != nil {
-		return badRequest("迁移包包含未声明的工作负载数据")
+	entries := []*workloadArchive{a}
+	for i := range a.Sources {
+		entries = append(entries, &a.Sources[i].Workload)
 	}
-	return nil
+	for _, entry := range entries {
+		if !selection.has(SelectJobs) && len(entry.Jobs) > 0 ||
+			!selection.has(SelectKV) && len(entry.Secrets) > 0 ||
+			!selection.has(SelectRoles) && (len(entry.AuthMounts) > 0 || len(entry.Roles) > 0 || len(entry.Policies) > 0) ||
+			len(entry.Records.Accounts) > 0 || entry.Records.History != nil {
+			return nil, badRequest("迁移包包含未声明的工作负载数据")
+		}
+	}
+	return a, nil
 }
 
 // marshalSelectedWorkloads prepares the live-resource entry before streaming.
-func (s *Service) marshalSelectedWorkloads(ctx context.Context, selection Selection, review string) ([]byte, error) {
-	a, err := s.Workloads.collectWorkload(ctx, WorkloadExport{WorkloadScope: selection.WorkloadScope, Paths: selection.Paths, Review: review}, &selection)
+func (s *Service) marshalSelectedWorkloads(ctx context.Context, selection Selection) ([]byte, error) {
+	a, err := s.Workloads.collectAllWorkloads(ctx, selection)
 	if err != nil {
 		return nil, err
 	}

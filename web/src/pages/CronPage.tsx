@@ -382,7 +382,7 @@ export function CronPage() {
       enabled: Boolean(j.enabled),
       retention: j.config?.retention || '',
       payload_type: j.payload?.type || 'cluster_snapshot',
-      backup_selection: (j.payload?.selection || backupCfg?.selection || legacySelection(backupCfg?.include_history)) as BundleSelection,
+      backup_selection: { items: (j.payload?.selection || backupCfg?.selection || legacySelection(backupCfg?.include_history)).items },
       cluster_id: j.payload?.cluster_id || '',
       target_id: j.payload?.target_id || '',
       integration_id: '',
@@ -651,7 +651,7 @@ export function CronPage() {
           current_password: pw,
           enabled: updatedTargets.length > 0,
           include_history: backupCfg?.include_history || [],
-          selection: bkSelection,
+          selection: { items: bkSelection.items },
           targets: updatedTargets.map(buildBackupTargetPayload),
         };
         if (bkPassTouched) payload.passphrase = bkPass;

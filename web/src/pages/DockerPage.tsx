@@ -110,14 +110,13 @@ export function DockerPage() {
   const [inspectData, setInspectData] = useState<InspectResult | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectErr, setInspectErr] = useState('');
-  const [showVolumeDetails, setShowVolumeDetails] = useState(true);
-  const [volumeDetailsTouched, setVolumeDetailsTouched] = useState(false);
+  const [showVolumeDetails, setShowVolumeDetails] = useState(false);
   const [pruneOpts, setPruneOpts] = useState({
     build_cache: true,
     stopped_containers: false,
   });
   const [selectedImageRefs, setSelectedImageRefs] = useState<Set<string>>(() => new Set());
-  const [imageListOpen, setImageListOpen] = useState(true);
+  const [imageListOpen, setImageListOpen] = useState(false);
   const [imageFilter, setImageFilter] = useState<'all' | 'cleanable' | 'dangling'>('all');
   const [imageQuery, setImageQuery] = useState('');
   const [pruneBusy, setPruneBusy] = useState(false);
@@ -255,8 +254,8 @@ export function DockerPage() {
           return new Set(Array.from(cur).filter((ref) => validRefs.has(ref)));
         });
         if (!isSameNodeRefresh) {
-          setVolumeDetailsTouched(false);
-          setShowVolumeDetails(true);
+          setShowVolumeDetails(false);
+          setImageListOpen(false);
         }
       } catch (ex: any) {
         setInspectErr(ex?.message || tr('采集宿主机 Docker 运行时状态失败', 'Failed to inspect host Docker runtime'));
@@ -1040,19 +1039,15 @@ export function DockerPage() {
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                           {inspectData.disk_usage.map((row) => {
                             const isLocalVol = row.type.toLowerCase() === 'local volumes';
-                            const volumePanelOpen = showVolumeDetails && (inspectVolumes.length > 0 || volumeDetailsTouched);
                             if (isLocalVol) {
                               return (
                                 <button
                                   key={row.type}
                                   type="button"
-                                  aria-expanded={volumePanelOpen}
-                                  onClick={() => {
-                                    setVolumeDetailsTouched(true);
-                                    setShowVolumeDetails((v) => !v);
-                                  }}
+                                  aria-expanded={showVolumeDetails}
+                                  onClick={() => setShowVolumeDetails((v) => !v)}
                                   className={`text-left rounded-xl border p-3 transition cursor-pointer ${
-                                    volumePanelOpen
+                                    showVolumeDetails
                                       ? 'border-indigo-300 bg-indigo-50/40 dark:border-indigo-500/50 dark:bg-indigo-500/10'
                                       : 'border-slate-200/80 bg-slate-50/70 hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-indigo-500/40'
                                   }`}
@@ -1061,11 +1056,11 @@ export function DockerPage() {
                                     <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{row.type}</span>
                                     <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
                                       <span>
-                                        {volumePanelOpen
+                                        {showVolumeDetails
                                           ? tr('收起详情', 'Hide details')
                                           : tr(`查看详情 (${inspectVolumes.length})`, `Details (${inspectVolumes.length})`)}
                                       </span>
-                                      {volumePanelOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                      {showVolumeDetails ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                                     </span>
                                   </div>
                                   <div className="mt-1 text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100">
@@ -1103,7 +1098,7 @@ export function DockerPage() {
                         </div>
                       )}
 
-                      {showVolumeDetails && (inspectVolumes.length > 0 || volumeDetailsTouched) && (
+                      {showVolumeDetails && (
                         <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1124,10 +1119,7 @@ export function DockerPage() {
                             </div>
                             <button
                               type="button"
-                              onClick={() => {
-                                setVolumeDetailsTouched(true);
-                                setShowVolumeDetails(false);
-                              }}
+                              onClick={() => setShowVolumeDetails(false)}
                               className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                             >
                               <span>{tr('收起', 'Collapse')}</span>

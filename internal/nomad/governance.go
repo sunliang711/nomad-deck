@@ -279,9 +279,25 @@ type ACLPolicy struct {
 	Rules       string `json:"rules,omitempty"`
 }
 
+// ACLPolicyTemplate is a starter Nomad ACL policy template with bilingual labels.
+type ACLPolicyTemplate struct {
+	Name          string `json:"name"`
+	Label         string `json:"label"`
+	LabelEn       string `json:"label_en"`
+	Description   string `json:"description"`
+	DescriptionEn string `json:"description_en"`
+	Rules         string `json:"rules"`
+}
+
 // PolicyTemplates are starting points for common ACL policies.
-var PolicyTemplates = []ACLPolicy{
-	{Name: "readonly-operator", Description: "只读运维：查看全部 Namespace 的 Job、节点与 Agent 状态", Rules: `namespace "*" {
+var PolicyTemplates = []ACLPolicyTemplate{
+	{
+		Name:          "readonly-operator",
+		Label:         "全局只读",
+		LabelEn:       "Read-Only (All)",
+		Description:   "查看全部 Namespace 的 Job、日志、节点、Agent 与 Node Pool 状态（不可修改）",
+		DescriptionEn: "Read-only access to all namespaces, logs, nodes, agents, and node pools",
+		Rules: `namespace "*" {
   policy = "read"
 }
 
@@ -300,10 +316,17 @@ operator {
 node_pool "*" {
   policy = "read"
 }
-`},
-	{Name: "deployer-<namespace>", Description: "单 Namespace 部署者：在指定 Namespace 中提交、管理 Job 与读取日志", Rules: `namespace "<namespace>" {
-  policy       = "write"
-  capabilities = ["alloc-lifecycle", "read-logs"]
+`,
+	},
+	{
+		Name:          "deployer-default",
+		Label:         "单 Namespace 部署",
+		LabelEn:       "Namespace Deployer",
+		Description:   "在指定 Namespace 中提交、管理 Job 与读取日志（默认 default，请按需替换）",
+		DescriptionEn: "Submit and manage jobs and read logs in one namespace (default shown)",
+		Rules: `# 请按需将 "default" 替换为目标 Namespace，并同步调整 Policy 名称
+namespace "default" {
+  policy = "write"
 }
 
 node {
@@ -313,7 +336,136 @@ node {
 node_pool "*" {
   policy = "read"
 }
-`},
+`,
+	},
+	{
+		Name:          "viewer-default",
+		Label:         "单 Namespace 只读",
+		LabelEn:       "Namespace Viewer",
+		Description:   "仅查看指定 Namespace 下的 Job 状态与日志，隔离其他命名空间",
+		DescriptionEn: "Read-only access scoped to a single namespace (jobs and logs)",
+		Rules: `# 请按需将 "default" 替换为目标 Namespace
+namespace "default" {
+  policy = "read"
+}
+
+node_pool "*" {
+  policy = "read"
+}
+`,
+	},
+	{
+		Name:          "operator-scaler-default",
+		Label:         "值班运维/扩缩容",
+		LabelEn:       "Operator & Scaler",
+		Description:   "允许重启/停止 Allocation、扩缩容、触发定时任务与看日志，禁止提交或修改 Job 定义",
+		DescriptionEn: "Restart allocations, scale, dispatch jobs, and read logs without submit-job or exec",
+		Rules: `# 允许日常值班启停、扩缩容与看日志，但不允许提交/改写 Job 配置或 exec 登录容器
+namespace "default" {
+  capabilities = [
+    "list-jobs",
+    "read-job",
+    "read-logs",
+    "alloc-lifecycle",
+    "scale-job",
+    "dispatch-job",
+  ]
+}
+
+node {
+  policy = "read"
+}
+
+node_pool "*" {
+  policy = "read"
+}
+`,
+	},
+	{
+		Name:          "ci-deployer-default",
+		Label:         "CI/CD 发布",
+		LabelEn:       "CI/CD Deployer",
+		Description:   "专用于流水线提交 Job、查看部署状态与启动日志，禁止 alloc-exec 登录容器",
+		DescriptionEn: "Pipeline deployment (submit jobs, inspect status and logs) without alloc-exec",
+		Rules: `# 适用于 GitHub Actions / GitLab CI 自动部署，禁止 exec 进入容器
+namespace "default" {
+  capabilities = [
+    "list-jobs",
+    "parse-job",
+    "read-job",
+    "submit-job",
+    "read-logs",
+  ]
+}
+
+node {
+  policy = "read"
+}
+
+node_pool "*" {
+  policy = "read"
+}
+`,
+	},
+	{
+		Name:          "traefik-discovery",
+		Label:         "网关服务发现",
+		LabelEn:       "Gateway Discovery",
+		Description:   "专用于 Traefik 等网关读取各 Namespace 服务与节点地址，不授予日志与写权限",
+		DescriptionEn: "Minimal read access for Traefik/ingress service discovery across all namespaces",
+		Rules: `# 适用于 Traefik 等边缘网关的 Nomad 服务发现，不授予日志与写入权限
+namespace "*" {
+  capabilities = ["list-jobs", "read-job"]
+}
+
+node {
+  policy = "read"
+}
+`,
+	},
+	{
+		Name:          "prometheus-scrape",
+		Label:         "Prometheus 监控",
+		LabelEn:       "Prometheus Metrics",
+		Description:   "专用于 Prometheus 抓取 Nomad Agent 运行指标与节点信息",
+		DescriptionEn: "Read Nomad agent telemetry metrics and node metadata for Prometheus",
+		Rules: `# 适用于 Prometheus 抓取 Nomad Telemetry (/v1/metrics)
+agent {
+  policy = "read"
+}
+
+node {
+  policy = "read"
+}
+`,
+	},
+	{
+		Name:          "node-volume-admin",
+		Label:         "节点与存储维护",
+		LabelEn:       "Node & Volume Admin",
+		Description:   "管理节点维护/排空（drain）、Node Pool 与 Host Volume，不直接修改业务 Job",
+		DescriptionEn: "Manage node drain/eligibility, node pools, and host volumes without editing jobs",
+		Rules: `node {
+  policy = "write"
+}
+
+node_pool "*" {
+  policy = "write"
+}
+
+host_volume "*" {
+  policy = "write"
+}
+
+agent {
+  policy = "read"
+}
+
+operator {
+  policy = "read"
+}
+`,
+	},
 }
 
 // ValidatePolicyHCL checks that policy rules parse as HCL.

@@ -100,6 +100,17 @@ func TestGovernance(t *testing.T) {
 	if err := s.PutPolicy(ctx, testActor, id, ACLPolicy{Name: "readonly", Description: "ro", Rules: PolicyTemplates[0].Rules}); err != nil {
 		t.Fatal(err)
 	}
+	if len(PolicyTemplates) != 8 {
+		t.Fatalf("expected 8 PolicyTemplates, got %d", len(PolicyTemplates))
+	}
+	for _, tpl := range PolicyTemplates {
+		if tpl.Name == "" || tpl.Label == "" || tpl.LabelEn == "" || tpl.Description == "" || tpl.DescriptionEn == "" || tpl.Rules == "" {
+			t.Fatalf("incomplete policy template: %+v", tpl)
+		}
+		if err := s.PutPolicy(ctx, testActor, id, ACLPolicy{Name: "tpl-" + tpl.Name, Description: tpl.Description, Rules: tpl.Rules}); err != nil {
+			t.Fatalf("template %s rejected by Nomad: %v", tpl.Name, err)
+		}
+	}
 	p, err := s.GetPolicy(ctx, id, "readonly")
 	if err != nil || p.Rules == "" {
 		t.Fatalf("get policy: %+v %v", p, err)

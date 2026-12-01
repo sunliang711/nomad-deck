@@ -279,8 +279,8 @@ EOT
       {
         title: '可选：启用 Traefik 的 Nomad 服务发现（providers.nomad）',
         titleEn: 'Optional: Enable Traefik Nomad service discovery (providers.nomad)',
-        detail: '在「Nomad 集群 → 治理 → ACL Policies」建只读 Policy（namespace "*" read + node read），再到「ACL Tokens & Roles → 签发 Client Token」获取 Secret ID；若需校验 Nomad TLS，挂载 /opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem 并取消 traefik.yml 中 nomad provider 注释。',
-        detailEn: 'Create a read-only ACL Policy (namespace "*" read + node read) under Nomad Cluster -> Governance -> ACL Policies, issue a Client Token, mount the Nomad CA if using TLS, and uncomment providers.nomad in traefik.yml.',
+        detail: '在「Nomad 集群 → 治理 → ACL Policies」新建只读 Policy（可直接使用「网关服务发现」或「全局只读」参考模板），再到「ACL Tokens & Roles → 签发 Client Token」获取 Secret ID；若需校验 Nomad TLS，挂载 /opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem 并取消 traefik.yml 中 nomad provider 注释。',
+        detailEn: 'Create a read-only ACL Policy (e.g. "Gateway Discovery" or "Read-Only (All)" template) under Nomad Cluster -> Governance -> ACL Policies, issue a Client Token to get its Secret ID, mount the Nomad CA if using TLS, and uncomment providers.nomad in traefik.yml.',
         optional: true,
         linkTo: '/nomad',
         linkLabel: '前往 Nomad ACL 治理',
@@ -383,6 +383,7 @@ EOT
       #   change_mode = "restart"
       #   data        = <<-EOT
       # {{ with secret "secret/data/apps/traefik" }}
+      # nomad_token 需为 Nomad 只读 ACL Client Token：前往「Nomad 集群 → 治理 → ACL Policies」套用“网关服务发现”或“全局只读”模板，再「签发 Client Token」获取 Secret ID
       # NOMAD_TOKEN={{ .Data.data.nomad_token | toJSON }}
       # ALICLOUD_ACCESS_KEY={{ .Data.data.ali_key | toJSON }}
       # ALICLOUD_SECRET_KEY={{ .Data.data.ali_secret | toJSON }}
@@ -420,6 +421,7 @@ providers:
     filename: /etc/traefik/dynamic.yml
     watch: true
   # Optional Nomad service discovery (replace 10.0.0.10 with your Nomad node IP):
+  # 若 Nomad 已启用 ACL，请同时开启上方 vault/template 块并配置只读 ACL Client Token (NOMAD_TOKEN)
   # nomad:
   #   exposedByDefault: false
   #   endpoint:

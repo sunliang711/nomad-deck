@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"nomad-deck/internal/crypto"
 )
@@ -113,5 +114,64 @@ func TestNodesAllowSharedMachineIDWithForeignKeysIntact(t *testing.T) {
 	rows, err := ListNodesByMachineID(ctx, d.Reader, "shared-clone-mid")
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("expected 2 nodes sharing machine_id, got %d (%v)", len(rows), err)
+	}
+}
+
+func TestMigrationSafeKeepBackupWeekly(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	d, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an existing DB with the legacy daily default before migration 14.
+	now := d.Now()
+	if err := InsertCronJob(ctx, d.Writer, &CronJob{
+		ID: "sk1", JobKey: SafeKeepBackupJobKey, Name: SafeKeepBackupJobName,
+		ScheduleType: "cron", CronExpr: "30 1 * * *", TimeoutSeconds: 1800,
+		OverlapPolicy: "skip_if_running", MisfirePolicy: "skip", Enabled: true,
+		IsBuiltin: true, NextRunAt: now.Add(time.Hour), UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 14`); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetCronJobByKey(ctx, d.Reader, SafeKeepBackupJobKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CronExpr != "30 1 * * 0" || got.ScheduleType != "cron" || !got.NextRunAt.IsZero() {
+		t.Fatalf("expected legacy daily default to migrate to weekly, got %+v", got)
+	}
+
+	// Custom user schedules must be preserved when migration 14 runs.
+	got.CronExpr = "0 4 * * 5"
+	if err := UpdateCronJob(ctx, d.Writer, got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 14`); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	got, err = GetCronJobByKey(ctx, d.Reader, SafeKeepBackupJobKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CronExpr != "0 4 * * 5" {
+		t.Fatalf("expected custom schedule to be preserved, got %q", got.CronExpr)
 	}
 }

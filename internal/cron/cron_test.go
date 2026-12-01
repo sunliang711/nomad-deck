@@ -595,3 +595,29 @@ func TestSystemProxyCheckJob(t *testing.T) {
 		t.Fatalf("expected failed mentioning TargetBad, got %+v", r)
 	}
 }
+
+func TestSafeKeepBackupDefaultWeeklySchedule(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	s := newScheduler(t, d, engine)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	j := jobByKey(t, s, db.SafeKeepBackupJobKey)
+	if j.Name != db.SafeKeepBackupJobName || j.ScheduleType != "cron" || j.CronExpr != "30 1 * * 0" {
+		t.Fatalf("unexpected SafeKeep backup default job: %+v", j)
+	}
+
+	times, _, err := s.PreviewSchedule(ctx, SchedulePreviewRequest{
+		ScheduleType:   j.ScheduleType,
+		CronExpression: j.CronExpr,
+		Timezone:       "Asia/Shanghai",
+	}, 2)
+	if err != nil || len(times) != 2 {
+		t.Fatalf("PreviewSchedule failed: times=%v err=%v", times, err)
+	}
+	if got := times[1].Sub(times[0]); got != 7*24*time.Hour {
+		t.Fatalf("expected weekly interval (168h), got %v", got)
+	}
+}

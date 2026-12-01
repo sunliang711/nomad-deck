@@ -244,9 +244,7 @@ func (s *Service) EnableKVMount(ctx context.Context, actor audit.Actor, clusterI
 	if err != nil {
 		return err
 	}
-	err = vaultErr(c.Request(ctx, "POST", "sys/mounts/"+escapePath(path), map[string]any{
-		"type": "kv", "description": description, "options": map[string]string{"version": "2"},
-	}, nil))
+	err = vaultErr(c.EnableKVMount(ctx, path, description))
 	// Mount metadata is safe to audit; secret values are never included.
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "vault.kv_mount_enable", ResourceType: "cluster", ResourceID: clusterID,
 		ResourceName: cl.Name, Summary: map[string]any{"path": path}, Err: err})

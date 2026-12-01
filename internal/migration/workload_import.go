@@ -49,10 +49,22 @@ type workloadConfirmation struct {
 }
 
 type workloadTarget struct {
-	integration *db.Integration
-	vault       *vault.Client
-	accessor    string
-	accessors   map[string]string
+	integration  *db.Integration
+	vault        *vault.Client
+	accessor     string
+	accessors    map[string]string
+	createMounts []string
+}
+
+// kvMountOverlap returns the conflicting existing mount path when mount nests under or wraps it.
+func kvMountOverlap(mounts map[string]vault.Mount, mount string) string {
+	candidate := mount + "/"
+	for _, existing := range slices.Sorted(maps.Keys(mounts)) {
+		if strings.HasPrefix(candidate, existing) || strings.HasPrefix(existing, candidate) {
+			return strings.TrimSuffix(existing, "/")
+		}
+	}
+	return ""
 }
 
 // workloadItem returns a stable choice key for an import resource.
@@ -119,25 +131,36 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 			}
 		}
 	}
+	missingMounts := map[string]bool{}
 	for _, kv := range a.Secrets {
 		item := kv.item()
 		mount, path := kv.location()
-		if mounts[mount+"/"].Type != "kv" || mounts[mount+"/"].Options["version"] != "2" {
-			rep.Blocked = append(rep.Blocked, "目标 Vault 缺少 KV v2 挂载 "+mount)
-		} else {
-			meta, err := t.vault.KVMetadata(ctx, mount, path)
-			if err == nil {
-				item.Conflict = true
-				item.index, err = strconv.ParseUint(db.RowString(meta, "current_version"), 10, 64)
-				if err != nil || item.index == 0 {
-					return nil, nil, badRequest("无法确认目标 KV 版本")
+		if existing, exists := mounts[mount+"/"]; exists {
+			if existing.Type != "kv" || existing.Options["version"] != "2" {
+				rep.Blocked = append(rep.Blocked, "目标 Vault 挂载 "+mount+" 已存在但不是 KV v2")
+			} else {
+				meta, err := t.vault.KVMetadata(ctx, mount, path)
+				if err == nil {
+					item.Conflict = true
+					item.index, err = strconv.ParseUint(db.RowString(meta, "current_version"), 10, 64)
+					if err != nil || item.index == 0 {
+						return nil, nil, badRequest("无法确认目标 KV 版本")
+					}
+					item.state = workloadFingerprint(meta)
+				} else if vault.StatusOf(err) != 404 {
+					return nil, nil, badRequest("无法检查目标 KV 路径 %s", item.Name)
 				}
-				item.state = workloadFingerprint(meta)
-			} else if vault.StatusOf(err) != 404 {
-				return nil, nil, badRequest("无法检查目标 KV 路径 %s", item.Name)
 			}
+		} else if conflict := kvMountOverlap(mounts, mount); conflict != "" {
+			rep.Blocked = append(rep.Blocked, "目标 Vault 挂载 "+mount+" 与现有挂载 "+conflict+" 路径冲突")
+		} else {
+			missingMounts[mount] = true
 		}
 		rep.Items = append(rep.Items, item)
+	}
+	t.createMounts = slices.Sorted(maps.Keys(missingMounts))
+	for _, mount := range t.createMounts {
+		rep.Warnings = append(rep.Warnings, "导入时将自动创建目标 Vault KV v2 挂载 "+mount)
 	}
 	for name := range a.Policies {
 		item := workloadItem("policy", name)
@@ -240,7 +263,7 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 
 // workloadState fingerprints all targets behind an import preview.
 func workloadState(rep *WorkloadPreview, t *workloadTarget) string {
-	state := []any{t.integration.SourceClusterID, t.integration.TargetClusterID, t.integration.AuthPath, t.accessor, t.accessors}
+	state := []any{t.integration.SourceClusterID, t.integration.TargetClusterID, t.integration.AuthPath, t.accessor, t.accessors, t.createMounts}
 	for _, item := range rep.Items {
 		state = append(state, []any{item.Key, item.Conflict, item.Skip, item.state, item.index})
 	}
@@ -374,10 +397,20 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 			return out
 		}
 	}
+	pendingMounts := make(map[string]bool, len(t.createMounts))
+	for _, mount := range t.createMounts {
+		pendingMounts[mount] = true
+	}
 	for _, kv := range a.Secrets {
 		key := kv.item().Key
 		if !write(key, func() error {
 			mount, path := kv.location()
+			if pendingMounts[mount] {
+				if err := t.vault.EnableKVMount(ctx, mount, "Created during NomadDeck workload import"); err != nil {
+					return err
+				}
+				delete(pendingMounts, mount)
+			}
 			_, err := t.vault.KVWrite(ctx, mount, path, true, kv.Data, int(items[key].index))
 			return err
 		}) {

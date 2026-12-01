@@ -9,9 +9,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -452,5 +454,147 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 	}
 	if _, err := db.GetCronJobByKey(context.Background(), src.DB.Reader, "archived-job"); err != db.ErrNotFound {
 		t.Fatalf("history recreated a schedule: %v", err)
+	}
+}
+
+// TestWorkloadAutoCreateMissingKVMount verifies missing KV v2 mounts are created on apply while conflicting mounts stay blocked.
+func TestWorkloadAutoCreateMissingKVMount(t *testing.T) {
+	ctx := t.Context()
+	svc := instance(t, 1)
+	now := svc.DB.Now()
+	vs := &vault.Service{DB: svc.DB, Keys: svc.Keys, Audit: svc.Audit}
+	w := &Workloads{DB: svc.DB, Keys: svc.Keys, Audit: svc.Audit, Vault: vs}
+	actor := audit.Actor{ID: "fixture-admin", Name: "fixture"}
+
+	var (
+		mu      sync.Mutex
+		mounts  = map[string]vault.Mount{"legacy/": {Type: "kv", Options: map[string]string{"version": "1"}}, "existing/": {Type: "kv", Options: map[string]string{"version": "2"}}}
+		created = map[string]int{}
+		written = map[string]map[string]any{}
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/sys/health":
+			_, _ = io.WriteString(w, `{"initialized":true,"sealed":false,"standby":false}`)
+		case r.URL.Path == "/v1/sys/mounts" && r.Method == http.MethodGet:
+			mu.Lock()
+			defer mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": mounts})
+		case strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") && r.Method == http.MethodPost:
+			mount := strings.TrimPrefix(r.URL.Path, "/v1/sys/mounts/")
+			var body struct {
+				Type    string            `json:"type"`
+				Options map[string]string `json:"options"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			mounts[mount+"/"] = vault.Mount{Type: body.Type, Options: body.Options}
+			created[mount]++
+			w.WriteHeader(http.StatusNoContent)
+		case strings.Contains(r.URL.Path, "/data/") && r.Method == http.MethodPost:
+			key := strings.TrimPrefix(r.URL.Path, "/v1/")
+			var body struct {
+				Data map[string]any `json:"data"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			written[key] = body.Data
+			_, _ = io.WriteString(w, `{"data":{"version":1}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	vaultID := db.NewID()
+	if err := db.InsertCluster(ctx, svc.DB.Writer, &db.Cluster{ID: vaultID, Name: "target-vault", Type: "vault", Mode: "single", PublicAPIURL: server.URL, InitState: db.InitInitialized, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertSSHKey(ctx, svc.DB.Writer, &db.SSHKey{ID: "k", Name: "k", Algorithm: "ed25519", PublicKey: "fixture", PrivateKeyEncrypted: "fixture", Fingerprint: "fp", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Writer.ExecContext(ctx, `INSERT INTO nodes(id,name,host,ssh_user,ssh_key_id,created_at,updated_at) VALUES('n1','n1','127.0.0.1','root','k',?,?)`, db.FormatTime(now), db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertClusterNode(ctx, svc.DB.Writer, &db.ClusterNode{ID: db.NewID(), ClusterID: vaultID, ClusterType: "vault", NodeID: "n1", Role: "voter", APIAddr: server.URL, InstallState: "installed", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	custody := &db.VaultCustody{ClusterID: vaultID, KeyShares: 1, KeyThreshold: 1, UpdatedAt: now}
+	if err := db.InsertCustody(ctx, svc.DB.Writer, custody); err != nil {
+		t.Fatal(err)
+	}
+	custody.Initialized = true
+	var err error
+	if custody.AdminTokenEncrypted, err = svc.Keys.EncryptString("fixture-token", db.VaultAdminTokenAAD(vaultID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveCustody(ctx, svc.DB.Writer, custody, now); err != nil {
+		t.Fatal(err)
+	}
+
+	target := "vault:" + vaultID
+	seal := func(payload string) []byte {
+		var buf bytes.Buffer
+		if err := snapstore.SealStream(&buf, strings.NewReader(payload), workloadMagic, map[string]int{"version": 2}, ""); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	// Missing mounts are warned and created once during apply.
+	bundle := seal(`{"version":2,"sources":[{"id":"src-vault","name":"src","type":"vault","workload":{"version":2,"secrets":[{"mount":"secret","path":"app/a","data":{"k":"v1"}},{"mount":"secret","path":"app/b","data":{"k":"v2"}},{"mount":"apps/shared/kv","path":"db","data":{"k":"v3"}}]}}]}`)
+	stale, err := w.Preview(ctx, actor, "s1", target, "src-vault", "", bundle)
+	if err != nil || stale.Token == "" || len(stale.Blocked) != 0 {
+		t.Fatalf("expected preview to allow missing mounts: %+v %v", stale, err)
+	}
+	for _, want := range []string{"导入时将自动创建目标 Vault KV v2 挂载 apps/shared/kv", "导入时将自动创建目标 Vault KV v2 挂载 secret"} {
+		if !slices.Contains(stale.Warnings, want) {
+			t.Fatalf("missing warning %q in %v", want, stale.Warnings)
+		}
+	}
+
+	// Creating a mount out-of-band invalidates the preview token state.
+	mu.Lock()
+	mounts["secret/"] = vault.Mount{Type: "kv", Options: map[string]string{"version": "2"}}
+	mu.Unlock()
+	if _, err := w.Apply(ctx, actor, "s1", target, "src-vault", stale.Token, "", bundle, nil); err == nil {
+		t.Fatal("expected stale preview error when mount changed out-of-band")
+	}
+	mu.Lock()
+	delete(mounts, "secret/")
+	mu.Unlock()
+
+	preview, err := w.Preview(ctx, actor, "s1", target, "src-vault", "", bundle)
+	if err != nil || preview.Token == "" {
+		t.Fatalf("re-preview failed: %+v %v", preview, err)
+	}
+	res, err := w.Apply(ctx, actor, "s1", target, "src-vault", preview.Token, "", bundle, nil)
+	if err != nil || res.Failed != "" || len(res.Applied) != 3 {
+		t.Fatalf("apply with auto-created mounts failed: %+v %v", res, err)
+	}
+	mu.Lock()
+	if created["secret"] != 1 || created["apps/shared/kv"] != 1 || len(written) != 3 {
+		t.Fatalf("unexpected mount creations or writes: created=%v written=%v", created, written)
+	}
+	mu.Unlock()
+
+	// Existing non-KV-v2 mounts and overlapping paths must still be blocked.
+	nonV2 := seal(`{"version":2,"sources":[{"id":"src-vault","name":"src","type":"vault","workload":{"version":2,"secrets":[{"mount":"legacy","path":"app/a","data":{"k":"v1"}}]}}]}`)
+	blocked, err := w.Preview(ctx, actor, "s1", target, "src-vault", "", nonV2)
+	if err != nil || blocked.Token != "" || !slices.Contains(blocked.Blocked, "目标 Vault 挂载 legacy 已存在但不是 KV v2") {
+		t.Fatalf("expected non-KV-v2 mount to be blocked: %+v %v", blocked, err)
+	}
+	overlap := seal(`{"version":2,"sources":[{"id":"src-vault","name":"src","type":"vault","workload":{"version":2,"secrets":[{"mount":"existing/sub","path":"app/a","data":{"k":"v1"}}]}}]}`)
+	blockedOverlap, err := w.Preview(ctx, actor, "s1", target, "src-vault", "", overlap)
+	if err != nil || blockedOverlap.Token != "" || !slices.Contains(blockedOverlap.Blocked, "目标 Vault 挂载 existing/sub 与现有挂载 existing 路径冲突") {
+		t.Fatalf("expected overlapping mount to be blocked: %+v %v", blockedOverlap, err)
 	}
 }

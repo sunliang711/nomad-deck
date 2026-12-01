@@ -684,6 +684,13 @@ func (c *Client) ListMounts(ctx context.Context) (map[string]Mount, error) {
 	return c.listMounts(ctx, "sys/mounts")
 }
 
+// EnableKVMount creates a KV v2 secret engine at path.
+func (c *Client) EnableKVMount(ctx context.Context, path, description string) error {
+	return c.Request(ctx, http.MethodPost, "sys/mounts/"+escapePath(path), map[string]any{
+		"type": "kv", "description": description, "options": map[string]string{"version": "2"},
+	}, nil)
+}
+
 // EnableAudit enables an audit device.
 func (c *Client) EnableAudit(ctx context.Context, name, typ string, options map[string]string) error {
 	return c.Request(ctx, http.MethodPut, "sys/audit/"+url.PathEscape(name), map[string]any{"type": typ, "options": options}, nil)

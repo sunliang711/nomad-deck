@@ -69,6 +69,12 @@ test('STARTER_SAMPLES include all expected built-in blueprints with structured p
     traefikNotes.includes('签发 Client Token') && traefikNotes.includes('ACL Policies'),
     'traefik structured notes must document how to issue a Nomad read-only token',
   );
+  assert.ok(
+    traefik.hcl.includes('provider: alidns') &&
+      traefik.hcl.includes('provider: cloudflare') &&
+      traefik.hcl.includes('CF_DNS_API_TOKEN'),
+    'traefik blueprint must provide both alidns and cloudflare DNS-01 examples',
+  );
 
   const prometheus = STARTER_SAMPLES.find((s) => s.id === 'prometheus');
   assert.ok(prometheus);
@@ -90,6 +96,10 @@ test('STARTER_SAMPLES include all expected built-in blueprints with structured p
   assert.ok(
     getBlueprintNotes(acmeSync, 'zh').some((n) => n.detail.includes('secret/data/certs/tls')),
     'acme-cert-sync notes must explain read/write custom policy',
+  );
+  assert.ok(
+    acmeSync.hcl.includes('CF_Token=') && acmeSync.secretHints?.cf_token && acmeSync.secretHints?.dns_provider?.placeholder?.includes('dns_cf'),
+    'acme-cert-sync blueprint must support Cloudflare dns_cf alongside dns_ali',
   );
 
   for (const id of ['caddy', 'traefik', 'nginx-gateway', 'openresty-gateway', 'rabbitmq', 'rocketmq', 'prometheus', 'grafana', 'docker_registry']) {

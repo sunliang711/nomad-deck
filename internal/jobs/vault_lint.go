@@ -967,6 +967,18 @@ func inspectTraefikConfig(task map[string]any, taskName, activeYML string, nomad
 			))
 		}
 	}
+
+	hasCloudflare := regexp.MustCompile(`(?m)^\s*provider:\s*cloudflare\b`).MatchString(activeYML)
+	if hasCloudflare {
+		hasCFToken := taskDefinesEnvVar(task, "CF_DNS_API_TOKEN")
+		hasCFGlobalKey := taskDefinesEnvVar(task, "CF_API_KEY") && taskDefinesEnvVar(task, "CF_API_EMAIL")
+		if !hasCFToken && !hasCFGlobalKey {
+			addBlock(fmt.Sprintf(
+				"Task %q 的 traefik.yml 开启了 Cloudflare DNS-01 (cloudflare) 自动签发证书，但未注入 CF_DNS_API_TOKEN（或 CF_API_KEY / CF_API_EMAIL）（请取消 vault 模板与 CF_DNS_API_TOKEN 注释并配置 Cloudflare 密钥）。",
+				taskName,
+			))
+		}
+	}
 }
 
 func taskDefinesEnvVar(task map[string]any, name string) bool {

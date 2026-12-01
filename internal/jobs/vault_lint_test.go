@@ -226,6 +226,58 @@ certificatesResolvers:
 	if !strings.Contains(strings.Join(rep.Warnings, "\n"), "NOMAD_TOKEN") {
 		t.Fatalf("expected NOMAD_TOKEN ACL warning for traefik providers.nomad, got: %+v", rep)
 	}
+
+	// 8. Traefik cloudflare requires CF_DNS_API_TOKEN (or CF_API_KEY + CF_API_EMAIL).
+	cfMissingJob := Job{
+		"Namespace": "default",
+		"TaskGroups": []any{map[string]any{
+			"Name": "gw",
+			"Tasks": []any{map[string]any{
+				"Name": "traefik",
+				"Templates": []any{map[string]any{
+					"DestPath": "local/traefik.yml",
+					"EmbeddedTmpl": `certificatesResolvers:
+  cloudflare:
+    acme:
+      dnsChallenge:
+        provider: cloudflare`,
+				}},
+			}},
+		}},
+	}
+	rep = AnalyzeJobRequirements(cfMissingJob, nil, "default", nil, false)
+	if !strings.Contains(strings.Join(rep.Blocking, "\n"), "CF_DNS_API_TOKEN") {
+		t.Fatalf("expected CF_DNS_API_TOKEN blocker for traefik cloudflare provider, got: %+v", rep)
+	}
+
+	cfOKJob := Job{
+		"Namespace": "default",
+		"TaskGroups": []any{map[string]any{
+			"Name": "gw",
+			"Tasks": []any{map[string]any{
+				"Name": "traefik",
+				"Templates": []any{
+					map[string]any{
+						"DestPath":     "secrets/traefik.env",
+						"Envvars":      true,
+						"EmbeddedTmpl": `CF_DNS_API_TOKEN={{ or .Data.data.cf_token "" | toJSON }}`,
+					},
+					map[string]any{
+						"DestPath": "local/traefik.yml",
+						"EmbeddedTmpl": `certificatesResolvers:
+  cloudflare:
+    acme:
+      dnsChallenge:
+        provider: cloudflare`,
+					},
+				},
+			}},
+		}},
+	}
+	rep = AnalyzeJobRequirements(cfOKJob, nil, "default", nil, false)
+	if len(rep.Blocking) > 0 {
+		t.Fatalf("expected traefik cloudflare with CF_DNS_API_TOKEN to pass, got: %+v", rep)
+	}
 }
 
 func TestAnalyzeJobRequirementsStructuredChecksAndFixActions(t *testing.T) {

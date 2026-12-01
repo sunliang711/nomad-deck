@@ -519,7 +519,9 @@ export function VaultKVQuickFixModal({
         extraRows: [],
       }),
     );
-    const hasDnsAuthOptional = optKeys.some((k) => k === 'ali_key' || k === 'ali_secret');
+    const hasDnsAuthOptional = optKeys.some((k) =>
+      ['ali_key', 'ali_secret', 'cf_token', 'cf_account_id', 'cf_zone_id'].includes(k),
+    );
     setShowOptional(reqKeys.length === 0 || hasDnsAuthOptional);
 
     const mountQ = encodeURIComponent(action.mount);

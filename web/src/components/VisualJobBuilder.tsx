@@ -566,7 +566,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
   const [vaultRoles, setVaultRoles] = useState<VaultRoleOption[]>([]);
   const [vaultIntegrations, setVaultIntegrations] = useState<VaultIntegrationOption[]>([]);
   const [createHostVol, setCreateHostVol] = useState<{ name: string; readOnly: boolean } | null>(null);
-  const [traefikTagDraft, setTraefikTagDraft] = useState<{ key: string; host: string; tls: boolean } | null>(null);
+  const [traefikTagDraft, setTraefikTagDraft] = useState<{ key: string; host: string; resolver: 'none' | 'alidns' | 'cloudflare' } | null>(null);
   const [vaultHelper, setVaultHelper] = useState({
     role: '',
     secretPath: 'secret/apps/demo',
@@ -2145,7 +2145,19 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         const existingHost = tags
                           .map((t) => t.match(/^traefik\.http\.routers\.[^.]+\.rule=Host\(`([^`]+)`\)$/)?.[1])
                           .find(Boolean) || `${routerName}.example.com`;
-                        setTraefikTagDraft((prev) => (prev?.key === key ? null : { key, host: existingHost, tls: true }));
+                        const existingResolver = tags
+                          .map((t) => t.match(/^traefik\.http\.routers\.[^.]+\.tls\.certresolver=(\S+)$/)?.[1])
+                          .find(Boolean);
+                        const hasWebOnly = tags.some((t) => /^traefik\.http\.routers\.[^.]+\.entrypoints=web$/.test(t));
+                        const resolver: 'none' | 'alidns' | 'cloudflare' =
+                          existingResolver === 'cloudflare'
+                            ? 'cloudflare'
+                            : existingResolver
+                              ? 'alidns'
+                              : hasWebOnly
+                                ? 'none'
+                                : 'alidns';
+                        setTraefikTagDraft((prev) => (prev?.key === key ? null : { key, host: existingHost, resolver }));
                       }}
                       className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
                     >
@@ -2177,14 +2189,22 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         onChange={(e) => setTraefikTagDraft({ ...traefikTagDraft, host: e.target.value })}
                       />
                     </div>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-200 pb-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={traefikTagDraft.tls}
-                        onChange={(e) => setTraefikTagDraft({ ...traefikTagDraft, tls: e.target.checked })}
-                      />
-                      <span>{tr('启用 HTTPS (alidns)', 'HTTPS (alidns)')}</span>
-                    </label>
+                    <div className="min-w-[190px]">
+                      <Select
+                        label={tr('HTTPS (ACME DNS-01)', 'HTTPS (ACME DNS-01)')}
+                        value={traefikTagDraft.resolver}
+                        onChange={(e) =>
+                          setTraefikTagDraft({
+                            ...traefikTagDraft,
+                            resolver: e.target.value as 'none' | 'alidns' | 'cloudflare',
+                          })
+                        }
+                      >
+                        <option value="none">{tr('仅 HTTP (web · 80)', 'HTTP only (web · 80)')}</option>
+                        <option value="alidns">{tr('阿里云 DNS (alidns)', 'Aliyun DNS (alidns)')}</option>
+                        <option value="cloudflare">{tr('Cloudflare DNS (cloudflare)', 'Cloudflare DNS (cloudflare)')}</option>
+                      </Select>
+                    </div>
                     <Button
                       size="sm"
                       variant="primary"
@@ -2202,8 +2222,8 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         const generated = [
                           'traefik.enable=true',
                           `${prefix}rule=Host(\`${host}\`)`,
-                          ...(traefikTagDraft.tls
-                            ? [`${prefix}entrypoints=websecure`, `${prefix}tls.certresolver=alidns`]
+                          ...(traefikTagDraft.resolver !== 'none'
+                            ? [`${prefix}entrypoints=websecure`, `${prefix}tls.certresolver=${traefikTagDraft.resolver}`]
                             : [`${prefix}entrypoints=web`]),
                         ];
                         const nextTags = [...kept, ...generated];

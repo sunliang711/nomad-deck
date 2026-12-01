@@ -269,8 +269,8 @@ EOT
     labelEn: 'Traefik Service Gateway',
     tags: ['Docker', '网关'],
     tagsEn: ['Docker', 'Gateway'],
-    desc: '云原生边缘网关，含 80 / 443 入口、8080 面板、Nomad 服务发现与 ACME DNS-01 (alidns) 自动 HTTPS 模板',
-    descEn: 'Cloud-native edge router with 80/443 entrypoints, 8080 dashboard, Nomad provider, and ACME DNS-01 (alidns) template',
+    desc: '云原生边缘网关，含 80 / 443 入口、8080 面板、Nomad 服务发现与 ACME DNS-01 (alidns / cloudflare) 自动 HTTPS 模板',
+    descEn: 'Cloud-native edge router with 80/443 entrypoints, 8080 dashboard, Nomad provider, and ACME DNS-01 (alidns / cloudflare) template',
     requires: [
       { kind: 'driver', label: 'Docker 驱动', labelEn: 'Docker Driver' },
       { kind: 'port', label: '端口 80 / 443 / 8080', labelEn: 'Ports 80 / 443 / 8080' },
@@ -287,10 +287,10 @@ EOT
         linkLabelEn: 'Open Nomad ACL',
       },
       {
-        title: '可选：通过 Vault 注入 NOMAD_TOKEN 与阿里云 DNS-01 (alidns)',
-        titleEn: 'Optional: Inject NOMAD_TOKEN & Alibaba DNS-01 via Vault',
-        detail: '在「Vault 集群 → KV v2」的 secret/apps/traefik 写入 nomad_token、ali_key、ali_secret，在「集群联动」新建 Role "traefik"（授权 secret/apps/traefik）并点击「应用联动」，随后取消 HCL 中 vault / template 与 certificatesResolvers.alidns 注释。',
-        detailEn: 'Write nomad_token, ali_key, ali_secret at secret/apps/traefik in Vault KV v2, create Role "traefik" for secret/apps/traefik in Integrations and apply it, then uncomment the vault/template and alidns blocks.',
+        title: '可选：通过 Vault 注入 NOMAD_TOKEN 与 DNS-01 密钥（阿里云 / Cloudflare）',
+        titleEn: 'Optional: Inject NOMAD_TOKEN & DNS-01 credentials via Vault (Aliyun / Cloudflare)',
+        detail: '在「Vault 集群 → KV v2」的 secret/apps/traefik 写入 nomad_token 与所用 DNS 厂商密钥（阿里云填 ali_key、ali_secret；Cloudflare 填 cf_token），在「集群联动」新建 Role "traefik"（授权 secret/apps/traefik）并点击「应用联动」，随后取消 HCL 中 vault / template、对应环境变量及 certificatesResolvers（alidns 或 cloudflare）注释。',
+        detailEn: 'Write nomad_token and DNS provider credentials at secret/apps/traefik in Vault KV v2 (ali_key & ali_secret for Aliyun; cf_token for Cloudflare), create Role "traefik" for secret/apps/traefik in Integrations and apply it, then uncomment the vault/template, matching env vars, and certificatesResolvers block (alidns or cloudflare).',
         optional: true,
         linkTo: '/integrations',
         linkLabel: '前往集群联动',
@@ -306,8 +306,9 @@ EOT
     ],
     secretHints: {
       nomad_token: { secret: true, placeholder: 'Nomad 只读 Client Token', placeholderEn: 'Nomad read-only Client Token' },
-      ali_key: { secret: true, placeholder: 'Alibaba Cloud AccessKey ID', placeholderEn: 'Alibaba Cloud AccessKey ID' },
-      ali_secret: { secret: true, placeholder: 'Alibaba Cloud AccessKey Secret', placeholderEn: 'Alibaba Cloud AccessKey Secret' },
+      ali_key: { secret: true, placeholder: 'Alibaba Cloud AccessKey ID', placeholderEn: 'Alibaba Cloud AccessKey ID', hint: '使用 alidns 时填写', hintEn: 'Required for alidns' },
+      ali_secret: { secret: true, placeholder: 'Alibaba Cloud AccessKey Secret', placeholderEn: 'Alibaba Cloud AccessKey Secret', hint: '使用 alidns 时填写', hintEn: 'Required for alidns' },
+      cf_token: { secret: true, placeholder: 'Cloudflare DNS API Token', placeholderEn: 'Cloudflare DNS API Token', hint: '使用 cloudflare 时填写 (Zone:DNS:Edit)', hintEn: 'Required for cloudflare (Zone:DNS:Edit)' },
     },
     hcl: `job "traefik" {
   datacenters = ["dc1"]
@@ -387,7 +388,7 @@ EOT
       #   read_only   = false
       # }
 
-      # Optional: inject NOMAD_TOKEN and ALICLOUD_ACCESS_KEY/SECRET_KEY from Vault (Role "traefik"):
+      # Optional: inject NOMAD_TOKEN and DNS-01 credentials from Vault (Role "traefik"):
       # vault {
       #   role = "traefik"
       #   env  = false
@@ -401,8 +402,11 @@ EOT
       # {{ with secret "secret/data/apps/traefik" }}
       # nomad_token 需为 Nomad 只读 ACL Client Token：前往「Nomad 集群 → 治理 → ACL Policies」套用“网关服务发现”或“全局只读”模板，再「签发 Client Token」获取 Secret ID
       # NOMAD_TOKEN={{ .Data.data.nomad_token | toJSON }}
-      # ALICLOUD_ACCESS_KEY={{ .Data.data.ali_key | toJSON }}
-      # ALICLOUD_SECRET_KEY={{ .Data.data.ali_secret | toJSON }}
+      # 阿里云 DNS-01（配合下方 certificatesResolvers.alidns）：
+      # ALICLOUD_ACCESS_KEY={{ or .Data.data.ali_key "" | toJSON }}
+      # ALICLOUD_SECRET_KEY={{ or .Data.data.ali_secret "" | toJSON }}
+      # Cloudflare DNS-01（配合下方 certificatesResolvers.cloudflare）：
+      # CF_DNS_API_TOKEN={{ or .Data.data.cf_token "" | toJSON }}
       # {{ end }}
       # EOT
       # }
@@ -445,14 +449,23 @@ providers:
   #     tls:
   #       ca: /etc/ssl/nomad-ca.pem
 
-# Optional Alibaba DNS-01 wildcard certs (requires ALICLOUD_ACCESS_KEY / ALICLOUD_SECRET_KEY):
+# Optional DNS-01 wildcard certs (uncomment your DNS provider below and matching env vars in secrets/traefik.env):
 # certificatesResolvers:
+#   # 阿里云 DNS-01（需要 ALICLOUD_ACCESS_KEY / ALICLOUD_SECRET_KEY）：
 #   alidns:
 #     acme:
 #       email: "admin@example.com"
 #       storage: /acme/acme.json
 #       dnsChallenge:
 #         provider: alidns
+#         delayBeforeCheck: 15
+#   # Cloudflare DNS-01（需要 CF_DNS_API_TOKEN）：
+#   cloudflare:
+#     acme:
+#       email: "admin@example.com"
+#       storage: /acme/acme.json
+#       dnsChallenge:
+#         provider: cloudflare
 #         delayBeforeCheck: 15
 EOT
       }
@@ -1027,9 +1040,12 @@ EOT
     secretHints: {
       domain: { placeholder: '*.example.com', placeholderEn: '*.example.com', hint: '主证书域名', hintEn: 'Primary certificate domain' },
       vault_addr: { placeholder: 'https://10.0.0.10:8200', placeholderEn: 'https://10.0.0.10:8200', hint: '可在「Vault 集群 → 集群状态详情」查看', hintEn: 'Find under Vault Cluster -> Status' },
-      ali_key: { secret: true, placeholder: '阿里云 AccessKey ID', placeholderEn: 'Alibaba Cloud AccessKey ID', hint: '默认 dns_ali 所需', hintEn: 'Required for default dns_ali' },
-      ali_secret: { secret: true, placeholder: '阿里云 AccessKey Secret', placeholderEn: 'Alibaba Cloud AccessKey Secret', hint: '默认 dns_ali 所需', hintEn: 'Required for default dns_ali' },
-      dns_provider: { defaultValue: 'dns_ali', placeholder: 'dns_ali', placeholderEn: 'dns_ali' },
+      dns_provider: { defaultValue: 'dns_ali', placeholder: 'dns_ali / dns_cf', placeholderEn: 'dns_ali / dns_cf', hint: '阿里云填 dns_ali，Cloudflare 填 dns_cf', hintEn: 'dns_ali for Aliyun, dns_cf for Cloudflare' },
+      ali_key: { secret: true, placeholder: '阿里云 AccessKey ID', placeholderEn: 'Alibaba Cloud AccessKey ID', hint: 'dns_ali 时填写', hintEn: 'Required for dns_ali' },
+      ali_secret: { secret: true, placeholder: '阿里云 AccessKey Secret', placeholderEn: 'Alibaba Cloud AccessKey Secret', hint: 'dns_ali 时填写', hintEn: 'Required for dns_ali' },
+      cf_token: { secret: true, placeholder: 'Cloudflare DNS API Token', placeholderEn: 'Cloudflare DNS API Token', hint: 'dns_cf 时填写 (Zone:DNS:Edit)', hintEn: 'Required for dns_cf (Zone:DNS:Edit)' },
+      cf_account_id: { placeholder: 'Cloudflare Account ID（可选）', placeholderEn: 'Cloudflare Account ID (optional)', hint: '仅单 Zone 窄权限 Token 需要时填写', hintEn: 'Optional for scoped Cloudflare tokens' },
+      cf_zone_id: { placeholder: 'Cloudflare Zone ID（可选）', placeholderEn: 'Cloudflare Zone ID (optional)', hint: '仅单 Zone 窄权限 Token 需要时填写', hintEn: 'Optional for scoped Cloudflare tokens' },
       acme_ca: { defaultValue: 'letsencrypt', placeholder: 'letsencrypt', placeholderEn: 'letsencrypt' },
       acme_email: { placeholder: 'admin@example.com', placeholderEn: 'admin@example.com' },
       alt_domains: { placeholder: 'example.com', placeholderEn: 'example.com', hint: '逗号分隔的附加 SAN 域名', hintEn: 'Comma-separated SAN domains' },
@@ -1099,6 +1115,9 @@ VAULT_KV_PATH={{ or .Data.data.vault_kv_path "secret/data/certs/tls" | toJSON }}
 VAULT_SKIP_VERIFY={{ or .Data.data.vault_skip_verify "false" | toJSON }}
 Ali_Key={{ or .Data.data.ali_key "" | toJSON }}
 Ali_Secret={{ or .Data.data.ali_secret "" | toJSON }}
+CF_Token={{ or .Data.data.cf_token "" | toJSON }}
+CF_Account_ID={{ or .Data.data.cf_account_id "" | toJSON }}
+CF_Zone_ID={{ or .Data.data.cf_zone_id "" | toJSON }}
 {{ end }}
 EOT
       }

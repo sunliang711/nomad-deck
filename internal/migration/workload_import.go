@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -417,6 +419,20 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 			return out
 		}
 	}
+	integrationsByMount := map[string]*db.Integration{}
+	rolesByIntegration := map[string]map[string]*db.IntegrationRole{}
+	if len(a.Roles) > 0 && t.integration.TargetClusterID != "" {
+		list, err := db.ListIntegrations(ctx, s.DB.Reader, t.integration.TargetClusterID)
+		if err != nil {
+			out.Failed = a.Roles[0].item().Key
+			return out
+		}
+		for _, iv := range list {
+			if iv.TargetClusterID == t.integration.TargetClusterID {
+				integrationsByMount[iv.AuthPath] = iv
+			}
+		}
+	}
 	for _, role := range a.Roles {
 		key := role.item().Key
 		if !write(key, func() error {
@@ -433,7 +449,10 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 			if item.Conflict && (err != nil || item.state != workloadFingerprint(current.Data)) || !item.Conflict && vault.StatusOf(err) != 404 {
 				return conflict("preview_stale", "目标 Vault Role 已变化")
 			}
-			return t.vault.Request(ctx, http.MethodPost, endpoint, role.Data, nil)
+			if err := t.vault.Request(ctx, http.MethodPost, endpoint, role.Data, nil); err != nil {
+				return err
+			}
+			return s.syncImportedRole(ctx, integrationsByMount[mount], rolesByIntegration, a, t, role)
 		}) {
 			return out
 		}
@@ -497,4 +516,121 @@ func restoreWorkloadPolicy(a *workloadArchive, t *workloadTarget, name string) s
 		pairs = append(pairs, "identity.entity.aliases."+a.AuthMounts[mount].Accessor+".", "identity.entity.aliases."+t.accessors[mount]+".")
 	}
 	return strings.NewReplacer(pairs...).Replace(a.Policies[name])
+}
+
+// syncImportedRole registers or updates an imported Vault JWT role on the matching target integration.
+func (s *Workloads) syncImportedRole(ctx context.Context, iv *db.Integration, cache map[string]map[string]*db.IntegrationRole, a *workloadArchive, t *workloadTarget, role workloadRole) error {
+	if iv == nil {
+		return nil
+	}
+	if roleType, _ := role.Data["role_type"].(string); roleType != "" && roleType != "jwt" {
+		return nil
+	}
+	existingRoles, ok := cache[iv.ID]
+	if !ok {
+		list, err := db.ListRoles(ctx, s.DB.Reader, iv.ID)
+		if err != nil {
+			return err
+		}
+		existingRoles = make(map[string]*db.IntegrationRole, len(list))
+		for _, r := range list {
+			existingRoles[r.RoleName] = r
+		}
+		cache[iv.ID] = existingRoles
+	}
+	var policyName string
+	for _, name := range workloadRolePolicies(role.Data) {
+		if !protectedWorkloadPolicy(name) {
+			policyName = name
+			break
+		}
+	}
+	if policyName == "" {
+		policyName = "nomad-" + iv.Name + "-" + role.Name
+	}
+	var customHCL string
+	if _, hasPolicy := a.Policies[policyName]; hasPolicy {
+		customHCL = restoreWorkloadPolicy(a, t, policyName)
+	}
+	policyMode := "explicit"
+	if strings.Contains(customHCL, "identity.entity.aliases.") {
+		policyMode = "templated"
+	}
+	paths := []string{}
+	if customHCL != "" {
+		if parsed, _ := workloadPaths(nil, nil, map[string]string{policyName: customHCL}); len(parsed) > 0 {
+			paths = parsed
+		}
+	}
+	pathsJSON, err := json.Marshal(paths)
+	if err != nil {
+		return err
+	}
+	boundClaims := map[string]string{}
+	if raw, ok := role.Data["bound_claims"].(map[string]any); ok {
+		for k, v := range raw {
+			if val, ok := v.(string); ok && val != "" {
+				boundClaims[k] = val
+			}
+		}
+	}
+	claimsJSON, err := json.Marshal(boundClaims)
+	if err != nil {
+		return err
+	}
+	now := s.DB.Now()
+	rec := &db.IntegrationRole{
+		ID:              db.NewID(),
+		IntegrationID:   iv.ID,
+		RoleName:        role.Name,
+		PolicyName:      policyName,
+		PolicyMode:      policyMode,
+		SecretPathsJSON: string(pathsJSON),
+		CustomPolicyHCL: customHCL,
+		BoundClaimsJSON: string(claimsJSON),
+		TokenPeriod:     formatRoleTokenPeriod(role.Data["token_period"]),
+		Status:          "applied",
+		CreatedAt:       now,
+	}
+	if prev := existingRoles[role.Name]; prev != nil {
+		rec.ID = prev.ID
+		rec.CreatedAt = prev.CreatedAt
+	}
+	if err := db.UpsertRole(ctx, s.DB.Writer, rec, now); err != nil {
+		return err
+	}
+	if err := db.SetRoleStatus(ctx, s.DB.Writer, rec.ID, "applied", now); err != nil {
+		return err
+	}
+	existingRoles[role.Name] = rec
+	return nil
+}
+
+// formatRoleTokenPeriod converts Vault's integer second token_period into a Go duration string.
+func formatRoleTokenPeriod(value any) string {
+	var secs int64
+	switch v := value.(type) {
+	case json.Number:
+		secs, _ = v.Int64()
+	case float64:
+		secs = int64(v)
+	case int64:
+		secs = v
+	case int:
+		secs = int64(v)
+	case string:
+		if d, err := time.ParseDuration(v); err == nil && d >= time.Minute {
+			return v
+		}
+	}
+	if secs <= 0 {
+		return "1h"
+	}
+	if secs%3600 == 0 {
+		return fmt.Sprintf("%dh", secs/3600)
+	}
+	if secs%60 == 0 {
+		return fmt.Sprintf("%dm", secs/60)
+	}
+	return fmt.Sprintf("%ds", secs)
 }

@@ -332,7 +332,14 @@ func TestWorkloadMigrationRoundTrip(t *testing.T) {
 		if _, err := dv.KVReadMigrationData(ctx, "apps/shared/kv", "nested/tree/x+y"); err != nil {
 			t.Fatal(err)
 		}
+		syncedRoles, err := db.ListRoles(ctx, src.DB.Reader, destination.ID)
+		if err != nil || len(syncedRoles) != 1 || syncedRoles[0].RoleName != "demo" || syncedRoles[0].Status != "applied" {
+			t.Fatalf("expected imported role demo to sync to integration_roles: %+v %v", syncedRoles, err)
+		}
 		// Keep the first mount's role and policy absent for the original v1 restore assertions.
+		if _, err := src.DB.Writer.ExecContext(ctx, `DELETE FROM integration_roles WHERE integration_id = ?`, destination.ID); err != nil {
+			t.Fatal(err)
+		}
 		if err := dv.Request(ctx, http.MethodDelete, "auth/workload/role/demo", nil, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -596,5 +603,156 @@ func TestWorkloadAutoCreateMissingKVMount(t *testing.T) {
 	blockedOverlap, err := w.Preview(ctx, actor, "s1", target, "src-vault", "", overlap)
 	if err != nil || blockedOverlap.Token != "" || !slices.Contains(blockedOverlap.Blocked, "目标 Vault 挂载 existing/sub 与现有挂载 existing 路径冲突") {
 		t.Fatalf("expected overlapping mount to be blocked: %+v %v", blockedOverlap, err)
+	}
+}
+
+// TestWorkloadSyncImportedRoleToIntegration verifies imported Vault JWT roles sync to matching cluster_integrations.
+func TestWorkloadSyncImportedRoleToIntegration(t *testing.T) {
+	ctx := t.Context()
+	svc := instance(t, 1)
+	now := svc.DB.Now()
+	vs := &vault.Service{DB: svc.DB, Keys: svc.Keys, Audit: svc.Audit}
+	w := &Workloads{DB: svc.DB, Keys: svc.Keys, Audit: svc.Audit, Vault: vs}
+	actor := audit.Actor{ID: "fixture-admin", Name: "fixture"}
+
+	var (
+		mu          sync.Mutex
+		vaultRole   map[string]any
+		vaultPolicy string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/sys/health":
+			_, _ = io.WriteString(w, `{"initialized":true,"sealed":false,"standby":false}`)
+		case r.URL.Path == "/v1/sys/auth" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+				"jwt-nomad/": map[string]any{"type": "jwt", "accessor": "auth_jwt_target123"},
+				"other-jwt/": map[string]any{"type": "jwt", "accessor": "auth_jwt_other456"},
+			}})
+		case r.URL.Path == "/v1/sys/policies/acl/nomad-demo-web" && r.Method == http.MethodGet:
+			mu.Lock()
+			defer mu.Unlock()
+			if vaultPolicy == "" {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"policy": vaultPolicy}})
+		case r.URL.Path == "/v1/sys/policies/acl/nomad-demo-web" && r.Method == http.MethodPut:
+			var body struct {
+				Policy string `json:"policy"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			vaultPolicy = body.Policy
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/v1/auth/jwt-nomad/role/web" && r.Method == http.MethodGet:
+			mu.Lock()
+			defer mu.Unlock()
+			if vaultRole == nil {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": vaultRole})
+		case r.URL.Path == "/v1/auth/jwt-nomad/role/web" && r.Method == http.MethodPost:
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			vaultRole = body
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/v1/auth/other-jwt/role/extra" && r.Method == http.MethodGet:
+			http.NotFound(w, r)
+		case r.URL.Path == "/v1/auth/other-jwt/role/extra" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	nomadID, vaultID, intID := db.NewID(), db.NewID(), db.NewID()
+	if err := db.InsertCluster(ctx, svc.DB.Writer, &db.Cluster{ID: nomadID, Name: "nomad1", Type: "nomad", Mode: "single", InitState: db.InitInitialized, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertCluster(ctx, svc.DB.Writer, &db.Cluster{ID: vaultID, Name: "vault1", Type: "vault", Mode: "single", PublicAPIURL: server.URL, InitState: db.InitInitialized, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertSSHKey(ctx, svc.DB.Writer, &db.SSHKey{ID: "k", Name: "k", Algorithm: "ed25519", PublicKey: "fixture", PrivateKeyEncrypted: "fixture", Fingerprint: "fp", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Writer.ExecContext(ctx, `INSERT INTO nodes(id,name,host,ssh_user,ssh_key_id,created_at,updated_at) VALUES('n1','n1','127.0.0.1','root','k',?,?)`, db.FormatTime(now), db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertClusterNode(ctx, svc.DB.Writer, &db.ClusterNode{ID: db.NewID(), ClusterID: vaultID, ClusterType: "vault", NodeID: "n1", Role: "voter", APIAddr: server.URL, InstallState: "installed", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	custody := &db.VaultCustody{ClusterID: vaultID, KeyShares: 1, KeyThreshold: 1, UpdatedAt: now}
+	if err := db.InsertCustody(ctx, svc.DB.Writer, custody); err != nil {
+		t.Fatal(err)
+	}
+	custody.Initialized = true
+	var err error
+	if custody.AdminTokenEncrypted, err = svc.Keys.EncryptString("fixture-token", db.VaultAdminTokenAAD(vaultID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveCustody(ctx, svc.DB.Writer, custody, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertIntegration(ctx, svc.DB.Writer, &db.Integration{
+		ID: intID, Name: "demo", Type: integration.TypeNomadVault, SourceClusterID: nomadID, TargetClusterID: vaultID, AuthPath: "jwt-nomad", Status: "applied", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	payload := `{"version":2,"sources":[{"id":"src-vault","name":"src","type":"vault","workload":{"version":2,"auth_mounts":{"jwt-nomad":{"accessor":"auth_jwt_src123","type":"jwt"},"other-jwt":{"accessor":"auth_jwt_other_src","type":"jwt"}},"policies":{"default":"","nomad-demo-web":"path \"secret/data/apps/web\" {\n  capabilities = [\"read\"]\n}\n"},"roles":[{"mount":"jwt-nomad","name":"web","data":{"role_type":"jwt","bound_claims":{"nomad_namespace":"prod","nomad_job_id":"web"},"token_policies":["nomad-demo-web"],"token_period":1800}},{"mount":"other-jwt","name":"extra","data":{"role_type":"jwt","token_policies":["default"]}}]}}]}`
+	if err := snapstore.SealStream(&buf, strings.NewReader(payload), workloadMagic, map[string]int{"version": 2}, ""); err != nil {
+		t.Fatal(err)
+	}
+	bundle := buf.Bytes()
+
+	target := "vault:" + vaultID
+	preview, err := w.Preview(ctx, actor, "s1", target, "src-vault", "", bundle)
+	if err != nil || preview.Token == "" {
+		t.Fatalf("preview failed: %+v %v", preview, err)
+	}
+	res, err := w.Apply(ctx, actor, "s1", target, "src-vault", preview.Token, "", bundle, nil)
+	if err != nil || res.Failed != "" || len(res.Applied) != 3 {
+		t.Fatalf("apply failed: %+v %v", res, err)
+	}
+
+	roles, err := db.ListRoles(ctx, svc.DB.Reader, intID)
+	if err != nil || len(roles) != 1 {
+		t.Fatalf("expected 1 synced integration role, got %+v (%v)", roles, err)
+	}
+	r := roles[0]
+	if r.RoleName != "web" || r.PolicyName != "nomad-demo-web" || r.Status != "applied" || r.TokenPeriod != "30m" || r.SecretPathsJSON != `["secret/apps/web"]` || !strings.Contains(r.BoundClaimsJSON, `"nomad_namespace":"prod"`) || !strings.Contains(r.CustomPolicyHCL, `secret/data/apps/web`) {
+		t.Fatalf("unexpected synced role fields: %+v", r)
+	}
+
+	// Overwriting an existing role updates the existing row in place rather than failing uniqueness.
+	bundle2 := func() []byte {
+		var b bytes.Buffer
+		p := `{"version":2,"sources":[{"id":"src-vault","name":"src","type":"vault","workload":{"version":2,"auth_mounts":{"jwt-nomad":{"accessor":"auth_jwt_src123","type":"jwt"}},"policies":{"nomad-demo-web":"path \"secret/data/apps/web-v2\" {\n  capabilities = [\"read\"]\n}\n"},"roles":[{"mount":"jwt-nomad","name":"web","data":{"role_type":"jwt","bound_claims":{"nomad_namespace":"staging"},"token_policies":["nomad-demo-web"],"token_period":7200}}]}}]}`
+		if err := snapstore.SealStream(&b, strings.NewReader(p), workloadMagic, map[string]int{"version": 2}, ""); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}()
+	preview2, err := w.Preview(ctx, actor, "s1", target, "src-vault", "", bundle2)
+	if err != nil || preview2.Token == "" {
+		t.Fatalf("second preview failed: %+v %v", preview2, err)
+	}
+	res2, err := w.Apply(ctx, actor, "s1", target, "src-vault", preview2.Token, "", bundle2, []string{"policy:nomad-demo-web", "role:jwt-nomad/web"})
+	if err != nil || res2.Failed != "" {
+		t.Fatalf("overwrite apply failed: %+v %v", res2, err)
+	}
+	roles2, err := db.ListRoles(ctx, svc.DB.Reader, intID)
+	if err != nil || len(roles2) != 1 || roles2[0].ID != r.ID || roles2[0].TokenPeriod != "2h" || roles2[0].SecretPathsJSON != `["secret/apps/web-v2"]` {
+		t.Fatalf("expected updated existing role row, got %+v (%v)", roles2, err)
 	}
 }

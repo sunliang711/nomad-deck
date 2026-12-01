@@ -21,7 +21,7 @@
 - Nomad 纯 Client 节点显示管理员快捷登录入口，并应用集群 UI 开关、环境标签与 Vault 链接配置。
 
 ### Changed
-- 内置「备份到SafeKeep」定时备份任务默认每周日 01:30（`30 1 * * 0`）执行一次，未手动修改过周期的已有实例在升级时同步更新。
+- 内置「备份到SafeKeep」定时备份任务默认使用每周一 00:00（`weekly` / `0 0 * * 1`）计划执行一次，未手动修改过周期的已有实例在升级时同步更新。
 - 环境迁移默认勾选 Nomad Job 当前定义、Vault KV v2 当前值、Vault JWT Role 和关联 Policy。内置定时备份任务名称为「备份到SafeKeep」。
 - 控制面迁移与 SafeKeep 定时备份使用可选数据范围，至少勾选一项。Nomad Job 当前定义、选定的 Vault KV v2 当前值、JWT Role 及其 Policy 与所选控制面数据一起打包为 `.ndbundle`。
 - Job 运行态「实例副本 · Allocations」列表默认按创建时间倒序排列（创建时间相同时依次按修改时间、创建/修改索引及 ID 倒序），最新创建的副本排在最前。

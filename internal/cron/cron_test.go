@@ -605,7 +605,7 @@ func TestSafeKeepBackupDefaultWeeklySchedule(t *testing.T) {
 	}
 
 	j := jobByKey(t, s, db.SafeKeepBackupJobKey)
-	if j.Name != db.SafeKeepBackupJobName || j.ScheduleType != "cron" || j.CronExpr != "30 1 * * 0" {
+	if j.Name != db.SafeKeepBackupJobName || j.ScheduleType != "weekly" || j.CronExpr != "0 0 * * 1" {
 		t.Fatalf("unexpected SafeKeep backup default job: %+v", j)
 	}
 

@@ -56,7 +56,7 @@ var Builtins = []BuiltinDef{
 	{"vault_token_renew", "Vault 运维 Token 续租", "自动续租 Vault 运维 Token，防止托管运维权限过期。", "cron", "0 */6 * * *", 300},
 	{"vault_auto_unseal_watch", "Vault 自动解封巡检", "巡检已启用自动解封的 Vault 节点并在重启密封后自动解封。", "cron", "*/2 * * * *", 300},
 	{"raft_snapshot_backup", "集群 Raft 快照备份", "定期采集 Nomad 与 Vault 集群 Raft 状态快照并按策略清理旧快照。", "cron", "0 3 * * *", 1800},
-	{db.SafeKeepBackupJobKey, db.SafeKeepBackupJobName, "将控制面数据库与集群快照打包加密，同步至 SafeKeep 灾备目标。", "cron", "30 1 * * 0", 1800},
+	{db.SafeKeepBackupJobKey, db.SafeKeepBackupJobName, "将控制面数据库与集群快照打包加密，同步至 SafeKeep 灾备目标。", "weekly", "0 0 * * 1", 1800},
 	{"self_update_check", "NomadDeck 新版本检查", "检查 GitHub Release 新版本并更新仪表盘新版本提示状态。", "cron", "0 */6 * * *", 300},
 	{"system_proxy_check", "系统代理连通性检测", "定时通过已配置的系统代理探测 HashiCorp、Docker 与 GitHub 目标连通性及出口 IP。", "cron", "*/30 * * * *", 300},
 	{"cleanup_audit_logs", "审计日志清理", "按保留时长清理过期的审计日志记录。", "cron", "0 2 * * *", 600},

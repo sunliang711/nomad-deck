@@ -728,7 +728,7 @@ NomadDeck 在管理端内集成 Nomad 原生 Web UI 的常用查看与操作能�
 | `vault_token_renew` | `0 */6 * * *`（每 6 小时） | 续租各 Vault 集群的 orphan 周期性运维 Admin Token 并刷新 `admin_token_expires_at`；续租失败时立即告警，不自动执行 `generate-root` 应急流程 |
 | `vault_auto_unseal_watch` | `*/2 * * * *`（每 2 分钟） | 扫描开启 `auto_unseal_by_deck`、未处于维护模式且 `unseal_suppressed_reason` 为空的 Vault 集群，逐台直连 `api_addr` 探测并自动解封 Sealed 节点 |
 | `raft_snapshot_backup` | `0 3 * * *`（每日 03:00） | 以共享模式加集群锁，对已启用的 Nomad / Vault 集群执行 Raft Snapshot 导出（**Nomad 使用 `GET /v1/operator/snapshot`，Vault 使用 `GET /v1/sys/storage/raft/snapshot`**），校验 HTTP 200 与流完整性后加密落盘并写入 `cluster_snapshots`（记录 `product_version`、`seal_generation`、`credential_generation`）；随后将同一快照以备份口令封装为可移植归档，写入全部已配置的灾备备份目标并回读校验（见 5.10）；按保留份数轮转清理时与下载/恢复任务互斥 |
-| `control_plane_backup` | `30 1 * * 0`（每周日 01:30） | 生成以备份口令加密的控制面灾备包（`.ndbundle`），写入全部已配置的备份目标并回读校验，按目标轮转清理（见 5.10） |
+| `control_plane_backup` | `0 0 * * 1`（每周一 00:00） | 生成以备份口令加密的控制面灾备包（`.ndbundle`），写入全部已配置的备份目标并回读校验，按目标轮转清理（见 5.10） |
 | `self_update_check` | `0 */6 * * *`（每 6 小时） | 查询 NomadDeck 自身 GitHub Release 最新正式版，有新版本时在仪表盘与「版本与升级」页提示；仅检查不安装 |
 | `cleanup_audit_logs` | `0 2 * * *`（每日 02:00） | 清理超过保留天数（默认 90 天）的审计日志 |
 | `cleanup_operation_logs` | `30 2 * * *`（每日 02:30） | 清理超过保留天数（默认 60 天）的运维任务步骤日志与 Cron 执行记录 |

@@ -125,7 +125,7 @@ func TestMigrationSafeKeepBackupWeekly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate an existing DB with the legacy daily default before migration 14.
+	// Simulate an existing DB with the legacy daily default before migrations 14 and 15.
 	now := d.Now()
 	if err := InsertCronJob(ctx, d.Writer, &CronJob{
 		ID: "sk1", JobKey: SafeKeepBackupJobKey, Name: SafeKeepBackupJobName,
@@ -135,7 +135,7 @@ func TestMigrationSafeKeepBackupWeekly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 14`); err != nil {
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN (14, 15)`); err != nil {
 		t.Fatal(err)
 	}
 	_ = d.Close()
@@ -148,16 +148,41 @@ func TestMigrationSafeKeepBackupWeekly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CronExpr != "30 1 * * 0" || got.ScheduleType != "cron" || !got.NextRunAt.IsZero() {
-		t.Fatalf("expected legacy daily default to migrate to weekly, got %+v", got)
+	if got.CronExpr != "0 0 * * 1" || got.ScheduleType != "weekly" || !got.NextRunAt.IsZero() {
+		t.Fatalf("expected legacy daily default to migrate to weekly preset, got %+v", got)
 	}
 
-	// Custom user schedules must be preserved when migration 14 runs.
+	// Upgrading from 30 1 * * 0 (migration 14) must also switch to the weekly Monday preset.
+	got.ScheduleType = "cron"
+	got.CronExpr = "30 1 * * 0"
+	got.NextRunAt = now.Add(time.Hour)
+	if err := UpdateCronJob(ctx, d.Writer, got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 15`); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = GetCronJobByKey(ctx, d.Reader, SafeKeepBackupJobKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CronExpr != "0 0 * * 1" || got.ScheduleType != "weekly" || !got.NextRunAt.IsZero() {
+		t.Fatalf("expected Sunday cron default to migrate to weekly preset, got %+v", got)
+	}
+
+	// Custom user schedules must be preserved when migration 15 runs.
+	got.ScheduleType = "cron"
 	got.CronExpr = "0 4 * * 5"
 	if err := UpdateCronJob(ctx, d.Writer, got); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 14`); err != nil {
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 15`); err != nil {
 		t.Fatal(err)
 	}
 	_ = d.Close()

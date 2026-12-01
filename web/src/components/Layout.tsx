@@ -2,13 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
-  ArchiveRestore,
   ArrowUpCircle,
   Bell,
   Boxes,
   ChevronRight,
   Clock,
-  FileCode2,
   LayoutDashboard,
   Link2,
   LogOut,
@@ -19,8 +17,10 @@ import {
   Server,
   Settings,
   Shield,
+  SquarePlay,
   Users,
   X,
+  createLucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
@@ -54,6 +54,13 @@ function DockerIcon({ className }: { className?: string }) {
   );
 }
 
+const MigrationIcon = createLucideIcon('Migration', [
+  ['rect', { x: '2', y: '3', width: '20', height: '5', rx: '1', key: 'lid' }],
+  ['path', { d: 'M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8', key: 'box' }],
+  ['path', { d: 'M8 14.5h8', key: 'arrow-shaft' }],
+  ['path', { d: 'm12.5 11 3.5 3.5-3.5 3.5', key: 'arrowhead' }],
+]);
+
 const navItems = [
   { to: '/', label: '总览仪表盘', labelEn: 'Dashboard', icon: LayoutDashboard, group: 'workspace' },
   { to: '/infra', label: '基础设施', labelEn: 'Infrastructure', icon: Server, group: 'workspace' },
@@ -61,10 +68,10 @@ const navItems = [
   { to: '/nomad', label: 'Nomad 集群', labelEn: 'Nomad Clusters', icon: Boxes, group: 'workspace' },
   { to: '/vault', label: 'Vault 集群', labelEn: 'Vault Clusters', icon: Shield, group: 'workspace' },
   { to: '/integrations', label: '集群联动', labelEn: 'Integrations', icon: Link2, group: 'workspace' },
-  { to: '/jobs', label: 'Job 中心', labelEn: 'Job Center', icon: FileCode2, group: 'workspace' },
+  { to: '/jobs', label: 'Job 中心', labelEn: 'Job Center', icon: SquarePlay, group: 'workspace' },
   { to: '/cron', label: '定时任务', labelEn: 'Cron Jobs', icon: Clock, group: 'admin' },
   { to: '/audit', label: '审计日志', labelEn: 'Audit Logs', icon: ScrollText, group: 'admin' },
-  { to: '/migration-backup', label: '环境迁移', labelEn: 'Migration', icon: ArchiveRestore, group: 'admin' },
+  { to: '/migration-backup', label: '环境迁移', labelEn: 'Migration', icon: MigrationIcon, group: 'admin' },
   { to: '/settings', label: '系统设置', labelEn: 'Settings', icon: Settings, group: 'admin' },
   { to: '/accounts', label: '账号与会话', labelEn: 'Accounts & Sessions', icon: Users, group: 'admin' },
   { to: '/version', label: '版本与升级', labelEn: 'Version & Upgrade', icon: ArrowUpCircle, group: 'admin' },

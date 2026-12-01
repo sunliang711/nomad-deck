@@ -336,6 +336,14 @@ EOT
       sticky = true
     }
 
+    # 建议生产环境将 /acme 挂载为 Host Volume 持久化 acme.json，避免重调度重复签发证书触发 CA 限流：
+    # 在「Nomad 集群 → 节点插件与配置」创建如 traefik_acme 后，取消下方 volume 与 task 内 volume_mount 注释，并移除 volumes 中的 "local/acme:/acme"
+    # volume "traefik_acme" {
+    #   type      = "host"
+    #   source    = "traefik_acme"
+    #   read_only = false
+    # }
+
     service {
       name     = "traefik"
       port     = "web"
@@ -365,11 +373,19 @@ EOT
         volumes = [
           "local/traefik.yml:/etc/traefik/traefik.yml",
           "local/dynamic.yml:/etc/traefik/dynamic.yml",
+          # 建议生产环境改用 Host Volume 挂载 /acme 持久化证书（见上方 volume 与下方 volume_mount 注释）
           "local/acme:/acme",
           # Optional: mount Nomad CA for strict TLS verification with providers.nomad:
           # "/opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem:/etc/ssl/nomad-ca.pem:ro",
         ]
       }
+
+      # Optional: mount Host Volume to /acme (pair with group volume "traefik_acme" above, and remove "local/acme:/acme"):
+      # volume_mount {
+      #   volume      = "traefik_acme"
+      #   destination = "/acme"
+      #   read_only   = false
+      # }
 
       # Optional: inject NOMAD_TOKEN and ALICLOUD_ACCESS_KEY/SECRET_KEY from Vault (Role "traefik"):
       # vault {

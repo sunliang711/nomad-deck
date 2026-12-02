@@ -476,3 +476,107 @@ func TestDockerInspectScriptSurfacesErrors(t *testing.T) {
 		t.Fatalf("dedupInspectStderr(err2) = %q, want %q", dedupInspectStderr(err2.String()), errMsg)
 	}
 }
+
+// 通过隔离的 Docker 命令替身验证实际执行分支，避免触碰宿主机资源。
+func TestDockerSelectiveCleanupGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		mode         string
+		input        DockerPruneInput
+		want         string
+		wantError    bool
+		wantMutation bool
+	}{
+		{"unused volume", "unused", DockerPruneInput{Volumes: []string{"data"}}, "volume\tremoved\tdata", false, true},
+		{"stopped container reference", "referenced", DockerPruneInput{Volumes: []string{"data"}}, "volume\tskipped\tdata\treferenced", false, false},
+		{"unknown references", "references_failed", DockerPruneInput{Volumes: []string{"data"}}, "volume\tfailed\tdata\treference_check_failed", true, false},
+		{"unknown volume", "inspect_failed", DockerPruneInput{Volumes: []string{"data"}}, "volume\tfailed\tdata\tinspection_failed", true, false},
+		{"external driver", "external", DockerPruneInput{Volumes: []string{"data"}}, "volume\tskipped\tdata\tunsupported_driver", false, false},
+		{"volume became busy", "remove_failed", DockerPruneInput{Volumes: []string{"data"}}, "volume\tfailed\tdata\tremove_failed", true, true},
+		{"running container", "running", DockerPruneInput{Containers: []string{"abcdef123456"}}, "container\tskipped\tabcdef123456\tactive_or_unknown_state", false, false},
+		{"paused container", "paused", DockerPruneInput{Containers: []string{"abcdef123456"}}, "container\tskipped\tabcdef123456\tactive_or_unknown_state", false, false},
+		{"stopped container", "exited", DockerPruneInput{Containers: []string{"abcdef123456"}}, "container\tremoved\tabcdef123456", false, true},
+		{"image reference", "referenced", DockerPruneInput{Images: []string{"redis:7"}}, "image\tskipped\tredis:7\treferenced", false, false},
+		{"image check failed", "references_failed", DockerPruneInput{Images: []string{"redis:7"}}, "image\tfailed\tredis:7\treference_check_failed", true, false},
+		{"unused image", "unused", DockerPruneInput{Images: []string{"redis:7"}}, "image\tremoved\tredis:7", false, true},
+		{"partial failure continues", "image_failed", DockerPruneInput{Images: []string{"redis:7"}, Volumes: []string{"data"}}, "Cleanup summary: removed=1 skipped=0 failed=1", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fake := `#!/bin/sh
+case "$1 $2" in
+  'system df') exit 0 ;;
+  'volume inspect')
+    if [ "$ND_MODE" = inspect_failed ]; then exit 1; fi
+    if [ "$ND_MODE" = external ]; then echo nfs; else echo local; fi ;;
+  'container inspect') echo "$ND_MODE" ;;
+  'image inspect') echo sha256:abc123 ;;
+  'ps -aq')
+    if [ "$ND_MODE" = references_failed ]; then exit 1; fi
+    if [ "$ND_MODE" = referenced ]; then echo abcdef123456; fi ;;
+  'volume rm'|'container rm'|'image rm')
+    echo "$*" >> "$ND_MUTATIONS"
+    if [ "$ND_MODE" = remove_failed ]; then exit 1; fi
+    if [ "$ND_MODE" = image_failed ] && [ "$1" = image ]; then exit 1; fi ;;
+  *) echo "Unexpected command: $*" >&2; exit 42 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0700); err != nil {
+				t.Fatal(err)
+			}
+			mutations := filepath.Join(dir, "mutations")
+			cmd := exec.Command("sh", "-c", buildDockerPruneScript(tc.input))
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "ND_MODE="+tc.mode, "ND_MUTATIONS="+mutations)
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error=%v output=%s", err, out)
+			}
+			if !strings.Contains(string(out), tc.want) {
+				t.Fatalf("missing %q in %s", tc.want, out)
+			}
+			results := parseDockerCleanupResults(string(out))
+			if len(results) != len(tc.input.Images)+len(tc.input.Containers)+len(tc.input.Volumes) {
+				t.Fatalf("incomplete structured results: %+v", results)
+			}
+			calls, readErr := os.ReadFile(mutations)
+			if tc.wantMutation != (readErr == nil && len(calls) > 0) {
+				t.Fatalf("unexpected mutations: %s (error=%v)", calls, readErr)
+			}
+			if strings.Contains(string(calls), " -f") || strings.Contains(string(calls), " -v") {
+				t.Fatalf("unsafe flags: %s", calls)
+			}
+		})
+	}
+}
+
+func TestDockerCleanupTargetValidation(t *testing.T) {
+	for _, tc := range []struct {
+		target string
+		volume bool
+	}{
+		{"--force", true}, {"data;id", true}, {"../data", true}, {"data/name", true}, {"", true},
+		{"--force", false}, {"not-a-container", false}, {"abc123", false},
+	} {
+		pattern := reDockerContainerID
+		if tc.volume {
+			pattern = reDockerVolumeName
+		}
+		if _, err := validateDockerResourceTargets([]string{tc.target}, pattern); err == nil {
+			t.Errorf("accepted %q", tc.target)
+		}
+	}
+	got, err := validateDockerResourceTargets([]string{" data ", "data", "cache-vol_1.2"}, reDockerVolumeName)
+	if err != nil || !slices.Equal(got, []string{"data", "cache-vol_1.2"}) {
+		t.Fatalf("got=%v error=%v", got, err)
+	}
+}
+
+func TestDockerVolumeUnknownLinks(t *testing.T) {
+	raw := "__ND_VOLUMES__\n" + `{"Name":"unknown","Driver":"local"}` + "\n" + `{"Name":"invalid","Driver":"local"}` + "\n" + `{"Name":"free","Driver":"local"}` + "\n__ND_DF_VOLUMES__\ninvalid\tbad\t1MB\nfree\t0\t1MB\n"
+	got := parseDockerInspectOutput(raw)
+	for _, v := range got.Volumes {
+		if v.LinksKnown != (v.Name == "free") {
+			t.Errorf("incorrect link certainty: %+v", v)
+		}
+	}
+}

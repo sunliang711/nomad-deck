@@ -133,11 +133,18 @@ func (a *API) inspectDocker(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) pruneDocker(w http.ResponseWriter, r *http.Request) {
-	var in nomad.DockerPruneInput
+	var in struct {
+		nomad.DockerPruneInput
+		CurrentPassword string `json:"current_password"`
+	}
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	t, err := a.Nomad.PruneDocker(r.Context(), a.actor(r), chi.URLParam(r, "id"), in)
+	// 卷删除必须验证当前登录账号，密码不进入任务参数和审计记录。
+	if len(in.Volumes) > 0 && !a.verifyPassword(w, r, in.CurrentPassword) {
+		return
+	}
+	t, err := a.Nomad.PruneDocker(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.DockerPruneInput)
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

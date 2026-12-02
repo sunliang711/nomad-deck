@@ -24,6 +24,7 @@ export interface InspectVolume {
   mountpoint?: string;
   scope?: string;
   links: number;
+  links_known?: boolean;
   size: string;
   size_bytes: number;
 }
@@ -116,6 +117,24 @@ export function isImageSelectable(img: InspectImage, pruneStoppedContainers: boo
   return true;
 }
 
+export function isContainerSelectable(container: InspectContainer): boolean {
+  return ['exited', 'created', 'dead'].includes(container.state.toLowerCase());
+}
+
+/** 镜像的所有停止容器引用都必须明确选中，才能联动清理。 */
+export function isImageCleanupSelectable(img: InspectImage, selectedContainers: InspectContainer[]): boolean {
+  const kind = imageUsageStatus(img);
+  if (kind === 'running') return false;
+  if (kind !== 'stopped') return true;
+  if (!img.stopped_containers?.length) return false;
+  const names = new Set(selectedContainers.filter(isContainerSelectable).map((c) => c.name || c.id));
+  return img.stopped_containers.every((name) => names.has(name));
+}
+
+export function isVolumeSelectable(volume: InspectVolume): boolean {
+  return volume.driver === 'local' && volume.links_known === true && volume.links === 0;
+}
+
 export interface ImageSizeSummary {
   count: number;
   rawBytes: number;
@@ -181,7 +200,7 @@ export function summarizeVolumes(volumes: InspectVolume[]): {
   let unlinkedCount = 0;
   let totalBytes = 0;
   for (const v of volumes) {
-    if ((v.links || 0) <= 0) unlinkedCount += 1;
+    if (v.links_known === true && v.links === 0) unlinkedCount += 1;
     totalBytes += Math.max(0, Number(v.size_bytes || 0));
   }
   return {

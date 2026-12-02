@@ -7,6 +7,9 @@ import {
   imageUsageStatus,
   isDanglingImage,
   isImageSelectable,
+  isImageCleanupSelectable,
+  isContainerSelectable,
+  isVolumeSelectable,
   summarizeImages,
   summarizeSelectedImages,
   summarizeVolumes,
@@ -115,11 +118,40 @@ describe('dockerInspect helpers', () => {
 
   it('summarizes volume counts, unlinked volumes, and total bytes', () => {
     const summary = summarizeVolumes([
-      { name: 'pg-data', driver: 'local', links: 1, size: '240MB', size_bytes: 240_000_000 },
-      { name: 'orphan-cache', driver: 'local', links: 0, size: '120MB', size_bytes: 120_000_000 },
+      { name: 'pg-data', driver: 'local', links: 1, links_known: true, size: '240MB', size_bytes: 240_000_000 },
+      { name: 'orphan-cache', driver: 'local', links: 0, links_known: true, size: '120MB', size_bytes: 120_000_000 },
     ]);
     assert.equal(summary.count, 2);
     assert.equal(summary.unlinkedCount, 1);
     assert.equal(summary.totalBytes, 360_000_000);
+  });
+});
+
+
+describe('explicit cleanup selection', () => {
+  it('requires every stopped container reference to be selected', () => {
+    const image = { id: 'abc', repository: 'app', tag: 'latest', in_use: true, stopped_containers: ['old-a', 'old-b'] };
+    const a = { id: 'aaa', name: 'old-a', state: 'exited' };
+    const b = { id: 'bbb', name: 'old-b', state: 'created' };
+    assert.equal(isImageCleanupSelectable(image, []), false);
+    assert.equal(isImageCleanupSelectable(image, [a]), false);
+    assert.equal(isImageCleanupSelectable(image, [a, b]), true);
+    assert.equal(isImageCleanupSelectable({ ...image, running_containers: ['live'] }, [a, b]), false);
+    assert.equal(isImageCleanupSelectable({ ...image, stopped_containers: [] }, [a, b]), false);
+  });
+
+  it('never selects active or unknown container states', () => {
+    for (const state of ['running', 'paused', 'restarting', 'removing', '', 'unknown']) assert.equal(isContainerSelectable({ state }), false);
+    for (const state of ['exited', 'created', 'dead']) assert.equal(isContainerSelectable({ state }), true);
+  });
+
+  it('requires confirmed zero links and a local volume driver', () => {
+    const volume = { name: 'data', driver: 'local', links: 0, links_known: true };
+    assert.equal(isVolumeSelectable(volume), true);
+    assert.equal(isVolumeSelectable({ ...volume, links_known: false }), false);
+    assert.equal(isVolumeSelectable({ ...volume, links_known: undefined }), false);
+    assert.equal(isVolumeSelectable({ ...volume, links: 1 }), false);
+    assert.equal(isVolumeSelectable({ ...volume, driver: 'nfs' }), false);
+    assert.equal(summarizeVolumes([{ ...volume, links_known: false }]).unlinkedCount, 0);
   });
 });

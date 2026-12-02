@@ -15,7 +15,6 @@ import {
   Search,
   Server as ServerIcon,
   ShieldAlert,
-  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { apiGet, apiPost, apiPut } from '../lib/api';
@@ -25,7 +24,9 @@ import {
   imageTargetRef,
   imageUsageStatus,
   isDanglingImage,
-  isImageSelectable,
+  isImageCleanupSelectable,
+  isContainerSelectable,
+  isVolumeSelectable,
   summarizeImages,
   summarizeSelectedImages,
   summarizeVolumes,
@@ -60,6 +61,7 @@ import {
   Input,
   LoadingState,
   PageHeader,
+  PasswordConfirmModal,
   SectionTabs,
   Select,
   StatusBadge,
@@ -67,7 +69,24 @@ import {
 } from '../components/UI';
 
 type DockerTab = 'hosts' | 'clusters' | DockerHostTab;
-type DiskDetails = 'images' | 'containers' | 'local-volumes';
+type DiskDetails = 'images' | 'containers' | 'local-volumes' | 'build-cache';
+
+interface CleanupPlan {
+  nodeId: string;
+  nodeName: string;
+  images: string[];
+  containers: string[];
+  volumes: string[];
+  buildCache: boolean;
+  description: string;
+}
+
+interface CleanupResult {
+  kind: string;
+  status: string;
+  target: string;
+  reason: string;
+}
 
 interface UpgradePlanItem {
   node_id: string;
@@ -97,7 +116,7 @@ export function DockerPage() {
 function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const { isAdmin } = useAuth();
   const { locale, tr } = useI18n();
-  const { openTask } = useOpsDrawer();
+  const { openTask, tasks, refreshTasks } = useOpsDrawer();
   const askConfirm = useConfirm();
   const toast = useToast();
   const navigate = useNavigate();
@@ -125,15 +144,19 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const [diskDetails, setDiskDetails] = useState<Partial<Record<DiskDetails, boolean>>>({});
   const [pruneOpts, setPruneOpts] = useState({
     build_cache: false,
-    stopped_containers: false,
   });
   const [selectedImageRefs, setSelectedImageRefs] = useState<Set<string>>(() => new Set());
-  const [imageFilter, setImageFilter] = useState<'all' | 'cleanable' | 'dangling'>('cleanable');
+  const [imageFilter, setImageFilter] = useState<'all' | 'cleanable' | 'dangling'>('all');
   const [imageQuery, setImageQuery] = useState('');
   const [pruneBusy, setPruneBusy] = useState(false);
   const lastInspectNodeRef = useRef<string>('');
-  const stoppedContainersOptRef = useRef<boolean>(false);
-  stoppedContainersOptRef.current = pruneOpts.stopped_containers;
+  const [selectedContainerIDs, setSelectedContainerIDs] = useState<Set<string>>(() => new Set());
+  const [selectedVolumeNames, setSelectedVolumeNames] = useState<Set<string>>(() => new Set());
+  const [pendingPrune, setPendingPrune] = useState<CleanupPlan | null>(null);
+  const [pruneTask, setPruneTask] = useState<{ id: string; nodeId: string } | null>(null);
+  const [lastCleanup, setLastCleanup] = useState<{ id: string; nodeId: string; status: string; results: CleanupResult[]; error?: string } | null>(null);
+  const activeNodeRef = useRef(nodeId);
+  activeNodeRef.current = nodeId;
 
   // Cluster policy & rolling upgrade
   const [selectedClusterId, setSelectedClusterId] = useState<string>(() => searchParams.get('cluster') || '');
@@ -232,37 +255,35 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
         const next: InspectResult | null = res.inspect || null;
         const imgs = next?.images || [];
         const isSameNodeRefresh = lastInspectNodeRef.current === targetNodeId;
-        const allowStopped = stoppedContainersOptRef.current;
+        if (activeNodeRef.current !== targetNodeId) return;
 
         lastInspectNodeRef.current = next?.node_id || targetNodeId;
         setInspectData(next);
         setSelectedImageRefs((cur) => {
-          if (!isSameNodeRefresh) {
-            return new Set(
-              imgs
-                .filter((img) => isDanglingImage(img) && isImageSelectable(img, allowStopped))
-                .map((img) => imageTargetRef(img))
-                .filter(Boolean),
-            );
-          }
-          const validRefs = new Set(
-            imgs
-              .filter((img) => isImageSelectable(img, allowStopped))
-              .map((img) => imageTargetRef(img))
-              .filter(Boolean),
-          );
+          if (!isSameNodeRefresh) return new Set();
+          const validRefs = new Set(imgs.map(imageTargetRef));
           return new Set(Array.from(cur).filter((ref) => validRefs.has(ref)));
         });
+        setSelectedContainerIDs((cur) => new Set(isSameNodeRefresh
+          ? (next?.containers || []).filter((c) => cur.has(c.id) && isContainerSelectable(c)).map((c) => c.id)
+          : []));
+        setSelectedVolumeNames((cur) => new Set(isSameNodeRefresh
+          ? (next?.volumes || []).filter((v) => cur.has(v.name) && isVolumeSelectable(v)).map((v) => v.name)
+          : []));
         if (!isSameNodeRefresh) {
           setDiskDetails({});
-          setImageFilter('cleanable');
+          setImageFilter('all');
+          setPruneOpts({ build_cache: false });
+          setPendingPrune(null);
+          setLastCleanup(null);
           setImageQuery('');
         }
       } catch (ex: any) {
+        if (activeNodeRef.current !== targetNodeId) return;
         setInspectErr(ex?.message || tr('采集宿主机 Docker 运行时状态失败', 'Failed to inspect host Docker runtime'));
         setInspectData(null);
       } finally {
-        setInspectLoading(false);
+        if (activeNodeRef.current === targetNodeId) setInspectLoading(false);
       }
     },
     [tr],
@@ -341,32 +362,61 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const inspectImages = inspectData?.images || [];
   const inspectVolumes = inspectData?.volumes || [];
 
+  const selectedContainers = useMemo(
+    () => (inspectData?.containers || []).filter((c) => selectedContainerIDs.has(c.id) && isContainerSelectable(c)),
+    [inspectData?.containers, selectedContainerIDs],
+  );
+  const selectedVolumes = useMemo(
+    () => inspectVolumes.filter((v) => selectedVolumeNames.has(v.name) && isVolumeSelectable(v)),
+    [inspectVolumes, selectedVolumeNames],
+  );
+  const cleanupLocked = pruneBusy || !!pruneTask || !!pendingPrune || inspectLoading || !!inspectData?.inspect_error;
+  const imageSelectable = (img: InspectImage) => isImageCleanupSelectable(img, selectedContainers);
+
+  // 取消容器选择后，同时取消依赖这些容器的镜像选择。
+  useEffect(() => {
+    const refs = new Set(inspectImages.filter((img) => isImageCleanupSelectable(img, selectedContainers)).map(imageTargetRef));
+    setSelectedImageRefs((cur) => {
+      const next = new Set([...cur].filter((ref) => refs.has(ref)));
+      return next.size === cur.size ? cur : next;
+    });
+  }, [inspectData?.images, selectedContainers]);
+
+  useEffect(() => {
+    if (!pruneTask) return;
+    const task = tasks.find((t) => t.id === pruneTask.id);
+    if (!task || ['pending', 'running', 'scheduled'].includes(task.status)) return;
+    setPruneTask(null);
+    if (activeNodeRef.current === pruneTask.nodeId) {
+      setSelectedImageRefs(new Set());
+      setSelectedContainerIDs(new Set());
+      setSelectedVolumeNames(new Set());
+      setPruneOpts({ build_cache: false });
+      void runInspect(pruneTask.nodeId);
+      setLastCleanup({ ...pruneTask, status: task.status, results: [], error: task.error_message });
+      void apiGet(`/api/v1/operations/${pruneTask.id}`).then((res) => {
+        if (activeNodeRef.current === pruneTask.nodeId) setLastCleanup({ ...pruneTask, status: task.status, results: res.operation?.intent?.cleanup_results || [], error: res.operation?.error_message });
+      }).catch(() => {});
+    }
+  }, [tasks, pruneTask, runInspect]);
+
   const allImagesSummary = useMemo(() => summarizeImages(inspectImages), [inspectImages]);
   const selectedImagesSummary = useMemo(
     () => summarizeSelectedImages(inspectImages, selectedImageRefs),
     [inspectImages, selectedImageRefs],
   );
   const danglingImages = useMemo(
-    () => inspectImages.filter((img) => isDanglingImage(img) && isImageSelectable(img, pruneOpts.stopped_containers)),
-    [inspectImages, pruneOpts.stopped_containers],
+    () => inspectImages.filter((img) => isDanglingImage(img) && isImageCleanupSelectable(img, selectedContainers)),
+    [inspectImages, selectedContainers],
   );
   const cleanableImages = useMemo(
-    () => inspectImages.filter((img) => isImageSelectable(img, pruneOpts.stopped_containers)),
-    [inspectImages, pruneOpts.stopped_containers],
+    () => inspectImages.filter((img) => isImageCleanupSelectable(img, selectedContainers)),
+    [inspectImages, selectedContainers],
   );
-  const cleanableImagesSummary = useMemo(() => summarizeImages(cleanableImages), [cleanableImages]);
   const volumeSummary = useMemo(() => summarizeVolumes(inspectVolumes), [inspectVolumes]);
 
-  const dfImagesRow = useMemo(
-    () => (inspectData?.disk_usage || []).find((r) => r.type.toLowerCase() === 'images'),
-    [inspectData?.disk_usage],
-  );
   const dfBuildCacheRow = useMemo(
     () => (inspectData?.disk_usage || []).find((r) => r.type.toLowerCase() === 'build cache'),
-    [inspectData?.disk_usage],
-  );
-  const dfContainersRow = useMemo(
-    () => (inspectData?.disk_usage || []).find((r) => r.type.toLowerCase() === 'containers'),
     [inspectData?.disk_usage],
   );
   const dfLocalVolumesRow = useMemo(
@@ -374,15 +424,10 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     [inspectData?.disk_usage],
   );
 
-  const stoppedContainerCount = useMemo(
-    () => (inspectData?.containers || []).filter((c) => c.state.toLowerCase() !== 'running').length,
-    [inspectData?.containers],
-  );
-
   const visibleImages = useMemo(() => {
     const q = imageQuery.trim().toLowerCase();
     return inspectImages.filter((img) => {
-      if (imageFilter === 'cleanable' && !isImageSelectable(img, pruneOpts.stopped_containers)) return false;
+      if (imageFilter === 'cleanable' && !isImageCleanupSelectable(img, selectedContainers)) return false;
       if (imageFilter === 'dangling' && !isDanglingImage(img)) return false;
       if (!q) return true;
       return (
@@ -391,15 +436,15 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
         img.id.toLowerCase().includes(q)
       );
     });
-  }, [inspectImages, imageFilter, imageQuery, pruneOpts.stopped_containers]);
+  }, [inspectImages, imageFilter, imageQuery, selectedContainers]);
 
   const visibleSelectableRefs = useMemo(
     () =>
       visibleImages
-        .filter((img) => isImageSelectable(img, pruneOpts.stopped_containers))
+        .filter((img) => isImageCleanupSelectable(img, selectedContainers))
         .map((img) => imageTargetRef(img))
         .filter(Boolean),
-    [visibleImages, pruneOpts.stopped_containers],
+    [visibleImages, selectedContainers],
   );
 
   const allVisibleSelectableChecked =
@@ -426,77 +471,53 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     });
   };
 
-  const handleStoppedContainersToggle = (checked: boolean) => {
-    setPruneOpts((p) => ({ ...p, stopped_containers: checked }));
-    if (!checked) {
-      setSelectedImageRefs((prev) => {
-        const stoppedOnlyRefs = new Set(
-          inspectImages
-            .filter((img) => imageUsageStatus(img) === 'stopped')
-            .map((img) => imageTargetRef(img)),
-        );
-        if (stoppedOnlyRefs.size === 0) return prev;
-        const next = new Set<string>();
-        for (const ref of prev) {
-          if (!stoppedOnlyRefs.has(ref)) next.add(ref);
-        }
-        return next;
+  const submitPrune = async (plan: CleanupPlan, password?: string) => {
+    if (activeNodeRef.current !== plan.nodeId) throw new Error(tr('宿主机已切换，请重新选择资源', 'Host changed; select resources again'));
+    setPruneBusy(true);
+    try {
+      const res = await apiPost(`/api/v1/nodes/${plan.nodeId}/docker/prune`, {
+        images: plan.images,
+        containers: plan.containers,
+        volumes: plan.volumes,
+        build_cache: plan.buildCache,
+        ...(plan.volumes.length > 0 ? { current_password: password } : {}),
       });
+      if (res?.task?.id) {
+        setPruneTask({ id: res.task.id, nodeId: plan.nodeId });
+        openTask(res.task.id, tr(`清理 Docker 资源：${plan.nodeName}`, `Prune Docker: ${plan.nodeName}`));
+        void refreshTasks();
+        toast.info(tr('已提交清理任务，任务日志分别记录成功、跳过和失败，完成后自动刷新。', 'Cleanup submitted. Logs report removed, skipped and failed items; usage refreshes on completion.'));
+      }
+    } finally {
+      setPruneBusy(false);
     }
   };
 
   const handlePrune = async () => {
-    if (!selectedHost || inspectData?.node_id !== nodeId || pruneBusy) return;
-    const selectedTargets = selectedImagesSummary.targets;
-    if (selectedTargets.length === 0 && !pruneOpts.build_cache && !pruneOpts.stopped_containers) {
-      toast.error(tr('请至少勾选一项清理范围或指定镜像', 'Select at least one cleanup scope or image'));
+    if (!selectedHost || inspectData?.node_id !== nodeId || cleanupLocked) return;
+    const images = selectedImagesSummary.targets.filter((ref) => inspectImages.some((img) => imageTargetRef(img) === ref && imageSelectable(img)));
+    if (!images.length && !selectedContainers.length && !selectedVolumes.length && !pruneOpts.build_cache) return;
+    const parts = [
+      images.length ? tr(`${images.length} 个镜像`, `${images.length} image(s)`) : '',
+      selectedContainers.length ? tr(`${selectedContainers.length} 个已停止容器`, `${selectedContainers.length} stopped container(s)`) : '',
+      selectedVolumes.length ? tr(`${selectedVolumes.length} 个数据卷`, `${selectedVolumes.length} volume(s)`) : '',
+      pruneOpts.build_cache ? tr('未使用的构建缓存', 'unused build cache') : '',
+    ].filter(Boolean);
+    const nomadContainers = selectedContainers.filter((c) => c.is_nomad_managed);
+    const description = tr(`主机「${selectedHost.name}」：`, `Host "${selectedHost.name}": `) + parts.join('、')
+      + (nomadContainers.length ? tr(`。包含 Nomad 容器 ${nomadContainers.map((c) => c.name).join('、')}，删除后其日志和可写层将丢失。`, `. Includes Nomad containers ${nomadContainers.map((c) => c.name).join(', ')}; their logs and writable layers will be lost.`) : '')
+      + (selectedVolumes.length ? tr(`。删除以下数据卷后数据不可恢复，未关联容器不代表数据已无用：${selectedVolumes.map((v) => `${v.name} (${v.size})`).join('、')}。请输入当前登录 nomad-deck 账号的密码确认。`, `. Volume data cannot be recovered. Unlinked volumes may still contain useful data: ${selectedVolumes.map((v) => `${v.name} (${v.size})`).join(', ')}. Confirm with your current nomad-deck account password.`) : tr('。容器清理不删除关联数据卷。', '. Container cleanup preserves associated volumes.'));
+    const plan: CleanupPlan = { nodeId, nodeName: selectedHost.name, images, containers: selectedContainers.map((c) => c.id), volumes: selectedVolumes.map((v) => v.name), buildCache: pruneOpts.build_cache, description };
+    if (plan.volumes.length) {
+      setPendingPrune(plan);
       return;
     }
-    const nodeName = selectedHost.name;
-    const partsZh: string[] = [];
-    const partsEn: string[] = [];
-    if (selectedTargets.length > 0) {
-      const sz = formatDockerBytes(selectedImagesSummary.uniqueBytes);
-      partsZh.push(`${selectedTargets.length} 个指定镜像（约 ${sz}）`);
-      partsEn.push(`${selectedTargets.length} selected image(s) (~${sz})`);
-    }
-    if (pruneOpts.build_cache) {
-      partsZh.push('构建缓存');
-      partsEn.push('build cache');
-    }
-    if (pruneOpts.stopped_containers) {
-      partsZh.push('已停止容器');
-      partsEn.push('stopped containers');
-    }
-    const confirmed = await askConfirm(
-      tr(
-        `即将在主机「${nodeName}」上清理：${partsZh.join('、')}（绝不触碰持久化 Volume）。确认继续？`,
-        `Run Docker prune on "${nodeName}" for: ${partsEn.join(', ')} (volumes are never touched). Continue?`,
-      ),
-      {
-        title: tr('确认清理 Docker 冗余资源', 'Confirm Docker Prune'),
-        confirmText: tr('开始清理', 'Start Prune'),
-        danger: selectedTargets.length > 0 || pruneOpts.stopped_containers,
-      },
-    );
+    const confirmed = await askConfirm(description, { title: tr('确认清理 Docker 资源', 'Confirm Docker Cleanup'), confirmText: tr('开始清理', 'Start Cleanup'), danger: true });
     if (!confirmed) return;
-    setPruneBusy(true);
     try {
-      const res = await apiPost(`/api/v1/nodes/${nodeId}/docker/prune`, {
-        dangling_images: false,
-        unused_images: false,
-        build_cache: pruneOpts.build_cache,
-        stopped_containers: pruneOpts.stopped_containers,
-        images: selectedTargets,
-      });
-      if (res?.task?.id) {
-        openTask(res.task.id, tr(`清理 Docker 资源：${nodeName}`, `Prune Docker: ${nodeName}`));
-        toast.info(tr('已发起后台清理任务，完成后可点击「重新巡检」查看释放结果', 'Prune task started; click Re-inspect after completion to see freed space'));
-      }
+      await submitPrune(plan);
     } catch (ex: any) {
-      toast.error(ex?.message || tr('发起 Docker 清理失败', 'Failed to start Docker prune'));
-    } finally {
-      setPruneBusy(false);
+      toast.error(ex?.message || tr('发起 Docker 清理失败', 'Failed to start Docker cleanup'));
     }
   };
 
@@ -582,9 +603,21 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
       case 'running': return <Badge tone="neutral">{tr('使用中', 'In use')}</Badge>;
       case 'stopped': return <Badge tone="amber">{tr('停止容器引用', 'Stopped ref.')}</Badge>;
       case 'dangling': return <Badge tone="amber">{tr('悬空', 'Dangling')}</Badge>;
-      case 'unused': return <Badge tone="green">{tr('可清理', 'Cleanable')}</Badge>;
+      case 'unused': return <Badge tone="neutral">{tr('未使用', 'Unused')}</Badge>;
     }
   };
+
+  const cleanupReasonLabel = (reason: string) => ({
+    deleted: tr('已删除', 'Deleted'),
+    pruned: tr('未使用缓存已清理', 'Unused cache pruned'),
+    referenced: tr('执行时仍被容器引用', 'Still referenced at execution'),
+    unsupported_driver: tr('仅支持 local 驱动卷', 'Only local driver volumes are supported'),
+    active_or_unknown_state: tr('执行时容器处于活动或未知状态', 'Container was active or its state was unknown'),
+    inspection_failed: tr('资源检查失败，未执行删除', 'Inspection failed; deletion was not attempted'),
+    reference_check_failed: tr('引用检查失败，未执行删除', 'Reference check failed; deletion was not attempted'),
+    remove_failed: tr('删除失败，请查看任务日志', 'Deletion failed; see task logs'),
+    prune_failed: tr('缓存清理失败，请查看任务日志', 'Cache cleanup failed; see task logs'),
+  } as Record<string, string>)[reason] || reason;
 
   const orphanContainers = useMemo(
     () => (inspectData?.containers || []).filter((c) => !c.is_nomad_managed),
@@ -1029,13 +1062,14 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                           {inspectData.disk_usage.map((row) => {
                             const type = row.type.toLowerCase();
-                            const detail = type === 'local volumes' ? 'local-volumes' : type;
+                            const detail = type === 'local volumes' ? 'local-volumes' : type === 'build cache' ? 'build-cache' : type;
                             const counts: Record<DiskDetails, number> = {
                               images: inspectImages.length,
                               containers: inspectData.containers.length,
                               'local-volumes': inspectVolumes.length,
+                              'build-cache': Number(row.total_count) || 0,
                             };
-                            const hasDetails = detail === 'images' || detail === 'containers' || detail === 'local-volumes';
+                            const hasDetails = detail === 'images' || detail === 'containers' || detail === 'local-volumes' || detail === 'build-cache';
                             const expanded = hasDetails && !!diskDetails[detail];
                             const CardTag = hasDetails ? 'button' : 'div';
                             return (
@@ -1077,7 +1111,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                         </div>
                       )}
 
-                      {/* Read-only image inventory */}
+                      {/* 可查看与选择清理的镜像清单 */}
                       {diskDetails.images && (
                         <div id="docker-images-details" className="min-w-0 rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1089,40 +1123,133 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                               {inspectData.total_images_size || formatDockerBytes(allImagesSummary.uniqueBytes)}
                             </span>
                           </div>
-                          {inspectImages.length === 0 ? (
-                            <div className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-700">
-                              {tr('当前宿主机没有本地镜像。', 'No local images found on this host.')}
+                          {/* Interactive Image List for Selective Prune */}
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex flex-wrap gap-1.5" role="group" aria-label={tr('筛选镜像状态', 'Filter by image status')}>
+                                {(
+                                  [
+                                    { id: 'cleanable', label: tr(`可清理 (${cleanableImages.length})`, `Cleanable (${cleanableImages.length})`) },
+                                    { id: 'all', label: tr(`全部 (${inspectImages.length})`, `All (${inspectImages.length})`) },
+                                    { id: 'dangling', label: tr(`悬空 (${danglingImages.length})`, `Dangling (${danglingImages.length})`) },
+                                  ] as const
+                                ).map((filter) => (
+                                  <button
+                                    key={filter.id}
+                                    type="button"
+                                    aria-pressed={imageFilter === filter.id}
+                                    onClick={() => setImageFilter(filter.id)}
+                                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                      imageFilter === filter.id
+                                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    {filter.label}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="relative w-full sm:w-48">
+                                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                                <input
+                                  type="search"
+                                  value={imageQuery}
+                                  onChange={(e) => setImageQuery(e.target.value)}
+                                  aria-label={tr('按仓库、标签或 ID 搜索镜像', 'Search by repository, tag, or image ID')}
+                                  placeholder={tr('搜索仓库 / 标签 / ID', 'Search repo / tag / ID')}
+                                  className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-7 pr-2 text-xs text-slate-700 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                />
+                              </div>
                             </div>
-                          ) : (
-                            <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/60">
-                              <table className="w-full min-w-[640px] text-left text-xs">
-                                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-950">
-                                  <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                                    <th className="px-3 py-2">{tr('镜像仓库', 'Repository')}</th>
-                                    <th className="px-3 py-2">{tr('标签', 'Tag')}</th>
-                                    <th className="px-3 py-2">{tr('状态', 'Status')}</th>
-                                    <th className="px-3 py-2">{tr('大小', 'Size')}</th>
-                                    <th className="px-3 py-2">{tr('创建时间', 'Created')}</th>
-                                    <th className="px-3 py-2">{tr('镜像 ID', 'Image ID')}</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                  {inspectImages.map((img, idx) => (
-                                    <tr key={`${img.id}-${img.repository}-${img.tag}-${idx}`}>
-                                      <td className="px-3 py-2 font-mono text-slate-800 dark:text-slate-200">{img.repository}</td>
-                                      <td className="px-3 py-2">
-                                        <Badge tone={img.tag === '<none>' ? 'amber' : 'neutral'}>{img.tag}</Badge>
-                                      </td>
-                                      <td className="px-3 py-2 whitespace-nowrap">{renderImageUsageBadge(imageUsageStatus(img))}</td>
-                                      <td className="px-3 py-2 font-mono tabular-nums text-slate-700 dark:text-slate-300">{img.size}</td>
-                                      <td className="px-3 py-2 text-slate-500">{img.created}</td>
-                                      <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{img.id}</td>
+
+                            {visibleImages.length === 0 ? (
+                              <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
+                                {imageFilter === 'cleanable' && !imageQuery.trim()
+                                  ? tr('当前没有可清理的镜像', 'No cleanable images')
+                                  : tr('没有符合条件的镜像', 'No matching images')}
+                              </div>
+                            ) : (
+                              <div className="max-h-[420px] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                                <table className="w-full min-w-[680px] table-fixed text-left text-xs">
+                                  <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600 dark:bg-slate-900 dark:text-slate-400">
+                                    <tr>
+                                      {isAdmin && <th scope="col" className="w-8 px-2 py-2 sm:w-10 sm:px-3">
+                                        <input
+                                          type="checkbox"
+                                          aria-label={tr('勾选当前列表的可清理镜像', 'Select cleanable images in the current list')}
+                                          checked={allVisibleSelectableChecked}
+                                          disabled={cleanupLocked || visibleSelectableRefs.length === 0}
+                                          onChange={(e) => toggleAllVisibleImages(e.target.checked)}
+                                        />
+                                      </th>}
+                                      <th scope="col" className="px-2 py-2 font-medium">{tr('镜像 / 标签', 'Image / tag')}</th>
+                                      <th scope="col" className="w-20 px-1 py-2 font-medium sm:w-32 sm:px-2">{tr('状态', 'Status')}</th>
+                                      <th scope="col" className="w-32 px-2 py-2 font-medium">{tr('是否可清理', 'Cleanable')}</th>
+                                      <th scope="col" className="w-16 px-2 py-2 text-right font-medium sm:w-24 sm:px-3">{tr('大小', 'Size')}</th>
                                     </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                                    {visibleImages.map((img, idx) => {
+                                      const ref = imageTargetRef(img);
+                                      const usage = imageUsageStatus(img);
+                                      const selectable = !inspectData.inspect_error && isImageCleanupSelectable(img, selectedContainers) && Boolean(ref);
+                                      const checked = selectable && selectedImageRefs.has(ref);
+                                      const disabledHint = usage === 'running'
+                                        ? tr('正在被运行容器使用', 'Referenced by a running container')
+                                        : usage === 'stopped' && !imageSelectable(img)
+                                          ? tr('被已停止容器引用，请先选择所有引用它的停止容器', 'Referenced by a stopped container. Select all stopped containers referencing it first.')
+                                          : undefined;
+                                      const containers = [...(img.running_containers || []), ...(img.stopped_containers || [])];
+                                      return (
+                                        <tr key={`${ref || img.id}-${idx}`} className={checked ? 'bg-indigo-50/60 dark:bg-indigo-500/10' : undefined}>
+                                          {isAdmin && <td className="px-2 py-2 align-top sm:px-3">
+                                            <input
+                                              type="checkbox"
+                                              aria-label={tr(`选择镜像 ${ref || img.id}`, `Select image ${ref || img.id}`)}
+                                              checked={checked}
+                                              disabled={cleanupLocked || !selectable}
+                                              title={disabledHint}
+                                              onChange={(e) => toggleImageRef(ref, e.target.checked)}
+                                            />
+                                          </td>}
+                                          <td className="px-2 py-2 align-top">
+                                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 [&>span]:min-w-0">
+                                              <span className="break-all font-mono text-slate-800 dark:text-slate-200">{img.repository}</span>
+                                              <Badge tone={img.tag === '<none>' ? 'amber' : 'neutral'}>
+                                                <span className="min-w-0 break-all whitespace-normal">{img.tag}</span>
+                                              </Badge>
+                                            </div>
+                                            <details className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                                              <summary className="w-fit cursor-pointer rounded-sm" aria-label={tr(`查看镜像 ${ref || img.id} 的详情`, `Details for image ${ref || img.id}`)}>
+                                                {tr('详情', 'Details')}
+                                              </summary>
+                                              <dl className="mt-1.5 space-y-1 break-words">
+                                                <div><dt className="inline">{tr('镜像 ID', 'Image ID')} · </dt><dd className="inline break-all font-mono">{img.id}</dd></div>
+                                                <div><dt className="inline">{tr('创建时间', 'Created')} · </dt><dd className="inline">{img.created}</dd></div>
+                                                {containers.length > 0 && (
+                                                  <div><dt className="inline">{tr('引用容器', 'Containers')} · </dt><dd className="inline break-all">{containers.join(', ')}</dd></div>
+                                                )}
+                                              </dl>
+                                            </details>
+                                          </td>
+                                          <td className="px-1 py-2 align-top sm:px-2">
+                                            {renderImageUsageBadge(usage)}
+                                          </td>
+                                          <td className="px-2 py-2 align-top">
+                                            <Badge tone={selectable ? 'green' : 'neutral'}>{inspectData.inspect_error ? tr('无法判断', 'Unknown') : selectable ? tr('可清理', 'Yes') : tr('不可清理', 'No')}</Badge>
+                                            {!selectable && <div className="mt-1 text-[11px] text-slate-500">{disabledHint || tr('引用状态未知', 'Unknown references')}</div>}
+                                          </td>
+                                          <td className="whitespace-nowrap px-2 py-2 text-right align-top font-mono tabular-nums text-slate-700 sm:px-3 dark:text-slate-300">
+                                            {img.size}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
 
@@ -1151,9 +1278,11 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                               <table className="w-full min-w-[800px] text-left text-xs">
                                 <thead className="sticky top-0 bg-slate-50 dark:bg-slate-950">
                                   <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                                    {isAdmin && <th className="w-10 px-3 py-2">{tr('选择', 'Select')}</th>}
                                     <th className="px-3 py-2">{tr('容器名称 / ID', 'Container / ID')}</th>
                                     <th className="px-3 py-2">{tr('镜像', 'Image')}</th>
                                     <th className="px-3 py-2">{tr('状态', 'State')}</th>
+                                    <th className="px-3 py-2">{tr('是否可清理', 'Cleanable')}</th>
                                     <th className="px-3 py-2">{tr('归属来源', 'Ownership')}</th>
                                     <th className="px-3 py-2">{tr('端口映射', 'Port Mappings')}</th>
                                   </tr>
@@ -1161,6 +1290,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                                   {inspectData.containers.map((c) => (
                                     <tr key={c.id}>
+                                      {isAdmin && <td className="px-3 py-2.5"><input type="checkbox" aria-label={tr(`选择容器 ${c.name || c.id}`, `Select container ${c.name || c.id}`)} checked={selectedContainerIDs.has(c.id)} disabled={cleanupLocked || !isContainerSelectable(c)} onChange={(e) => setSelectedContainerIDs((cur) => { const next = new Set(cur); if (e.target.checked) next.add(c.id); else next.delete(c.id); return next; })} /></td>}
                                       <td className="px-3 py-2.5">
                                         <div className="font-medium text-slate-900 dark:text-slate-100">{c.name || '-'}</div>
                                         <div className="font-mono text-[11px] text-slate-500">{c.id}</div>
@@ -1169,6 +1299,10 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                       <td className="px-3 py-2.5">
                                         <StatusBadge value={c.state} />
                                         <div className="mt-0.5 text-[11px] text-slate-500">{c.status}</div>
+                                      </td>
+                                      <td className="px-3 py-2.5">
+                                        <Badge tone={!inspectData.inspect_error && isContainerSelectable(c) ? 'green' : 'neutral'}>{inspectData.inspect_error ? tr('无法判断', 'Unknown') : isContainerSelectable(c) ? tr('可清理', 'Yes') : tr('不可清理', 'No')}</Badge>
+                                        <div className="mt-1 text-[11px] text-slate-500">{isContainerSelectable(c) ? c.is_nomad_managed ? tr('Nomad 管理；删除将丢失日志和可写层', 'Nomad managed; logs and writable layer will be lost') : tr('删除将丢失日志和可写层', 'Logs and writable layer will be lost') : tr('运行中或状态不允许清理', 'Active or unsupported state')}</div>
                                       </td>
                                       <td className="px-3 py-2.5">
                                         {c.is_nomad_managed ? (
@@ -1227,6 +1361,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                             </button>
                           </div>
 
+                          <p className="text-xs text-amber-700 dark:text-amber-300">{tr('未关联的卷仍可能保存业务数据。卷需逐个选择，删除前验证当前账号密码，删除后不可恢复。', 'Unlinked volumes may retain business data. Select volumes individually; deletion requires your current account password and cannot be undone.')}</p>
                           {inspectVolumes.length === 0 ? (
                             <div className="rounded-lg border border-dashed border-slate-200 bg-white/70 p-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/40">
                               {tr('当前宿主机没有任何 Docker Local Volume。', 'No Docker local volumes found on this host.')}
@@ -1237,21 +1372,24 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                 <table className="w-full min-w-[640px] text-left text-xs">
                                   <thead className="sticky top-0 bg-slate-50/95 dark:bg-slate-950/95">
                                     <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                                      {isAdmin && <th className="w-10 px-3 py-2">{tr('选择', 'Select')}</th>}
                                       <th className="px-3 py-2">{tr('Volume 名称', 'Volume Name')}</th>
                                       <th className="px-3 py-2">{tr('驱动 / 挂载路径', 'Driver / Mountpoint')}</th>
                                       <th className="px-3 py-2">{tr('容器关联 (Links)', 'Links')}</th>
+                                      <th className="px-3 py-2">{tr('是否可清理', 'Cleanable')}</th>
                                       <th className="px-3 py-2 text-right">{tr('大小', 'Size')}</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                                     {inspectVolumes.map((vol) => (
                                       <tr key={vol.name}>
+                                        {isAdmin && <td className="px-3 py-2"><input type="checkbox" aria-label={tr(`选择数据卷 ${vol.name}`, `Select volume ${vol.name}`)} checked={selectedVolumeNames.has(vol.name)} disabled={cleanupLocked || !isVolumeSelectable(vol)} onChange={(e) => setSelectedVolumeNames((cur) => { const next = new Set(cur); if (e.target.checked) next.add(vol.name); else next.delete(vol.name); return next; })} /></td>}
                                         <td className="px-3 py-2 font-mono text-slate-800 dark:text-slate-200 break-all max-w-[260px]">
                                           {vol.name}
                                         </td>
                                         <td className="px-3 py-2">
                                           <div className="flex flex-wrap items-center gap-1.5">
-                                            <Badge tone="neutral">{vol.driver || 'local'}</Badge>
+                                            <Badge tone="neutral">{vol.driver || tr('未知', 'Unknown')}</Badge>
                                             {vol.mountpoint && (
                                               <span
                                                 className="truncate max-w-[260px] font-mono text-[11px] text-slate-500"
@@ -1263,11 +1401,15 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                           </div>
                                         </td>
                                         <td className="px-3 py-2 whitespace-nowrap">
-                                          {vol.links > 0 ? (
+                                          {!vol.links_known ? <Badge tone="neutral">{tr('未知', 'Unknown')}</Badge> : vol.links > 0 ? (
                                             <Badge tone="blue">{tr(`已关联 ${vol.links} 个容器`, `${vol.links} linked`)}</Badge>
                                           ) : (
                                             <Badge tone="amber">{tr('未关联 (0)', 'Unlinked (0)')}</Badge>
                                           )}
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          <Badge tone={!inspectData.inspect_error && isVolumeSelectable(vol) ? 'amber' : 'neutral'}>{inspectData.inspect_error || !vol.links_known ? tr('无法判断', 'Unknown') : isVolumeSelectable(vol) ? tr('需密码确认', 'Password required') : tr('不可清理', 'No')}</Badge>
+                                          <div className="mt-1 text-[11px] text-slate-500">{!vol.links_known ? tr('容器引用采集不完整', 'Reference data is incomplete') : vol.links > 0 ? tr('仍被容器引用，含停止容器', 'Referenced by containers, including stopped ones') : vol.driver !== 'local' ? tr('仅支持 local 驱动卷', 'Only local driver volumes are supported') : tr('未关联容器；请确认数据不再需要', 'Unlinked; confirm data is no longer needed')}</div>
                                         </td>
                                         <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
                                           {vol.size || '-'}
@@ -1277,7 +1419,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                   </tbody>
                                   <tfoot className="border-t border-slate-200 bg-slate-50/90 font-medium dark:border-slate-800 dark:bg-slate-900/80">
                                     <tr>
-                                      <td colSpan={3} className="px-3 py-2 text-slate-600 dark:text-slate-300">
+                                      <td colSpan={isAdmin ? 5 : 4} className="px-3 py-2 text-slate-600 dark:text-slate-300">
                                         {tr(`合计 ${volumeSummary.count} 个 Local Volume`, `Total ${volumeSummary.count} local volume(s)`)}
                                         {dfLocalVolumesRow?.reclaimable
                                           ? ` · ${tr('可回收：', 'Reclaimable: ')}${dfLocalVolumesRow.reclaimable}`
@@ -1295,238 +1437,52 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                           )}
                         </div>
                       )}
+                      {diskDetails['build-cache'] && (
+                        <div id="docker-build-cache-details" className="rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 text-xs dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{tr('构建缓存', 'Build Cache')}</div>
+                          <div>{tr(`占用 ${dfBuildCacheRow?.size || '0B'} · 可回收 ${dfBuildCacheRow?.reclaimable || '0B'}`, `${dfBuildCacheRow?.size || '0B'} used · ${dfBuildCacheRow?.reclaimable || '0B'} reclaimable`)}</div>
+                          <p className="text-slate-500">{tr('仅清理未使用的构建缓存，后续构建可能需要重新下载或重新构建。', 'Only unused build cache is removed; subsequent builds may need to download or rebuild layers.')}</p>
+                          {isAdmin && <label className="inline-flex items-center gap-2"><input type="checkbox" aria-label={tr('清理未使用的构建缓存', 'Clean unused build cache')} checked={pruneOpts.build_cache} disabled={cleanupLocked || !(Number.parseFloat(dfBuildCacheRow?.reclaimable || '') > 0)} onChange={(e) => setPruneOpts({ build_cache: e.target.checked })} />{tr('选择清理构建缓存', 'Select build cache cleanup')}</label>}
+                        </div>
+                      )}
                     </div>
 
-                    {/* Safe Prune Panel */}
                     {isAdmin && (
-                      <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700 space-y-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                            <Trash2 className="h-4 w-4 text-rose-500" />
-                            <span>{tr('安全清理', 'Safe Cleanup')}</span>
+                      <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+                        <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300" aria-live="polite">
+                          <div className="font-medium">{tr(`已选 ${selectedImagesSummary.count} 个镜像 · ${selectedContainers.length} 个容器 · ${selectedVolumes.length} 个卷`, `${selectedImagesSummary.count} images · ${selectedContainers.length} containers · ${selectedVolumes.length} volumes selected`)}{pruneOpts.build_cache && tr(' · 构建缓存', ' · Build cache')}</div>
+                          <div className="flex items-center gap-1.5">
+                            {tr(`镜像与卷预计可回收 ${formatDockerBytes(selectedImagesSummary.uniqueBytes + selectedVolumes.reduce((sum, v) => sum + v.size_bytes, 0))}`, `Estimated image and volume savings: ${formatDockerBytes(selectedImagesSummary.uniqueBytes + selectedVolumes.reduce((sum, v) => sum + v.size_bytes, 0))}`)}
+                            <InfoTip text={tr('镜像按 ID 去重，实际释放空间取决于共享层；不含容器可写层及构建缓存。', 'Images are counted once per ID; actual savings depend on shared layers. Container writable layers and build cache are excluded.')} />
                           </div>
-                          <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
-                            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                            {tr('保留数据卷', 'Data volumes preserved')}
-                          </span>
+                          {inspectData.inspect_error && <div className="text-amber-600">{tr('巡检不完整，请重新巡检后再清理。', 'Inspection is incomplete. Re-inspect before cleanup.')}</div>}
+                          {pruneTask && <div>{tr('清理任务执行中，完成后自动刷新。', 'Cleanup is running; usage will refresh automatically.')}</div>}
                         </div>
-
-                        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-slate-900/70">
-                          <span className="inline-flex items-baseline gap-1.5 text-xs text-emerald-700 dark:text-emerald-300">
-                            <strong className="text-xl font-semibold tabular-nums">{formatDockerBytes(cleanableImagesSummary.uniqueBytes)}</strong>
-                            {tr('预计可回收', 'Estimated reclaimable')}
-                          </span>
-                          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
-                            {tr(
-                              `${cleanableImagesSummary.count} 个镜像可清理 · 镜像总大小 ${inspectData.total_images_size || formatDockerBytes(allImagesSummary.uniqueBytes)}`,
-                              `${cleanableImagesSummary.count} cleanable · ${inspectData.total_images_size || formatDockerBytes(allImagesSummary.uniqueBytes)} total image size`,
-                            )}
-                            <InfoTip text={tr(
-                              `估算按镜像 ID 去重，实际释放空间取决于共享层。${dfImagesRow ? ` Docker 报告占用 ${dfImagesRow.size}，可回收 ${dfImagesRow.reclaimable}。` : ''}`,
-                              `The estimate counts each image ID once. Actual savings depend on shared layers.${dfImagesRow ? ` Docker reports ${dfImagesRow.size} used and ${dfImagesRow.reclaimable} reclaimable.` : ''}`,
-                            )} />
-                          </span>
-                        </div>
-
-                        {/* Interactive Image List for Selective Prune */}
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex flex-wrap gap-1.5" role="group" aria-label={tr('筛选镜像状态', 'Filter by image status')}>
-                              {(
-                                [
-                                  { id: 'cleanable', label: tr(`可清理 (${cleanableImages.length})`, `Cleanable (${cleanableImages.length})`) },
-                                  { id: 'all', label: tr(`全部 (${inspectImages.length})`, `All (${inspectImages.length})`) },
-                                  { id: 'dangling', label: tr(`悬空 (${danglingImages.length})`, `Dangling (${danglingImages.length})`) },
-                                ] as const
-                              ).map((filter) => (
-                                <button
-                                  key={filter.id}
-                                  type="button"
-                                  aria-pressed={imageFilter === filter.id}
-                                  onClick={() => setImageFilter(filter.id)}
-                                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                                    imageFilter === filter.id
-                                      ? 'border-indigo-600 bg-indigo-600 text-white'
-                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                                  }`}
-                                >
-                                  {filter.label}
-                                </button>
-                              ))}
-                            </div>
-                            <div className="relative w-full sm:w-48">
-                              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                              <input
-                                type="search"
-                                value={imageQuery}
-                                onChange={(e) => setImageQuery(e.target.value)}
-                                aria-label={tr('按仓库、标签或 ID 搜索镜像', 'Search by repository, tag, or image ID')}
-                                placeholder={tr('搜索仓库 / 标签 / ID', 'Search repo / tag / ID')}
-                                className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-7 pr-2 text-xs text-slate-700 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                              />
-                            </div>
-                          </div>
-
-                          {visibleImages.length === 0 ? (
-                            <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
-                              {imageFilter === 'cleanable' && !imageQuery.trim()
-                                ? tr('当前没有可清理的镜像', 'No cleanable images')
-                                : tr('没有符合条件的镜像', 'No matching images')}
-                            </div>
-                          ) : (
-                            <div className="max-h-[420px] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                              <table className="w-full table-fixed text-left text-xs">
-                                <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600 dark:bg-slate-900 dark:text-slate-400">
-                                  <tr>
-                                    <th scope="col" className="w-8 px-2 py-2 sm:w-10 sm:px-3">
-                                      <input
-                                        type="checkbox"
-                                        aria-label={tr('勾选当前列表的可清理镜像', 'Select cleanable images in the current list')}
-                                        checked={allVisibleSelectableChecked}
-                                        disabled={visibleSelectableRefs.length === 0}
-                                        onChange={(e) => toggleAllVisibleImages(e.target.checked)}
-                                      />
-                                    </th>
-                                    <th scope="col" className="px-2 py-2 font-medium">{tr('镜像 / 标签', 'Image / tag')}</th>
-                                    <th scope="col" className="w-20 px-1 py-2 font-medium sm:w-32 sm:px-2">{tr('状态', 'Status')}</th>
-                                    <th scope="col" className="w-16 px-2 py-2 text-right font-medium sm:w-24 sm:px-3">{tr('大小', 'Size')}</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                                  {visibleImages.map((img, idx) => {
-                                    const ref = imageTargetRef(img);
-                                    const usage = imageUsageStatus(img);
-                                    const selectable = isImageSelectable(img, pruneOpts.stopped_containers) && Boolean(ref);
-                                    const checked = selectable && selectedImageRefs.has(ref);
-                                    const disabledHint = usage === 'running'
-                                      ? tr('正在被运行容器使用', 'Referenced by a running container')
-                                      : usage === 'stopped' && !pruneOpts.stopped_containers
-                                        ? tr('被已停止容器引用，请先勾选「已停止容器」', 'Referenced by a stopped container. Enable Stopped containers first.')
-                                        : undefined;
-                                    const containers = [...(img.running_containers || []), ...(img.stopped_containers || [])];
-                                    return (
-                                      <tr key={`${ref || img.id}-${idx}`} className={checked ? 'bg-indigo-50/60 dark:bg-indigo-500/10' : undefined}>
-                                        <td className="px-2 py-2 align-top sm:px-3">
-                                          <input
-                                            type="checkbox"
-                                            aria-label={tr(`选择镜像 ${ref || img.id}`, `Select image ${ref || img.id}`)}
-                                            checked={checked}
-                                            disabled={!selectable}
-                                            title={disabledHint}
-                                            onChange={(e) => toggleImageRef(ref, e.target.checked)}
-                                          />
-                                        </td>
-                                        <td className="px-2 py-2 align-top">
-                                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 [&>span]:min-w-0">
-                                            <span className="break-all font-mono text-slate-800 dark:text-slate-200">{img.repository}</span>
-                                            <Badge tone={img.tag === '<none>' ? 'amber' : 'neutral'}>
-                                              <span className="min-w-0 break-all whitespace-normal">{img.tag}</span>
-                                            </Badge>
-                                          </div>
-                                          <details className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
-                                            <summary className="w-fit cursor-pointer rounded-sm" aria-label={tr(`查看镜像 ${ref || img.id} 的详情`, `Details for image ${ref || img.id}`)}>
-                                              {tr('详情', 'Details')}
-                                            </summary>
-                                            <dl className="mt-1.5 space-y-1 break-words">
-                                              <div><dt className="inline">{tr('镜像 ID', 'Image ID')} · </dt><dd className="inline break-all font-mono">{img.id}</dd></div>
-                                              <div><dt className="inline">{tr('创建时间', 'Created')} · </dt><dd className="inline">{img.created}</dd></div>
-                                              {containers.length > 0 && (
-                                                <div><dt className="inline">{tr('引用容器', 'Containers')} · </dt><dd className="inline break-all">{containers.join(', ')}</dd></div>
-                                              )}
-                                            </dl>
-                                          </details>
-                                        </td>
-                                        <td className="px-1 py-2 align-top sm:px-2">
-                                          {renderImageUsageBadge(usage)}
-                                        </td>
-                                        <td className="whitespace-nowrap px-2 py-2 text-right align-top font-mono tabular-nums text-slate-700 sm:px-3 dark:text-slate-300">
-                                          {img.size}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-                        </div>
-
-                        <details key={nodeId} open={stoppedContainerCount > 0 || Number.parseFloat(dfBuildCacheRow?.reclaimable || '') > 0}>
-                          <summary className="w-fit cursor-pointer rounded-sm text-xs font-medium text-slate-700 dark:text-slate-300">
-                            {tr('其他清理项', 'Other cleanup items')}
-                          </summary>
-                          <div className="grid gap-2 sm:grid-cols-2 mt-2 text-xs">
-                            <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 px-3 py-2 dark:border-slate-800 cursor-pointer">
-                              <span className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={pruneOpts.build_cache}
-                                  onChange={(e) => setPruneOpts((p) => ({ ...p, build_cache: e.target.checked }))}
-                                />
-                                <span className="font-medium text-slate-800 dark:text-slate-200">
-                                  {tr('构建缓存 (build cache)', 'Build cache')}
-                                </span>
-                              </span>
-                              <span className="font-mono text-[11px] text-slate-500">
-                                {dfBuildCacheRow
-                                  ? tr(`占用 ${dfBuildCacheRow.size} · 可回收 ${dfBuildCacheRow.reclaimable}`, `${dfBuildCacheRow.size} · ${dfBuildCacheRow.reclaimable} reclaimable`)
-                                  : tr('按需清理', 'On demand')}
-                              </span>
-                            </label>
-                            <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 px-3 py-2 dark:border-slate-800 cursor-pointer">
-                              <span className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={pruneOpts.stopped_containers}
-                                  onChange={(e) => handleStoppedContainersToggle(e.target.checked)}
-                                />
-                                <span className="font-medium text-slate-800 dark:text-slate-200">
-                                  {tr('已停止容器', 'Stopped containers')}
-                                </span>
-                              </span>
-                              <span className="font-mono text-[11px] text-slate-500">
-                                {tr(`当前 ${stoppedContainerCount} 个`, `${stoppedContainerCount} stopped`)}
-                                {dfContainersRow?.reclaimable ? ` · ${dfContainersRow.reclaimable}` : ''}
-                              </span>
-                            </label>
-                          </div>
-                        </details>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-                            <span aria-live="polite">
-                              <strong className="font-medium text-slate-800 dark:text-slate-100">
-                                {tr(`已选 ${selectedImagesSummary.count} 个镜像`, `${selectedImagesSummary.count} image(s) selected`)}
-                              </strong>
-                              {selectedImagesSummary.count > 0 && tr(
-                                ` · 预计回收 ${formatDockerBytes(selectedImagesSummary.uniqueBytes)}`,
-                                ` · Estimated ${formatDockerBytes(selectedImagesSummary.uniqueBytes)}`,
-                              )}
-                              {pruneOpts.build_cache && tr(' · 构建缓存', ' · Build cache')}
-                              {pruneOpts.stopped_containers && tr(' · 已停止容器', ' · Stopped containers')}
-                            </span>
-                            {selectedImagesSummary.count > 0 && (
-                              <Button variant="ghost" size="sm" onClick={() => setSelectedImageRefs(new Set())}>
-                                {tr('清空镜像勾选', 'Clear image selection')}
-                              </Button>
-                            )}
-                          </div>
-                          <Button
-                            variant="danger-outline"
-                            size="sm"
-                            loading={pruneBusy}
-                            disabled={
-                              pruneBusy ||
-                              (selectedImagesSummary.targets.length === 0 &&
-                                !pruneOpts.build_cache &&
-                                !pruneOpts.stopped_containers)
-                            }
-                            onClick={() => void handlePrune()}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{tr('确认清理', 'Review cleanup')}</span>
+                        <div className="flex gap-2">
+                          <Button size="sm" disabled={cleanupLocked} onClick={() => { setSelectedImageRefs(new Set()); setSelectedContainerIDs(new Set()); setSelectedVolumeNames(new Set()); setPruneOpts({ build_cache: false }); }}>{tr('清空选择', 'Clear Selection')}</Button>
+                          <Button size="sm" variant="danger-outline" loading={pruneBusy || !!pruneTask} disabled={cleanupLocked || (!selectedImagesSummary.count && !selectedContainers.length && !selectedVolumes.length && !pruneOpts.build_cache)} onClick={() => void handlePrune()}>
+                            <Trash2 className="h-3.5 w-3.5" />{tr('确认清理', 'Review Cleanup')}
                           </Button>
                         </div>
+                      </div>
+                    )}
+
+                    {lastCleanup?.nodeId === nodeId && (
+                      <div className="rounded-xl border border-slate-200 p-4 text-xs dark:border-slate-700 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold">{tr('上次清理结果', 'Last Cleanup Results')} · {lastCleanup.results.length > 0 ? tr(`成功 ${lastCleanup.results.filter((r) => r.status === 'removed').length} · 跳过 ${lastCleanup.results.filter((r) => r.status === 'skipped').length} · 失败 ${lastCleanup.results.filter((r) => r.status === 'failed').length}`, `Removed ${lastCleanup.results.filter((r) => r.status === 'removed').length} · Skipped ${lastCleanup.results.filter((r) => r.status === 'skipped').length} · Failed ${lastCleanup.results.filter((r) => r.status === 'failed').length}`) : tr('请查看任务日志获取详情', 'See task logs for details')}</span>
+                          <Button size="sm" onClick={() => openTask(lastCleanup.id, tr('Docker 清理结果', 'Docker Cleanup Results'))}>{tr('查看任务日志', 'View Task Logs')}</Button>
+                        </div>
+                        {lastCleanup.error && <ErrorAlert message={lastCleanup.error} />}
+                        <ul className="max-h-48 overflow-auto space-y-1.5">
+                          {lastCleanup.results.map((result, index) => (
+                            <li key={index} className="flex flex-wrap gap-2 break-all">
+                              <Badge tone={result.status === 'removed' ? 'green' : result.status === 'skipped' ? 'amber' : 'red'}>{result.status === 'removed' ? tr('成功', 'Removed') : result.status === 'skipped' ? tr('跳过', 'Skipped') : tr('失败', 'Failed')}</Badge>
+                              <span className="font-mono">{result.target}</span>
+                              <span className="text-slate-500">{cleanupReasonLabel(result.reason)}</span>
+                            </li>
+                          ))}
+                        </ul>
                       </div>
                     )}
 
@@ -1784,6 +1740,13 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
           )}
         </>
       )}
+      <PasswordConfirmModal
+        open={!!pendingPrune && pendingPrune.nodeId === nodeId}
+        title={tr('确认删除 Docker 数据卷', 'Confirm Docker Volume Deletion')}
+        description={pendingPrune?.description}
+        onClose={() => setPendingPrune(null)}
+        onConfirm={async (password) => { if (pendingPrune) await submitPrune(pendingPrune, password); }}
+      />
     </div>
   );
 }

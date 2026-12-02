@@ -1505,6 +1505,7 @@ type DockerVolumeItem struct {
 	Mountpoint string `json:"mountpoint,omitempty"`
 	Scope      string `json:"scope,omitempty"`
 	Links      int    `json:"links"`
+	LinksKnown bool   `json:"links_known"`
 	Size       string `json:"size"`
 	SizeBytes  int64  `json:"size_bytes"`
 }
@@ -1556,11 +1557,15 @@ type DockerPruneInput struct {
 	BuildCache        bool     `json:"build_cache"`
 	StoppedContainers bool     `json:"stopped_containers"`
 	Images            []string `json:"images,omitempty"`
+	Containers        []string `json:"containers,omitempty"`
+	Volumes           []string `json:"volumes,omitempty"`
 }
 
 var (
 	reDockerSize        = regexp.MustCompile(`(?i)^\s*([0-9]+(?:\.[0-9]+)?)\s*(b|kb|mb|gb|tb|pb|kib|mib|gib|tib|pib)?\s*$`)
 	reDockerImageTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]*$`)
+	reDockerContainerID = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+	reDockerVolumeName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 )
 
 func parseDockerSizeBytes(s string) int64 {
@@ -1937,10 +1942,11 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 			if name == "" {
 				continue
 			}
-			links, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+			links, linksErr := strconv.Atoi(strings.TrimSpace(parts[1]))
 			sizeStr := strings.TrimSpace(parts[2])
 			v := ensureVol(name)
 			v.Links = links
+			v.LinksKnown = linksErr == nil && links >= 0
 			v.Size = sizeStr
 			v.SizeBytes = parseDockerSizeBytes(sizeStr)
 			if sizeStr != "" {
@@ -2124,11 +2130,69 @@ func validateDockerImageTargets(refs []string) ([]string, error) {
 	return out, nil
 }
 
+func validateDockerResourceTargets(refs []string, pattern *regexp.Regexp) ([]string, error) {
+	seen := make(map[string]bool, len(refs))
+	var out []string
+	for _, raw := range refs {
+		ref := strings.TrimSpace(raw)
+		if !pattern.MatchString(ref) {
+			return nil, badRequest("存在非法的容器 ID 或数据卷名称")
+		}
+		if !seen[ref] {
+			seen[ref] = true
+			out = append(out, ref)
+		}
+	}
+	return out, nil
+}
+
+// DockerCleanupResult 保存单项清理结果，供任务详情与页面展示。
+type DockerCleanupResult struct {
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+	Target string `json:"target"`
+	Reason string `json:"reason"`
+}
+
+func parseDockerCleanupResults(output string) []DockerCleanupResult {
+	var results []DockerCleanupResult
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
+		if len(parts) == 5 && parts[0] == "ND_CLEANUP_RESULT" {
+			results = append(results, DockerCleanupResult{Kind: parts[1], Status: parts[2], Target: parts[3], Reason: parts[4]})
+		}
+	}
+	return results
+}
+
 func buildDockerPruneScript(in DockerPruneInput) string {
 	var cmds []string
-	cmds = append(cmds, `echo "=== 清理前空间占用 ==="`, `docker system df`)
+	cmds = append(cmds, `echo "=== Disk usage before cleanup ==="`, `docker system df`, `_nd_failed=0`, `_nd_removed=0`, `_nd_skipped=0`, `
+_nd_result() {
+  printf 'ND_CLEANUP_RESULT\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"
+  case "$2" in
+    removed) _nd_removed=$((_nd_removed + 1)) ;;
+    skipped) _nd_skipped=$((_nd_skipped + 1)) ;;
+    failed) _nd_failed=$((_nd_failed + 1)) ;;
+  esac
+}`)
 	if in.StoppedContainers {
 		cmds = append(cmds, `echo "=== 清理已停止容器 ==="`, `docker container prune -f`)
+	}
+	// 只删除明确选中的停止容器，不使用强制删除，也不附带删除数据卷。
+	for _, id := range in.Containers {
+		q := sshx.Quote(id)
+		cmds = append(cmds, fmt.Sprintf(`
+if _nd_state=$(docker container inspect --format '{{.State.Status}}' %[1]s); then
+  case "$_nd_state" in
+    exited|created|dead)
+      if docker container rm %[1]s; then _nd_result container removed %[1]s deleted;
+      else _nd_result container failed %[1]s remove_failed; fi ;;
+    *) _nd_result container skipped %[1]s active_or_unknown_state ;;
+  esac
+else
+  _nd_result container failed %[1]s inspection_failed
+fi`, q))
 	}
 	if in.UnusedImages {
 		cmds = append(cmds, `echo "=== 清理所有未被使用的镜像 ==="`, `docker image prune -a -f`)
@@ -2136,33 +2200,60 @@ func buildDockerPruneScript(in DockerPruneInput) string {
 		cmds = append(cmds, `echo "=== 清理悬空镜像 (dangling) ==="`, `docker image prune -f`)
 	}
 	if len(in.Images) > 0 {
-		cmds = append(cmds, `echo "=== 清理指定镜像 ==="`, `_nd_img_fail=0`)
+		cmds = append(cmds, `echo "=== Cleanup selected images ==="`)
 		for _, img := range in.Images {
 			q := sshx.Quote(img)
-			cmds = append(cmds, fmt.Sprintf(
-				`if docker image inspect %s >/dev/null 2>&1; then docker image rm %s || _nd_img_fail=1; else printf '跳过已不存在的镜像: %%s\n' %s; fi`,
-				q, q, q,
-			))
+			// 删除标签同样可能影响正在使用的镜像，先重新检查全部容器引用。
+			cmds = append(cmds, fmt.Sprintf(`
+if _nd_image_id=$(docker image inspect --format '{{.Id}}' %[1]s); then
+  if _nd_refs=$(docker ps -aq --filter "ancestor=$_nd_image_id"); then
+    if [ -n "$_nd_refs" ]; then _nd_result image skipped %[1]s referenced;
+    elif docker image rm %[1]s; then _nd_result image removed %[1]s deleted;
+    else _nd_result image failed %[1]s remove_failed; fi
+  else _nd_result image failed %[1]s reference_check_failed; fi
+else
+  _nd_result image failed %[1]s inspection_failed
+fi`, q))
 		}
 	}
 	if in.BuildCache {
-		cmds = append(cmds, `echo "=== 清理构建缓存 ==="`, `docker builder prune -f`)
+		cmds = append(cmds, `echo "=== Cleanup build cache ==="`, `if docker builder prune -f; then _nd_result build_cache removed unused_cache pruned; else _nd_result build_cache failed unused_cache prune_failed; fi`)
 	}
-	cmds = append(cmds, `echo "=== 清理后空间占用 ==="`, `docker system df`)
-	if len(in.Images) > 0 {
-		cmds = append(cmds, `if [ "${_nd_img_fail:-0}" -ne 0 ]; then exit 1; fi`)
+	// 数据卷独立校验，检查失败或仍有任何容器引用时绝不尝试删除。
+	for _, name := range in.Volumes {
+		q := sshx.Quote(name)
+		cmds = append(cmds, fmt.Sprintf(`
+if _nd_driver=$(docker volume inspect --format '{{.Driver}}' %[1]s); then
+  if [ "$_nd_driver" != local ]; then _nd_result volume skipped %[1]s unsupported_driver;
+  elif _nd_refs=$(docker ps -aq --filter volume=%[1]s); then
+    if [ -n "$_nd_refs" ]; then _nd_result volume skipped %[1]s referenced;
+    elif docker volume rm %[1]s; then _nd_result volume removed %[1]s deleted;
+    else _nd_result volume failed %[1]s remove_failed; fi
+  else _nd_result volume failed %[1]s reference_check_failed; fi
+else
+  _nd_result volume failed %[1]s inspection_failed
+fi`, q))
 	}
+	cmds = append(cmds, `echo "=== Disk usage after cleanup ==="`, `docker system df`, `printf 'Cleanup summary: removed=%s skipped=%s failed=%s\n' "$_nd_removed" "$_nd_skipped" "$_nd_failed"`, `test "$_nd_failed" -eq 0`)
 	return "set -e\n" + strings.Join(cmds, "\n") + "\n"
 }
 
-// PruneDocker executes selected non-volume Docker cleanup actions on a host.
+// PruneDocker 执行明确选择的 Docker 资源清理，卷删除的密码验证由入口层完成。
 func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID string, in DockerPruneInput) (*db.OperationTask, error) {
 	images, err := validateDockerImageTargets(in.Images)
 	if err != nil {
 		return nil, err
 	}
 	in.Images = images
-	if !in.DanglingImages && !in.UnusedImages && !in.BuildCache && !in.StoppedContainers && len(in.Images) == 0 {
+	in.Containers, err = validateDockerResourceTargets(in.Containers, reDockerContainerID)
+	if err != nil {
+		return nil, err
+	}
+	in.Volumes, err = validateDockerResourceTargets(in.Volumes, reDockerVolumeName)
+	if err != nil {
+		return nil, err
+	}
+	if !in.DanglingImages && !in.UnusedImages && !in.BuildCache && !in.StoppedContainers && len(in.Images)+len(in.Containers)+len(in.Volumes) == 0 {
 		return nil, badRequest("请至少选择一项需要清理的资源")
 	}
 	d, err := s.loadDockerHost(ctx, nodeID)
@@ -2183,6 +2274,8 @@ func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID str
 	if len(in.Images) > 0 {
 		params["images"] = in.Images
 	}
+	params["containers"] = in.Containers
+	params["volumes"] = in.Volumes
 	task, err := s.Ops.Submit(ctx, ops.Spec{
 		Action:      "docker.prune",
 		TargetType:  "node",
@@ -2202,7 +2295,7 @@ func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID str
 					nc.Step.Logf("%s", line)
 				}
 			}
-			err = runErr
+			err = errors.Join(runErr, t.Checkpoint(map[string]any{"cleanup_results": parseDockerCleanupResults(out)}))
 			return err
 		},
 	})
@@ -2219,6 +2312,8 @@ func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID str
 	if len(in.Images) > 0 {
 		summary["images"] = in.Images
 	}
+	summary["containers"] = in.Containers
+	summary["volumes"] = in.Volumes
 	_ = s.Audit.Record(ctx, nil, audit.Event{
 		Actor: actor, Action: "docker.prune", ResourceType: "node", ResourceID: nodeID,
 		ResourceName: d.node.Name, OperationTaskID: task.ID,

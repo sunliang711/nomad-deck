@@ -2,7 +2,7 @@ export type BundleSelection = { items: string[] };
 
 export type WorkloadScopeType = 'integration' | 'nomad' | 'vault' | '';
 
-export const DEFAULT_BUNDLE_SELECTION_ITEMS = ['nomad_jobs', 'vault_kv', 'vault_jwt_roles'] as const;
+export const DEFAULT_BUNDLE_SELECTION_ITEMS = ['nomad_jobs', 'vault_kv', 'vault_jwt_roles', 'safekeep_config'] as const;
 
 export const defaultBundleSelection = (): BundleSelection => ({
   items: [...DEFAULT_BUNDLE_SELECTION_ITEMS],

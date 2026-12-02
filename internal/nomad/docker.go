@@ -1500,14 +1500,15 @@ type DockerImageItem struct {
 
 // DockerVolumeItem represents a local Docker volume and its disk usage metadata.
 type DockerVolumeItem struct {
-	Name       string `json:"name"`
-	Driver     string `json:"driver"`
-	Mountpoint string `json:"mountpoint,omitempty"`
-	Scope      string `json:"scope,omitempty"`
-	Links      int    `json:"links"`
-	LinksKnown bool   `json:"links_known"`
-	Size       string `json:"size"`
-	SizeBytes  int64  `json:"size_bytes"`
+	Name       string   `json:"name"`
+	Driver     string   `json:"driver"`
+	Mountpoint string   `json:"mountpoint,omitempty"`
+	Scope      string   `json:"scope,omitempty"`
+	Links      int      `json:"links"`
+	LinksKnown bool     `json:"links_known"`
+	Size       string   `json:"size"`
+	SizeBytes  int64    `json:"size_bytes"`
+	Containers []string `json:"linked_containers,omitempty"`
 }
 
 // DockerPortMapping represents a published host endpoint for a container port.
@@ -1665,7 +1666,7 @@ docker ps -a --no-trunc --format '{{.ID}}	{{.Names}}	{{.Image}}	{{.State}}	{{.St
 echo "__ND_CONTAINER_IMAGES__"
 cids=$(docker ps -aq)
 if [ -n "$cids" ]; then
-  docker inspect --type container --format '{{.Id}}	{{.Image}}	{{json .NetworkSettings.Ports}}	{{json .HostConfig.PortBindings}}' $cids
+  docker inspect --type container --format '{{.Id}}	{{.Image}}	{{json .NetworkSettings.Ports}}	{{json .HostConfig.PortBindings}}	{{json .Mounts}}' $cids
 fi
 echo "__ND_VOLUMES__"
 docker volume ls --format '{{json .}}'
@@ -1784,6 +1785,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 		imageID         string
 		runtimePorts    string
 		configuredPorts string
+		mounts          string
 	}{}
 	volOrder := []string{}
 	volMap := map[string]*DockerVolumeItem{}
@@ -1912,6 +1914,9 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 				if len(parts) > 3 {
 					details.configuredPorts = parts[3]
 				}
+				if len(parts) > 4 {
+					details.mounts = parts[4]
+				}
 				containerDetails[cid] = details
 			}
 		case "volumes":
@@ -1967,6 +1972,22 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 		if cName == "" {
 			cName = c.ID
 		}
+		// 同一容器可多次挂载同一个卷，关联名单仅记录一次，且包含停止容器。
+		var mounts []struct {
+			Type string `json:"Type"`
+			Name string `json:"Name"`
+		}
+		if json.Unmarshal([]byte(details.mounts), &mounts) == nil {
+			seenVolumes := map[string]bool{}
+			for _, mount := range mounts {
+				if mount.Type != "volume" || mount.Name == "" || seenVolumes[mount.Name] {
+					continue
+				}
+				seenVolumes[mount.Name] = true
+				v := ensureVol(mount.Name)
+				v.Containers = append(v.Containers, cName)
+			}
+		}
 		c.PortMappings = parseDockerPortMappings(details.runtimePorts)
 		if !isRunning && len(c.PortMappings) == 0 {
 			// Stopped containers can lose their runtime mappings but retain fixed bindings.
@@ -2011,6 +2032,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 	var totalVolumesBytes int64
 	for _, name := range volOrder {
 		v := *volMap[name]
+		sort.Strings(v.Containers)
 		if v.Size == "" {
 			v.Size = "-"
 		}

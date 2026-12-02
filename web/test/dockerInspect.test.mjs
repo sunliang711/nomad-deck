@@ -13,6 +13,7 @@ import {
   summarizeImages,
   summarizeSelectedImages,
   summarizeVolumes,
+  volumeLinksHint,
 } from '../src/lib/dockerInspect.ts';
 
 describe('dockerInspect helpers', () => {
@@ -129,6 +130,17 @@ describe('dockerInspect helpers', () => {
 
 
 describe('explicit cleanup selection', () => {
+  it('lists linked container names and distinguishes incomplete collection from zero links', () => {
+    const volume = { name: 'data', links: 2, links_known: true, linked_containers: ['app', 'old-app'] };
+    assert.equal(volumeLinksHint(volume, 'zh'), '关联容器（含停止容器）：\napp\nold-app');
+    assert.equal(volumeLinksHint(volume, 'en'), 'Linked containers (including stopped):\napp\nold-app');
+    assert.match(volumeLinksHint({ ...volume, linked_containers: ['app'] }, 'zh'), /app\n关联容器信息不完整/);
+    assert.match(volumeLinksHint({ ...volume, links_known: false }, 'zh'), /关联容器信息不完整/);
+    assert.match(volumeLinksHint({ ...volume, linked_containers: undefined }, 'en'), /incomplete/);
+    assert.equal(volumeLinksHint({ ...volume, links: 0, linked_containers: [] }, 'zh'), '当前没有容器关联此卷。');
+    assert.match(volumeLinksHint({ ...volume, links: 0, links_known: false, linked_containers: [] }, 'zh'), /信息不完整/);
+  });
+
   it('requires every stopped container reference to be selected', () => {
     const image = { id: 'abc', repository: 'app', tag: 'latest', in_use: true, stopped_containers: ['old-a', 'old-b'] };
     const a = { id: 'aaa', name: 'old-a', state: 'exited' };

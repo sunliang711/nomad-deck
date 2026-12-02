@@ -571,6 +571,50 @@ func TestDockerCleanupTargetValidation(t *testing.T) {
 	}
 }
 
+func TestDockerVolumeContainerLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mounts string
+		want   []string
+	}{
+		{"running and stopped", `[{"Type":"volume","Name":"data"}]`, []string{"aaaaaaaaaaaa", "z-app"}},
+		{"duplicate mounts", `[{"Type":"volume","Name":"data"},{"Type":"volume","Name":"data"}]`, []string{"aaaaaaaaaaaa", "z-app"}},
+		{"ignore other mounts", `[{"Type":"bind","Name":"data"},{"Type":"tmpfs","Name":"data"},{"Type":"volume","Name":"other"},{"Type":"volume","Name":""}]`, nil},
+		{"invalid mounts", `{broken`, nil},
+		{"null mounts", `null`, nil},
+		{"legacy output", ``, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suffix := ""
+			if tc.mounts != "" {
+				suffix = "\t" + tc.mounts
+			}
+			raw := strings.Join([]string{
+				"__ND_CONTAINERS__",
+				"bbbbbbbbbbbb0000\tz-app\tapp:latest\trunning\tUp\t\t",
+				"aaaaaaaaaaaa0000\t\tapp:latest\texited\tExited\t\t",
+				"__ND_CONTAINER_IMAGES__",
+				"bbbbbbbbbbbb0000\tsha256:app\t{}\t{}" + suffix,
+				"aaaaaaaaaaaa0000\tsha256:app\t{}\t{}" + suffix,
+				"__ND_VOLUMES__",
+				`{"Name":"data","Driver":"local"}`,
+				"__ND_DF_VOLUMES__",
+				"data\t2\t1MB",
+			}, "\n")
+			got := parseDockerInspectOutput(raw)
+			for _, volume := range got.Volumes {
+				if volume.Name == "data" {
+					if !slices.Equal(volume.Containers, tc.want) || volume.Links != 2 || !volume.LinksKnown {
+						t.Fatalf("unexpected volume references: %+v, want %v", volume, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatal("data volume is missing")
+		})
+	}
+}
+
 func TestDockerVolumeUnknownLinks(t *testing.T) {
 	raw := "__ND_VOLUMES__\n" + `{"Name":"unknown","Driver":"local"}` + "\n" + `{"Name":"invalid","Driver":"local"}` + "\n" + `{"Name":"free","Driver":"local"}` + "\n__ND_DF_VOLUMES__\ninvalid\tbad\t1MB\nfree\t0\t1MB\n"
 	got := parseDockerInspectOutput(raw)

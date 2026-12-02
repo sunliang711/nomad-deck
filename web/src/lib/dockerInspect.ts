@@ -25,6 +25,7 @@ export interface InspectVolume {
   scope?: string;
   links: number;
   links_known?: boolean;
+  linked_containers?: string[];
   size: string;
   size_bytes: number;
 }
@@ -190,6 +191,20 @@ export function summarizeSelectedImages(
     ...summarizeImages(selectedRows),
     targets,
   };
+}
+
+/** 关联名单与 Links 数量不一致时保留已采集名称，并提示重新巡检。 */
+export function volumeLinksHint(volume: InspectVolume, locale: 'zh' | 'en'): string {
+  const names = volume.linked_containers || [];
+  const incomplete = locale === 'en' ? 'Container details are incomplete. Re-inspect to refresh.' : '关联容器信息不完整，请重新巡检。';
+  if (names.length) {
+    const lines = [locale === 'en' ? 'Linked containers (including stopped):' : '关联容器（含停止容器）：', ...names];
+    if (!volume.links_known || names.length !== volume.links) lines.push(incomplete);
+    return lines.join('\n');
+  }
+  return volume.links_known && volume.links === 0
+    ? locale === 'en' ? 'No containers reference this volume.' : '当前没有容器关联此卷。'
+    : incomplete;
 }
 
 export function summarizeVolumes(volumes: InspectVolume[]): {

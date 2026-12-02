@@ -285,7 +285,7 @@ export function Switch({
   );
 }
 
-export function InfoTip({ text }: { text: string }) {
+export function InfoTip({ text, multiline = false }: { text: string; multiline?: boolean }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; below: boolean }>({ top: 0, left: 0, below: false });
   const ref = useRef<HTMLSpanElement>(null);
@@ -329,7 +329,7 @@ export function InfoTip({ text }: { text: string }) {
               left: pos.left,
               transform: pos.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
             }}
-            className="pointer-events-none z-[100] w-64 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-normal leading-relaxed text-slate-100 shadow-lg dark:border-slate-600 dark:bg-slate-800"
+            className={`pointer-events-none z-[100] w-64 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-normal leading-relaxed text-slate-100 shadow-lg dark:border-slate-600 dark:bg-slate-800${multiline ? ' whitespace-pre-line break-words' : ''}`}
           >
             {text}
           </div>,

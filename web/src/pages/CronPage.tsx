@@ -15,6 +15,7 @@ import {
   Button,
   EmptyState,
   ErrorAlert,
+  InfoTip,
   Input,
   LoadingState,
   Modal,
@@ -255,6 +256,18 @@ export function CronPage() {
   }, [load]);
 
   const safekeepTargets = (backupCfg?.targets || []).filter((t: any) => t.type === 'safekeep');
+  const safeKeepSyncTip = tr(
+    '先上传并等待 SafeKeep 写入上游存储完成，随后立刻回读下载验证文件大小与 SHA-256（要求上游同时具备读/下载权限）。',
+    'Uploads and waits for SafeKeep upstream write, then immediately downloads and verifies file size and SHA-256 (requires upstream read/download permission).',
+  );
+  const safeKeepAsyncTip = tr(
+    'SafeKeep 接收文件后即转入后台异步写入上游存储，不等待写入完成，也不做回读下载验证。',
+    'SafeKeep queues the upstream write in the background without waiting for completion or read-back verification.',
+  );
+  const safeKeepModeTip = tr(
+    'sync：先写后读验证（先等待 SafeKeep 写入上游完成，再回读下载校验大小与 SHA-256，需上游具备读权限）；async：SafeKeep 后台异步写入，不等待也不做回读验证。',
+    'sync: write-then-read verification (waits for upstream write, then downloads to verify size and SHA-256; requires upstream read permission); async: SafeKeep writes asynchronously without waiting or read-back verification.',
+  );
 
   const requestPreview = useCallback(
     (draft: { schedule_type: string; cron_expr: string; timezone: string }, immediate = false) => {
@@ -1059,7 +1072,16 @@ export function CronPage() {
                     </dd>
                     <dt className="text-slate-500">{tr('上传模式', 'Upload Mode')}</dt>
                     <dd className="text-right">
-                      {safekeepTargets[0]?.safekeep_mode === 'async' ? tr('异步上传（async）', 'Async upload') : tr('同步上传（sync）', 'Sync upload')}
+                      <span className="inline-flex items-center justify-end">
+                        <span>
+                          {safekeepTargets[0]?.safekeep_mode === 'async'
+                            ? tr('异步上传（async）', 'Async upload')
+                            : tr('同步上传（sync）', 'Sync upload')}
+                        </span>
+                        <InfoTip
+                          text={safekeepTargets[0]?.safekeep_mode === 'async' ? safeKeepAsyncTip : safeKeepSyncTip}
+                        />
+                      </span>
                     </dd>
                     <dt className="text-slate-500">{tr('备份加密', 'Encryption')}</dt>
                     <dd className="text-right">{backupCfg?.passphrase_set ? tr('已设置', 'Configured') : tr('未设置（不加密）', 'Not set (unencrypted)')}</dd>
@@ -1384,12 +1406,12 @@ export function CronPage() {
                 onChange={(e) => setSkForm({ ...skForm, safekeep_targets: e.target.value })}
               />
               <Select
-                label={tr('模式 (X-Backup-Mode)', 'Mode (X-Backup-Mode)')}
+                label={<TermLabel term={tr('模式 (X-Backup-Mode)', 'Mode (X-Backup-Mode)')} tip={safeKeepModeTip} />}
                 value={skForm.safekeep_mode || 'sync'}
                 onChange={(e) => setSkForm({ ...skForm, safekeep_mode: e.target.value })}
               >
-                <option value="sync">sync</option>
-                <option value="async">async</option>
+                <option value="sync" title={safeKeepSyncTip}>sync</option>
+                <option value="async" title={safeKeepAsyncTip}>async</option>
               </Select>
               <label className="flex items-center gap-1.5 pt-5">
                 <input

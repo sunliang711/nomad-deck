@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, RefreshCw, RotateCcw } from 'lucide-react';
+import { CalendarClock, ChevronDown, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import { api, apiDelete, apiGet, apiPost, fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import {
+  formatCountdown,
   formatDuration,
   upgradeStage,
   VersionCheckTimeoutError,
@@ -53,6 +54,7 @@ export function VersionPage() {
   const [scheduleError, setScheduleError] = useState('');
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [scheduleUnreachable, setScheduleUnreachable] = useState(false);
+  const [scheduleDetailsOpen, setScheduleDetailsOpen] = useState(false);
 
   // 立即更新 / 回退模态窗状态
   const [updatePhase, setUpdatePhase] = useState<UpdatePhase>('idle');
@@ -364,6 +366,7 @@ export function VersionPage() {
       const res = await apiPost('/api/v1/system/self-update/schedule', payload);
       setSchedule(res.schedule);
       prevScheduleActiveRef.current = true;
+      setScheduleDetailsOpen(false);
       setScheduleModalOpen(false);
     } catch (ex: any) {
       setScheduleError(ex?.message || tr('预约升级失败', 'Failed to schedule upgrade'));
@@ -418,58 +421,48 @@ export function VersionPage() {
     setUpdateError('');
   };
 
-  // 预约状态展示视图（对齐 proxystack-web SystemView.vue）
+  // 预约状态展示视图：短徽章与主体说明分开，避免长版本号挤占操作空间。
   const scheduleStage: UpgradeStage = scheduleUnreachable
     ? 'restart'
     : upgradeStage(scheduleTask.progress?.stage) ?? 'resolve';
 
   const scheduleView = useMemo(() => {
-    if (!schedule) return { border: 'border-l-indigo-500', tone: 'blue' as const, label: '' };
+    if (!schedule) return { tone: 'blue' as const, status: '', label: '' };
     const isLatest = schedule.target_version === 'latest';
     const ver = schedule.resolved_version || schedule.target_version;
     switch (schedule.status) {
       case 'waiting':
         return {
-          border: 'border-l-indigo-500',
           tone: 'blue' as const,
+          status: tr('等待发布', 'Waiting'),
           label: isLatest ? tr('等待新版本发布', 'Waiting for new release') : tr(`等待 ${schedule.target_version} 发布`, `Waiting for ${schedule.target_version}`),
         };
       case 'upgrading':
         return {
-          border: 'border-l-indigo-500',
           tone: 'blue' as const,
+          status: tr('正在升级', 'Upgrading'),
           label: tr(`正在升级到 ${ver}`, `Upgrading to ${ver}`),
         };
       case 'completed':
         return {
-          border: 'border-l-emerald-500',
           tone: 'green' as const,
+          status: tr('已完成', 'Completed'),
           label: tr(`已升级到 ${ver}`, `Upgraded to ${ver}`),
         };
       case 'timed_out':
         return isLatest
-          ? { border: 'border-l-indigo-500', tone: 'blue' as const, label: tr('等待结束，没有发布新版本', 'Timed out; no new release published') }
-          : { border: 'border-l-amber-500', tone: 'amber' as const, label: tr(`等待结束，${schedule.target_version} 没有发布`, `Timed out; ${schedule.target_version} not published`) };
+          ? { tone: 'blue' as const, status: tr('等待结束', 'Wait Ended'), label: tr('等待结束，没有发布新版本', 'Timed out; no new release published') }
+          : { tone: 'amber' as const, status: tr('等待结束', 'Wait Ended'), label: tr(`等待结束，${schedule.target_version} 没有发布`, `Timed out; ${schedule.target_version} not published`) };
       case 'cancelled':
-        return { border: 'border-l-slate-400', tone: 'neutral' as const, label: tr('已取消', 'Cancelled') };
+        return { tone: 'neutral' as const, status: tr('已取消', 'Cancelled'), label: tr('预约已取消', 'Schedule cancelled') };
       default:
-        return { border: 'border-l-rose-500', tone: 'red' as const, label: tr('升级失败', 'Upgrade Failed') };
+        return { tone: 'red' as const, status: tr('升级失败', 'Failed'), label: tr('预约升级失败', 'Scheduled upgrade failed') };
     }
   }, [schedule, tr]);
 
-  const scheduleWaitPercent = useMemo(() => {
-    if (!schedule || schedule.status !== 'waiting') return 0;
-    const start = Date.parse(schedule.created_at);
-    const end = Date.parse(schedule.deadline_at);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
-    return Math.min(100, Math.max(0, Math.round(((nowMs - start) / (end - start)) * 100)));
-  }, [nowMs, schedule]);
-
   const scheduleRemaining = useMemo(() => {
-    if (!schedule?.deadline_at) return formatDuration(0, locale);
-    const sec = Math.max(0, Math.round((Date.parse(schedule.deadline_at) - nowMs) / 1000));
-    return formatDuration(sec, locale);
-  }, [locale, nowMs, schedule?.deadline_at]);
+    return formatCountdown((Date.parse(schedule?.deadline_at) - nowMs) / 1000);
+  }, [nowMs, schedule?.deadline_at]);
 
   const scheduleNextCheck = useMemo(() => {
     if (!schedule?.next_check_at) return '';
@@ -639,20 +632,130 @@ export function VersionPage() {
             </details>
           )}
 
-          {/* 预约升级内联卡片（参考 proxystack-web） */}
+          {/* 预约升级紧凑状态卡：等待时突出时间，升级开始后展示实际任务进度。 */}
           {schedule && schedule.status !== 'idle' && (
-            <div
-              className={`rounded-xl border border-slate-200/90 border-l-[3px] ${scheduleView.border} bg-white px-4 py-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-900/70`}
+            <section
+              aria-labelledby="scheduled-upgrade-title"
+              className="min-w-0 rounded-xl border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-900/70"
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="text-sm text-slate-900 dark:text-slate-100">{tr('预约升级', 'Scheduled Upgrade')}</strong>
-                <Badge tone={scheduleView.tone}>{scheduleView.label}</Badge>
-                <div className="ml-auto flex items-center gap-3">
-                  {isAdmin && schedule.status === 'waiting' && (
-                    <Button size="sm" loading={scheduleBusy} onClick={() => void handleCancelSchedule()}>
-                      {tr('取消预约', 'Cancel Schedule')}
-                    </Button>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-t-xl border-b border-slate-200/70 bg-slate-50/70 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/40">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CalendarClock aria-hidden="true" className="h-4 w-4 shrink-0 text-indigo-500 dark:text-indigo-400" />
+                  <strong id="scheduled-upgrade-title" className="text-xs text-slate-800 dark:text-slate-200">{tr('预约升级', 'Scheduled Upgrade')}</strong>
+                  <Badge tone={scheduleView.tone}>{scheduleView.status}</Badge>
+                </div>
+                <span className="ml-auto min-w-0 break-all text-xs text-slate-500 dark:text-slate-400">
+                  {tr('当前 ', 'Current ')}<span className="font-mono">{info?.current_version ?? '—'}</span>
+                </span>
+              </div>
+
+              <div className="space-y-4 px-4 py-4">
+                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                  <div className="min-w-0">
+                    <h3 className="break-words text-sm font-semibold text-slate-900 dark:text-slate-100">{scheduleView.label}</h3>
+                    {schedule.status === 'waiting' && (
+                      <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                        {tr('发现目标版本后，自动下载、校验并升级。', 'Once the target release is found, it will be downloaded, verified, and installed automatically.')}
+                      </p>
+                    )}
+                  </div>
+                  {schedule.status === 'waiting' && (
+                    <div className="shrink-0 sm:text-right">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('等待窗口剩余', 'Time left to find release')}</div>
+                      <div className="mt-1 font-mono text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">{scheduleRemaining}</div>
+                    </div>
                   )}
+                </div>
+
+                {schedule.status === 'waiting' ? (
+                  <dl className="grid grid-cols-1 gap-x-5 gap-y-3 text-xs sm:grid-cols-3">
+                    <div className="min-w-0">
+                      <dt className="text-[11px] text-slate-500 dark:text-slate-400">{tr('升级目标', 'Upgrade Target')}</dt>
+                      <dd className="mt-1 break-words font-medium text-slate-800 dark:text-slate-200">{schedule.target_version === 'latest' ? tr('最新正式版', 'Latest Release') : schedule.target_version}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-[11px] text-slate-500 dark:text-slate-400">{tr('下次检查', 'Next Check')}</dt>
+                      <dd className="mt-1 text-slate-800 dark:text-slate-200 tabular-nums">
+                        <span className="font-medium">{scheduleNextCheck || '—'}</span>
+                        <span className="text-slate-500 dark:text-slate-400"> · {tr(`每 ${formatDuration(schedule.interval_seconds, locale)}`, `Every ${formatDuration(schedule.interval_seconds, locale)}`)}</span>
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-[11px] text-slate-500 dark:text-slate-400">{tr('等待截止', 'Wait Deadline')}</dt>
+                      <dd className="mt-1 font-medium text-slate-800 dark:text-slate-200 tabular-nums">{fmtTime(schedule.deadline_at, locale)}</dd>
+                    </div>
+                  </dl>
+                ) : schedule.status === 'upgrading' ? (
+                  <>
+                    <UpgradeProgress
+                      stage={scheduleStage}
+                      progress={scheduleTask.progress}
+                      speed={scheduleTask.speed}
+                      target={schedule.resolved_version || schedule.target_version}
+                    />
+                    {scheduleUnreachable && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {tr('控制面正在重启，恢复后页面自动刷新。', 'Control plane is restarting; page will refresh automatically once back.')}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span className="min-w-0 break-words">{tr('目标：', 'Target: ')}{schedule.target_version === 'latest' ? tr('最新正式版', 'Latest Release') : schedule.target_version}</span>
+                    {hasTime(schedule.finished_at) && <span>{tr('结束于 ', 'Finished at ')}{fmtTime(schedule.finished_at, locale)}</span>}
+                  </div>
+                )}
+
+                {schedule.message && (
+                  <p
+                    className={`break-words text-xs ${
+                      schedule.status === 'failed' || schedule.status === 'waiting'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {schedule.message}
+                  </p>
+                )}
+              </div>
+
+              <div id="scheduled-upgrade-details" hidden={!scheduleDetailsOpen} className="border-t border-slate-200/70 px-4 py-3 dark:border-slate-800">
+                <dl className="grid grid-cols-1 gap-x-5 gap-y-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                  {[
+                    [tr('预约时间', 'Scheduled At'), fmtTime(schedule.created_at, locale)],
+                    [tr('检查间隔', 'Check Interval'), formatDuration(schedule.interval_seconds, locale)],
+                    [tr('等待截止', 'Wait Deadline'), fmtTime(schedule.deadline_at, locale)],
+                    [tr('上次检查', 'Last Checked'), hasTime(schedule.last_checked_at) ? fmtTime(schedule.last_checked_at, locale) : tr('尚未检查', 'Not checked yet')],
+                    [tr('已发现版本', 'Resolved Version'), schedule.resolved_version || '—'],
+                  ].map(([label, value]) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="text-slate-500 dark:text-slate-400">{label}</dt>
+                      <dd className="mt-1 break-words text-slate-700 dark:text-slate-300 tabular-nums">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+                {schedule.status === 'waiting' && schedule.resolved_version && schedule.target_version === 'latest' && (
+                  <p className="mt-3 break-words text-xs text-slate-500 dark:text-slate-400">
+                    {tr(`目前最新为 ${schedule.resolved_version}，不比当前版本新，继续等待。`, `Current latest is ${schedule.resolved_version} (not newer than current); continuing to wait.`)}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-b-xl border-t border-slate-200/70 bg-slate-50/50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/30">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {scheduleActive ? tr('后台执行，关闭页面后继续', 'Runs in the background, even after closing this page') : tr('预约已结束，可查看详情', 'Schedule ended; details are available')}
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    aria-expanded={scheduleDetailsOpen}
+                    aria-controls="scheduled-upgrade-details"
+                    onClick={() => setScheduleDetailsOpen((open) => !open)}
+                    className="inline-flex items-center gap-1 rounded text-xs font-medium text-slate-600 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-slate-300 dark:hover:text-white"
+                  >
+                    {tr('预约详情', 'Schedule Details')}
+                    <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${scheduleDetailsOpen ? 'rotate-180' : ''}`} />
+                  </button>
                   {schedule.task_id && (
                     <button
                       type="button"
@@ -661,6 +764,11 @@ export function VersionPage() {
                     >
                       {tr('查看任务', 'View Task')}
                     </button>
+                  )}
+                  {isAdmin && schedule.status === 'waiting' && (
+                    <Button size="sm" loading={scheduleBusy} onClick={() => void handleCancelSchedule()}>
+                      {tr('取消预约', 'Cancel Schedule')}
+                    </Button>
                   )}
                   {isAdmin && scheduleFinished && (
                     <button
@@ -674,66 +782,7 @@ export function VersionPage() {
                   )}
                 </div>
               </div>
-
-              {schedule.status === 'waiting' ? (
-                <>
-                  <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full bg-indigo-500 transition-all duration-500 animate-pulse"
-                      style={{ width: `${scheduleWaitPercent}%` }}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span>{tr('目标：', 'Target: ')}{schedule.target_version === 'latest' ? tr('最新正式版', 'Latest Release') : schedule.target_version}</span>
-                    <span>{tr('剩余 ', 'Remaining ')}{scheduleRemaining}（{tr('截止 ', 'Deadline ')}{fmtTime(schedule.deadline_at, locale)}）</span>
-                    <span>
-                      {tr(`每 ${formatDuration(schedule.interval_seconds, locale)}检查一次`, `Every ${formatDuration(schedule.interval_seconds, locale)}`)}
-                      {scheduleNextCheck ? tr(`，下次 ${scheduleNextCheck}`, `, next ${scheduleNextCheck}`) : ''}
-                    </span>
-                    {hasTime(schedule.last_checked_at) && <span>{tr('上次检查 ', 'Last checked ')}{fmtTime(schedule.last_checked_at, locale)}</span>}
-                  </div>
-                  {schedule.resolved_version && schedule.target_version === 'latest' && (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {tr(`目前最新为 ${schedule.resolved_version}，不比当前版本新，继续等待。`, `Current latest is ${schedule.resolved_version} (not newer than current); continuing to wait.`)}
-                    </p>
-                  )}
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {tr('控制面在后台检查，不需要保持页面打开。', 'Control plane checks in the background; you can close this page.')}
-                  </p>
-                </>
-              ) : schedule.status === 'upgrading' ? (
-                <>
-                  <UpgradeProgress
-                    stage={scheduleStage}
-                    progress={scheduleTask.progress}
-                    speed={scheduleTask.speed}
-                    target={schedule.resolved_version || schedule.target_version}
-                  />
-                  {scheduleUnreachable && (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {tr('控制面正在重启，恢复后页面自动刷新。', 'Control plane is restarting; page will refresh automatically once back.')}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  <span>{tr('目标：', 'Target: ')}{schedule.target_version === 'latest' ? tr('最新正式版', 'Latest Release') : schedule.target_version}</span>
-                  {hasTime(schedule.finished_at) && <span>{tr('结束于 ', 'Finished at ')}{fmtTime(schedule.finished_at, locale)}</span>}
-                </div>
-              )}
-
-              {schedule.message && (
-                <p
-                  className={`text-xs ${
-                    schedule.status === 'failed' || schedule.status === 'waiting'
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {schedule.message}
-                </p>
-              )}
-            </div>
+            </section>
           )}
 
           <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">

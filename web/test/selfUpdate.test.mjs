@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatCountdown,
   formatDurationZh,
   normalizedVersion,
   upgradeStage,
@@ -9,6 +10,24 @@ import {
 } from '../src/lib/selfUpdate.ts';
 
 describe('selfUpdate helpers', () => {
+  it('预约倒计时在分钟、小时和全天边界保持时钟格式', () => {
+    assert.equal(formatCountdown(0), '00:00');
+    assert.equal(formatCountdown(9), '00:09');
+    assert.equal(formatCountdown(1798), '29:58');
+    assert.equal(formatCountdown(3599), '59:59');
+    assert.equal(formatCountdown(3600), '1:00:00');
+    assert.equal(formatCountdown(86400), '24:00:00');
+  });
+
+  it('预约倒计时不足一秒时保留剩余时间，过期归零，无效时间显示占位符', () => {
+    assert.equal(formatCountdown(0.2), '00:01');
+    assert.equal(formatCountdown(59.2), '01:00');
+    assert.equal(formatCountdown(-1), '00:00');
+    assert.equal(formatCountdown(NaN), '--:--');
+    assert.equal(formatCountdown(Infinity), '--:--');
+    assert.equal(formatCountdown(-Infinity), '--:--');
+  });
+
   it('maps backend progress stages and rejects unknown stages', () => {
     assert.equal(upgradeStage('resolve'), 'resolve');
     assert.equal(upgradeStage('download'), 'download');

@@ -57,6 +57,15 @@ export function formatDuration(seconds: number, locale: Locale = getLocale()): s
   return `${s}s`;
 }
 
+/** 预约剩余时间按时钟格式展示；无效时间使用占位符，截止后归零。 */
+export function formatCountdown(seconds: number): string {
+  if (!Number.isFinite(seconds)) return '--:--';
+  const s = Math.max(0, Math.ceil(seconds));
+  const minutes = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const remainder = String(s % 60).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${minutes}:${remainder}` : `${minutes}:${remainder}`;
+}
+
 export class VersionCheckTimeoutError extends Error {
   constructor() {
     super('version check timed out');

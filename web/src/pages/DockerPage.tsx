@@ -123,7 +123,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const tab: DockerTab = nodeId
-    ? resolveTabParam(searchParams, isAdmin ? (['overview', 'config', 'inspect'] as const) : (['overview', 'inspect'] as const), 'overview')
+    ? resolveTabParam(searchParams, isAdmin ? (['overview', 'inspect', 'config'] as const) : (['overview', 'inspect'] as const), 'overview')
     : resolveTabParam(searchParams, ['hosts', 'clusters'] as const, 'hosts');
   const [nodes, setNodes] = useState<any[]>([]);
   const [clusters, setClusters] = useState<any[]>([]);
@@ -141,7 +141,8 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const [inspectData, setInspectData] = useState<InspectResult | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectErr, setInspectErr] = useState('');
-  const [diskDetails, setDiskDetails] = useState<Partial<Record<DiskDetails, boolean>>>({});
+  // 四类磁盘详情共用一个展开项，切换时保留各类资源的清理选择。
+  const [diskDetail, setDiskDetail] = useState<DiskDetails | null>(null);
   const [pruneOpts, setPruneOpts] = useState({
     build_cache: false,
   });
@@ -271,7 +272,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
           ? (next?.volumes || []).filter((v) => cur.has(v.name) && isVolumeSelectable(v)).map((v) => v.name)
           : []));
         if (!isSameNodeRefresh) {
-          setDiskDetails({});
+          setDiskDetail(null);
           setImageFilter('all');
           setPruneOpts({ build_cache: false });
           setPendingPrune(null);
@@ -765,8 +766,8 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                     variant="underline"
                     tabs={[
                       { id: 'overview', label: tr('概览', 'Overview') },
-                      ...(isAdmin ? [{ id: 'config', label: tr('配置与升级', 'Config & Upgrade') }] : []),
                       { id: 'inspect', label: tr('巡检与清理', 'Inspect & Prune') },
+                      ...(isAdmin ? [{ id: 'config', label: tr('配置与升级', 'Config & Upgrade') }] : []),
                     ]}
                     active={tab}
                     onChange={(id) => switchTab(id as DockerHostTab)}
@@ -785,7 +786,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
           )}
 
           {nodeId && selectedHost && tab === 'overview' && (
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div>
               <Card title={tr('引擎与宿主机信息', 'Engine & Host Information')}>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 text-xs">
                   <dt className="text-slate-500">{tr('Docker 版本', 'Docker Version')}</dt>
@@ -799,28 +800,6 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                   <dt className="text-slate-500">{tr('架构 / 包管理器', 'Architecture / Package Manager')}</dt>
                   <dd className="m-0 break-all text-right font-mono text-slate-800 dark:text-slate-200">{[selectedHost.arch, selectedHost.package_manager].filter(Boolean).join(' · ') || '-'}</dd>
                 </dl>
-              </Card>
-              <Card title={tr('管理当前宿主机', 'Manage This Host')}>
-                <div className="space-y-5 text-xs">
-                  {isAdmin && (
-                    <div className="space-y-2">
-                      <div className="font-medium text-slate-800 dark:text-slate-200">{tr('配置与升级', 'Config & Upgrade')}</div>
-                      <p className="text-slate-500 dark:text-slate-400">{tr('安装、接管或升级当前主机的 Docker，管理镜像加速与拉取代理。', 'Install, adopt or upgrade Docker on this host and manage registry mirrors and pull proxy.')}</p>
-                      <Button onClick={() => switchTab('config')}>
-                        <Container className="h-3.5 w-3.5" />
-                        {selectedHost.docker_mode && selectedHost.docker_mode !== 'absent' ? tr('配置与升级', 'Config & Upgrade') : tr('安装 Docker', 'Install Docker')}
-                      </Button>
-                    </div>
-                  )}
-                  <div className="space-y-2">
-                    <div className="font-medium text-slate-800 dark:text-slate-200">{tr('巡检与清理', 'Inspect & Prune')}</div>
-                    <p className="text-slate-500 dark:text-slate-400">{tr('查看当前主机的磁盘占用、镜像、容器与配置差异。', 'Inspect disk usage, images, containers and config drift on this host.')}</p>
-                    <Button onClick={() => switchTab('inspect')}>
-                      <HardDrive className="h-3.5 w-3.5" />
-                      {tr('查看运行时', 'Inspect Runtime')}
-                    </Button>
-                  </div>
-                </div>
               </Card>
             </div>
           )}
@@ -948,33 +927,15 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                           </td>
                           <td className="py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
-                              {n.docker_mode && n.docker_mode !== 'absent' && (
-                                <Button
-                                  size="sm"
-                                  onClick={() => {
-                                    switchTab('inspect', { node: n.id });
-                                  }}
-                                >
-                                  <HardDrive className="h-3.5 w-3.5" />
-                                  <span>{tr('巡检与清理', 'Inspect & Prune')}</span>
-                                </Button>
-                              )}
-                              {isAdmin && (
-                                <Button
-                                  size="sm"
-                                  variant={!n.docker_mode || n.docker_mode === 'absent' ? 'primary' : 'secondary'}
-                                  onClick={() => {
-                                    switchTab('config', { node: n.id });
-                                  }}
-                                >
-                                  <Container className="h-3.5 w-3.5" />
-                                  <span>
-                                    {!n.docker_mode || n.docker_mode === 'absent'
-                                      ? tr('安装 Docker', 'Install Docker')
-                                      : tr('配置与升级', 'Config & Upgrade')}
-                                  </span>
-                                </Button>
-                              )}
+                              <Button
+                                size="sm"
+                                onClick={() => {
+                                  switchTab('overview', { node: n.id });
+                                }}
+                              >
+                                <ArrowRight className="h-3.5 w-3.5" />
+                                <span>{tr('详情', 'Details')}</span>
+                              </Button>
                             </div>
                           </td>
                         </tr>
@@ -1070,7 +1031,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                               'build-cache': Number(row.total_count) || 0,
                             };
                             const hasDetails = detail === 'images' || detail === 'containers' || detail === 'local-volumes' || detail === 'build-cache';
-                            const expanded = hasDetails && !!diskDetails[detail];
+                            const expanded = hasDetails && diskDetail === detail;
                             const CardTag = hasDetails ? 'button' : 'div';
                             return (
                               <CardTag
@@ -1079,7 +1040,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                   type: 'button' as const,
                                   'aria-expanded': expanded,
                                   'aria-controls': expanded ? `docker-${detail}-details` : undefined,
-                                  onClick: () => setDiskDetails((current) => ({ ...current, [detail]: !current[detail] })),
+                                  onClick: () => setDiskDetail((current) => current === detail ? null : detail),
                                 })}
                                 className={`rounded-xl border p-3 ${hasDetails ? 'cursor-pointer text-left transition hover:border-indigo-300 dark:hover:border-indigo-500/40' : ''} ${
                                   expanded
@@ -1112,7 +1073,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                       )}
 
                       {/* 可查看与选择清理的镜像清单 */}
-                      {diskDetails.images && (
+                      {diskDetail === 'images' && (
                         <div id="docker-images-details" className="min-w-0 rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1254,7 +1215,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                       )}
 
                       {/* Containers (Nomad vs Orphan) */}
-                      {diskDetails.containers && (
+                      {diskDetail === 'containers' && (
                         <div id="docker-containers-details" className="min-w-0 rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1332,7 +1293,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                         </div>
                       )}
 
-                      {diskDetails['local-volumes'] && (
+                      {diskDetail === 'local-volumes' && (
                         <div id="docker-local-volumes-details" className="rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1353,7 +1314,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                             </div>
                             <button
                               type="button"
-                              onClick={() => setDiskDetails((current) => ({ ...current, 'local-volumes': false }))}
+                              onClick={() => setDiskDetail(null)}
                               className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                             >
                               <span>{tr('收起', 'Collapse')}</span>
@@ -1437,7 +1398,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                           )}
                         </div>
                       )}
-                      {diskDetails['build-cache'] && (
+                      {diskDetail === 'build-cache' && (
                         <div id="docker-build-cache-details" className="rounded-xl border border-indigo-200/80 bg-indigo-50/20 p-3.5 text-xs dark:border-indigo-500/30 dark:bg-indigo-950/15 space-y-2.5">
                           <div className="font-semibold text-slate-900 dark:text-slate-100">{tr('构建缓存', 'Build Cache')}</div>
                           <div>{tr(`占用 ${dfBuildCacheRow?.size || '0B'} · 可回收 ${dfBuildCacheRow?.reclaimable || '0B'}`, `${dfBuildCacheRow?.size || '0B'} used · ${dfBuildCacheRow?.reclaimable || '0B'} reclaimable`)}</div>

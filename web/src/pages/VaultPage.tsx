@@ -1,9 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronRight, Copy, Download, ExternalLink, Folder, KeyRound, Link2, Lock, Plus, RefreshCw, Shield, Sparkles, Trash2, Unlock, Upload } from 'lucide-react';
+import { ExternalLink, Link2, Lock, Plus, RefreshCw, Shield, Trash2, Unlock } from 'lucide-react';
 import { apiDelete, apiDownload, apiGet, apiPost, apiPut, apiUpload, fmtBytes, fmtTime } from '../lib/api';
-import { copyText } from '../lib/clipboard';
-import { buildTemplateData, parseKVPath } from '../lib/vaultHelpers';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import {
@@ -42,19 +40,8 @@ import { CodeEditor } from '../components/CodeEditor';
 import { ItemSwitcher } from '../components/ItemSwitcher';
 import { UninstallClusterModal, type UninstallPlan } from '../components/UninstallClusterModal';
 import { ClusterCreateModal } from '../components/ClusterCreateModal';
-import { VaultKVArchiveModal, type VaultKVArchiveTarget } from '../components/VaultKVArchiveModal';
+import { VaultKVWorkbench } from '../components/VaultKVWorkbench';
 import { isLoopbackAddress } from '../lib/net';
-
-function generateRandomSecret(length = 24): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_';
-  const bytes = new Uint8Array(length);
-  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
-  }
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
-}
 
 export function VaultPage() {
   const { isAdmin } = useAuth();
@@ -113,18 +100,6 @@ export function VaultPage() {
   const [mounts, setMounts] = useState<any[]>([]);
   const [manageTab, setManageTab] = useState<'kv' | 'policies' | 'auth'>('kv');
   const [kvMount, setKvMount] = useState('');
-  const [kvPath, setKvPath] = useState('');
-  const [kvListedDir, setKvListedDir] = useState('');
-  const [kvKeys, setKvKeys] = useState<string[]>([]);
-  const [kvListing, setKvListing] = useState(false);
-  const [kvArchive, setKvArchive] = useState<VaultKVArchiveTarget | null>(null);
-  const kvListSequence = useRef(0);
-  const kvReadSequence = useRef(0);
-  const [kvItem, setKvItem] = useState<{ path: string; data: string; cas: number } | null>(null);
-  const [kvEditMode, setKvEditMode] = useState<'form' | 'json'>('form');
-  const [kvRows, setKvRows] = useState<Array<{ key: string; value: string }>>([]);
-  const [kvErr, setKvErr] = useState('');
-  const [kvSaving, setKvSaving] = useState(false);
   const [showKVMount, setShowKVMount] = useState(false);
   const [kvMountForm, setKvMountForm] = useState({ path: '', description: '' });
   const [gateView, setGateView] = useState<any>(null);
@@ -223,117 +198,6 @@ export function VaultPage() {
     });
   };
 
-  const listKVKeys = useCallback(async (mountName: string, pathStr: string) => {
-    if (!selectedId || !mountName) {
-      setKvKeys([]);
-      return;
-    }
-    if (selectionRef.current !== selectedId) return;
-    const sequence = ++kvListSequence.current;
-    const isCurrent = () => selectionRef.current === selectedId && kvListSequence.current === sequence;
-    setKvListing(true);
-    const normalizedDir = pathStr.trim().replace(/^\/+|\/+$/g, '');
-    try {
-      const r = await apiGet(`/api/v1/vault/${selectedId}/kv/list?mount=${encodeURIComponent(mountName)}&path=${encodeURIComponent(pathStr)}`);
-      if (!isCurrent()) return;
-      setKvListedDir(normalizedDir);
-      setKvKeys(r.keys || []);
-    } catch (ex: any) {
-      if (!isCurrent()) return;
-      // Empty path in Vault KV v2 may return 404 when no keys exist yet.
-      if (String(ex?.message || '').includes('404')) {
-        setKvListedDir(normalizedDir);
-        setKvKeys([]);
-      } else {
-        setErr(ex?.message || tr('读取密钥目录失败', 'Failed to list secret directory'));
-      }
-    } finally {
-      if (isCurrent()) setKvListing(false);
-    }
-  }, [selectedId, tr]);
-
-  const closeKVEditor = useCallback(() => {
-    kvReadSequence.current++;
-    setKvItem(null);
-    setKvRows([]);
-    setKvErr('');
-  }, []);
-
-  const openKVEditor = (item: { path: string; data: string; cas: number }) => {
-    kvReadSequence.current++;
-    setKvErr('');
-    setKvItem(item);
-    try {
-      const parsed = JSON.parse(item.data);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const entries = Object.entries(parsed);
-        const allFlat = entries.every(([, v]) => v === null || ['string', 'number', 'boolean'].includes(typeof v));
-        if (allFlat) {
-          setKvRows(
-            entries.length > 0
-              ? entries.map(([k, v]) => ({ key: k, value: v == null ? '' : String(v) }))
-              : [{ key: 'password', value: '' }],
-          );
-          setKvEditMode('form');
-          return;
-        }
-      }
-    } catch {
-      // Fall back to JSON editor if content isn't a flat object.
-    }
-    setKvRows([]);
-    setKvEditMode('json');
-  };
-
-  const serializeKVRows = (rows: Array<{ key: string; value: string }>) => {
-    const out: Record<string, string> = {};
-    for (const row of rows) {
-      const k = row.key.trim();
-      if (k) out[k] = row.value;
-    }
-    return out;
-  };
-
-  const handleDeleteKVSecret = async (targetPath: string) => {
-    const cleanTarget = targetPath.trim().replace(/^\/+|\/+$/g, '');
-    if (!selectedId || !kvMount || !cleanTarget || kvSaving) return;
-    if (
-      !(await askConfirm(
-        tr(
-          `确认彻底删除 Secret「${kvMount.replace(/\/+$/, '')}/${cleanTarget}」及其所有历史版本吗？删除后不可恢复。`,
-          `Permanently delete secret "${kvMount.replace(/\/+$/, '')}/${cleanTarget}" and all its history? This cannot be undone.`,
-        ),
-        { title: tr('删除 KV Secret', 'Delete KV Secret'), confirmText: tr('确认删除', 'Delete'), danger: true },
-      ))
-    ) {
-      return;
-    }
-    setKvErr('');
-    setKvSaving(true);
-    try {
-      await apiDelete(
-        `/api/v1/vault/${selectedId}/kv/item?mount=${encodeURIComponent(kvMount)}&path=${encodeURIComponent(cleanTarget)}&mode=delete-metadata`,
-      );
-      toast.success(tr(`Secret「${cleanTarget}」已删除`, `Secret "${cleanTarget}" deleted`));
-      if (kvItem && kvItem.path.trim().replace(/^\/+|\/+$/g, '') === cleanTarget) {
-        closeKVEditor();
-      }
-      const parentDir = cleanTarget.includes('/') ? `${cleanTarget.slice(0, cleanTarget.lastIndexOf('/') + 1)}` : '';
-      setKvPath(parentDir);
-      await listKVKeys(kvMount, parentDir);
-    } catch (ex: any) {
-      const msg = ex?.message || tr('删除 Secret 失败', 'Failed to delete secret');
-      if (kvItem) {
-        setKvErr(msg);
-      } else {
-        setErr(msg);
-      }
-      toast.error(msg);
-    } finally {
-      setKvSaving(false);
-    }
-  };
-
   const loadManage = useCallback(async () => {
     if (!selectedId) return;
     try {
@@ -342,22 +206,21 @@ export function VaultPage() {
         apiGet(`/api/v1/vault/${selectedId}/policies`),
         apiGet(`/api/v1/vault/${selectedId}/kv/mounts`),
       ]);
+      if (selectionRef.current !== selectedId) return;
       setAuths(aRes.auth || []);
       const pList: string[] = pRes.policies || [];
       setPolicies(pList);
       const ms = mRes.mounts || [];
       setMounts(ms);
-      const nextMount = kvMount || ms[0]?.path || ms[0] || '';
-      if (!kvMount && nextMount) setKvMount(nextMount);
-      if (nextMount) void listKVKeys(nextMount, kvPath);
       if (!policyIsNew && pList.length > 0 && (!selectedPolicy || !pList.includes(selectedPolicy))) {
         const first = pList.find((p) => p !== 'root') || pList[0];
         void selectPolicy(first);
       }
     } catch (ex: any) {
+      if (selectionRef.current !== selectedId) return;
       setErr(ex?.message || tr('加载 Vault 管理数据失败', 'Failed to load Vault management data'));
     }
-  }, [selectedId, kvMount, kvPath, listKVKeys, policyIsNew, selectedPolicy, selectPolicy, tr]);
+  }, [selectedId, policyIsNew, selectedPolicy, selectPolicy, tr]);
 
   useEffect(() => {
     void loadList();
@@ -385,7 +248,6 @@ export function VaultPage() {
   }, [selectedId]);
 
   const cluster = clusters.find((c) => c.id === selectedId);
-  const canTransferKV = !kvListing && mounts.some((mount) => mount.path === kvMount && mount.version === 2);
 
   useEffect(() => {
     setRootToken('');
@@ -394,19 +256,13 @@ export function VaultPage() {
     setPolicyEdit({ name: '', rules: '' });
     setSelectedPolicy('');
     setPolicyIsNew(false);
-    closeKVEditor();
-    setKvArchive(null);
-    setKvListing(false);
-    setKvKeys([]);
     setKvMount('');
-    setKvPath('');
-    setKvListedDir('');
     setGateView(null);
     setAuths([]);
     setPolicies([]);
     setMounts([]);
     setCustodyData(null);
-  }, [selectedId, closeKVEditor]);
+  }, [selectedId]);
 
   useEffect(() => {
     void loadDetail();
@@ -934,251 +790,14 @@ export function VaultPage() {
               </div>
 
               {manageTab === 'kv' && (
-                <Card
-                  title={tr('应用密钥 · KV v2', 'Secrets · KV v2')}
-                  description={tr('选择密钥存储空间（Mount）并浏览目录或新建应用 Secret，自动生成 Nomad Job 引用路径。', 'Choose a KV v2 mount to browse paths or create application secrets with auto-generated Nomad template paths.')}
-                  actions={
-                    isAdmin && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button size="sm" onClick={() => setShowKVMount(true)}>
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>{tr('启用 KV v2 挂载', 'Enable KV v2 Mount')}</span>
-                        </Button>
-                        <Button size="sm" disabled={!canTransferKV} onClick={() => setKvArchive({ operation: 'export', clusterId: selectedId, mount: kvMount, directory: kvListedDir })}>
-                          <Download className="h-3.5 w-3.5" />
-                          <span>{tr('导出', 'Export')}</span>
-                        </Button>
-                        <Button size="sm" disabled={!canTransferKV} onClick={() => setKvArchive({ operation: 'import', clusterId: selectedId, mount: kvMount, directory: kvListedDir })}>
-                          <Upload className="h-3.5 w-3.5" />
-                          <span>{tr('导入', 'Import')}</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!kvMount}
-                          onClick={() => {
-                            const suggestedPath = kvPath.trim().replace(/^\/+/, '');
-                            openKVEditor({ path: suggestedPath, data: '{}', cas: 0 });
-                          }}
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>{tr('新建 Secret', 'New Secret')}</span>
-                        </Button>
-                      </div>
-                    )
-                  }
-                >
-                  <div className="space-y-4 text-xs">
-                    {mounts.length === 0 ? (
-                      <EmptyState
-                        icon={<KeyRound className="h-6 w-6" />}
-                        title={tr('尚未启用 KV v2 密钥引擎', 'No KV v2 Engine Enabled')}
-                        description={tr('先启用一个 KV v2 存储空间（例如 secret），即可在其中分类存放数据库密码、API Key 等应用密钥。', 'Enable a KV v2 mount (e.g. secret) first to store database passwords, API keys, and application credentials.')}
-                        action={
-                          isAdmin && (
-                            <Button variant="primary" onClick={() => setShowKVMount(true)}>
-                              {tr('启用第一个 KV v2 挂载', 'Enable First KV v2 Mount')}
-                            </Button>
-                          )
-                        }
-                      />
-                    ) : (
-                      <>
-                        <div className="grid gap-3 sm:grid-cols-[200px_minmax(0,1fr)_auto] sm:items-end">
-                          <Select
-                            label={tr('密钥存储空间（Mount）', 'Secrets Mount')}
-                            value={kvMount}
-                            onChange={(e) => {
-                              const nextM = e.target.value;
-                              closeKVEditor();
-                              setKvMount(nextM);
-                              setKvPath('');
-                              setKvListedDir('');
-                              void listKVKeys(nextM, '');
-                            }}
-                          >
-                            {mounts.map((m: any) => (
-                              <option key={m.path || m} value={m.path || m}>{m.path || m}</option>
-                            ))}
-                          </Select>
-                          <Input
-                            label={tr('密钥路径（目录或 Secret 名称）', 'Secret Path (directory or key name)')}
-                            placeholder={tr('例如 apps/postgres；留空浏览根目录', 'e.g. apps/postgres; blank for root')}
-                            value={kvPath}
-                            onChange={(e) => setKvPath(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void listKVKeys(kvMount, kvPath);
-                              }
-                            }}
-                          />
-                          <Button
-                            disabled={!kvMount}
-                            loading={kvListing}
-                            onClick={() => void listKVKeys(kvMount, kvPath)}
-                          >
-                            {tr('浏览 / 刷新', 'Browse / Refresh')}
-                          </Button>
-                        </div>
-
-                        {/* 目录面包屑导航 */}
-                        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/40">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setKvPath('');
-                              setKvListedDir('');
-                              void listKVKeys(kvMount, '');
-                            }}
-                            className="font-mono font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-                          >
-                            {kvMount.replace(/\/+$/, '')}/
-                          </button>
-                          {kvPath
-                            .split('/')
-                            .filter(Boolean)
-                            .map((seg, idx, arr) => {
-                              const target = arr.slice(0, idx + 1).join('/') + (idx < arr.length - 1 || kvPath.endsWith('/') ? '/' : '');
-                              return (
-                                <React.Fragment key={`${target}-${idx}`}>
-                                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setKvPath(target);
-                                      if (target.endsWith('/')) void listKVKeys(kvMount, target);
-                                    }}
-                                    className="font-mono text-slate-700 hover:text-indigo-600 hover:underline dark:text-slate-200 dark:hover:text-indigo-300"
-                                  >
-                                    {seg}
-                                  </button>
-                                </React.Fragment>
-                              );
-                            })}
-                        </div>
-
-                        {kvKeys.length === 0 ? (
-                          <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                            {kvListing ? tr('正在读取目录…', 'Listing directory...') : tr('当前路径下暂无密钥或子目录，可点击右上角「新建 Secret」创建。', 'No keys or subdirectories at this path yet. Click "New Secret" to create one.')}
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                            {kvKeys.map((k) => {
-                              const isDir = k.endsWith('/');
-                              const full = kvListedDir ? `${kvListedDir}/${k}` : k;
-                              return (
-                                <div
-                                  key={k}
-                                  className="flex items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white pr-2 transition hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/25"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (isDir) {
-                                        setKvPath(full);
-                                        void listKVKeys(kvMount, full);
-                                        return;
-                                      }
-                                      if (!isAdmin) {
-                                        setKvPath(full);
-                                        return;
-                                      }
-                                      // Keep the directory listing separate from the secret being edited.
-                                      const readSequence = ++kvReadSequence.current;
-                                      void apiGet(`/api/v1/vault/${selectedId}/kv/item?mount=${encodeURIComponent(kvMount)}&path=${encodeURIComponent(full)}`)
-                                        .then((r) => {
-                                          if (readSequence !== kvReadSequence.current) return;
-                                          const rawData = r.secret && 'data' in r.secret ? r.secret.data : r.secret;
-                                          openKVEditor({
-                                            path: full,
-                                            data: JSON.stringify(rawData ?? {}, null, 2),
-                                            cas: Number(r.secret?.metadata?.version ?? 0),
-                                          });
-                                        })
-                                        .catch((ex) => {
-                                          if (readSequence === kvReadSequence.current) setErr(ex.message);
-                                        });
-                                    }}
-                                    className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3.5 py-2.5 text-left"
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      {isDir ? (
-                                        <Folder className="h-4 w-4 shrink-0 text-amber-500" />
-                                      ) : (
-                                        <KeyRound className="h-4 w-4 shrink-0 text-indigo-500" />
-                                      )}
-                                      <span className="font-mono font-medium text-slate-800 dark:text-slate-100 truncate">{k}</span>
-                                    </div>
-                                    <span className="text-[11px] text-slate-400 shrink-0">{isDir ? tr('进入目录', 'Open') : tr('查看/编辑', 'View / Edit')}</span>
-                                  </button>
-                                  {!isDir && isAdmin && (
-                                    <button
-                                      type="button"
-                                      aria-label={tr(`删除 ${k}`, `Delete ${k}`)}
-                                      title={tr('删除 Secret', 'Delete Secret')}
-                                      disabled={kvSaving}
-                                      onClick={() => void handleDeleteKVSecret(full)}
-                                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {kvMount && kvPath.trim() && !kvPath.trim().endsWith('/') && (() => {
-                          const cleanMount = kvMount.replace(/^\/+|\/+$/g, '');
-                          const cleanPath = kvPath.trim().replace(/^\/+|\/+$/g, '');
-                          const parsed = parseKVPath(`${cleanMount}/${cleanPath}`, cleanMount, locale);
-                          const envSnippet = buildTemplateData(parsed.templatePath, [], 'env');
-                          return (
-                            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3.5 space-y-2.5 dark:border-indigo-500/30 dark:bg-indigo-950/25">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-indigo-950 dark:text-indigo-100">{tr('用于 Nomad 联动（路径对照）', 'Nomad Integration Path Reference')}</span>
-                                <Link to="/integrations" className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline dark:text-indigo-300">
-                                  <span>{tr('去集群联动配置 Role', 'Configure Role in Integrations')}</span>
-                                  <ArrowRight className="h-3 w-3" />
-                                </Link>
-                              </div>
-                              <p className="text-[11px] leading-4 text-slate-600 dark:text-slate-300">
-                                {tr(
-                                  <>在联动 Role 里授权填<strong>不带 data/</strong> 的路径；在 Nomad Job 的 <code className="font-mono">template</code> 里读 KV v2 必须多加一层 <code className="font-mono">/data/</code>。</>,
-                                  <>Use the path <strong>without data/</strong> when granting access in a Role; include <code className="font-mono">/data/</code> inside Nomad Job <code className="font-mono">template</code> blocks for KV v2.</>,
-                                )}
-                              </p>
-                              <div className="grid gap-2 md:grid-cols-2">
-                                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
-                                  <span className="truncate text-[11px] text-slate-500">{tr('Role 权限路径：', 'Role Policy Path: ')}<code className="font-mono text-slate-900 dark:text-slate-100">{parsed.rolePath}</code></span>
-                                  <Button
-                                    size="sm"
-                                    onClick={() => void copyText(parsed.rolePath).then(() => toast.success(tr('已复制 Role 权限路径', 'Copied Role path'))).catch((ex) => toast.error(ex.message))}
-                                  >
-                                    <Copy className="h-3 w-3" />
-                                    <span>{tr('复制', 'Copy')}</span>
-                                  </Button>
-                                </div>
-                                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
-                                  <span className="truncate text-[11px] text-slate-500">{tr('Job 模板读取路径：', 'Job Template Path: ')}<code className="font-mono text-slate-900 dark:text-slate-100">{parsed.templatePath}</code></span>
-                                  <Button
-                                    size="sm"
-                                    onClick={() => void copyText(envSnippet).then(() => toast.success(tr('已复制 template 读取片段', 'Copied template snippet'))).catch((ex) => toast.error(ex.message))}
-                                  >
-                                    <Copy className="h-3 w-3" />
-                                    <span>{tr('复制模板', 'Copy Template')}</span>
-                                  </Button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </>
-                    )}
-                  </div>
-                </Card>
+                <VaultKVWorkbench
+                  key={selectedId}
+                  clusterId={selectedId}
+                  mounts={mounts}
+                  isAdmin={isAdmin}
+                  preferredMount={kvMount}
+                  onEnableMount={() => setShowKVMount(true)}
+                />
               )}
 
               {manageTab === 'policies' && (
@@ -1399,248 +1018,6 @@ export function VaultPage() {
         )}
       </Modal>
 
-      <Modal
-        open={Boolean(isAdmin && kvItem)}
-        title={kvItem?.cas === 0 ? tr('新建 KV Secret', 'New KV Secret') : tr(`编辑 KV Secret：${kvItem?.path || ''}`, `Edit KV Secret: ${kvItem?.path || ''}`)}
-        busy={kvSaving}
-        onClose={closeKVEditor}
-        wide
-      >
-        {kvItem && (
-          <div className="space-y-3.5 text-xs">
-            <ErrorAlert message={kvErr} onClose={() => setKvErr('')} />
-            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500">
-              <span className="font-mono">{tr('挂载：', 'Mount: ')}{kvMount}</span>
-              <span className="font-mono">{kvItem.cas === 0 ? tr('新 Secret（v1）', 'New Secret (v1)') : tr(`当前版本 v${kvItem.cas}`, `Version v${kvItem.cas}`)}</span>
-            </div>
-
-            {kvItem.cas === 0 ? (
-              <Input
-                label={tr('Secret 路径（不含挂载名与 data/）', 'Secret Path (without mount or data/)')}
-                required
-                placeholder={tr('例如 apps/postgres 或 apps/redis', 'e.g. apps/postgres or apps/redis')}
-                value={kvItem.path}
-                onChange={(e) => setKvItem({ ...kvItem, path: e.target.value })}
-              />
-            ) : (
-              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 font-mono text-slate-700 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-200">
-                {tr('路径：', 'Path: ')}{kvItem.path}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <SectionTabs
-                variant="underline"
-                tabs={[
-                  { id: 'form', label: tr('键值对表单', 'Key-Value Form') },
-                  { id: 'json', label: tr('JSON 源码', 'Raw JSON') },
-                ]}
-                active={kvEditMode}
-                onChange={(next) => {
-                  setKvErr('');
-                  if (next === 'json' && kvEditMode === 'form') {
-                    const obj = serializeKVRows(kvRows);
-                    setKvItem((cur) => (cur ? { ...cur, data: JSON.stringify(obj, null, 2) } : null));
-                    setKvEditMode('json');
-                  } else if (next === 'form' && kvEditMode === 'json') {
-                    try {
-                      const parsed = JSON.parse(kvItem.data || '{}');
-                      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                        setKvErr(tr('JSON 顶层必须是键值对对象才能切换到表单模式', 'Top-level JSON must be a key-value object to switch to Form mode'));
-                        return;
-                      }
-                      const entries = Object.entries(parsed);
-                      const allFlat = entries.every(([, v]) => v === null || ['string', 'number', 'boolean'].includes(typeof v));
-                      if (!allFlat) {
-                        setKvErr(tr('包含嵌套对象或数组，请继续在 JSON 源码模式下编辑', 'Contains nested objects or arrays; edit in Raw JSON mode'));
-                        return;
-                      }
-                      setKvRows(entries.length ? entries.map(([k, v]) => ({ key: k, value: v == null ? '' : String(v) })) : [{ key: '', value: '' }]);
-                      setKvEditMode('form');
-                    } catch {
-                      setKvErr(tr('当前 JSON 语法不合法，请修正后再切换到表单模式', 'Invalid JSON syntax; fix errors before switching to Form mode'));
-                    }
-                  }
-                }}
-              />
-              {kvEditMode === 'form' && (
-                <Button
-                  size="sm"
-                  onClick={() => setKvRows((prev) => [...prev, { key: '', value: '' }])}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{tr('添加字段', 'Add Field')}</span>
-                </Button>
-              )}
-            </div>
-
-            {kvEditMode === 'form' ? (
-              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                {kvRows.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-[minmax(120px,0.9fr)_minmax(0,1.5fr)_auto] items-center gap-2">
-                    <input
-                      aria-label={tr(`字段名 ${idx + 1}`, `Key ${idx + 1}`)}
-                      placeholder={tr('键名，如 password', 'Key name, e.g. password')}
-                      value={row.key}
-                      onChange={(e) => setKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)))}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                    <input
-                      aria-label={tr(`字段值 ${idx + 1}`, `Value ${idx + 1}`)}
-                      placeholder={tr('字段值', 'Value')}
-                      value={row.value}
-                      onChange={(e) => setKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        title={tr('生成 24 位随机强密码', 'Generate 24-char random password')}
-                        aria-label={tr('生成随机强密码', 'Generate random password')}
-                        onClick={() => {
-                          const pwd = generateRandomSecret(24);
-                          setKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, value: pwd } : r)));
-                        }}
-                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-900 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={tr('删除字段', 'Remove field')}
-                        aria-label={tr('删除字段', 'Remove field')}
-                        disabled={kvRows.length <= 1}
-                        onClick={() => setKvRows((prev) => prev.filter((_, i) => i !== idx))}
-                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 hover:border-rose-300 hover:text-rose-600 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-900"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <CodeEditor label={tr('Secret 数据（JSON）', 'Secret Data (JSON)')} value={kvItem.data} onChange={(v) => setKvItem({ ...kvItem, data: v })} height="240px" />
-            )}
-
-            {(() => {
-              const cleanMount = kvMount.replace(/^\/+|\/+$/g, '') || 'secret';
-              const cleanSecretPath = kvItem.path.trim().replace(/^\/+|\/+$/g, '');
-              if (!cleanSecretPath) return null;
-              const parsed = parseKVPath(`${cleanMount}/${cleanSecretPath}`, cleanMount, locale);
-              let keys: string[] = [];
-              if (kvEditMode === 'form') {
-                keys = kvRows.map((r) => r.key.trim()).filter(Boolean);
-              } else {
-                try {
-                  const obj = JSON.parse(kvItem.data);
-                  if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-                    keys = Object.keys(obj);
-                  }
-                } catch {
-                  // Ignore incomplete JSON while user is typing.
-                }
-              }
-              const envSnippet = buildTemplateData(parsed.templatePath, keys, 'env');
-              const fileSnippet = buildTemplateData(parsed.templatePath, keys, 'file');
-              return (
-                <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3 space-y-2 dark:border-indigo-500/30 dark:bg-indigo-950/25">
-                  <div className="font-semibold text-indigo-950 dark:text-indigo-100">{tr('在 Nomad Job 中引用此 Secret', 'Reference in Nomad Jobs')}</div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900">
-                      <span className="truncate text-[11px]">{tr('Role 授权路径：', 'Role Policy Path: ')}<code className="font-mono">{parsed.rolePath}</code></span>
-                      <Button size="sm" onClick={() => void copyText(parsed.rolePath).then(() => toast.success(tr('已复制 Role 路径', 'Copied Role path'))).catch((ex) => toast.error(ex.message))}>
-                        <Copy className="h-3 w-3" />
-                      </Button>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900">
-                      <span className="truncate text-[11px]">{tr('模板路径：', 'Template Path: ')}<code className="font-mono">{parsed.templatePath}</code></span>
-                      <Button size="sm" onClick={() => void copyText(parsed.templatePath).then(() => toast.success(tr('已复制模板路径', 'Copied template path'))).catch((ex) => toast.error(ex.message))}>
-                        <Copy className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => void copyText(envSnippet).then(() => toast.success(tr('已复制环境变量模板代码', 'Copied env template snippet'))).catch((ex) => toast.error(ex.message))}>
-                      <Copy className="h-3 w-3" />
-                      <span>{tr('复制环境变量模板 (env)', 'Copy Env Template (env)')}</span>
-                    </Button>
-                    <Button size="sm" onClick={() => void copyText(fileSnippet).then(() => toast.success(tr('已复制密码文件模板代码', 'Copied file template snippet'))).catch((ex) => toast.error(ex.message))}>
-                      <Copy className="h-3 w-3" />
-                      <span>{tr('复制密码文件模板 (file)', 'Copy File Template (file)')}</span>
-                    </Button>
-                  </div>
-                </div>
-              );
-            })()}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div>
-                {kvItem.cas > 0 && (
-                  <Button
-                    type="button"
-                    variant="danger-outline"
-                    disabled={kvSaving}
-                    onClick={() => void handleDeleteKVSecret(kvItem.path)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>{tr('删除 Secret', 'Delete Secret')}</span>
-                  </Button>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Button type="button" disabled={kvSaving} onClick={closeKVEditor}>{tr('关闭', 'Close')}</Button>
-                <Button
-                  variant="primary"
-                  loading={kvSaving}
-                  onClick={async () => {
-                  const targetPath = kvItem.path.trim().replace(/^\/+|\/+$/g, '');
-                  if (!targetPath) {
-                    setKvErr(tr('请填写 Secret 路径，例如 apps/postgres', 'Please enter a secret path, e.g. apps/postgres'));
-                    return;
-                  }
-                  let payloadData: Record<string, unknown>;
-                  if (kvEditMode === 'form') {
-                    payloadData = serializeKVRows(kvRows);
-                    if (Object.keys(payloadData).length === 0) {
-                      setKvErr(tr('请至少填写一个字段名', 'Please add at least one field name'));
-                      return;
-                    }
-                  } else {
-                    try {
-                      payloadData = JSON.parse(kvItem.data);
-                    } catch {
-                      setKvErr(tr('KV 数据必须是合法 JSON', 'KV data must be valid JSON'));
-                      return;
-                    }
-                  }
-                  setKvErr('');
-                  setKvSaving(true);
-                  try {
-                    const r = await apiPut(
-                      `/api/v1/vault/${selectedId}/kv/item?mount=${encodeURIComponent(kvMount)}&path=${encodeURIComponent(targetPath)}`,
-                      { data: payloadData, cas: kvItem.cas },
-                    );
-                    toast.success(kvItem.cas === 0 ? tr('Secret 已创建', 'Secret created') : tr('KV 已更新', 'KV updated'));
-                    const nextVer = Number(r.result?.version ?? kvItem.cas + 1);
-                    setKvItem({ path: targetPath, data: JSON.stringify(payloadData, null, 2), cas: nextVer });
-                    const parentDir = targetPath.includes('/') ? `${targetPath.slice(0, targetPath.lastIndexOf('/') + 1)}` : '';
-                    setKvPath(parentDir);
-                    await listKVKeys(kvMount, parentDir);
-                  } catch (ex: any) {
-                    setKvErr(ex?.message || tr('保存 Secret 失败', 'Failed to save secret'));
-                  } finally {
-                    setKvSaving(false);
-                  }
-                }}
-              >
-                {tr('保存 Secret', 'Save Secret')}
-              </Button>
-              </div>
-            </div>
-          </div>
-        )}
-      </Modal>
-
       <ClusterCreateModal
         open={showCreate}
         product="vault"
@@ -1654,16 +1031,6 @@ export function VaultPage() {
         }}
       />
 
-      {kvArchive && kvArchive.clusterId === selectedId && (
-        <VaultKVArchiveModal
-          target={kvArchive}
-          onClose={() => setKvArchive(null)}
-          onImported={() => {
-            if (selectionRef.current === kvArchive.clusterId) void listKVKeys(kvArchive.mount, kvArchive.directory);
-          }}
-        />
-      )}
-
       <Modal open={showKVMount} title={tr('启用 KV v2 挂载', 'Enable KV v2 Mount')} onClose={() => setShowKVMount(false)}>
         <form
           className="space-y-3"
@@ -1673,10 +1040,6 @@ export function VaultPage() {
               .then(async () => {
                 await loadManage();
                 setKvMount(kvMountForm.path.trim().replace(/^\/+|\/+$/g, ''));
-                closeKVEditor();
-                setKvKeys([]);
-                setKvPath('');
-                setKvListedDir('');
                 setShowKVMount(false);
                 toast.success(tr('KV v2 挂载已启用', 'KV v2 mount enabled'));
               })

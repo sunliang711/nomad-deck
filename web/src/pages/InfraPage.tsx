@@ -754,12 +754,12 @@ export function InfraPage() {
                     <tr key={n.id}>
                       <td className="py-3.5 pr-4">
                         <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                          <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                           <button
                             type="button"
                             onClick={() => void openNodeDetail(n)}
-                            className="text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-600 hover:underline underline-offset-2 dark:text-slate-100 dark:hover:text-indigo-400"
+                            className="inline-flex items-center gap-1.5 text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-600 hover:underline underline-offset-2 dark:text-slate-100 dark:hover:text-indigo-400"
                           >
+                            <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                             {n.name}
                           </button>
                           {n.is_control_plane_host && (

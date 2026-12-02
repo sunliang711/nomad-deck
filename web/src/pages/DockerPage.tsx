@@ -791,15 +791,15 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
               <Card title={tr('引擎与宿主机信息', 'Engine & Host Information')}>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 text-xs">
                   <dt className="text-slate-500">{tr('Docker 版本', 'Docker Version')}</dt>
-                  <dd className="m-0 break-all text-right font-mono text-slate-800 dark:text-slate-200">{selectedHost.docker_version || '-'}</dd>
+                  <dd className="m-0 break-all font-mono text-slate-800 dark:text-slate-200">{selectedHost.docker_version || '-'}</dd>
                   <dt className="text-slate-500">{tr('管理模式', 'Management Mode')}</dt>
-                  <dd className="m-0 text-right text-slate-800 dark:text-slate-200">{dockerModeLabelOf(selectedHost.docker_mode || 'absent', locale)}</dd>
+                  <dd className="m-0 text-slate-800 dark:text-slate-200">{dockerModeLabelOf(selectedHost.docker_mode || 'absent', locale)}</dd>
                   <dt className="text-slate-500">{tr('引擎状态', 'Engine Status')}</dt>
-                  <dd className="m-0 text-right text-slate-800 dark:text-slate-200">{!selectedHost.docker_mode || selectedHost.docker_mode === 'absent' ? tr('未安装', 'Not Installed') : dockerStatusLabelOf(selectedHost.docker_status, locale) || tr('待探测', 'Pending Probe')}</dd>
+                  <dd className="m-0 text-slate-800 dark:text-slate-200">{!selectedHost.docker_mode || selectedHost.docker_mode === 'absent' ? tr('未安装', 'Not Installed') : dockerStatusLabelOf(selectedHost.docker_status, locale) || tr('待探测', 'Pending Probe')}</dd>
                   <dt className="text-slate-500">{tr('系统环境', 'Operating System')}</dt>
-                  <dd className="m-0 break-words text-right text-slate-800 dark:text-slate-200">{selectedHost.os_info || '-'}</dd>
+                  <dd className="m-0 break-words text-slate-800 dark:text-slate-200">{selectedHost.os_info || '-'}</dd>
                   <dt className="text-slate-500">{tr('架构 / 包管理器', 'Architecture / Package Manager')}</dt>
-                  <dd className="m-0 break-all text-right font-mono text-slate-800 dark:text-slate-200">{[selectedHost.arch, selectedHost.package_manager].filter(Boolean).join(' · ') || '-'}</dd>
+                  <dd className="m-0 break-all font-mono text-slate-800 dark:text-slate-200">{[selectedHost.arch, selectedHost.package_manager].filter(Boolean).join(' · ') || '-'}</dd>
                 </dl>
               </Card>
             </div>
@@ -874,8 +874,10 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                         <tr key={n.id}>
                           <td className="py-3 pr-4">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                              <Link to={dockerHostPath(n.id, 'overview', searchParams)} className="text-[13px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400">{n.name}</Link>
+                              <Link to={dockerHostPath(n.id, 'overview', searchParams)} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
+                                <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                                {n.name}
+                              </Link>
                               {n.is_control_plane_host && (
                                 <span className="inline-flex items-center gap-0.5">
                                   <Badge tone={n.control_plane_in_docker ? 'amber' : 'neutral'}>
@@ -1450,8 +1452,8 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                     )}
 
                     {/* Config Drift Diff */}
-                    <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    <details className="group rounded-xl border border-slate-200 p-4 dark:border-slate-700 space-y-3">
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 [&::-webkit-details-marker]:hidden">
                         <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                           <Layers className="h-4 w-4 text-indigo-500" />
                           <span>{tr('配置一致性对比', 'Daemon Configuration Diff')}</span>
@@ -1459,24 +1461,27 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                             <span className="font-mono text-[11px] font-normal text-slate-500">{inspectData.config_path}</span>
                           )}
                         </div>
-                        {configInSync ? (
-                          <Badge tone="green">
-                            <span className="inline-flex items-center gap-1">
-                              <CheckCircle2 className="h-3 w-3" />
-                              {tr('与期望配置一致', 'In Sync')}
-                            </span>
-                          </Badge>
-                        ) : (
-                          <Badge tone="amber">
-                            <span className="inline-flex items-center gap-1">
-                              <AlertTriangle className="h-3 w-3" />
-                              {normalizeText(inspectData.actual_config) === ''
-                                ? tr('宿主机暂无托管配置文件', 'No Config File on Host')
-                                : tr('存在配置差异（可重新应用同步）', 'Config Drift Detected')}
-                            </span>
-                          </Badge>
-                        )}
-                      </div>
+                        <div className="flex items-center gap-2">
+                          {configInSync ? (
+                            <Badge tone="green">
+                              <span className="inline-flex items-center gap-1">
+                                <CheckCircle2 className="h-3 w-3" />
+                                {tr('与期望配置一致', 'In Sync')}
+                              </span>
+                            </Badge>
+                          ) : (
+                            <Badge tone="amber">
+                              <span className="inline-flex items-center gap-1">
+                                <AlertTriangle className="h-3 w-3" />
+                                {normalizeText(inspectData.actual_config) === ''
+                                  ? tr('宿主机暂无托管配置文件', 'No Config File on Host')
+                                  : tr('存在配置差异（可重新应用同步）', 'Config Drift Detected')}
+                              </span>
+                            </Badge>
+                          )}
+                          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" aria-hidden="true" />
+                        </div>
+                      </summary>
                       <div className="grid gap-3 lg:grid-cols-2 text-xs">
                         <div>
                           <div className="mb-1.5 font-medium text-slate-600 dark:text-slate-300">
@@ -1495,7 +1500,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                           </pre>
                         </div>
                       </div>
-                    </div>
+                    </details>
 
                   </div>
                 )}

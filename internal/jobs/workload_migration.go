@@ -82,7 +82,8 @@ func ValidateMigrationJob(j MigrationJob) error {
 }
 
 // RestoreMigrationJob submits a root job using the previewed target index.
-func (s *Service) RestoreMigrationJob(ctx context.Context, actor audit.Actor, clusterID string, j MigrationJob, index uint64) error {
+// When forceStop is true, the job is always registered in a stopped state.
+func (s *Service) RestoreMigrationJob(ctx context.Context, actor audit.Actor, clusterID string, j MigrationJob, index uint64, forceStop bool) error {
 	if err := ValidateMigrationJob(j); err != nil {
 		return err
 	}
@@ -96,7 +97,7 @@ func (s *Service) RestoreMigrationJob(ctx context.Context, actor audit.Actor, cl
 	for _, k := range []string{"Status", "StatusDescription", "Stable", "Version", "SubmitTime", "CreateIndex", "ModifyIndex", "JobModifyIndex"} {
 		delete(body, k)
 	}
-	body["Stop"] = j.Stopped
+	body["Stop"] = j.Stopped || forceStop
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err

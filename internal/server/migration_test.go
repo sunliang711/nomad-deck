@@ -7,12 +7,17 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"nomad-deck/internal/cron"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/nomad"
+	"nomad-deck/internal/snapstore"
 )
 
 func (c *client) raw(method, path string, body any) (int, []byte) {
@@ -35,10 +40,8 @@ func (c *client) upload(path string, fields map[string]string, file []byte) (int
 	c.e.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	for _, k := range []string{"passphrase", "strategy"} {
-		if v, ok := fields[k]; ok {
-			_ = mw.WriteField(k, v)
-		}
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
 	}
 	fw, _ := mw.CreateFormFile("file", "bundle.ndbundle")
 	_, _ = fw.Write(file)
@@ -327,5 +330,145 @@ func TestBarrierBlocksChanges(t *testing.T) {
 	e.app.Ops.SetBarrier("")
 	if code, _ := root.do("POST", "/api/v1/nodes", map[string]any{"name": "x", "host": "10.1.1.1", "ssh_user": "root"}, nil); code != 201 {
 		t.Fatal("changes resume after the barrier")
+	}
+}
+
+func TestWorkloadImportStopJobsAPI(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	root := e.setup(t)
+
+	var (
+		mu       sync.Mutex
+		existing bool
+		lastStop bool
+	)
+	nomadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/status/leader" && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `"127.0.0.1:4647"`)
+		case r.URL.Path == "/v1/namespaces" && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `[{"Name":"default"}]`)
+		case strings.HasPrefix(r.URL.Path, "/v1/job/") && strings.HasSuffix(r.URL.Path, "/versions") && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"Versions":[]}`)
+		case r.URL.Path == "/v1/job/live-api" && r.Method == http.MethodGet:
+			mu.Lock()
+			ok := existing
+			stop := lastStop
+			mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ID": "live-api", "Namespace": "default", "Stop": stop, "Version": 1, "JobModifyIndex": 5})
+		case r.URL.Path == "/v1/jobs" && r.Method == http.MethodPost:
+			var body struct {
+				Job map[string]any `json:"Job"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			stop, _ := body.Job["Stop"].(bool)
+			mu.Lock()
+			existing = true
+			lastStop = stop
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"EvalID": "eval-1", "JobModifyIndex": 5})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(nomadSrv.Close)
+
+	now := e.app.DB.Now()
+	nomadID := db.NewID()
+	encTok, err := e.app.Keys.EncryptString("fixture-nomad-token", db.ClusterAdminTokenAAD(nomadID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertCluster(ctx, e.app.DB.Writer, &db.Cluster{ID: nomadID, Name: "target", Type: "nomad", Mode: "single", PublicAPIURL: nomadSrv.URL, AdminTokenEncrypted: encTok, InitState: db.InitInitialized, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := root.do("POST", "/api/v1/nodes", map[string]any{"name": "n1", "host": "10.9.1.1", "ssh_user": "root"}, nil); code != 201 {
+		t.Fatalf("node: %d %v", code, b)
+	} else {
+		nid := b["node"].(map[string]any)["id"].(string)
+		if err := db.InsertClusterNode(ctx, e.app.DB.Writer, &db.ClusterNode{ID: db.NewID(), ClusterID: nomadID, ClusterType: "nomad", NodeID: nid, Role: nomad.RoleServerClient, APIAddr: nomadSrv.URL, InstallState: "installed", CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	payload := `{"version":2,"sources":[{"id":"src-nomad","name":"src","type":"nomad","workload":{"version":2,"jobs":[{"id":"live-api","namespace":"default","status":"running","stopped":false,"job":{"ID":"live-api","Name":"live-api","Namespace":"default","Type":"service","Stop":false,"TaskGroups":[]}}]}}]}`
+	var buf bytes.Buffer
+	if err := snapstore.SealStream(&buf, strings.NewReader(payload), "NDWL", map[string]int{"version": 2}, ""); err != nil {
+		t.Fatal(err)
+	}
+	bundle := buf.Bytes()
+	target := "nomad:" + nomadID
+
+	// Preview + Apply with omitted stop_jobs defaults to stopped.
+	code, rep := root.upload("/api/v1/workload-migration/import/preview", map[string]string{
+		"integration_id":    target,
+		"source_cluster_id": "src-nomad",
+		"passphrase":        "",
+	}, bundle)
+	if code != 200 {
+		t.Fatalf("preview: %d %v", code, rep)
+	}
+	token := rep["preview_token"].(string)
+
+	// Invalid stop_jobs value is rejected cleanly.
+	code, b := root.upload("/api/v1/workload-migration/import/apply", map[string]string{
+		"integration_id":    target,
+		"source_cluster_id": "src-nomad",
+		"preview_token":     token,
+		"overwrite":         "[]",
+		"stop_jobs":         "not-a-bool",
+		"current_password":  adminPass,
+	}, bundle)
+	if code != 400 || errCode(b) != "invalid_argument" {
+		t.Fatalf("invalid stop_jobs should return 400: %d %v", code, b)
+	}
+
+	code, b = root.upload("/api/v1/workload-migration/import/apply", map[string]string{
+		"integration_id":    target,
+		"source_cluster_id": "src-nomad",
+		"preview_token":     token,
+		"overwrite":         "[]",
+		"current_password":  adminPass,
+	}, bundle)
+	if code != 200 {
+		t.Fatalf("default apply: %d %v", code, b)
+	}
+	mu.Lock()
+	gotDefaultStop := lastStop
+	mu.Unlock()
+	if !gotDefaultStop {
+		t.Fatal("expected omitted stop_jobs to default to Stop=true")
+	}
+
+	// Explicit stop_jobs=false restores running state.
+	code, rep = root.upload("/api/v1/workload-migration/import/preview", map[string]string{
+		"integration_id":    target,
+		"source_cluster_id": "src-nomad",
+		"passphrase":        "",
+	}, bundle)
+	if code != 200 {
+		t.Fatalf("second preview: %d %v", code, rep)
+	}
+	code, b = root.upload("/api/v1/workload-migration/import/apply", map[string]string{
+		"integration_id":    target,
+		"source_cluster_id": "src-nomad",
+		"preview_token":     rep["preview_token"].(string),
+		"overwrite":         `["job:default/live-api"]`,
+		"stop_jobs":         "false",
+		"current_password":  adminPass,
+	}, bundle)
+	if code != 200 {
+		t.Fatalf("apply stop_jobs=false: %d %v", code, b)
+	}
+	mu.Lock()
+	gotOptOutStop := lastStop
+	mu.Unlock()
+	if gotOptOutStop {
+		t.Fatal("expected stop_jobs=false to preserve Stop=false")
 	}
 }

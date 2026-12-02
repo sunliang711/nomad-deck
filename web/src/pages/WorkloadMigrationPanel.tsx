@@ -6,6 +6,8 @@ import type { WorkloadScopeType } from '../lib/bundleSelection';
 import {
   emptyOriginState,
   getOriginStatus,
+  hasOverwritingJobs,
+  hasRestorableJobs,
   selectableConflictKeys,
   sortWorkloadOrigins,
   summarizeOriginProgress,
@@ -46,6 +48,7 @@ function OriginRestoreCard({
   onSelectTarget,
   onToggleOverwrite,
   onSetOverwrite,
+  onToggleStopJobs,
   onClearError,
   onInspect,
   onRequestConfirm,
@@ -57,6 +60,7 @@ function OriginRestoreCard({
   onSelectTarget: (target: string) => void;
   onToggleOverwrite: (key: string, checked: boolean) => void;
   onSetOverwrite: (keys: string[]) => void;
+  onToggleStopJobs: (checked: boolean) => void;
   onClearError: () => void;
   onInspect: () => void;
   onRequestConfirm: () => void;
@@ -66,6 +70,8 @@ function OriginRestoreCard({
   const status = getOriginStatus(state);
   const conflictKeys = selectableConflictKeys(state.preview);
   const selectedConflictCount = conflictKeys.filter((k) => state.overwrite.includes(k)).length;
+  const showJobStopOption = hasRestorableJobs(state.preview);
+  const overwritingJobs = hasOverwritingJobs(state.preview, state.overwrite);
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-950/40">
@@ -137,7 +143,12 @@ function OriginRestoreCard({
               <li key={item.key} className="flex flex-wrap justify-between gap-2 py-1.5">
                 <span className="break-all">
                   {item.kind} · {item.name}
-                  {item.stopped ? ` · ${tr('已停止', 'Stopped')}` : ''}
+                  {item.kind === 'job' && (
+                    <span className="ml-1.5 text-slate-500 dark:text-slate-400">
+                      · {item.stopped ? tr('源状态：已停止', 'Source: Stopped') : tr('源状态：运行中', 'Source: Running')}
+                      {!item.skip && state.stopJobs && !item.stopped ? ` → ${tr('导入后停止', 'Import stopped')}` : ''}
+                    </span>
+                  )}
                 </span>
                 {item.skip ? (
                   <span className="text-slate-500 dark:text-slate-400">{tr('跳过', 'Skip')}</span>
@@ -156,6 +167,38 @@ function OriginRestoreCard({
               </li>
             ))}
           </ul>
+          {showJobStopOption && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200/80 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900/60">
+              <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-800 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={state.stopJobs}
+                  disabled={state.busy}
+                  onChange={(e) => onToggleStopJobs(e.target.checked)}
+                />
+                <span>{tr('导入时将所有 Nomad Job 设为已停止状态（推荐）', 'Import all Nomad Jobs in stopped state (Recommended)')}</span>
+              </label>
+              <p className="text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+                {state.stopJobs
+                  ? tr(
+                      '导入后 Job 仅在目标集群注册定义，不会立即调度运行；请确认卷挂载、依赖和环境变量后在 Job 中心手动启动。',
+                      'Jobs are registered without starting allocations; verify volumes, dependencies, and environment before starting them in Job Center.',
+                    )
+                  : tr(
+                      '将按导出时的原始状态恢复：原处于运行中的 Job 在导入后会立即在目标集群调度启动。',
+                      'Jobs will be restored with their exported state: jobs that were running will start scheduling immediately.',
+                    )}
+              </p>
+              {state.stopJobs && overwritingJobs && (
+                <p className="text-[11px] leading-5 text-amber-700 dark:text-amber-300">
+                  {tr(
+                    '注意：你勾选了覆盖目标集群中已存在的 Job，导入后这些同名 Job 也会被置为已停止状态。',
+                    'Note: Selected conflicting target jobs will also be stopped when overwritten.',
+                  )}
+                </p>
+              )}
+            </div>
+          )}
           <Button variant="primary" disabled={!state.preview.preview_token || state.busy} onClick={onRequestConfirm}>
             {labels.applyButton}
           </Button>
@@ -264,6 +307,7 @@ export function WorkloadMigrationPanel({
       ['passphrase', passphrase],
       ['preview_token', token],
       ['overwrite', JSON.stringify(current.overwrite)],
+      ['stop_jobs', current.stopJobs ? 'true' : 'false'],
       ['current_password', password],
     ];
     if (sourceId) fields.push(['source_cluster_id', sourceId]);
@@ -341,6 +385,7 @@ export function WorkloadMigrationPanel({
                 }))
               }
               onSetOverwrite={(overwrite) => patchState(origin.id, (prev) => ({ ...prev, overwrite }))}
+              onToggleStopJobs={(stopJobs) => patchState(origin.id, (prev) => ({ ...prev, stopJobs }))}
               onClearError={() => patchState(origin.id, (prev) => ({ ...prev, error: '' }))}
               onInspect={() => void inspectOrigin(origin.id, origin.id)}
               onRequestConfirm={() => setConfirmCtx({ key: origin.id, sourceId: origin.id, title: `${labels.confirmTitle} · ${origin.name}` })}
@@ -376,6 +421,7 @@ export function WorkloadMigrationPanel({
             }))
           }
           onSetOverwrite={(overwrite) => patchState(LEGACY_KEY, (prev) => ({ ...prev, overwrite }))}
+          onToggleStopJobs={(stopJobs) => patchState(LEGACY_KEY, (prev) => ({ ...prev, stopJobs }))}
           onClearError={() => patchState(LEGACY_KEY, (prev) => ({ ...prev, error: '' }))}
           onInspect={() => void inspectOrigin(LEGACY_KEY)}
           onRequestConfirm={() =>

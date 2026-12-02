@@ -8,7 +8,16 @@ export type WorkloadOrigin = {
 
 export type WorkloadPreview = {
   preview_token?: string;
-  items: Array<{ key: string; name: string; kind: string; conflict?: boolean; skip?: boolean; stopped?: boolean }>;
+  items: Array<{
+    key: string;
+    name: string;
+    kind: string;
+    status?: string;
+    parent_id?: string;
+    conflict?: boolean;
+    skip?: boolean;
+    stopped?: boolean;
+  }>;
   blocked: string[];
   warnings: string[];
 };
@@ -23,6 +32,7 @@ export type OriginImportState = {
   target: string;
   preview: WorkloadPreview | null;
   overwrite: string[];
+  stopJobs: boolean;
   result: WorkloadApplyResult | null;
   busy: boolean;
   error: string;
@@ -37,6 +47,7 @@ export const emptyOriginState = (): OriginImportState => ({
   target: '',
   preview: null,
   overwrite: [],
+  stopJobs: true,
   result: null,
   busy: false,
   error: '',
@@ -82,6 +93,19 @@ export function summarizeOriginProgress(origins: WorkloadOrigin[], states: Recor
 export function selectableConflictKeys(preview: WorkloadPreview | null): string[] {
   if (!preview) return [];
   return preview.items.filter((item) => Boolean(item.conflict && !item.skip)).map((item) => item.key);
+}
+
+// hasRestorableJobs reports whether the preview contains any root Nomad job that will be imported.
+export function hasRestorableJobs(preview: WorkloadPreview | null): boolean {
+  if (!preview) return false;
+  return preview.items.some((item) => item.kind === 'job' && !item.skip);
+}
+
+// hasOverwritingJobs reports whether any conflicting root Nomad job is selected for overwrite.
+export function hasOverwritingJobs(preview: WorkloadPreview | null, overwrite: string[]): boolean {
+  if (!preview || overwrite.length === 0) return false;
+  const selected = new Set(overwrite);
+  return preview.items.some((item) => item.kind === 'job' && Boolean(item.conflict && !item.skip) && selected.has(item.key));
 }
 
 export function workloadActionLabels(scope: WorkloadScopeType, tr: (zh: string, en: string) => string) {

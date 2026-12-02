@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   emptyOriginState,
   getOriginStatus,
+  hasOverwritingJobs,
+  hasRestorableJobs,
   selectableConflictKeys,
   sortWorkloadOrigins,
   summarizeOriginProgress,
@@ -66,5 +68,30 @@ describe('workloadMigration helpers', () => {
       }),
       ['policy:demo', 'role:jwt-nomad/web'],
     );
+  });
+
+  it('defaults stopJobs to true and detects restorable or overwriting Nomad jobs', () => {
+    assert.equal(emptyOriginState().stopJobs, true);
+    assert.equal(hasRestorableJobs(null), false);
+    const vaultOnly = {
+      blocked: [],
+      warnings: [],
+      items: [{ key: 'kv:secret/app', name: 'secret/app', kind: 'kv' }],
+    };
+    assert.equal(hasRestorableJobs(vaultOnly), false);
+
+    const jobsPreview = {
+      blocked: [],
+      warnings: [],
+      items: [
+        { key: 'job:default/periodic/0', name: 'default/periodic/0', kind: 'job', skip: true },
+        { key: 'job:default/api', name: 'default/api', kind: 'job', conflict: true, stopped: false },
+      ],
+    };
+    assert.equal(hasRestorableJobs({ blocked: [], warnings: [], items: [jobsPreview.items[0]] }), false);
+    assert.equal(hasRestorableJobs(jobsPreview), true);
+    assert.equal(hasOverwritingJobs(jobsPreview, []), false);
+    assert.equal(hasOverwritingJobs(jobsPreview, ['kv:secret/app']), false);
+    assert.equal(hasOverwritingJobs(jobsPreview, ['job:default/api']), true);
   });
 });

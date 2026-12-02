@@ -313,8 +313,23 @@ type WorkloadApplyResult struct {
 	HistoryID string   `json:"history_id,omitempty"`
 }
 
-// Apply performs approved writes with KV CAS and Nomad modify-index protection.
+// WorkloadApplyOptions configures conflict resolution and job state during workload import.
+type WorkloadApplyOptions struct {
+	Overwrite []string
+	StopJobs  bool
+}
+
+// Apply performs approved writes with KV CAS and Nomad modify-index protection,
+// keeping imported Nomad jobs stopped by default.
 func (s *Workloads) Apply(ctx context.Context, actor audit.Actor, session, target, sourceID, token, passphrase string, data []byte, overwrite []string) (*WorkloadApplyResult, error) {
+	return s.ApplyWithOptions(ctx, actor, session, target, sourceID, token, passphrase, data, WorkloadApplyOptions{
+		Overwrite: overwrite,
+		StopJobs:  true,
+	})
+}
+
+// ApplyWithOptions performs approved writes with configurable job stop behavior.
+func (s *Workloads) ApplyWithOptions(ctx context.Context, actor audit.Actor, session, target, sourceID, token, passphrase string, data []byte, opts WorkloadApplyOptions) (*WorkloadApplyResult, error) {
 	if !s.applyMu.TryLock() {
 		return nil, conflict("workload_import_busy", "另一个工作负载导入正在执行")
 	}
@@ -346,7 +361,7 @@ func (s *Workloads) Apply(ctx context.Context, actor audit.Actor, session, targe
 		all[item.Key] = item
 	}
 	approved := map[string]bool{}
-	for _, key := range overwrite {
+	for _, key := range opts.Overwrite {
 		if item, ok := all[key]; !ok || !item.Conflict || item.Skip {
 			return nil, badRequest("覆盖项与预检报告不一致")
 		}
@@ -363,14 +378,14 @@ func (s *Workloads) Apply(ctx context.Context, actor audit.Actor, session, targe
 	}
 	defer func() {
 		_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "migration.workload_import", ResourceType: "integration", ResourceID: target,
-			Summary: map[string]any{"applied": len(out.Applied), "skipped": len(out.Skipped), "failed": out.Failed}})
+			Summary: map[string]any{"applied": len(out.Applied), "skipped": len(out.Skipped), "failed": out.Failed, "stop_jobs": opts.StopJobs}})
 	}()
-	return s.writeWorkload(ctx, actor, a, t, all, selected, out), nil
+	return s.writeWorkload(ctx, actor, a, t, all, selected, opts.StopJobs, out), nil
 }
 
 // writeWorkload restores dependencies before submitting Jobs and records partial progress.
 func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *workloadArchive, t *workloadTarget,
-	items map[string]WorkloadItem, selected map[string]bool, out *WorkloadApplyResult) *WorkloadApplyResult {
+	items map[string]WorkloadItem, selected map[string]bool, stopJobs bool, out *WorkloadApplyResult) *WorkloadApplyResult {
 	write := func(key string, fn func() error) bool {
 		if !selected[key] {
 			return true
@@ -460,7 +475,7 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 	for _, job := range a.Jobs {
 		key := "job:" + job.Namespace + "/" + job.ID
 		if !write(key, func() error {
-			return s.Jobs.RestoreMigrationJob(ctx, actor, t.integration.SourceClusterID, job, items[key].index)
+			return s.Jobs.RestoreMigrationJob(ctx, actor, t.integration.SourceClusterID, job, items[key].index, stopJobs)
 		}) {
 			return out
 		}

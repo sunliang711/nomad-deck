@@ -756,3 +756,131 @@ func TestWorkloadSyncImportedRoleToIntegration(t *testing.T) {
 		t.Fatalf("expected updated existing role row, got %+v (%v)", roles2, err)
 	}
 }
+
+// TestWorkloadImportJobStopControl verifies running exported jobs default to stopped on import
+// while preserving the exported source status and supporting explicit opt-out.
+func TestWorkloadImportJobStopControl(t *testing.T) {
+	ctx := t.Context()
+	svc := instance(t, 1)
+	now := svc.DB.Now()
+
+	var (
+		mu        sync.Mutex
+		submitted = map[string]bool{}
+		existing  = map[string]bool{}
+	)
+	nomadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/status/leader" && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `"127.0.0.1:4647"`)
+		case r.URL.Path == "/v1/namespaces" && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `[{"Name":"default"}]`)
+		case strings.HasPrefix(r.URL.Path, "/v1/job/") && strings.HasSuffix(r.URL.Path, "/versions") && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"Versions":[]}`)
+		case strings.HasPrefix(r.URL.Path, "/v1/job/") && r.Method == http.MethodGet:
+			id := strings.TrimPrefix(r.URL.Path, "/v1/job/")
+			mu.Lock()
+			ok := existing[id]
+			stop := submitted[id]
+			mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ID": id, "Namespace": "default", "Stop": stop, "Version": 1, "JobModifyIndex": 10})
+		case r.URL.Path == "/v1/jobs" && r.Method == http.MethodPost:
+			var body struct {
+				Job map[string]any `json:"Job"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			id, _ := body.Job["ID"].(string)
+			stop, _ := body.Job["Stop"].(bool)
+			mu.Lock()
+			existing[id] = true
+			submitted[id] = stop
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"EvalID": "eval-1", "JobModifyIndex": 10})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(nomadSrv.Close)
+
+	nomadID := db.NewID()
+	encTok, err := svc.Keys.EncryptString("fixture-nomad-token", db.ClusterAdminTokenAAD(nomadID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertCluster(ctx, svc.DB.Writer, &db.Cluster{ID: nomadID, Name: "target-nomad", Type: "nomad", Mode: "single", PublicAPIURL: nomadSrv.URL, AdminTokenEncrypted: encTok, InitState: db.InitInitialized, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertSSHKey(ctx, svc.DB.Writer, &db.SSHKey{ID: "k", Name: "k", Algorithm: "ed25519", PublicKey: "fixture", PrivateKeyEncrypted: "fixture", Fingerprint: "fp", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Writer.ExecContext(ctx, `INSERT INTO nodes(id,name,host,ssh_user,ssh_key_id,created_at,updated_at) VALUES('n1','n1','127.0.0.1','root','k',?,?)`, db.FormatTime(now), db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertClusterNode(ctx, svc.DB.Writer, &db.ClusterNode{ID: db.NewID(), ClusterID: nomadID, ClusterType: "nomad", NodeID: "n1", Role: nomad.RoleServerClient, APIAddr: nomadSrv.URL, InstallState: "installed", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	nomadSvc := &nomad.Service{DB: svc.DB, Keys: svc.Keys, Audit: svc.Audit}
+	js := &jobs.Service{DB: svc.DB, Keys: svc.Keys, Audit: svc.Audit, Ops: svc.Ops, Nomad: nomadSvc}
+	w := &Workloads{DB: svc.DB, Keys: svc.Keys, Audit: svc.Audit, Jobs: js, Nomad: nomadSvc}
+	actor := audit.Actor{ID: "fixture-admin", Name: "fixture"}
+
+	payload := `{"version":2,"sources":[{"id":"src-nomad","name":"src","type":"nomad","workload":{"version":2,"jobs":[{"id":"live-svc","namespace":"default","status":"running","stopped":false,"job":{"ID":"live-svc","Name":"live-svc","Namespace":"default","Type":"service","Stop":false,"TaskGroups":[]}},{"id":"idle-svc","namespace":"default","status":"dead","stopped":true,"job":{"ID":"idle-svc","Name":"idle-svc","Namespace":"default","Type":"service","Stop":true,"TaskGroups":[]}}]}}]}`
+	var buf bytes.Buffer
+	if err := snapstore.SealStream(&buf, strings.NewReader(payload), workloadMagic, map[string]int{"version": 2}, ""); err != nil {
+		t.Fatal(err)
+	}
+	bundle := buf.Bytes()
+	target := "nomad:" + nomadID
+
+	// Preview preserves source running/stopped state.
+	preview, err := w.Preview(ctx, actor, "s1", target, "src-nomad", "", bundle)
+	if err != nil || preview.Token == "" || len(preview.Items) != 2 {
+		t.Fatalf("preview failed: %+v %v", preview, err)
+	}
+	for _, item := range preview.Items {
+		if item.Name == "default/live-svc" && item.Stopped {
+			t.Fatalf("expected live-svc preview to preserve source running state: %+v", item)
+		}
+		if item.Name == "default/idle-svc" && !item.Stopped {
+			t.Fatalf("expected idle-svc preview to preserve source stopped state: %+v", item)
+		}
+	}
+
+	// Default Apply forces all imported jobs into stopped state.
+	res, err := w.Apply(ctx, actor, "s1", target, "src-nomad", preview.Token, "", bundle, nil)
+	if err != nil || res.Failed != "" || len(res.Applied) != 2 {
+		t.Fatalf("default apply failed: %+v %v", res, err)
+	}
+	mu.Lock()
+	liveStop, idleStop := submitted["live-svc"], submitted["idle-svc"]
+	mu.Unlock()
+	if !liveStop || !idleStop {
+		t.Fatalf("expected default apply to stop both jobs, got live=%v idle=%v", liveStop, idleStop)
+	}
+
+	// Explicit StopJobs=false restores the source state on overwrite.
+	preview2, err := w.Preview(ctx, actor, "s1", target, "src-nomad", "", bundle)
+	if err != nil || preview2.Token == "" {
+		t.Fatalf("second preview failed: %+v %v", preview2, err)
+	}
+	res2, err := w.ApplyWithOptions(ctx, actor, "s1", target, "src-nomad", preview2.Token, "", bundle, WorkloadApplyOptions{
+		Overwrite: []string{"job:default/live-svc", "job:default/idle-svc"},
+		StopJobs:  false,
+	})
+	if err != nil || res2.Failed != "" || len(res2.Applied) != 2 {
+		t.Fatalf("apply with StopJobs=false failed: %+v %v", res2, err)
+	}
+	mu.Lock()
+	liveStop, idleStop = submitted["live-svc"], submitted["idle-svc"]
+	mu.Unlock()
+	if liveStop || !idleStop {
+		t.Fatalf("expected StopJobs=false to restore live=false idle=true, got live=%v idle=%v", liveStop, idleStop)
+	}
+}

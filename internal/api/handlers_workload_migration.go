@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -106,8 +108,20 @@ func (a *API) workloadImportApply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "覆盖项格式无效")
 		return
 	}
+	stopJobs := true
+	if raw := strings.TrimSpace(r.FormValue("stop_jobs")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "Job 停止选项格式无效")
+			return
+		}
+		stopJobs = parsed
+	}
 	p := principalFrom(r.Context())
-	result, err := a.WorkloadMigration.Apply(r.Context(), a.actor(r), p.Session.ID, r.FormValue("integration_id"), r.FormValue("source_cluster_id"), r.FormValue("preview_token"), r.FormValue("passphrase"), data, overwrite)
+	result, err := a.WorkloadMigration.ApplyWithOptions(r.Context(), a.actor(r), p.Session.ID, r.FormValue("integration_id"), r.FormValue("source_cluster_id"), r.FormValue("preview_token"), r.FormValue("passphrase"), data, migration.WorkloadApplyOptions{
+		Overwrite: overwrite,
+		StopJobs:  stopJobs,
+	})
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

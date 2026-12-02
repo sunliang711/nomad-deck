@@ -431,3 +431,48 @@ func TestDockerInstallScriptsProxy(t *testing.T) {
 		t.Fatalf("unexpected proxied rpm install script:\n%s", instRPM)
 	}
 }
+
+func TestDockerInspectScriptSurfacesErrors(t *testing.T) {
+	dir := t.TempDir()
+	fakeDocker := filepath.Join(dir, "docker")
+	errMsg := "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock"
+	if err := os.WriteFile(fakeDocker, []byte("#!/bin/sh\necho '"+errMsg+"' >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	missingCfg := filepath.Join(dir, "missing-daemon.json")
+	cmd := exec.Command("sh", "-c", dockerInspectScript(missingCfg))
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("absent config file should not cause non-zero exit when trailing cat is guarded: %v (stderr=%s)", err, stderr.String())
+	}
+
+	gotErr := dedupInspectStderr(stderr.String())
+	if gotErr != errMsg {
+		t.Fatalf("dedupInspectStderr() = %q, want %q", gotErr, errMsg)
+	}
+
+	// Verify existing config file is read cleanly.
+	cfgPath := filepath.Join(dir, "daemon.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"live-restore":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd2 := exec.Command("sh", "-c", dockerInspectScript(cfgPath))
+	cmd2.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	var out2, err2 bytes.Buffer
+	cmd2.Stdout = &out2
+	cmd2.Stderr = &err2
+	if err := cmd2.Run(); err != nil {
+		t.Fatalf("unexpected error reading existing config: %v", err)
+	}
+	parsed := parseDockerInspectOutput(out2.String())
+	if strings.TrimSpace(parsed.ActualConfig) != `{"live-restore":true}` {
+		t.Fatalf("ActualConfig = %q", parsed.ActualConfig)
+	}
+	if dedupInspectStderr(err2.String()) != errMsg {
+		t.Fatalf("dedupInspectStderr(err2) = %q, want %q", dedupInspectStderr(err2.String()), errMsg)
+	}
+}

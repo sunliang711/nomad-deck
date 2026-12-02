@@ -1200,7 +1200,19 @@ export function InfraPage() {
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input label={tr('SSH 用户', 'SSH User')} autoComplete="off" required placeholder="root" value={nodeForm.ssh_user} onChange={(e) => setNodeForm({ ...nodeForm, ssh_user: e.target.value })} />
+                <Input
+                  label={
+                    <TermLabel
+                      term={tr('SSH 用户', 'SSH User')}
+                      tip={tr('请使用 root 或具有免密 sudo 权限的用户。', 'Use root or a user with passwordless sudo privileges.')}
+                    />
+                  }
+                  autoComplete="off"
+                  required
+                  placeholder="root"
+                  value={nodeForm.ssh_user}
+                  onChange={(e) => setNodeForm({ ...nodeForm, ssh_user: e.target.value })}
+                />
                 <Select label={tr('SSH 密钥', 'SSH Key')} value={nodeForm.ssh_key_id} onChange={(e) => setNodeForm({ ...nodeForm, ssh_key_id: e.target.value })}>
                   {keys.map((k) => (
                     <option key={k.id} value={k.id}>

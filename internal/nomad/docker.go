@@ -1652,21 +1652,21 @@ func (s *Service) expectedDockerConfigText(ctx context.Context, d *dockerHost, m
 
 const dockerInspectScriptPrefix = `
 echo "__ND_DF__"
-docker system df --format '{{json .}}' 2>/dev/null || true
+docker system df --format '{{json .}}'
 echo "__ND_IMAGES__"
-docker images --format '{{json .}}' 2>/dev/null || true
+docker images --format '{{json .}}'
 echo "__ND_CONTAINERS__"
-docker ps -a --no-trunc --format '{{.ID}}	{{.Names}}	{{.Image}}	{{.State}}	{{.Status}}	{{.Label "com.hashicorp.nomad.alloc_id"}}	{{.Label "com.hashicorp.nomad.job_id"}}' 2>/dev/null || true
+docker ps -a --no-trunc --format '{{.ID}}	{{.Names}}	{{.Image}}	{{.State}}	{{.Status}}	{{.Label "com.hashicorp.nomad.alloc_id"}}	{{.Label "com.hashicorp.nomad.job_id"}}'
 echo "__ND_CONTAINER_IMAGES__"
-cids=$(docker ps -aq 2>/dev/null || true)
+cids=$(docker ps -aq)
 if [ -n "$cids" ]; then
-  docker inspect --type container --format '{{.Id}}	{{.Image}}	{{json .NetworkSettings.Ports}}	{{json .HostConfig.PortBindings}}' $cids 2>/dev/null || true
+  docker inspect --type container --format '{{.Id}}	{{.Image}}	{{json .NetworkSettings.Ports}}	{{json .HostConfig.PortBindings}}' $cids
 fi
 echo "__ND_VOLUMES__"
-docker volume ls --format '{{json .}}' 2>/dev/null || true
+docker volume ls --format '{{json .}}'
 echo "__ND_DF_VOLUMES__"
 if ! docker system df -v --format '{{range .Volumes}}{{.Name}}{{"\t"}}{{.Links}}{{"\t"}}{{.Size}}{{println}}{{end}}' 2>/dev/null; then
-  docker system df -v 2>/dev/null | awk '/^Local Volumes space usage:/{flag=1;next} /^Build Cache|^Images space usage:|^Containers space usage:/{flag=0} flag && NF==3 && $1 != "VOLUME"{print $1 "\t" $2 "\t" $3}' || true
+  docker system df -v | awk '/^Local Volumes space usage:/{flag=1;next} /^Build Cache|^Images space usage:|^Containers space usage:/{flag=0} flag && NF==3 && $1 != "VOLUME"{print $1 "\t" $2 "\t" $3}'
 fi
 echo "__ND_ACTUAL__"
 `
@@ -1675,7 +1675,22 @@ func dockerInspectScript(configPath string) string {
 	if configPath == "" {
 		return dockerInspectScriptPrefix
 	}
-	return dockerInspectScriptPrefix + "cat " + sshx.Quote(configPath) + " 2>/dev/null || true\n"
+	q := sshx.Quote(configPath)
+	return dockerInspectScriptPrefix + "if [ -e " + q + " ]; then cat " + q + "; fi\n"
+}
+
+func dedupInspectStderr(stderr string) string {
+	seen := make(map[string]bool)
+	var lines []string
+	for _, line := range strings.Split(strings.ReplaceAll(stderr, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		lines = append(lines, trimmed)
+	}
+	return strings.Join(lines, "\n")
 }
 
 type dockerInspectParsed struct {
@@ -2060,11 +2075,15 @@ func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*DockerInsp
 		out.InspectError = err.Error()
 		return out, nil
 	}
-	r, err := c.Run(ctx, dockerInspectScript(cfgPath), sshx.RunOptions{})
+	r, err := c.Run(ctx, dockerInspectScript(cfgPath), sshx.RunOptions{Sudo: true})
 	if err != nil {
 		out.InspectError = err.Error()
 		if r == nil || len(r.Stdout) == 0 {
 			return out, nil
+		}
+	} else if r != nil {
+		if msg := dedupInspectStderr(string(r.Stderr)); msg != "" {
+			out.InspectError = msg
 		}
 	}
 	if r != nil {

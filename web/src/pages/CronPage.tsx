@@ -552,13 +552,44 @@ export function CronPage() {
   const triggerJob = async (j: any) => {
     if (runningId) return;
     setRunningId(j.id);
-    toast.info(tr(`正在触发 ${j.name}...`, `Triggering ${j.name}...`));
+    toast.info(tr(`正在执行 ${j.name}...`, `Running ${j.name}...`));
     try {
-      await apiPost(`/api/v1/cron-jobs/${j.id}/run`);
-      toast.success(tr(`已触发 ${j.name}`, `Triggered ${j.name}`));
+      const res = await apiPost(`/api/v1/cron-jobs/${j.id}/run`);
+      const runId = res?.run?.id as string | undefined;
+      if (!runId) {
+        toast.info(tr(`${j.name} 已进入执行队列`, `${j.name} queued`));
+        await load();
+        if (runsJob?.id === j.id) {
+          await loadRuns(j, runsPage, runsFailedOnly);
+        }
+        return;
+      }
+      let finalRun: any = null;
+      for (let i = 0; i < 30; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        try {
+          const runsRes = await apiGet(`/api/v1/cron-jobs/${j.id}/runs?page=1&page_size=20`);
+          const found = (runsRes?.items || runsRes?.runs || []).find((r: any) => r.id === runId);
+          if (found && found.status !== 'running') {
+            finalRun = found;
+            break;
+          }
+        } catch {
+          // ignore transient poll error
+        }
+      }
       await load();
       if (runsJob?.id === j.id) {
         await loadRuns(j, runsPage, runsFailedOnly);
+      }
+      if (!finalRun) {
+        toast.info(tr(`${j.name} 仍在后台执行，请稍后刷新查看结果`, `${j.name} is still running in background; refresh shortly`));
+      } else if (finalRun.status === 'success') {
+        toast.success(tr(`${j.name} 执行成功`, `${j.name} succeeded`), finalRun.summary ? { details: [finalRun.summary] } : undefined);
+      } else if (finalRun.status === 'skipped') {
+        toast.info(tr(`${j.name} 已跳过`, `${j.name} skipped`), finalRun.summary ? { details: [finalRun.summary] } : undefined);
+      } else {
+        toast.error(tr(`${j.name} 执行失败`, `${j.name} failed`), finalRun.summary ? { details: [finalRun.summary] } : undefined);
       }
     } catch (ex: any) {
       toast.error(ex?.message || tr('触发失败', 'Failed to trigger cron job'));

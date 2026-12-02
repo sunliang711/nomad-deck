@@ -633,3 +633,100 @@ func TestSafeKeepBackupDefaultWeeklySchedule(t *testing.T) {
 		t.Fatalf("expected weekly interval (168h), got %v", got)
 	}
 }
+
+func TestCronExecutionAuditLogging(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	s := newScheduler(t, d, engine)
+	s.Install(&Platform{})
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	disableAll(t, s)
+
+	var failBackup atomic.Bool
+	s.Register(db.SafeKeepBackupJobKey, func(ctx context.Context, r *Run) (string, error) {
+		r.Logf("step: backup running")
+		if failBackup.Load() {
+			return "部分或全部目标备份失败", errors.New("dropbox download failed")
+		}
+		return "灾备包上传并校验通过", nil
+	})
+	var failHealth atomic.Bool
+	s.Register("cluster_health_check", func(ctx context.Context, r *Run) (string, error) {
+		if failHealth.Load() {
+			return "", errors.New("health check failed")
+		}
+		return "主机在线 1/1", nil
+	})
+
+	backupJob := jobByKey(t, s, db.SafeKeepBackupJobKey)
+	healthJob := jobByKey(t, s, "cluster_health_check")
+	admin := audit.Actor{ID: "u1", Name: "admin", ClientIP: "10.0.0.1"}
+
+	// 1. Manual failed run records audit_logs with result=failed, summary and detail_log.
+	failBackup.Store(true)
+	run, err := s.Trigger(ctx, admin, backupJob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := waitRun(t, s, run.ID); r.Status != db.RunFailed {
+		t.Fatalf("expected failed run, got %+v", r)
+	}
+
+	logs, err := db.ListAuditLogs(ctx, d.Reader, db.AuditFilter{Action: "cron.run", Limit: 10})
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("expected 1 cron.run audit log, got %d (err=%v)", len(logs), err)
+	}
+	if logs[0].Result != "failed" || logs[0].ActorName != "admin" || !strings.Contains(logs[0].ErrorMessage, "dropbox download failed") {
+		t.Fatalf("unexpected failed audit log: %+v", logs[0])
+	}
+	if !strings.Contains(logs[0].RequestSummaryJSON, "step: backup running") || !strings.Contains(logs[0].RequestSummaryJSON, `"trigger_type":"manual"`) {
+		t.Fatalf("expected detail_log and trigger_type in audit summary: %s", logs[0].RequestSummaryJSON)
+	}
+
+	// 2. Scheduled non-high-frequency job success records audit_logs with system:cron actor.
+	failBackup.Store(false)
+	schedRun, err := s.fire(s.base, backupJob, time.Now().UTC(), "scheduled", audit.ActorCron)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := waitRun(t, s, schedRun.ID); r.Status != db.RunSuccess {
+		t.Fatalf("expected success scheduled run, got %+v", r)
+	}
+	logs, err = db.ListAuditLogs(ctx, d.Reader, db.AuditFilter{Action: "cron.run", Limit: 10})
+	if err != nil || len(logs) != 2 {
+		t.Fatalf("expected 2 cron.run audit logs, got %d (err=%v)", len(logs), err)
+	}
+	if logs[0].Result != "success" || logs[0].ActorName != audit.ActorCron.Name || !strings.Contains(logs[0].RequestSummaryJSON, "灾备包上传并校验通过") {
+		t.Fatalf("unexpected scheduled audit log: %+v", logs[0])
+	}
+
+	// 3. High-frequency routine scheduled success does not flood audit_logs,
+	//    while a scheduled failure of the same high-frequency job IS audited.
+	hRunOK, err := s.fire(s.base, healthJob, time.Now().UTC(), "scheduled", audit.ActorCron)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := waitRun(t, s, hRunOK.ID); r.Status != db.RunSuccess {
+		t.Fatalf("expected success health run, got %+v", r)
+	}
+	logs, _ = db.ListAuditLogs(ctx, d.Reader, db.AuditFilter{Action: "cron.run", Limit: 10})
+	if len(logs) != 2 {
+		t.Fatalf("expected routine health check not to add audit log, got %d", len(logs))
+	}
+
+	failHealth.Store(true)
+	hRunFail, err := s.fire(s.base, healthJob, time.Now().UTC().Add(time.Minute), "scheduled", audit.ActorCron)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := waitRun(t, s, hRunFail.ID); r.Status != db.RunFailed {
+		t.Fatalf("expected failed health run, got %+v", r)
+	}
+	logs, _ = db.ListAuditLogs(ctx, d.Reader, db.AuditFilter{Action: "cron.run", Limit: 10})
+	if len(logs) != 3 || logs[0].Result != "failed" || logs[0].ResourceName != "cluster_health_check" {
+		t.Fatalf("expected failed scheduled health check to be audited, got %+v", logs)
+	}
+}

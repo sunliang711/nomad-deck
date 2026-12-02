@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	robfig "github.com/robfig/cron/v3"
 
@@ -379,15 +380,11 @@ func (s *Scheduler) fire(ctx context.Context, j *db.CronJob, at time.Time, trigg
 	s.running[j.ID] = true
 	s.wg.Add(1)
 	s.mu.Unlock()
-	if trigger == "manual" {
-		_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "cron.run", ResourceType: "cron_job", ResourceID: j.ID,
-			ResourceName: j.JobKey, Summary: map[string]any{"run_id": rec.ID}})
-	}
-	go s.execute(ctx, j, rec, h)
+	go s.execute(ctx, j, rec, h, actor)
 	return rec, nil
 }
 
-func (s *Scheduler) execute(parent context.Context, j *db.CronJob, rec *db.CronRun, h Handler) {
+func (s *Scheduler) execute(parent context.Context, j *db.CronJob, rec *db.CronRun, h Handler, actor audit.Actor) {
 	defer s.wg.Done()
 	timeout := time.Duration(j.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -440,6 +437,7 @@ func (s *Scheduler) execute(parent context.Context, j *db.CronJob, rec *db.CronR
 	if status == db.RunFailed || status == db.RunTimeout {
 		s.Log.Warn("scheduled job failed", "job", j.JobKey, "status", status, "err", cleanSummary)
 	}
+	s.recordExecutionAudit(bg, j, rec, actor, status, cleanSummary, r.detail())
 	s.mu.Lock()
 	delete(s.running, j.ID)
 	q, again := s.queued[j.ID]
@@ -581,6 +579,76 @@ func (r *Run) Follow(ctx context.Context, t *db.OperationTask) (*db.OperationTas
 		return final, fmt.Errorf("运维任务 %s 结束状态为 %s：%s", t.ID, final.Status, msg)
 	}
 	return final, nil
+}
+
+func (s *Scheduler) recordExecutionAudit(ctx context.Context, j *db.CronJob, rec *db.CronRun, actor audit.Actor, status, cleanSummary, detailLog string) {
+	if s.Audit == nil || !shouldAuditCronRun(rec.TriggerType, j.JobKey, status) {
+		return
+	}
+	if actor.Name == "" {
+		actor = audit.ActorCron
+	}
+	resName := j.JobKey
+	if resName == "" {
+		resName = j.Name
+	}
+	auditSum := map[string]any{
+		"run_id":       rec.ID,
+		"job_key":      j.JobKey,
+		"job_name":     j.Name,
+		"trigger_type": rec.TriggerType,
+		"status":       status,
+		"summary":      cleanSummary,
+	}
+	if detail := strings.TrimSpace(detailLog); detail != "" {
+		auditSum["detail_log"] = truncateAuditDetail(detail, 4096)
+	}
+	var auditErr error
+	if status == db.RunFailed || status == db.RunTimeout {
+		if cleanSummary != "" {
+			auditErr = errors.New(cleanSummary)
+		} else {
+			auditErr = errors.New(status)
+		}
+	}
+	_ = s.Audit.Record(ctx, nil, audit.Event{
+		Actor:           actor,
+		Action:          "cron.run",
+		ResourceType:    "cron_job",
+		ResourceID:      j.ID,
+		ResourceName:    resName,
+		Summary:         auditSum,
+		OperationTaskID: rec.OperationTaskID,
+		Err:             auditErr,
+		Started:         rec.StartedAt,
+	})
+}
+
+var highFreqRoutineJobs = map[string]bool{
+	"cluster_health_check":    true,
+	"vault_auto_unseal_watch": true,
+	"system_proxy_check":      true,
+}
+
+func shouldAuditCronRun(triggerType, jobKey, status string) bool {
+	if triggerType == "manual" {
+		return true
+	}
+	if status == db.RunFailed || status == db.RunTimeout {
+		return true
+	}
+	return !highFreqRoutineJobs[jobKey]
+}
+
+func truncateAuditDetail(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n…（日志过长，已截断）"
 }
 
 func notFound() error {

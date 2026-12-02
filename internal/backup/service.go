@@ -138,11 +138,42 @@ func (s *Service) CronBackup(ctx context.Context, r *cron.Run) (string, error) {
 // RunManual triggers a manual control-plane disaster-recovery backup.
 func (s *Service) RunManual(ctx context.Context, actor audit.Actor) (*RunView, error) {
 	rv, err := s.runBackup(ctx, "manual", actor.Name, nil)
+	s.syncControlPlaneCronLast(ctx, rv, err)
 	_ = s.Audit.Record(ctx, nil, audit.Event{
 		Actor: actor, Action: "backup.run", ResourceType: "control_plane",
 		Summary: map[string]any{"run_id": idOf(rv), "object": objOf(rv), "size_bytes": sizeOf(rv)}, Err: err,
 	})
 	return rv, err
+}
+
+func (s *Service) syncControlPlaneCronLast(ctx context.Context, rv *RunView, runErr error) {
+	if rv == nil || s.DB == nil {
+		return
+	}
+	j, err := db.GetCronJobByKey(ctx, s.DB.Reader, db.SafeKeepBackupJobKey)
+	if err != nil {
+		return
+	}
+	at := rv.StartedAt
+	if rv.FinishedAt != nil && !rv.FinishedAt.IsZero() {
+		at = *rv.FinishedAt
+	}
+	if rv.Status == "success" && runErr == nil {
+		prefix := "控制面灾备成功"
+		if rv.TriggerType == "manual" {
+			prefix = "手动灾备成功"
+		}
+		sum := fmt.Sprintf("%s：灾备包 %s（%d 字节）已写入 %d 个目标并校验通过", prefix, rv.ObjectName, rv.SizeBytes, len(rv.Targets))
+		_ = db.SetCronLast(ctx, s.DB.Writer, j.ID, db.RunSuccess, sum, at)
+		return
+	}
+	msg := rv.ErrorMessage
+	if msg == "" && runErr != nil {
+		msg = runErr.Error()
+	}
+	if msg != "" {
+		_ = db.SetCronLast(ctx, s.DB.Writer, j.ID, db.RunFailed, audit.RedactString(msg), at)
+	}
 }
 
 func idOf(rv *RunView) string {
@@ -595,6 +626,7 @@ func (s *Service) CronBackupTarget(ctx context.Context, r *cron.Run, targetID, c
 			cfg.Selection = selection[0]
 		}
 		rv, err := s.runBackupForTargets(ctx, cfg, targets, "scheduled", audit.ActorCron.Name, r)
+		s.syncControlPlaneCronLast(ctx, rv, err)
 		if rv != nil && rv.Status == "success" {
 			return fmt.Sprintf("灾备包 %s（%d 字节）已上传到 %s 并校验通过", rv.ObjectName, rv.SizeBytes, targets[0].Name), nil
 		}

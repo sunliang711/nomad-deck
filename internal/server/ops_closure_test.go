@@ -209,6 +209,45 @@ func TestBackupAndDashboardRoutes(t *testing.T) {
 		t.Fatalf("expected missing_offsite_target=false with enabled safekeep target: %v", ba)
 	}
 
+	// Seed a failed control-plane backup + failed cron job status, then verify
+	// a subsequent manual backup clears both backup_alerts and cron_jobs.last_status.
+	if err := e.app.Cron.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.app.Cron.Stop)
+	failAt := e.app.DB.Now().Add(-time.Second)
+	if err := db.InsertBackupRun(ctx, e.app.DB.Writer, &db.BackupRun{
+		ID: "01FAILBACKUPRUN00000000001", Kind: "control_plane", TriggerType: "scheduled",
+		TriggeredBy: "system:cron", Status: "failed", ObjectName: "fail.ndbundle",
+		ErrorMessage: "simulated upstream error", StartedAt: failAt, FinishedAt: failAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cj, err := db.GetCronJobByKey(ctx, e.app.DB.Reader, db.SafeKeepBackupJobKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetCronLast(ctx, e.app.DB.Writer, cj.ID, db.RunFailed, "simulated upstream error", failAt); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := root.do("POST", "/api/v1/backup/run", nil, nil); code != 200 {
+		t.Fatalf("second manual backup: %d %v", code, b)
+	}
+	code, dashAfter := viewer.do("GET", "/api/v1/dashboard/summary", nil, nil)
+	if code != 200 {
+		t.Fatalf("dashboard after manual recovery: %d %v", code, dashAfter)
+	}
+	if cf := dashAfter["backup_alerts"].(map[string]any)["consecutive_failures"].(float64); cf != 0 {
+		t.Fatalf("expected consecutive_failures=0 after manual backup, got %v", cf)
+	}
+	if csFailed := dashAfter["cron_summary"].(map[string]any)["failed"].(float64); csFailed != 0 {
+		t.Fatalf("expected cron_summary.failed=0 after manual backup, got %v", csFailed)
+	}
+	cjAfter, err := db.GetCronJobByKey(ctx, e.app.DB.Reader, db.SafeKeepBackupJobKey)
+	if err != nil || cjAfter.LastStatus != db.RunSuccess {
+		t.Fatalf("expected control_plane_backup last_status=success after manual backup, got %+v (err=%v)", cjAfter, err)
+	}
+
 	// Node log stream validates bad node membership & query args.
 	if code, _ := viewer.do("GET", "/api/v1/clusters/"+clusterID+"/nodes/nonexistent/logs/stream", nil, nil); code != 404 {
 		t.Fatalf("non-member node logs got %d, want 404", code)

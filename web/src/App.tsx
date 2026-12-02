@@ -39,6 +39,7 @@ function AppRoutes() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/infra" element={<InfraPage />} />
           <Route path="/docker" element={<DockerPage />} />
+          <Route path="/docker/hosts/:nodeId" element={<DockerPage />} />
           <Route path="/nomad" element={<NomadPage />} />
           <Route path="/vault" element={<VaultPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />

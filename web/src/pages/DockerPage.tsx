@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   ChevronDown,
@@ -33,6 +34,7 @@ import {
   type InspectResult,
 } from '../lib/dockerInspect';
 import { buildTabSearchParams, resolveTabParam } from '../lib/selectionMemory';
+import { dockerHostPath, dockerMatrixPath, legacyDockerHostPath, type DockerHostTab } from '../lib/dockerNavigation';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
@@ -64,7 +66,7 @@ import {
   Switch,
 } from '../components/UI';
 
-type DockerTab = 'hosts' | 'config' | 'inspect' | 'clusters';
+type DockerTab = 'hosts' | 'clusters' | DockerHostTab;
 type DiskDetails = 'images' | 'containers' | 'local-volumes';
 
 interface UpgradePlanItem {
@@ -83,19 +85,27 @@ interface UpgradePlan {
 }
 
 export function DockerPage() {
+  const { nodeId = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const legacyPath = !nodeId ? legacyDockerHostPath(searchParams) : null;
+  if (legacyPath) return <Navigate to={legacyPath} replace />;
+
+  // 主机变化时隔离表单、巡检结果与清理选择，避免跨主机复用状态。
+  return <DockerRuntimePage key={nodeId} nodeId={nodeId} />;
+}
+
+function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const { isAdmin } = useAuth();
   const { locale, tr } = useI18n();
   const { openTask } = useOpsDrawer();
   const askConfirm = useConfirm();
   const toast = useToast();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const tab = resolveTabParam(
-    searchParams,
-    isAdmin ? (['hosts', 'config', 'inspect', 'clusters'] as const) : (['hosts', 'inspect', 'clusters'] as const),
-    'hosts',
-  );
-  const urlNodeId = searchParams.get('node') || '';
+  const tab: DockerTab = nodeId
+    ? resolveTabParam(searchParams, isAdmin ? (['overview', 'config', 'inspect'] as const) : (['overview', 'inspect'] as const), 'overview')
+    : resolveTabParam(searchParams, ['hosts', 'clusters'] as const, 'hosts');
   const [nodes, setNodes] = useState<any[]>([]);
   const [clusters, setClusters] = useState<any[]>([]);
   const [settings, setSettings] = useState<Record<string, any>>({});
@@ -103,13 +113,12 @@ export function DockerPage() {
   const [err, setErr] = useState('');
 
   // Host matrix filters & per-host config selection
-  const [hostQuery, setHostQuery] = useState('');
-  const [modeFilter, setModeFilter] = useState<'all' | 'managed' | 'external' | 'absent'>('all');
-  const [configNodeId, setConfigNodeId] = useState<string>(() => searchParams.get('node') || '');
+  const hostQuery = searchParams.get('q') || '';
+  const modeParam = searchParams.get('mode') || '';
+  const modeFilter = ['managed', 'external', 'absent'].includes(modeParam) ? modeParam : 'all';
   const [syncProxyBusy, setSyncProxyBusy] = useState(false);
 
   // Runtime inspector & prune
-  const [inspectNodeId, setInspectNodeId] = useState<string>(() => searchParams.get('node') || '');
   const [inspectData, setInspectData] = useState<InspectResult | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectErr, setInspectErr] = useState('');
@@ -146,20 +155,26 @@ export function DockerPage() {
     () => nomadClusters.find((c) => c.id === selectedClusterId) || nomadClusters[0] || null,
     [nomadClusters, selectedClusterId],
   );
-  const selectedInspectNode = useMemo(
-    () => nodes.find((n) => n.id === inspectNodeId) || null,
-    [nodes, inspectNodeId],
-  );
-  const selectedConfigNode = useMemo(
-    () => nodes.find((n) => n.id === configNodeId) || null,
-    [nodes, configNodeId],
+  const selectedHost = useMemo(
+    () => nodes.find((n) => n.id === nodeId) || null,
+    [nodes, nodeId],
   );
 
   const switchTab = (next: DockerTab, extra?: Record<string, string>) => {
-    const params = buildTabSearchParams(searchParams, next, 'hosts', { extra });
-    if (params.toString() !== searchParams.toString()) {
-      setSearchParams(params);
+    if (next === 'hosts' || next === 'clusters') {
+      const params = buildTabSearchParams(searchParams, next, 'hosts', { deleteKeys: ['node'], extra });
+      navigate({ pathname: '/docker', search: params.toString() });
+    } else {
+      const targetNodeId = extra?.node || nodeId;
+      if (targetNodeId) navigate(dockerHostPath(targetNodeId, next, searchParams));
     }
+  };
+
+  const updateHostFilter = (key: 'q' | 'mode', value: string) => {
+    const params = new URLSearchParams(searchParams);
+    if (value && (key !== 'mode' || value !== 'all')) params.set(key, value);
+    else params.delete(key);
+    setSearchParams(params, { replace: true });
   };
 
   const load = useCallback(async () => {
@@ -177,17 +192,6 @@ export function DockerPage() {
       setClusters(cRes.clusters || []);
       setSettings(nextSettings);
 
-      setConfigNodeId((cur) => {
-        if (cur && nextNodes.some((n: any) => n.id === cur)) return cur;
-        return nextNodes[0]?.id || '';
-      });
-
-      setInspectNodeId((cur) => {
-        if (cur && nextNodes.some((n: any) => n.id === cur)) return cur;
-        const preferred = nextNodes.find((n: any) => n.docker_mode && n.docker_mode !== 'absent');
-        return preferred?.id || nextNodes[0]?.id || '';
-      });
-
       setSelectedClusterId((cur) => {
         if (cur && nextClusters.some((c: any) => c.id === cur)) return cur;
         return nextClusters[0]?.id || '';
@@ -204,12 +208,6 @@ export function DockerPage() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!urlNodeId || !nodes.some((n) => n.id === urlNodeId)) return;
-    setConfigNodeId(urlNodeId);
-    setInspectNodeId(urlNodeId);
-  }, [urlNodeId, nodes]);
 
   // Sync cluster defaults form when selected cluster changes
   useEffect(() => {
@@ -272,10 +270,10 @@ export function DockerPage() {
 
   // Auto-inspect when switching into inspect tab for an installed node
   useEffect(() => {
-    if (tab !== 'inspect' || !inspectNodeId) return;
-    if (inspectData?.node_id === inspectNodeId) return;
-    void runInspect(inspectNodeId);
-  }, [tab, inspectNodeId, inspectData?.node_id, runInspect]);
+    if (tab !== 'inspect' || !selectedHost || !selectedHost.docker_mode || selectedHost.docker_mode === 'absent') return;
+    if (inspectData?.node_id === nodeId) return;
+    void runInspect(nodeId);
+  }, [tab, nodeId, selectedHost, inspectData?.node_id, runInspect]);
 
   const stats = useMemo(() => {
     const total = nodes.length;
@@ -448,13 +446,13 @@ export function DockerPage() {
   };
 
   const handlePrune = async () => {
-    if (!inspectNodeId || pruneBusy) return;
+    if (!selectedHost || inspectData?.node_id !== nodeId || pruneBusy) return;
     const selectedTargets = selectedImagesSummary.targets;
     if (selectedTargets.length === 0 && !pruneOpts.build_cache && !pruneOpts.stopped_containers) {
       toast.error(tr('请至少勾选一项清理范围或指定镜像', 'Select at least one cleanup scope or image'));
       return;
     }
-    const nodeName = selectedInspectNode?.name || inspectNodeId;
+    const nodeName = selectedHost.name;
     const partsZh: string[] = [];
     const partsEn: string[] = [];
     if (selectedTargets.length > 0) {
@@ -484,7 +482,7 @@ export function DockerPage() {
     if (!confirmed) return;
     setPruneBusy(true);
     try {
-      const res = await apiPost(`/api/v1/nodes/${inspectNodeId}/docker/prune`, {
+      const res = await apiPost(`/api/v1/nodes/${nodeId}/docker/prune`, {
         dangling_images: false,
         unused_images: false,
         build_cache: pruneOpts.build_cache,
@@ -597,7 +595,7 @@ export function DockerPage() {
     <div className="space-y-5">
       <PageHeader
         title={tr('容器运行时 (Docker)', 'Container Runtime (Docker)')}
-        subtitle={tr(
+        subtitle={nodeId ? tr('查看当前宿主机的 Docker 状态，管理配置、升级、巡检与资源清理。', 'View Docker status and manage configuration, upgrades, inspection and cleanup for this host.') : tr(
           '管理宿主机 Docker Engine、集群默认模板、滚动升级、磁盘空间与镜像缓存；容器工作负载编排与运行态请前往 Nomad Job 中心。',
           'Manage host Docker Engines, cluster default templates, rolling upgrades, disk usage, and image cache; manage container workloads in Nomad Job Center.',
         )}
@@ -610,7 +608,7 @@ export function DockerPage() {
               <span>{tr('Nomad Job 中心', 'Nomad Job Center')}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
-            {isAdmin && (
+            {isAdmin && !nodeId && (
               <Button loading={syncProxyBusy} disabled={nodes.length === 0} onClick={() => void handleSyncPullProxy()}>
                 <RefreshCw className="h-4 w-4" />
                 <span>{tr('同步全局拉取代理', 'Sync Pull Proxy')}</span>
@@ -630,6 +628,7 @@ export function DockerPage() {
         <LoadingState label={tr('正在加载容器运行时数据...', 'Loading container runtime data...')} />
       ) : (
         <>
+          {!nodeId && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl border border-[#e3e8f1] bg-white px-4 py-3 dark:border-slate-800/90 dark:bg-[#0f172a]/95">
               <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Docker 就绪节点', 'Docker Ready Hosts')}</div>
@@ -675,27 +674,11 @@ export function DockerPage() {
               </div>
             </div>
           </div>
+          )}
 
           <SectionTabs
             tabs={[
               { id: 'hosts', label: tr('宿主机矩阵', 'Host Engines'), badge: nodes.length },
-              ...(isAdmin
-                ? [
-                    {
-                      id: 'config',
-                      label: tr('配置与升级', 'Config & Upgrade'),
-                      tip: tr(
-                        '安装、接管或升级单台宿主机的 Docker Engine，并配置 daemon.json、镜像加速与拉取代理。',
-                        'Install, adopt, or upgrade Docker Engine on a host and configure daemon.json, registry mirrors, and pull proxy.',
-                      ),
-                    },
-                  ]
-                : []),
-              {
-                id: 'inspect',
-                label: tr('巡检与清理', 'Inspect & Prune'),
-                tip: tr('实时采集宿主机 Docker 磁盘占用、镜像、容器归属（识别非 Nomad 孤儿容器）与 daemon.json 配置对比。', 'Collect live disk usage, images, container ownership (detect non-Nomad containers), and daemon.json drift.'),
-              },
               {
                 id: 'clusters',
                 label: tr('集群策略与滚动升级', 'Cluster Policy & Upgrade'),
@@ -703,9 +686,111 @@ export function DockerPage() {
                 tip: tr('配置 Nomad 集群级 Docker 默认模板，以及按序疏散升级集群内托管节点。', 'Configure Nomad cluster Docker default templates and run rolling upgrades across managed Clients.'),
               },
             ]}
-            active={tab}
+            active={nodeId ? 'hosts' : tab}
             onChange={(id) => switchTab(id as DockerTab)}
           />
+
+          {nodeId && (
+            <>
+              <nav aria-label={tr('宿主机详情导航', 'Host Detail Navigation')} className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <Link to={dockerMatrixPath(searchParams)} className="inline-flex items-center gap-1.5 text-indigo-600 hover:underline dark:text-indigo-400">
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  {tr('返回宿主机矩阵', 'Back to Host Matrix')}
+                </Link>
+                <span aria-hidden="true">/</span>
+                <span aria-current="page">{selectedHost?.name || nodeId}</span>
+              </nav>
+              {selectedHost ? (
+                <div className="space-y-4 rounded-2xl border border-[#e3e8f1] bg-white p-5 dark:border-slate-800/90 dark:bg-[#0f172a]/95">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                        <ServerIcon className="h-5 w-5 shrink-0 text-indigo-500" aria-hidden="true" />
+                        <span className="break-all">{selectedHost.name}</span>
+                        {selectedHost.is_control_plane_host && (
+                          <Badge tone={selectedHost.control_plane_in_docker ? 'amber' : 'neutral'}>{tr('控制面同机', 'Control Plane Host')}</Badge>
+                        )}
+                      </h2>
+                      <div className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
+                        {selectedHost.ssh_user}@{selectedHost.host}:{selectedHost.ssh_port}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge value={selectedHost.status || 'unknown'} />
+                      <Badge tone={selectedHost.docker_mode === 'managed' ? 'blue' : selectedHost.docker_mode === 'external' ? 'amber' : 'neutral'}>
+                        {dockerModeLabelOf(selectedHost.docker_mode || 'absent', locale)}
+                      </Badge>
+                      {selectedHost.docker_mode && selectedHost.docker_mode !== 'absent' && <StatusBadge value={selectedHost.docker_status || 'unknown'} />}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span>Docker <span className="font-mono text-slate-800 dark:text-slate-200">{selectedHost.docker_version || '-'}</span></span>
+                    <span>{selectedHost.os_info || tr('系统信息待探测', 'OS Not Probed')}</span>
+                    <span className="font-mono">{selectedHost.arch || '-'}</span>
+                  </div>
+                  <SectionTabs
+                    variant="underline"
+                    tabs={[
+                      { id: 'overview', label: tr('概览', 'Overview') },
+                      ...(isAdmin ? [{ id: 'config', label: tr('配置与升级', 'Config & Upgrade') }] : []),
+                      { id: 'inspect', label: tr('巡检与清理', 'Inspect & Prune') },
+                    ]}
+                    active={tab}
+                    onChange={(id) => switchTab(id as DockerHostTab)}
+                  />
+                </div>
+              ) : (
+                <Card>
+                  <EmptyState
+                    title={tr('未找到该宿主机', 'Host Not Found')}
+                    description={err || tr('该宿主机可能已被移除，请返回矩阵选择现有主机。', 'This host may have been removed. Return to the matrix and select an existing host.')}
+                    action={<Button onClick={() => navigate(dockerMatrixPath(searchParams))}>{tr('返回宿主机矩阵', 'Back to Host Matrix')}</Button>}
+                  />
+                </Card>
+              )}
+            </>
+          )}
+
+          {nodeId && selectedHost && tab === 'overview' && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card title={tr('引擎与宿主机信息', 'Engine & Host Information')}>
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 text-xs">
+                  <dt className="text-slate-500">{tr('Docker 版本', 'Docker Version')}</dt>
+                  <dd className="m-0 break-all text-right font-mono text-slate-800 dark:text-slate-200">{selectedHost.docker_version || '-'}</dd>
+                  <dt className="text-slate-500">{tr('管理模式', 'Management Mode')}</dt>
+                  <dd className="m-0 text-right text-slate-800 dark:text-slate-200">{dockerModeLabelOf(selectedHost.docker_mode || 'absent', locale)}</dd>
+                  <dt className="text-slate-500">{tr('引擎状态', 'Engine Status')}</dt>
+                  <dd className="m-0 text-right text-slate-800 dark:text-slate-200">{!selectedHost.docker_mode || selectedHost.docker_mode === 'absent' ? tr('未安装', 'Not Installed') : dockerStatusLabelOf(selectedHost.docker_status, locale) || tr('待探测', 'Pending Probe')}</dd>
+                  <dt className="text-slate-500">{tr('系统环境', 'Operating System')}</dt>
+                  <dd className="m-0 break-words text-right text-slate-800 dark:text-slate-200">{selectedHost.os_info || '-'}</dd>
+                  <dt className="text-slate-500">{tr('架构 / 包管理器', 'Architecture / Package Manager')}</dt>
+                  <dd className="m-0 break-all text-right font-mono text-slate-800 dark:text-slate-200">{[selectedHost.arch, selectedHost.package_manager].filter(Boolean).join(' · ') || '-'}</dd>
+                </dl>
+              </Card>
+              <Card title={tr('管理当前宿主机', 'Manage This Host')}>
+                <div className="space-y-5 text-xs">
+                  {isAdmin && (
+                    <div className="space-y-2">
+                      <div className="font-medium text-slate-800 dark:text-slate-200">{tr('配置与升级', 'Config & Upgrade')}</div>
+                      <p className="text-slate-500 dark:text-slate-400">{tr('安装、接管或升级当前主机的 Docker，管理镜像加速与拉取代理。', 'Install, adopt or upgrade Docker on this host and manage registry mirrors and pull proxy.')}</p>
+                      <Button onClick={() => switchTab('config')}>
+                        <Container className="h-3.5 w-3.5" />
+                        {selectedHost.docker_mode && selectedHost.docker_mode !== 'absent' ? tr('配置与升级', 'Config & Upgrade') : tr('安装 Docker', 'Install Docker')}
+                      </Button>
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    <div className="font-medium text-slate-800 dark:text-slate-200">{tr('巡检与清理', 'Inspect & Prune')}</div>
+                    <p className="text-slate-500 dark:text-slate-400">{tr('查看当前主机的磁盘占用、镜像、容器与配置差异。', 'Inspect disk usage, images, containers and config drift on this host.')}</p>
+                    <Button onClick={() => switchTab('inspect')}>
+                      <HardDrive className="h-3.5 w-3.5" />
+                      {tr('查看运行时', 'Inspect Runtime')}
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            </div>
+          )}
 
           {tab === 'hosts' && (
             <Card
@@ -718,7 +803,8 @@ export function DockerPage() {
                     <input
                       type="search"
                       value={hostQuery}
-                      onChange={(e) => setHostQuery(e.target.value)}
+                      onChange={(e) => updateHostFilter('q', e.target.value)}
+                      aria-label={tr('搜索宿主机', 'Search Hosts')}
                       placeholder={tr('搜索主机 / IP / 版本...', 'Filter host / IP / version...')}
                       className="h-8 w-48 rounded-lg border border-slate-200 bg-white pl-8 pr-2.5 text-xs text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                     />
@@ -728,7 +814,7 @@ export function DockerPage() {
                       size="sm"
                       aria-label={tr('筛选 Docker 模式', 'Filter Docker Mode')}
                       value={modeFilter}
-                      onChange={(e) => setModeFilter(e.target.value as any)}
+                      onChange={(e) => updateHostFilter('mode', e.target.value)}
                     >
                       <option value="all">{tr('全部模式', 'All Modes')}</option>
                       <option value="managed">{tr('平台托管', 'Managed')}</option>
@@ -776,7 +862,7 @@ export function DockerPage() {
                           <td className="py-3 pr-4">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                              <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{n.name}</span>
+                              <Link to={dockerHostPath(n.id, 'overview', searchParams)} className="text-[13px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400">{n.name}</Link>
                               {n.is_control_plane_host && (
                                 <span className="inline-flex items-center gap-0.5">
                                   <Badge tone={n.control_plane_in_docker ? 'amber' : 'neutral'}>
@@ -833,8 +919,6 @@ export function DockerPage() {
                                 <Button
                                   size="sm"
                                   onClick={() => {
-                                    setInspectNodeId(n.id);
-                                    setInspectData(null);
                                     switchTab('inspect', { node: n.id });
                                   }}
                                 >
@@ -847,7 +931,6 @@ export function DockerPage() {
                                   size="sm"
                                   variant={!n.docker_mode || n.docker_mode === 'absent' ? 'primary' : 'secondary'}
                                   onClick={() => {
-                                    setConfigNodeId(n.id);
                                     switchTab('config', { node: n.id });
                                   }}
                                 >
@@ -870,139 +953,52 @@ export function DockerPage() {
             </Card>
           )}
 
-          {tab === 'config' && isAdmin && (
+          {nodeId && selectedHost && tab === 'config' && isAdmin && (
             <Card
               title={tr('宿主机 Docker 安装、配置与升级', 'Host Docker Install, Config & Upgrade')}
-              description={tr('选择单台宿主机安装或升级 Docker Engine、接管外部安装，或配置 daemon.json 镜像加速与拉取代理。', 'Select a host to install or upgrade Docker Engine, adopt an existing engine, or configure daemon.json mirrors and pull proxy.')}
-              actions={
-                nodes.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="w-56">
-                      <Select
-                        size="sm"
-                        aria-label={tr('选择配置主机', 'Select Host to Configure')}
-                        value={configNodeId}
-                        onChange={(e) => {
-                          const nextId = e.target.value;
-                          setConfigNodeId(nextId);
-                          switchTab('config', { node: nextId });
-                        }}
-                      >
-                        {nodes.map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.name} ({dockerModeLabelOf(n.docker_mode, locale)})
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    {selectedConfigNode?.docker_mode && selectedConfigNode.docker_mode !== 'absent' && (
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          setInspectNodeId(selectedConfigNode.id);
-                          setInspectData(null);
-                          switchTab('inspect', { node: selectedConfigNode.id });
-                        }}
-                      >
-                        <HardDrive className="h-3.5 w-3.5" />
-                        <span>{tr('巡检与清理', 'Inspect & Prune')}</span>
-                      </Button>
-                    )}
-                  </div>
-                ) : undefined
-              }
+              description={tr('安装或升级当前宿主机的 Docker Engine、接管外部安装，或配置 daemon.json 镜像加速与拉取代理。', 'Install or upgrade Docker Engine on this host, adopt an existing engine, or configure daemon.json mirrors and pull proxy.')}
             >
-              {nodes.length === 0 ? (
-                <EmptyState
-                  title={tr('尚未纳管 Linux 主机', 'No Linux Hosts Registered')}
-                  description={tr('请先在「基础设施」中添加并探测 Linux 主机，再回到此处安装或配置 Docker。', 'Add and probe Linux hosts in Infrastructure first, then manage Docker here.')}
-                  action={
-                    <Link
-                      to="/infra"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                    >
-                      <span>{tr('前往基础设施', 'Go to Infrastructure')}</span>
-                    </Link>
-                  }
-                />
-              ) : (
-                <DockerManagePanel
-                  node={selectedConfigNode ? { id: selectedConfigNode.id, name: selectedConfigNode.name } : null}
-                  onTaskSubmitted={load}
-                />
-              )}
+              <DockerManagePanel
+                node={{ id: selectedHost.id, name: selectedHost.name }}
+                onTaskSubmitted={load}
+              />
             </Card>
           )}
 
-          {tab === 'inspect' && (
+          {nodeId && selectedHost && tab === 'inspect' && (
             <div className="space-y-4">
               <Card
                 title={tr('宿主机运行时实时巡检', 'Live Host Runtime Inspector')}
-                description={tr('只读探测单台主机的磁盘占用、本地镜像、容器归属（识别非 Nomad 孤儿容器）与配置文件差异。', 'Read-only probe for host disk usage, local images, container ownership (detect non-Nomad containers), and config drift.')}
+                description={tr('只读探测当前主机的磁盘占用、本地镜像、容器归属（识别非 Nomad 孤儿容器）与配置文件差异。', 'Read-only probe for this host’s disk usage, local images, container ownership (detect non-Nomad containers), and config drift.')}
                 actions={
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="w-56">
-                      <Select
-                        size="sm"
-                        aria-label={tr('选择巡检主机', 'Select Host to Inspect')}
-                        value={inspectNodeId}
-                        onChange={(e) => {
-                          const nextId = e.target.value;
-                          setInspectNodeId(nextId);
-                          setInspectData(null);
-                          switchTab('inspect', { node: nextId });
-                        }}
-                      >
-                        {nodes.map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.name} ({dockerModeLabelOf(n.docker_mode, locale)})
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
                     <Button
                       variant="primary"
                       size="sm"
                       loading={inspectLoading}
-                      disabled={!inspectNodeId}
-                      onClick={() => void runInspect(inspectNodeId)}
+                      disabled={!selectedHost.docker_mode || selectedHost.docker_mode === 'absent'}
+                      onClick={() => void runInspect(nodeId)}
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       <span>{tr('重新巡检', 'Re-inspect')}</span>
                     </Button>
-                  </div>
                 }
               >
                 <ErrorAlert message={inspectErr} onClose={() => setInspectErr('')} />
-                {nodes.length === 0 ? (
-                  <EmptyState title={tr('暂无可用主机', 'No Hosts Available')} />
+                {!selectedHost.docker_mode || selectedHost.docker_mode === 'absent' || inspectData?.mode === 'absent' ? (
+                  <EmptyState
+                    title={tr('该主机尚未安装 Docker Engine', 'Docker Engine Not Installed on This Host')}
+                    description={tr('安装 Docker Engine 后即可查看空间占用、镜像列表并执行安全清理。', 'Install Docker Engine to inspect disk usage, images, and run safe pruning.')}
+                    action={isAdmin ? <Button variant="primary" onClick={() => switchTab('config')}>{tr('安装 Docker', 'Install Docker')}</Button> : undefined}
+                  />
                 ) : inspectLoading && !inspectData ? (
                   <LoadingState label={tr('正在通过 SSH 采集节点 Docker 运行时状态...', 'Collecting host Docker runtime state over SSH...')} />
                 ) : !inspectData ? (
                   <EmptyState
                     title={tr('尚未采集节点信息', 'Not Inspected Yet')}
                     action={
-                      <Button variant="primary" onClick={() => void runInspect(inspectNodeId)}>
+                      <Button variant="primary" onClick={() => void runInspect(nodeId)}>
                         {tr('开始巡检', 'Inspect Now')}
                       </Button>
-                    }
-                  />
-                ) : inspectData.mode === 'absent' ? (
-                  <EmptyState
-                    title={tr('该主机尚未安装 Docker Engine', 'Docker Engine Not Installed on This Host')}
-                    description={tr('安装 Docker Engine 后即可查看空间占用、镜像列表并执行安全清理。', 'Install Docker Engine to inspect disk usage, images, and run safe pruning.')}
-                    action={
-                      isAdmin && selectedInspectNode ? (
-                        <Button
-                          variant="primary"
-                          onClick={() => {
-                            setConfigNodeId(selectedInspectNode.id);
-                            switchTab('config', { node: selectedInspectNode.id });
-                          }}
-                        >
-                          {tr('安装 Docker', 'Install Docker')}
-                        </Button>
-                      ) : undefined
                     }
                   />
                 ) : (
@@ -1455,7 +1451,7 @@ export function DockerPage() {
                           )}
                         </div>
 
-                        <details key={inspectNodeId} open={stoppedContainerCount > 0 || Number.parseFloat(dfBuildCacheRow?.reclaimable || '') > 0}>
+                        <details key={nodeId} open={stoppedContainerCount > 0 || Number.parseFloat(dfBuildCacheRow?.reclaimable || '') > 0}>
                           <summary className="w-fit cursor-pointer rounded-sm text-xs font-medium text-slate-700 dark:text-slate-300">
                             {tr('其他清理项', 'Other cleanup items')}
                           </summary>

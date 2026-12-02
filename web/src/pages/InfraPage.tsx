@@ -6,6 +6,7 @@ import { apiDelete, apiGet, apiPost, apiPut, fmtBytes, fmtTime } from '../lib/ap
 import { useAuth } from '../lib/auth';
 import { copyText as copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
+import { dockerHostPath } from '../lib/dockerNavigation';
 import type { Locale } from '../lib/locale';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from '../components/Toast';
@@ -539,7 +540,7 @@ export function InfraPage() {
   };
 
   const openDocker = (n: any) => {
-    navigate(`/docker?tab=config&node=${encodeURIComponent(n.id)}`);
+    navigate(dockerHostPath(n.id, 'config'));
   };
 
   const copyText = (text: string, msg: string) => {
@@ -1499,7 +1500,7 @@ export function InfraPage() {
                       {dockerStatusLabelOf(dn.docker_status, locale) && <span className="text-slate-500">{dockerStatusLabelOf(dn.docker_status, locale)}</span>}
                       {dn.docker_mode && dn.docker_mode !== 'absent' && (
                         <Link
-                          to={`/docker?tab=inspect&node=${encodeURIComponent(dn.id)}`}
+                          to={dockerHostPath(dn.id, 'inspect')}
                           onClick={closeDetailDrawer}
                           className="text-indigo-600 hover:underline dark:text-indigo-400"
                         >

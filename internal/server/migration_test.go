@@ -472,3 +472,95 @@ func TestWorkloadImportStopJobsAPI(t *testing.T) {
 		t.Fatal("expected stop_jobs=false to preserve Stop=false")
 	}
 }
+
+func TestMigrationSafeKeepConfigAPI(t *testing.T) {
+	src := newEnv(t)
+	sroot := src.setup(t)
+	if code, b := sroot.do("PUT", "/api/v1/backup/config", map[string]any{
+		"current_password": adminPass,
+		"enabled":          true,
+		"passphrase":       "safekeep-bundle-pass",
+		"selection":        map[string]any{"items": []string{"nomad_jobs", "safekeep_config"}},
+		"targets": []any{
+			map[string]any{
+				"id":                       "tgt_api_1",
+				"name":                     "SafeKeep-Prod",
+				"type":                     "safekeep",
+				"enabled":                  true,
+				"retention_count":          10,
+				"snapshot_retention_count": 5,
+				"safekeep_url":             "https://sk-prod.example.com:8443",
+				"safekeep_api_key":         "sk-api-secret-999",
+				"safekeep_subpath":         "prod-deck",
+				"safekeep_mode":            "async",
+				"safekeep_insecure_tls":    true,
+			},
+		},
+	}, nil); code != 200 {
+		t.Fatalf("put backup config: %d %v", code, b)
+	}
+
+	code, bundle := sroot.raw("POST", "/api/v1/migration/export", map[string]any{
+		"current_password": adminPass,
+		"passphrase":       bundlePass,
+		"selection":        map[string]any{"items": []string{"safekeep_config"}},
+	})
+	if code != 200 || len(bundle) < 100 {
+		t.Fatalf("export safekeep_config: %d", code)
+	}
+
+	dst := newEnv(t)
+	droot := dst.setup(t)
+
+	// Verify merge import works via API even when target starts empty.
+	code, pb := droot.upload("/api/v1/migration/import/preview", map[string]string{
+		"passphrase": bundlePass,
+		"strategy":   "merge",
+	}, bundle)
+	if code != 200 {
+		t.Fatalf("merge preview: %d %v", code, pb)
+	}
+	token := pb["report"].(map[string]any)["preview_token"].(string)
+	if code, b := droot.do("POST", "/api/v1/migration/import/apply", map[string]any{
+		"preview_token":    token,
+		"current_password": adminPass,
+	}, nil); code != 200 {
+		t.Fatalf("merge apply: %d %v", code, b)
+	}
+
+	mroot := dst.client()
+	if mroot.login("root", adminPass) != 200 {
+		t.Fatal("re-login after merge")
+	}
+	if code, b := mroot.do("POST", "/api/v1/migration/activate", map[string]any{"current_password": adminPass}, nil); code != 200 {
+		t.Fatalf("activate: %d %v", code, b)
+	}
+
+	code, b := mroot.do("GET", "/api/v1/backup/config", nil, nil)
+	if code != 200 {
+		t.Fatalf("get backup config: %d %v", code, b)
+	}
+	bk := b["backup"].(map[string]any)
+	if bk["enabled"] != true || bk["passphrase_set"] != true {
+		t.Fatalf("unexpected backup config after activate: %+v", bk)
+	}
+	targets := bk["targets"].([]any)
+	if len(targets) != 1 {
+		t.Fatalf("expected 1 target, got %+v", targets)
+	}
+	tgt := targets[0].(map[string]any)
+	if tgt["name"] != "SafeKeep-Prod" || tgt["safekeep_url"] != "https://sk-prod.example.com:8443" || tgt["safekeep_mode"] != "async" || tgt["safekeep_insecure_tls"] != true {
+		t.Fatalf("unexpected restored target: %+v", tgt)
+	}
+	code, rev := mroot.do("POST", "/api/v1/backup/secrets/reveal", map[string]any{
+		"kind":      "target_secret",
+		"target_id": tgt["id"],
+	}, nil)
+	if code != 200 || rev["secret"] != "sk-api-secret-999" {
+		t.Fatalf("reveal target_secret: %d %v", code, rev)
+	}
+	code, revPass := mroot.do("POST", "/api/v1/backup/secrets/reveal", map[string]any{"kind": "passphrase"}, nil)
+	if code != 200 || revPass["secret"] != "safekeep-bundle-pass" {
+		t.Fatalf("reveal passphrase: %d %v", code, revPass)
+	}
+}

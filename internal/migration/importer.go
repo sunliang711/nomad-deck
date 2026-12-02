@@ -91,16 +91,26 @@ type preview struct {
 
 // scan holds what a preview learns from the bundle.
 type scan struct {
-	rows            map[string]int
-	ids             map[string]map[string]bool // table -> primary ids
-	admins          []map[string]any
-	sshKeys         []map[string]any
-	nodes           []map[string]any
-	clusters        []map[string]any
-	members         []map[string]any
-	nameRows        map[string][]string // uniqueNames table -> names
-	customCron      int
-	workloadOrigins *[]WorkloadOrigin
+	rows                  map[string]int
+	ids                   map[string]map[string]bool // table -> primary ids
+	admins                []map[string]any
+	sshKeys               []map[string]any
+	nodes                 []map[string]any
+	clusters              []map[string]any
+	members               []map[string]any
+	nameRows              map[string][]string // uniqueNames table -> names
+	customCron            int
+	safeKeepRows          int
+	safeKeepTargets       []safeKeepTargetMeta
+	hasSafeKeepPassphrase bool
+	workloadOrigins       *[]WorkloadOrigin
+}
+
+type safeKeepTargetMeta struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Enabled bool   `json:"enabled"`
 }
 
 // CleanupTempImports removes leftover uploaded bundle files from previous runs.
@@ -265,6 +275,31 @@ func (s *Service) scanBundle(ctx context.Context, path, passphrase string) (*sca
 				sc.ids[table][id] = true
 			}
 			switch table {
+			case "system_settings":
+				key := db.RowString(row, "key")
+				if onlySafeKeepSelection(selection.Items) && !safeKeepSetting(key) {
+					return badRequest("迁移包含有未声明的系统设置：%s", key)
+				}
+				if safeKeepSetting(key) {
+					sc.safeKeepRows++
+					switch key {
+					case "backup.targets":
+						if raw, err := extractSettingValue(row["value"]); err == nil && raw != "" {
+							var targets []safeKeepTargetMeta
+							if json.Unmarshal([]byte(raw), &targets) == nil {
+								for _, t := range targets {
+									if t.Type == "" || t.Type == "safekeep" {
+										sc.safeKeepTargets = append(sc.safeKeepTargets, t)
+									}
+								}
+							}
+						}
+					case "backup.passphrase":
+						if raw, err := extractSettingValue(row["value"]); err == nil && raw != "" {
+							sc.hasSafeKeepPassphrase = true
+						}
+					}
+				}
 			case "admins":
 				sc.admins = append(sc.admins, map[string]any{"username": row["username"], "role": row["role"], "is_disabled": row["is_disabled"]})
 			case "ssh_keys":
@@ -324,8 +359,13 @@ func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy s
 		for _, t := range m.Tables {
 			ti := TableImpact{Table: t, InBundle: sc.rows[t], Replaced: s.count(ctx, `SELECT COUNT(*) FROM `+t)}
 			if t == "system_settings" {
-				ti.Replaced = s.count(ctx, `SELECT COUNT(*) FROM system_settings WHERE `+localSettingFilter)
-				ti.Note = "实例本地设置（激活状态、自更新、对外地址）保持不变；备份设置导入后处于停用状态"
+				if onlySafeKeepSelection(m.SelectedItems) {
+					ti.Replaced = s.count(ctx, `SELECT COUNT(*) FROM system_settings WHERE `+localSettingFilter+` AND `+safeKeepSettingFilter)
+					ti.Note = "仅替换 SafeKeep 灾备配置（backup.*），其余系统设置保持不变；备份设置导入后处于停用状态"
+				} else {
+					ti.Replaced = s.count(ctx, `SELECT COUNT(*) FROM system_settings WHERE `+localSettingFilter)
+					ti.Note = "实例本地设置（激活状态、自更新、对外地址）保持不变；含 SafeKeep 在内的备份设置导入后处于停用状态"
+				}
 			}
 			rep.Tables = append(rep.Tables, ti)
 		}
@@ -367,7 +407,17 @@ func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy s
 	} else {
 		for _, t := range m.Tables {
 			ti := TableImpact{Table: t, InBundle: sc.rows[t]}
-			if !contains(mergeOrder, t) {
+			if t == "system_settings" {
+				if sc.safeKeepRows > 0 {
+					if onlySafeKeepSelection(m.SelectedItems) {
+						ti.Note = "合并导入 SafeKeep 灾备配置（目标重名将自动改名，其余系统设置保持不变）"
+					} else {
+						ti.Note = fmt.Sprintf("合并模式仅导入其中 %d 条 SafeKeep 灾备配置，其余系统设置不覆盖", sc.safeKeepRows)
+					}
+				} else {
+					ti.Note = "合并模式不导入该表（未含 SafeKeep 灾备配置）"
+				}
+			} else if !contains(mergeOrder, t) {
 				ti.Note = "合并模式不导入该表"
 			}
 			rep.Tables = append(rep.Tables, ti)
@@ -403,6 +453,27 @@ func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy s
 					rep.Renamed = append(rep.Renamed, fmt.Sprintf("%s：“%s”与本机重名，导入时自动改名", t, nm))
 				}
 			}
+		}
+		if len(sc.safeKeepTargets) > 0 {
+			existingTargets, err := s.loadSafeKeepTargets(ctx, s.DB.Reader)
+			if err != nil {
+				return nil, err
+			}
+			existingNames := map[string]bool{}
+			for _, et := range existingTargets {
+				if nm, _ := et["name"].(string); nm != "" {
+					existingNames[nm] = true
+				}
+			}
+			for _, bt := range sc.safeKeepTargets {
+				if bt.Name != "" && existingNames[bt.Name] {
+					rep.Renamed = append(rep.Renamed, fmt.Sprintf("SafeKeep 目标：“%s”与本机重名，导入时自动改名", bt.Name))
+				}
+			}
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("将合并导入 %d 个 SafeKeep 灾备目标（保留本机原有目标）", len(sc.safeKeepTargets)))
+		}
+		if sc.hasSafeKeepPassphrase && s.hasSafeKeepPassphrase(ctx, s.DB.Reader) {
+			rep.Warnings = append(rep.Warnings, "本机已设置 SafeKeep 备份加密口令，合并导入将保留本机现有口令")
 		}
 		sort.Strings(rep.Renamed)
 		if len(conflicts) > 0 {
@@ -786,13 +857,15 @@ type importer interface {
 
 // replacer clears the bundle's tables and restores them as they were.
 type replacer struct {
-	s      *Service
-	tx     *sql.Tx
-	tables []string
+	s            *Service
+	tx           *sql.Tx
+	tables       []string
+	onlySafeKeep bool
 }
 
 func (r *replacer) begin(ctx context.Context, m *Manifest) error {
 	r.tables = m.Tables
+	r.onlySafeKeep = onlySafeKeepSelection(m.SelectedItems)
 	for i := len(insertOrder) - 1; i >= 0; i-- {
 		t := insertOrder[i]
 		if !contains(m.Tables, t) {
@@ -801,6 +874,9 @@ func (r *replacer) begin(ctx context.Context, m *Manifest) error {
 		q := `DELETE FROM ` + t
 		if t == "system_settings" {
 			q += ` WHERE ` + localSettingFilter
+			if r.onlySafeKeep {
+				q += ` AND ` + safeKeepSettingFilter
+			}
 		}
 		if _, err := r.tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -810,8 +886,11 @@ func (r *replacer) begin(ctx context.Context, m *Manifest) error {
 }
 
 func (r *replacer) row(ctx context.Context, table string, row map[string]any) (bool, error) {
-	if table == "system_settings" && localSetting(db.RowString(row, "key")) {
-		return false, nil
+	if table == "system_settings" {
+		key := db.RowString(row, "key")
+		if localSetting(key) || (r.onlySafeKeep && !safeKeepSetting(key)) {
+			return false, nil
+		}
 	}
 	// Keep the current name when restoring the built-in task from an older bundle.
 	if table == "cron_jobs" && db.RowString(row, "job_key") == db.SafeKeepBackupJobKey && db.RowString(row, "is_builtin") == "1" {
@@ -880,11 +959,14 @@ func (r *replacer) finish(ctx context.Context) error {
 // merger adds the bundle's core configuration next to the existing one,
 // with new identifiers and rewritten references.
 type merger struct {
-	s     *Service
-	tx    *sql.Tx
-	conn  *sql.Conn
-	ids   map[string]map[string]string // table -> old id -> target id
-	metas map[string]*tableMeta
+	s                     *Service
+	tx                    *sql.Tx
+	conn                  *sql.Conn
+	ids                   map[string]map[string]string // table -> old id -> target id
+	metas                 map[string]*tableMeta
+	existingTargetsLoaded bool
+	existingTargetIDs     map[string]bool
+	incomingOffsite       map[string]OffsiteSnapshot
 }
 
 func (m *merger) begin(ctx context.Context, _ *Manifest) error { return nil }
@@ -926,6 +1008,9 @@ func (m *merger) uniqueName(ctx context.Context, table, name string) string {
 func (m *merger) row(ctx context.Context, table string, row map[string]any) (bool, error) {
 	if !contains(mergeOrder, table) {
 		return false, nil
+	}
+	if table == "system_settings" {
+		return m.mergeSettingRow(ctx, row)
 	}
 	tm, err := m.meta(ctx, table)
 	if err != nil {
@@ -981,6 +1066,15 @@ func (m *merger) row(ctx context.Context, table string, row map[string]any) (boo
 				doc[key] = nv
 			}
 		}
+		if table == "cron_jobs" && col == "payload_json" {
+			if v, _ := doc["target_id"].(string); v != "" {
+				if nv, ok := m.ids["backup_targets"][v]; ok {
+					doc["target_id"] = nv
+				} else if !m.hasExistingTargetID(ctx, v) {
+					return false, fmt.Errorf("payload_json.target_id 引用的 SafeKeep 目标（%s）不在迁移包中", v)
+				}
+			}
+		}
 		b, _ := json.Marshal(doc)
 		row[col] = string(b)
 	}
@@ -1011,8 +1105,282 @@ func (m *merger) row(ctx context.Context, table string, row map[string]any) (boo
 }
 
 func (m *merger) finish(ctx context.Context) error {
+	if len(m.incomingOffsite) > 0 {
+		existing := map[string]OffsiteSnapshot{}
+		_ = db.GetSettingJSON(ctx, m.tx, "backup.offsite_snapshots", &existing)
+		changed := false
+		for cid, snap := range m.incomingOffsite {
+			if newCID, ok := m.ids["clusters"][cid]; ok {
+				snap.ClusterID = newCID
+				existing[newCID] = snap
+				changed = true
+				continue
+			}
+			var n int
+			if m.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM clusters WHERE id = ?`, cid).Scan(&n) == nil && n > 0 {
+				existing[cid] = snap
+				changed = true
+			}
+		}
+		if changed {
+			if err := db.PutSettingJSON(ctx, m.tx, "backup.offsite_snapshots", existing, m.s.DB.NowString()); err != nil {
+				return err
+			}
+		}
+	}
 	_, err := m.tx.ExecContext(ctx, `DELETE FROM admin_sessions`)
 	return err
+}
+
+func (m *merger) hasExistingTargetID(ctx context.Context, id string) bool {
+	if !m.existingTargetsLoaded {
+		m.existingTargetsLoaded = true
+		m.existingTargetIDs = map[string]bool{}
+		if targets, err := m.s.loadSafeKeepTargets(ctx, m.tx); err == nil {
+			for _, t := range targets {
+				if tid, _ := t["id"].(string); tid != "" {
+					m.existingTargetIDs[tid] = true
+				}
+			}
+		}
+	}
+	return m.existingTargetIDs[id]
+}
+
+func (m *merger) mergeSettingRow(ctx context.Context, row map[string]any) (bool, error) {
+	key := db.RowString(row, "key")
+	if localSetting(key) || !safeKeepSetting(key) {
+		return false, nil
+	}
+	now := m.s.DB.NowString()
+	switch key {
+	case "backup.targets":
+		raw, err := extractSettingValue(row["value"])
+		if err != nil {
+			return false, fmt.Errorf("backup.targets %w", err)
+		}
+		if strings.TrimSpace(raw) == "" {
+			return false, nil
+		}
+		var incoming []map[string]any
+		if err := json.Unmarshal([]byte(raw), &incoming); err != nil {
+			return false, fmt.Errorf("backup.targets 格式错误：%w", err)
+		}
+		if len(incoming) == 0 {
+			return false, nil
+		}
+		existing, err := m.s.loadSafeKeepTargets(ctx, m.tx)
+		if err != nil {
+			return false, err
+		}
+		usedIDs := map[string]bool{}
+		usedNames := map[string]bool{}
+		for _, t := range existing {
+			if id, _ := t["id"].(string); id != "" {
+				usedIDs[id] = true
+			}
+			if nm, _ := t["name"].(string); nm != "" {
+				usedNames[nm] = true
+			}
+		}
+		added := 0
+		for _, t := range incoming {
+			typ, _ := t["type"].(string)
+			if typ != "" && typ != "safekeep" {
+				continue
+			}
+			if typ == "" {
+				t["type"] = "safekeep"
+			}
+			oldID, _ := t["id"].(string)
+			newID := oldID
+			if newID == "" || usedIDs[newID] {
+				newID = newSafeKeepTargetID(usedIDs)
+			}
+			usedIDs[newID] = true
+			t["id"] = newID
+			if oldID != "" {
+				m.mapID("backup_targets", oldID, newID)
+			}
+			name, _ := t["name"].(string)
+			if strings.TrimSpace(name) == "" {
+				name = "SafeKeep-DR"
+			}
+			t["name"] = uniqueSafeKeepTargetName(usedNames, name)
+			existing = append(existing, t)
+			added++
+		}
+		if added == 0 {
+			return false, nil
+		}
+		b, err := json.Marshal(existing)
+		if err != nil {
+			return false, err
+		}
+		ct, err := m.s.Keys.EncryptString(string(b), db.SettingAAD("backup.targets"))
+		if err != nil {
+			return false, err
+		}
+		return true, db.PutSetting(ctx, m.tx, "backup.targets", ct, true, now)
+
+	case "backup.passphrase":
+		if m.s.hasSafeKeepPassphrase(ctx, m.tx) {
+			return false, nil
+		}
+		raw, err := extractSettingValue(row["value"])
+		if err != nil {
+			return false, fmt.Errorf("backup.passphrase %w", err)
+		}
+		if raw == "" {
+			return false, nil
+		}
+		ct, err := m.s.Keys.EncryptString(raw, db.SettingAAD("backup.passphrase"))
+		if err != nil {
+			return false, err
+		}
+		return true, db.PutSetting(ctx, m.tx, "backup.passphrase", ct, true, now)
+
+	case "backup.enabled":
+		if _, _, err := db.GetSetting(ctx, m.tx, "backup.enabled"); err == nil {
+			return false, nil
+		}
+		return true, db.PutSettingJSON(ctx, m.tx, "backup.enabled", false, now)
+
+	case "backup.offsite_snapshots":
+		raw, err := extractSettingValue(row["value"])
+		if err != nil {
+			return false, fmt.Errorf("backup.offsite_snapshots %w", err)
+		}
+		if strings.TrimSpace(raw) == "" {
+			return false, nil
+		}
+		var snaps map[string]OffsiteSnapshot
+		if err := json.Unmarshal([]byte(raw), &snaps); err != nil {
+			return false, fmt.Errorf("backup.offsite_snapshots 格式错误：%w", err)
+		}
+		if len(snaps) == 0 {
+			return false, nil
+		}
+		if m.incomingOffsite == nil {
+			m.incomingOffsite = map[string]OffsiteSnapshot{}
+		}
+		for k, v := range snaps {
+			m.incomingOffsite[k] = v
+		}
+		return true, nil
+
+	default:
+		if _, _, err := db.GetSetting(ctx, m.tx, key); err == nil {
+			return false, nil
+		}
+		if err := m.s.sealSecrets(row, db.SecretsOf("system_settings")); err != nil {
+			return false, err
+		}
+		return true, insertRow(ctx, m.tx, "system_settings", row)
+	}
+}
+
+func extractSettingValue(v any) (string, error) {
+	switch x := v.(type) {
+	case nil:
+		return "", nil
+	case string:
+		return x, nil
+	case []byte:
+		return string(x), nil
+	case map[string]any:
+		pt, ok := x[secretMarker].(string)
+		if !ok {
+			return "", errors.New("密文占位格式错误")
+		}
+		return pt, nil
+	default:
+		return "", errors.New("设置值格式错误")
+	}
+}
+
+func newSafeKeepTargetID(used map[string]bool) string {
+	for {
+		b := make([]byte, 8)
+		_, _ = rand.Read(b)
+		cand := "tgt_" + hex.EncodeToString(b)
+		if !used[cand] {
+			return cand
+		}
+	}
+}
+
+func uniqueSafeKeepTargetName(used map[string]bool, name string) string {
+	cand := name
+	for i := 1; ; i++ {
+		if !used[cand] {
+			used[cand] = true
+			return cand
+		}
+		if i == 1 {
+			cand = name + "-导入"
+		} else {
+			cand = fmt.Sprintf("%s-导入-%d", name, i)
+		}
+	}
+}
+
+func (s *Service) loadSafeKeepTargets(ctx context.Context, q db.Querier) ([]map[string]any, error) {
+	raw, secret, err := db.GetSetting(ctx, q, "backup.targets")
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	if secret {
+		if s.Keys == nil {
+			return nil, nil
+		}
+		pt, err := s.Keys.DecryptString(raw, db.SettingAAD("backup.targets"))
+		if err != nil {
+			return nil, err
+		}
+		raw = pt
+	}
+	var out []map[string]any
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) hasSafeKeepPassphrase(ctx context.Context, q db.Querier) bool {
+	raw, secret, err := db.GetSetting(ctx, q, "backup.passphrase")
+	if err != nil || raw == "" {
+		return false
+	}
+	if secret {
+		if s.Keys == nil {
+			return false
+		}
+		pt, err := s.Keys.DecryptString(raw, db.SettingAAD("backup.passphrase"))
+		return err == nil && pt != ""
+	}
+	return true
+}
+
+func (s *Service) hasEnabledSafeKeepTarget(ctx context.Context, q db.Querier) bool {
+	targets, err := s.loadSafeKeepTargets(ctx, q)
+	if err != nil {
+		return false
+	}
+	for _, t := range targets {
+		typ, _ := t["type"].(string)
+		enabled, _ := t["enabled"].(bool)
+		if enabled && (typ == "" || typ == "safekeep") {
+			return true
+		}
+	}
+	return false
 }
 
 // Activate resumes automatic scheduling after a migration: it sets the
@@ -1020,11 +1388,17 @@ func (m *merger) finish(ctx context.Context) error {
 func (s *Service) Activate(ctx context.Context, actor audit.Actor) (int, error) {
 	var n int64
 	err := s.DB.WithTx(ctx, func(tx *sql.Tx) error {
-		if err := db.PutSettingJSON(ctx, tx, "control_plane.activated", true, s.DB.NowString()); err != nil {
+		now := s.DB.NowString()
+		if err := db.PutSettingJSON(ctx, tx, "control_plane.activated", true, now); err != nil {
 			return err
 		}
+		if s.hasEnabledSafeKeepTarget(ctx, tx) {
+			if err := db.PutSettingJSON(ctx, tx, "backup.enabled", true, now); err != nil {
+				return err
+			}
+		}
 		r, err := tx.ExecContext(ctx, `UPDATE clusters SET maintenance_mode = 0, maintenance_reason = '', updated_at = ?
-			WHERE maintenance_mode = 1 AND maintenance_reason = ?`, s.DB.NowString(), MaintenanceAwaiting)
+			WHERE maintenance_mode = 1 AND maintenance_reason = ?`, now, MaintenanceAwaiting)
 		if err != nil {
 			return err
 		}

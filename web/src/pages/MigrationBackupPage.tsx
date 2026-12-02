@@ -190,6 +190,19 @@ export function MigrationBackupPage() {
                       {tr('导入后可登录账号：', 'Accounts after import: ')}
                       {(previewRep.login_accounts || []).map((a: any) => `${a.username}(${a.role})`).join(isEn ? ', ' : '、')}
                     </div>
+                    {(previewRep.warnings?.length > 0 || previewRep.renamed?.length > 0 || previewRep.reused?.length > 0) && (
+                      <div className="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
+                        {(previewRep.warnings || []).map((w: string, i: number) => (
+                          <div key={`w-${i}`}>• {w}</div>
+                        ))}
+                        {(previewRep.reused || []).map((item: string, i: number) => (
+                          <div key={`ru-${i}`}>• {item}</div>
+                        ))}
+                        {(previewRep.renamed || []).map((item: string, i: number) => (
+                          <div key={`rn-${i}`}>• {item}</div>
+                        ))}
+                      </div>
+                    )}
                     <pre className="max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-slate-100">
                       {JSON.stringify(previewRep.tables, null, 2)}
                     </pre>

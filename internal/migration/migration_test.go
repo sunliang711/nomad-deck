@@ -189,4 +189,206 @@ func TestEverySecretRoundTrips(t *testing.T) {
 	}
 }
 
+func TestSafeKeepConfigOnlyExportAndReplace(t *testing.T) {
+	ctx := context.Background()
+	src := instance(t, 1)
+	now := src.DB.NowString()
+	enc := func(pt, aad string) string {
+		ct, err := src.Keys.EncryptString(pt, aad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct
+	}
+	srcTargets := `[{"id":"tgt_sk1","name":"SafeKeep-Primary","type":"safekeep","enabled":true,"retention_count":14,"snapshot_retention_count":7,"safekeep_url":"https://sk-src.example.com","safekeep_api_key":"sk-src-key","safekeep_subpath":"nd","safekeep_mode":"sync"}]`
+	for _, st := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('proxy.password', ?, 1, ?)`, []any{enc("src-proxy", db.SettingAAD("proxy.password")), now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.enabled', 'true', 0, ?)`, []any{now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.passphrase', ?, 1, ?)`, []any{enc("src-backup-pass", db.SettingAAD("backup.passphrase")), now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.targets', ?, 1, ?)`, []any{enc(srcTargets, db.SettingAAD("backup.targets")), now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.selection', '{"items":["nomad_jobs"]}', 0, ?)`, []any{now}},
+	} {
+		if _, err := src.DB.Writer.Exec(st.q, st.args...); err != nil {
+			t.Fatalf("%s: %v", st.q, err)
+		}
+	}
+
+	var buf bytes.Buffer
+	m, err := src.Export(ctx, ExportOptions{Selection: &Selection{Items: []string{SelectSafeKeep}}, Passphrase: "long-enough-pass", CreatedBy: "t"}, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Rows["system_settings"] != 4 {
+		t.Fatalf("expected only 4 backup.* settings exported, got %v", m.Rows)
+	}
+	if bytes.Contains(buf.Bytes(), []byte("src-proxy")) || bytes.Contains(buf.Bytes(), []byte("sk-src-key")) {
+		t.Fatal("plaintext secrets visible in bundle")
+	}
+
+	dst := instance(t, 2)
+	dstEnc := func(pt, aad string) string {
+		ct, err := dst.Keys.EncryptString(pt, aad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct
+	}
+	if _, err := dst.DB.Writer.Exec(`INSERT INTO admins (id, username, password_hash, role, created_at, updated_at) VALUES ('a', 'root', 'x', 'admin', ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dst.DB.Writer.Exec(`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('proxy.password', ?, 1, ?), ('backup.targets', ?, 1, ?)`,
+		dstEnc("dst-proxy", db.SettingAAD("proxy.password")), now, dstEnc(`[{"id":"old","name":"Old","type":"safekeep"}]`, db.SettingAAD("backup.targets")), now); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := dst.Preview(ctx, "s", "a", bytes.NewReader(buf.Bytes()), "long-enough-pass", StrategyReplace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Tables) != 1 || rep.Tables[0].Table != "system_settings" || rep.Tables[0].Replaced != 1 {
+		t.Fatalf("unexpected replace table impact: %+v", rep.Tables)
+	}
+	if _, err := dst.Apply(ctx, audit.Actor{Name: "root"}, "s", "a", rep.PreviewToken); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-SafeKeep settings on target must remain intact.
+	rawProxy, _, err := db.GetSetting(ctx, dst.DB.Reader, "proxy.password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, err := dst.Keys.DecryptString(rawProxy, db.SettingAAD("proxy.password")); err != nil || pt != "dst-proxy" {
+		t.Fatalf("target proxy.password changed: %q err=%v", pt, err)
+	}
+
+	// SafeKeep config restored and re-encrypted under target master key.
+	targets, err := dst.loadSafeKeepTargets(ctx, dst.DB.Reader)
+	if err != nil || len(targets) != 1 || targets[0]["id"] != "tgt_sk1" || targets[0]["safekeep_api_key"] != "sk-src-key" {
+		t.Fatalf("restored targets mismatch: %+v err=%v", targets, err)
+	}
+	rawPass, _, err := db.GetSetting(ctx, dst.DB.Reader, "backup.passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, err := dst.Keys.DecryptString(rawPass, db.SettingAAD("backup.passphrase")); err != nil || pt != "src-backup-pass" {
+		t.Fatalf("restored passphrase mismatch: %q err=%v", pt, err)
+	}
+	var enabled bool
+	if err := db.GetSettingJSON(ctx, dst.DB.Reader, "backup.enabled", &enabled); err != nil || enabled {
+		t.Fatalf("backup.enabled must be false before Activate: %v %v", enabled, err)
+	}
+	if _, err := dst.Activate(ctx, audit.Actor{Name: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GetSettingJSON(ctx, dst.DB.Reader, "backup.enabled", &enabled); err != nil || !enabled {
+		t.Fatalf("backup.enabled must become true after Activate with enabled target: %v %v", enabled, err)
+	}
+}
+
+func TestSafeKeepConfigMergeAndCronTargetRewrite(t *testing.T) {
+	ctx := context.Background()
+	src := instance(t, 1)
+	now := src.DB.NowString()
+	enc := func(pt, aad string) string {
+		ct, err := src.Keys.EncryptString(pt, aad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct
+	}
+	srcTargets := `[
+		{"id":"tgt_shared","name":"SafeKeep-DR","type":"safekeep","enabled":true,"safekeep_url":"https://sk-src-1.example.com","safekeep_api_key":"key-1"},
+		{"id":"tgt_second","name":"SafeKeep-2","type":"safekeep","enabled":true,"safekeep_url":"https://sk-src-2.example.com","safekeep_api_key":"key-2"}
+	]`
+	for _, st := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.enabled', 'true', 0, ?)`, []any{now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.passphrase', ?, 1, ?)`, []any{enc("src-pass", db.SettingAAD("backup.passphrase")), now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.targets', ?, 1, ?)`, []any{enc(srcTargets, db.SettingAAD("backup.targets")), now}},
+		{`INSERT INTO cron_jobs (id, job_key, name, cron_expr, enabled, payload_json, is_builtin, updated_at) VALUES ('cj1', 'custom-cj1', 'SK-Job', '0 4 * * *', 1, '{"type":"safekeep_backup","target_id":"tgt_shared"}', 0, ?)`, []any{now}},
+	} {
+		if _, err := src.DB.Writer.Exec(st.q, st.args...); err != nil {
+			t.Fatalf("%s: %v", st.q, err)
+		}
+	}
+
+	var buf bytes.Buffer
+	if _, err := src.Export(ctx, ExportOptions{Selection: &Selection{Items: []string{SelectSafeKeep, "cron_jobs"}}, Passphrase: "long-enough-pass", CreatedBy: "t"}, &buf); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := instance(t, 2)
+	dstEnc := func(pt, aad string) string {
+		ct, err := dst.Keys.EncryptString(pt, aad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct
+	}
+	dstTargets := `[{"id":"tgt_shared","name":"SafeKeep-DR","type":"safekeep","enabled":true,"safekeep_url":"https://sk-dst.example.com","safekeep_api_key":"dst-key"}]`
+	for _, st := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO admins (id, username, password_hash, role, created_at, updated_at) VALUES ('a', 'root', 'x', 'admin', ?, ?)`, []any{now, now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('proxy.password', ?, 1, ?)`, []any{dstEnc("dst-proxy", db.SettingAAD("proxy.password")), now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.passphrase', ?, 1, ?)`, []any{dstEnc("dst-pass", db.SettingAAD("backup.passphrase")), now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('backup.targets', ?, 1, ?)`, []any{dstEnc(dstTargets, db.SettingAAD("backup.targets")), now}},
+	} {
+		if _, err := dst.DB.Writer.Exec(st.q, st.args...); err != nil {
+			t.Fatalf("%s: %v", st.q, err)
+		}
+	}
+
+	rep, err := dst.Preview(ctx, "s", "a", bytes.NewReader(buf.Bytes()), "long-enough-pass", StrategyMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Renamed) == 0 || !strings.Contains(rep.Renamed[0], "SafeKeep-DR") {
+		t.Fatalf("expected SafeKeep target rename notice in preview, got %+v", rep.Renamed)
+	}
+	if _, err := dst.Apply(ctx, audit.Actor{Name: "root"}, "s", "a", rep.PreviewToken); err != nil {
+		t.Fatal(err)
+	}
+
+	merged, err := dst.loadSafeKeepTargets(ctx, dst.DB.Reader)
+	if err != nil || len(merged) != 3 {
+		t.Fatalf("expected 3 merged SafeKeep targets, got %+v err=%v", merged, err)
+	}
+	var renamedID string
+	names := map[string]string{}
+	for _, mt := range merged {
+		nm, _ := mt["name"].(string)
+		id, _ := mt["id"].(string)
+		names[nm] = id
+		if nm == "SafeKeep-DR-导入" {
+			renamedID = id
+		}
+	}
+	if names["SafeKeep-DR"] != "tgt_shared" || renamedID == "" || renamedID == "tgt_shared" || names["SafeKeep-2"] != "tgt_second" {
+		t.Fatalf("unexpected merged targets: %+v", merged)
+	}
+
+	// Existing target passphrase must be preserved.
+	rawPass, _, _ := db.GetSetting(ctx, dst.DB.Reader, "backup.passphrase")
+	if pt, err := dst.Keys.DecryptString(rawPass, db.SettingAAD("backup.passphrase")); err != nil || pt != "dst-pass" {
+		t.Fatalf("target passphrase was overwritten: %q err=%v", pt, err)
+	}
+
+	// Custom cron job target_id must point to the newly assigned ID.
+	var payloadJSON string
+	if err := dst.DB.Reader.QueryRow(`SELECT payload_json FROM cron_jobs WHERE name = 'SK-Job'`).Scan(&payloadJSON); err != nil {
+		t.Fatal(err)
+	}
+	var pl map[string]any
+	if err := jsonUnmarshal(payloadJSON, &pl); err != nil || pl["target_id"] != renamedID {
+		t.Fatalf("expected cron job target_id rewritten to %q, got %s", renamedID, payloadJSON)
+	}
+}
+
 func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }

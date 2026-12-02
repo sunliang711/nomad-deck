@@ -7,6 +7,7 @@ const options = [
   ['nomad_jobs', 'Nomad Job 当前定义', 'Current Nomad Job definitions'],
   ['vault_kv', 'Vault KV v2 当前值', 'Current Vault KV v2 values'],
   ['vault_jwt_roles', 'Vault JWT Role 和关联 Policy', 'Vault JWT roles and policies'],
+  ['safekeep_config', 'SafeKeep 灾备配置', 'SafeKeep DR settings'],
   ['system_settings', '系统配置', 'System settings'],
   ['infrastructure', '基础设施、SSH 密钥、集群与联动配置', 'Infrastructure, SSH keys, clusters and integrations'],
   ['job_templates', 'Job 模板', 'Job templates'],

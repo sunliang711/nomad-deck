@@ -31,5 +31,7 @@ describe('bundleSelection helpers', () => {
     assert.deepEqual(selected, { items: ['nomad_jobs', 'vault_kv'] });
     assert.deepEqual(toggleBundleItem(selected, 'vault_kv', true), selected);
     assert.deepEqual(toggleBundleItem(selected, 'nomad_jobs', false), { items: ['vault_kv'] });
+    assert.equal(workloadScopeType(['safekeep_config']), '');
+    assert.deepEqual(toggleBundleItem({ items: [] }, 'safekeep_config', true), { items: ['safekeep_config'] });
   });
 });

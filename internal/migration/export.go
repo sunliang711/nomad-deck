@@ -128,6 +128,7 @@ func (s *Service) Export(ctx context.Context, opt ExportOptions, w io.Writer) (*
 	if opt.Selection != nil {
 		m.SelectedItems = opt.Selection.Items
 	}
+	onlySafeKeep := onlySafeKeepSelection(m.SelectedItems)
 	type logRef struct{ rel, abs string }
 	var logs []logRef
 	for _, t := range tables {
@@ -135,6 +136,9 @@ func (s *Service) Export(ctx context.Context, opt ExportOptions, w io.Writer) (*
 		q := `SELECT COUNT(*) FROM ` + t
 		if t == "system_settings" {
 			q += ` WHERE ` + localSettingFilter
+			if onlySafeKeep {
+				q += ` AND ` + safeKeepSettingFilter
+			}
 		}
 		if err := tx.QueryRowContext(ctx, q).Scan(&n); err != nil {
 			return nil, err
@@ -174,7 +178,7 @@ func (s *Service) Export(ctx context.Context, opt ExportOptions, w io.Writer) (*
 			}
 		}
 		for _, t := range tables {
-			if err := s.exportTable(ctx, tx, b, t); err != nil {
+			if err := s.exportTable(ctx, tx, b, t, onlySafeKeep); err != nil {
 				return fmt.Errorf("导出表 %s：%w", t, err)
 			}
 		}
@@ -220,7 +224,7 @@ func (s *Service) relLog(p string) (string, bool) {
 	return rel, true
 }
 
-func (s *Service) exportTable(ctx context.Context, tx *sql.Tx, b *bundleWriter, table string) error {
+func (s *Service) exportTable(ctx context.Context, tx *sql.Tx, b *bundleWriter, table string, onlySafeKeep bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT * FROM `+table)
 	if err != nil {
 		return err
@@ -245,8 +249,11 @@ func (s *Service) exportTable(ctx context.Context, tx *sql.Tx, b *bundleWriter, 
 		for i, c := range cols {
 			row[c] = encodeValue(vals[i])
 		}
-		if table == "system_settings" && localSetting(db.RowString(row, "key")) {
-			continue
+		if table == "system_settings" {
+			key := db.RowString(row, "key")
+			if localSetting(key) || (onlySafeKeep && !safeKeepSetting(key)) {
+				continue
+			}
 		}
 		if table == "operation_task_steps" {
 			if rel, ok := s.relLog(db.RowString(row, "log_path")); ok {

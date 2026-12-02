@@ -25,7 +25,7 @@ var companions = map[string][]string{"operation_tasks": {"operation_task_steps"}
 
 // mergeOrder lists the tables a merge import writes, in dependency order.
 var mergeOrder = []string{
-	"ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations",
+	"system_settings", "ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations",
 	"cluster_integrations", "integration_roles", "job_templates", "cron_jobs",
 }
 
@@ -46,6 +46,14 @@ func localSetting(key string) bool {
 	}
 	return false
 }
+
+// safeKeepSetting reports whether a system_settings key stores SafeKeep
+// disaster-recovery configuration.
+func safeKeepSetting(key string) bool {
+	return strings.HasPrefix(key, "backup.")
+}
+
+const safeKeepSettingFilter = `key GLOB 'backup.*'`
 
 // uniqueNames lists tables whose name column is unique; merge imports
 // rename clashing rows instead of failing (clusters excepted: a clash

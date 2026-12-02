@@ -14,6 +14,7 @@ const (
 	SelectJobs     = "nomad_jobs"
 	SelectKV       = "vault_kv"
 	SelectRoles    = "vault_jwt_roles"
+	SelectSafeKeep = "safekeep_config"
 	workloadsEntry = "workloads.json"
 )
 
@@ -27,6 +28,7 @@ type Selection struct {
 
 var selectableTables = map[string][]string{
 	"system_settings": {"system_settings"},
+	SelectSafeKeep:    {"system_settings"},
 	"infrastructure":  {"ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations", "cluster_integrations", "integration_roles"},
 	"job_templates":   {"job_templates"},
 	"job_revisions":   {"job_revisions"},
@@ -35,6 +37,12 @@ var selectableTables = map[string][]string{
 	"audit_logs":      {"audit_logs"},
 	"operation_tasks": {"operation_tasks", "operation_task_steps"},
 	"cron_job_runs":   {"cron_job_runs"},
+}
+
+// onlySafeKeepSelection reports whether the bundle selects SafeKeep settings
+// without selecting full system_settings.
+func onlySafeKeepSelection(items []string) bool {
+	return items != nil && slices.Contains(items, SelectSafeKeep) && !slices.Contains(items, "system_settings")
 }
 
 // has reports whether the requested category is selected.

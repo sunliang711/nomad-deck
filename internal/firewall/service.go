@@ -767,7 +767,7 @@ func formatConflictError(conflicts []CustomFirewallConflict) string {
 	if len(conflicts) > 3 {
 		more = fmt.Sprintf("（另有 %d 项）", len(conflicts)-3)
 	}
-	return "目标主机已存在非 Docker 自定义防火墙，拒绝接管配置：" + strings.Join(parts, "；") + more
+	return "目标主机已存在非 Docker / Nomad CNI 自定义防火墙，拒绝接管配置：" + strings.Join(parts, "；") + more
 }
 
 func applyConfigToRecord(rec *db.NodeFirewall, cfg Config) {

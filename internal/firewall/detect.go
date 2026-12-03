@@ -298,6 +298,14 @@ func isDockerChainName(name string) bool {
 	return name == "DOCKER" || strings.HasPrefix(name, "DOCKER-")
 }
 
+func isNomadCNIChainName(name string) bool {
+	return strings.HasPrefix(name, "CNI-") || name == "NOMAD-ADMIN"
+}
+
+func isContainerRuntimeChainName(name string) bool {
+	return isDockerChainName(name) || isNomadCNIChainName(name)
+}
+
 func isManagedIPTablesChain(name string) bool {
 	return name == IPTInputChain || name == IPTForwardChain
 }
@@ -311,23 +319,30 @@ func isBuiltinIPTablesChain(name string) bool {
 }
 
 // analyzeIPTablesSave inspects iptables-save or ip6tables-save output and reports
-// any non-Docker, non-NomadDeck rules, policies, or custom chains.
+// any non-Docker/CNI, non-NomadDeck rules, policies, or custom chains.
 func analyzeIPTablesSave(kind, dump string, dockerHint bool) ruleAnalysis {
 	var res ruleAnalysis
 	if strings.TrimSpace(dump) == "" {
 		return res
 	}
 
-	// First pass: check whether Docker chains exist in this dump.
+	// First pass: check whether Docker or Nomad CNI chains exist in this dump.
 	hasDocker := dockerHint
+	hasRuntime := dockerHint
 	sc1 := bufio.NewScanner(strings.NewReader(dump))
 	for sc1.Scan() {
 		line := strings.TrimSpace(sc1.Text())
 		if strings.HasPrefix(line, ":") {
 			fields := strings.Fields(line[1:])
-			if len(fields) >= 1 && isDockerChainName(fields[0]) {
-				hasDocker = true
-				res.dockerDetected = true
+			if len(fields) >= 1 {
+				if isDockerChainName(fields[0]) {
+					hasDocker = true
+					hasRuntime = true
+					res.dockerDetected = true
+				} else if isNomadCNIChainName(fields[0]) {
+					hasRuntime = true
+					res.dockerDetected = true
+				}
 			}
 		}
 	}
@@ -369,7 +384,7 @@ func analyzeIPTablesSave(kind, dump string, dockerHint bool) ruleAnalysis {
 				}
 				continue
 			}
-			if isDockerChainName(chain) {
+			if isContainerRuntimeChainName(chain) {
 				res.dockerDetected = true
 				continue
 			}
@@ -427,7 +442,7 @@ func analyzeIPTablesSave(kind, dump string, dockerHint bool) ruleAnalysis {
 				continue
 			}
 
-			if isDockerChainName(chain) {
+			if isContainerRuntimeChainName(chain) {
 				res.dockerDetected = true
 				continue
 			}
@@ -443,7 +458,7 @@ func analyzeIPTablesSave(kind, dump string, dockerHint bool) ruleAnalysis {
 					}
 					continue
 				}
-				if hasDocker && isDockerBuiltinRule(curTable, chain, ruleBody) {
+				if hasRuntime && isDockerBuiltinRule(curTable, chain, ruleBody) {
 					res.dockerDetected = true
 					continue
 				}
@@ -478,7 +493,7 @@ func analyzeIPTablesSave(kind, dump string, dockerHint bool) ruleAnalysis {
 		res.conflicts = append(res.conflicts, CustomFirewallConflict{
 			Kind:    kind,
 			Source:  fmt.Sprintf("%s %s", kind, key),
-			Summary: fmt.Sprintf("检测到非 Docker 自定义链 %s", chain),
+			Summary: fmt.Sprintf("检测到非 Docker / CNI 自定义链 %s", chain),
 		})
 	}
 
@@ -511,7 +526,7 @@ func isDockerBuiltinRule(table, chain, ruleBody string) bool {
 			target = fields[i+1]
 		}
 	}
-	if isDockerChainName(target) {
+	if isContainerRuntimeChainName(target) {
 		return true
 	}
 	hasDockerIface := hasDockerInterfaceToken(fields)
@@ -556,9 +571,11 @@ func hasDockerInterfaceToken(fields []string) bool {
 
 func isDockerInterfaceName(ifn string) bool {
 	return ifn == "docker0" ||
+		ifn == "nomad" ||
 		strings.HasPrefix(ifn, "docker") ||
 		strings.HasPrefix(ifn, "br-") ||
-		strings.HasPrefix(ifn, "veth")
+		strings.HasPrefix(ifn, "veth") ||
+		strings.HasPrefix(ifn, "cni")
 }
 
 func isSameSrcDstHostRule(fields []string) bool {
@@ -657,15 +674,23 @@ func analyzeNFTJSON(raw string, dockerHint bool) (ruleAnalysis, bool) {
 	}
 
 	hasDocker := dockerHint
+	hasRuntime := dockerHint
 	for _, t := range tables {
 		if isDockerNFTTable(t.Name) {
-			hasDocker = true
+			hasRuntime = true
+			if strings.HasPrefix(strings.ToLower(t.Name), "docker") {
+				hasDocker = true
+			}
 			res.dockerDetected = true
 		}
 	}
 	for _, c := range chains {
 		if isDockerChainName(c.Name) {
 			hasDocker = true
+			hasRuntime = true
+			res.dockerDetected = true
+		} else if isNomadCNIChainName(c.Name) {
+			hasRuntime = true
 			res.dockerDetected = true
 		}
 	}
@@ -780,7 +805,7 @@ func analyzeNFTJSON(raw string, dockerHint bool) (ruleAnalysis, bool) {
 				}
 				continue
 			}
-			if isDockerChainName(c.Name) {
+			if isContainerRuntimeChainName(c.Name) {
 				res.dockerDetected = true
 				continue
 			}
@@ -801,25 +826,25 @@ func analyzeNFTJSON(raw string, dockerHint bool) (ruleAnalysis, bool) {
 					if isNFTManagedJump(r.Expr) {
 						continue
 					}
-					if hasDocker && isNFTDockerRule(t.Name, c.Name, r.Expr) {
+					if hasRuntime && isNFTDockerRule(t.Name, c.Name, r.Expr) {
 						res.dockerDetected = true
 						continue
 					}
 					res.conflicts = append(res.conflicts, CustomFirewallConflict{
 						Kind:    "nftables",
 						Source:  fmt.Sprintf("nft %s %s/%s", t.Family, t.Name, c.Name),
-						Summary: fmt.Sprintf("链 %s 包含非 Docker 自定义规则", c.Name),
+						Summary: fmt.Sprintf("链 %s 包含非 Docker / CNI 自定义规则", c.Name),
 					})
 					break
 				}
 				continue
 			}
 
-			// Non-Docker custom chain in compat table.
+			// Non-Docker/CNI custom chain in compat table.
 			res.conflicts = append(res.conflicts, CustomFirewallConflict{
 				Kind:    "nftables",
 				Source:  fmt.Sprintf("nft %s %s/%s", t.Family, t.Name, c.Name),
-				Summary: fmt.Sprintf("检测到非 Docker 自定义链 %s", c.Name),
+				Summary: fmt.Sprintf("检测到非 Docker / CNI 自定义链 %s", c.Name),
 			})
 		}
 	}
@@ -829,7 +854,11 @@ func analyzeNFTJSON(raw string, dockerHint bool) (ruleAnalysis, bool) {
 
 func isDockerNFTTable(name string) bool {
 	lower := strings.ToLower(name)
-	return lower == "docker" || strings.HasPrefix(lower, "docker-") || strings.HasPrefix(lower, "docker_")
+	return lower == "docker" ||
+		strings.HasPrefix(lower, "docker-") ||
+		strings.HasPrefix(lower, "docker_") ||
+		strings.HasPrefix(lower, "cni-") ||
+		strings.HasPrefix(lower, "cni_")
 }
 
 func isNFTDefaultReturn(expr []json.RawMessage) bool {
@@ -873,15 +902,20 @@ func isNFTDockerRule(table, chain string, expr []json.RawMessage) bool {
 	}
 	all := strings.Join(joined, " ")
 
-	// Jump/goto to any DOCKER* chain.
-	if strings.Contains(all, `"DOCKER"`) || strings.Contains(all, `"DOCKER-`) {
+	// Jump/goto to any DOCKER* or Nomad CNI* / NOMAD-ADMIN chain.
+	if strings.Contains(all, `"DOCKER"`) ||
+		strings.Contains(all, `"DOCKER-`) ||
+		strings.Contains(all, `"CNI-`) ||
+		strings.Contains(all, `"NOMAD-ADMIN"`) {
 		return true
 	}
-	// References to docker0 / br-* / veth* interfaces.
+	// References to docker0 / br-* / veth* / cni* / nomad interfaces.
 	hasIface := strings.Contains(all, `"docker0"`) ||
+		strings.Contains(all, `"nomad"`) ||
 		strings.Contains(all, `"docker`) ||
 		strings.Contains(all, `"br-`) ||
-		strings.Contains(all, `"veth`)
+		strings.Contains(all, `"veth`) ||
+		strings.Contains(all, `"cni`)
 	if hasIface {
 		return true
 	}
@@ -934,7 +968,7 @@ func analyzeNFTText(raw string, dockerHint bool) ruleAnalysis {
 						res.managedForward = true
 					}
 				}
-				if isDockerChainName(curChain) {
+				if isContainerRuntimeChainName(curChain) {
 					res.dockerDetected = true
 				}
 			}
@@ -954,7 +988,7 @@ func analyzeNFTText(raw string, dockerHint bool) ruleAnalysis {
 			}
 			continue
 		}
-		if isDockerNFTTable(curTable) || isDockerChainName(curChain) {
+		if isDockerNFTTable(curTable) || isContainerRuntimeChainName(curChain) {
 			if curChain == "DOCKER-USER" && line != "return" && !strings.HasSuffix(line, " return") {
 				res.conflicts = append(res.conflicts, CustomFirewallConflict{
 					Kind:    "nftables",
@@ -968,7 +1002,7 @@ func analyzeNFTText(raw string, dockerHint bool) ruleAnalysis {
 			if strings.Contains(line, IPTInputChain) || strings.Contains(line, IPTForwardChain) {
 				continue
 			}
-			if (dockerHint || res.dockerDetected) && (strings.Contains(line, "DOCKER") || strings.Contains(line, "docker0") || strings.Contains(line, "br-")) {
+			if (dockerHint || res.dockerDetected) && (strings.Contains(line, "DOCKER") || strings.Contains(line, "CNI-") || strings.Contains(line, "NOMAD-ADMIN") || strings.Contains(line, "docker0") || strings.Contains(line, "br-") || strings.Contains(line, `"nomad"`)) {
 				continue
 			}
 			res.conflicts = append(res.conflicts, CustomFirewallConflict{

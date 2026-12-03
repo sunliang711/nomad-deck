@@ -287,6 +287,96 @@ COMMIT
 		}
 	})
 
+	t.Run("docker and nomad CNI rules are both excluded", func(t *testing.T) {
+		raw := `===ND_FW_META===
+has_nft=1
+has_iptables=1
+has_iptables-restore=1
+has_docker=1
+===ND_FW_SSH===
+ssh_connection=10.1.1.5 50000 10.1.1.29 22
+===ND_FW_NFT_JSON===
+{"nftables":[
+  {"table":{"family":"ip","name":"filter"}},
+  {"chain":{"family":"ip","table":"filter","name":"INPUT","type":"filter","hook":"input","prio":0,"policy":"accept"}},
+  {"chain":{"family":"ip","table":"filter","name":"FORWARD","type":"filter","hook":"forward","prio":0,"policy":"drop"}},
+  {"chain":{"family":"ip","table":"filter","name":"OUTPUT","type":"filter","hook":"output","prio":0,"policy":"accept"}},
+  {"chain":{"family":"ip","table":"filter","name":"DOCKER-USER"}},
+  {"chain":{"family":"ip","table":"filter","name":"CNI-FORWARD"}},
+  {"chain":{"family":"ip","table":"filter","name":"NOMAD-ADMIN"}},
+  {"rule":{"family":"ip","table":"filter","chain":"FORWARD","expr":[{"counter":{}},{"jump":{"target":"DOCKER-USER"}}]}},
+  {"rule":{"family":"ip","table":"filter","chain":"FORWARD","expr":[{"counter":{}},{"jump":{"target":"CNI-FORWARD"}}]}},
+  {"rule":{"family":"ip","table":"filter","chain":"DOCKER-USER","expr":[{"counter":{}},{"return":null}]}},
+  {"table":{"family":"ip","name":"nat"}},
+  {"chain":{"family":"ip","table":"nat","name":"PREROUTING","type":"nat","hook":"prerouting","prio":-100,"policy":"accept"}},
+  {"chain":{"family":"ip","table":"nat","name":"OUTPUT","type":"nat","hook":"output","prio":-100,"policy":"accept"}},
+  {"chain":{"family":"ip","table":"nat","name":"POSTROUTING","type":"nat","hook":"postrouting","prio":100,"policy":"accept"}},
+  {"chain":{"family":"ip","table":"nat","name":"CNI-HOSTPORT-DNAT"}},
+  {"chain":{"family":"ip","table":"nat","name":"CNI-HOSTPORT-MASQ"}},
+  {"chain":{"family":"ip","table":"nat","name":"CNI-HOSTPORT-SETMARK"}},
+  {"chain":{"family":"ip","table":"nat","name":"CNI-b3bc6325da4f3f813f98b1da"}},
+  {"rule":{"family":"ip","table":"nat","chain":"PREROUTING","expr":[{"counter":{}},{"jump":{"target":"CNI-HOSTPORT-DNAT"}}]}},
+  {"rule":{"family":"ip","table":"nat","chain":"OUTPUT","expr":[{"counter":{}},{"jump":{"target":"CNI-HOSTPORT-DNAT"}}]}},
+  {"rule":{"family":"ip","table":"nat","chain":"POSTROUTING","expr":[{"counter":{}},{"jump":{"target":"CNI-HOSTPORT-MASQ"}}]}},
+  {"rule":{"family":"ip","table":"nat","chain":"POSTROUTING","expr":[{"counter":{}},{"jump":{"target":"CNI-b3bc6325da4f3f813f98b1da"}}]}}
+]}
+===ND_FW_IPT4===
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:DOCKER - [0:0]
+:CNI-3b406d49a5e1b876968fe3ee - [0:0]
+:CNI-6a2f084d32edd58ece2e7dac - [0:0]
+:CNI-DN-3b406d49a5e1b876968fe - [0:0]
+:CNI-DN-6a2f084d32edd58ece2e7 - [0:0]
+:CNI-DN-b3bc6325da4f3f813f98b - [0:0]
+:CNI-HOSTPORT-DNAT - [0:0]
+:CNI-HOSTPORT-MASQ - [0:0]
+:CNI-HOSTPORT-SETMARK - [0:0]
+:CNI-b3bc6325da4f3f813f98b1da - [0:0]
+-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER
+-A PREROUTING -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+-A OUTPUT ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL -j DOCKER
+-A OUTPUT -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+-A POSTROUTING -s 172.17.0.0/16 ! -o docker0 -j MASQUERADE
+-A POSTROUTING -m comment --comment "CNI portfwd requiring masquerade" -j CNI-HOSTPORT-MASQ
+-A POSTROUTING -s 172.26.64.6/32 -m comment --comment "name: \"nomad\" id: \"6e9731e7-b91b-a022-8841-2f61841c920b\"" -j CNI-b3bc6325da4f3f813f98b1da
+-A POSTROUTING -s 172.26.64.12/32 -m comment --comment "name: \"nomad\" id: \"06495d78-30a3-c796-07dc-462144dfd98e\"" -j CNI-6a2f084d32edd58ece2e7dac
+-A POSTROUTING -s 172.26.64.14/32 -m comment --comment "name: \"nomad\" id: \"582c72b4-92c7-6ef3-84a6-3dc2a109b418\"" -j CNI-3b406d49a5e1b876968fe3ee
+-A CNI-3b406d49a5e1b876968fe3ee -d 172.26.64.0/20 -m comment --comment "name: \"nomad\" id: \"582c72b4-92c7-6ef3-84a6-3dc2a109b418\"" -j ACCEPT
+-A CNI-DN-3b406d49a5e1b876968fe -s 172.26.64.0/20 -p tcp -m tcp --dport 8037 -j CNI-HOSTPORT-SETMARK
+-A CNI-HOSTPORT-DNAT -p tcp -m comment --comment "dnat name: \"nomad\" id: \"6e9731e7-b91b-a022-8841-2f61841c920b\"" -m multiport --dports 5432 -j CNI-DN-b3bc6325da4f3f813f98b
+-A CNI-HOSTPORT-MASQ -m mark --mark 0x2000/0x2000 -j MASQUERADE
+-A CNI-HOSTPORT-SETMARK -m comment --comment "CNI portfwd masquerade mark" -j MARK --set-xmark 0x2000/0x2000
+COMMIT
+*filter
+:INPUT ACCEPT [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:DOCKER - [0:0]
+:DOCKER-USER - [0:0]
+:CNI-FORWARD - [0:0]
+:NOMAD-ADMIN - [0:0]
+-A FORWARD -j DOCKER-USER
+-A FORWARD -m comment --comment "CNI firewall plugin rules" -j CNI-FORWARD
+-A DOCKER-USER -j RETURN
+-A CNI-FORWARD -m comment --comment "CNI firewall plugin admin overrides" -j NOMAD-ADMIN
+-A NOMAD-ADMIN -d 172.26.64.0/20 -o nomad -j ACCEPT
+COMMIT
+===ND_FW_IPT6===
+===ND_FW_END===
+`
+		got := ParseInspectOutput(raw, now)
+		if got.CustomDetected {
+			t.Fatalf("expected Docker + Nomad CNI rules excluded, got conflicts: %+v", got.Conflicts)
+		}
+		if !got.DockerOnly {
+			t.Fatalf("expected DockerOnly=true for Docker + Nomad CNI host, got %+v", got)
+		}
+	})
+
 	t.Run("custom rule in DOCKER-USER is detected as conflict", func(t *testing.T) {
 		raw := `===ND_FW_META===
 has_nft=1

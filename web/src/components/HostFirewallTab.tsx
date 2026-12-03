@@ -679,7 +679,7 @@ export function HostFirewallTab({
               <Badge tone="blue">{backendLabel(view.active_backend, tr)}</Badge>
             )}
             {view?.inspect?.docker_only && !hasConflict && (
-              <Badge tone="green">{tr('仅含 Docker 规则（允许接管）', 'Docker Rules Only (Eligible)')}</Badge>
+              <Badge tone="green">{tr('仅含 Docker / Nomad CNI 规则（允许接管）', 'Docker / Nomad CNI Rules Only (Eligible)')}</Badge>
             )}
           </div>
         }
@@ -719,8 +719,8 @@ export function HostFirewallTab({
                   <ShieldAlert className="h-4 w-4 shrink-0" />
                   <span>
                     {tr(
-                      '检测到目标主机已有非 Docker 自定义防火墙，已拒绝配置和下发规则',
-                      'Existing non-Docker custom firewall detected; configuration and rollout refused',
+                      '检测到目标主机已有非 Docker / Nomad CNI 自定义防火墙，已拒绝配置和下发规则',
+                      'Existing non-Docker / non-CNI custom firewall detected; configuration and rollout refused',
                     )}
                   </span>
                 </div>
@@ -732,8 +732,8 @@ export function HostFirewallTab({
               </div>
               <p className="text-rose-700 dark:text-rose-300 leading-5">
                 {tr(
-                  '为避免与主机原有防火墙策略冲突，NomadDeck 仅接管空白防火墙或仅包含 Docker 自动生成规则的主机。请先在目标主机停用/清理以下冲突项后再重新检测：',
-                  'To avoid conflicting with existing firewall policies, NomadDeck only manages hosts with no custom firewall (Docker auto-generated rules are excluded). Remove or disable the following items first:',
+                  '为避免与主机原有防火墙策略冲突，NomadDeck 仅接管空白防火墙或仅包含 Docker / Nomad CNI 自动生成规则的主机。请先在目标主机停用/清理以下冲突项后再重新检测：',
+                  'To avoid conflicting with existing firewall policies, NomadDeck only manages hosts with no custom firewall (Docker and Nomad CNI auto-generated rules are excluded). Remove or disable the following items first:',
                 )}
               </p>
               <ul className="list-disc pl-5 space-y-1 font-mono text-[11px] text-rose-900 dark:text-rose-200">

@@ -222,7 +222,7 @@ func (a *API) execTerminal(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, auth.ErrForbidden)
 		return
 	}
-	if origin := r.Header.Get("Origin"); !a.AllowedOrigins[strings.ToLower(origin)] {
+	if !a.originAllowed(r.Header.Get("Origin")) {
 		writeError(w, http.StatusForbidden, "origin_rejected", "终端连接的来源不受信任")
 		return
 	}
@@ -236,7 +236,7 @@ func (a *API) execTerminal(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
-	up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return a.AllowedOrigins[strings.ToLower(r.Header.Get("Origin"))] },
+	up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return a.originAllowed(r.Header.Get("Origin")) },
 		ReadBufferSize: 16 << 10, WriteBufferSize: 16 << 10}
 	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {

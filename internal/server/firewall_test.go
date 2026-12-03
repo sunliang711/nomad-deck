@@ -212,3 +212,29 @@ func TestDynamicOriginCheckerForLateDHCP(t *testing.T) {
 		t.Fatalf("expected strict static origin when public_url is set")
 	}
 }
+
+func TestHostTerminalAcceptsDynamicOrigin(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setup(t)
+
+	status, body := admin.do("POST", "/api/v1/nodes", map[string]any{
+		"name": "dhcp-term-host", "host": "127.0.0.1", "ssh_user": "root",
+	}, nil)
+	if status != 201 {
+		t.Fatalf("create node: %d %v", status, body)
+	}
+	nodeID := body["node"].(map[string]any)["id"].(string)
+
+	// Simulate an origin absent from startup AllowedOrigins, accepted via IsAllowedOrigin.
+	dynOrigin := "https://10.2.24.178:8555"
+	delete(e.app.API.AllowedOrigins, dynOrigin)
+	e.app.API.IsAllowedOrigin = func(origin string) bool { return origin == dynOrigin }
+
+	// Calling hostTerminal with dynOrigin must pass Origin check (failing later on missing ticket, not 403 origin_rejected).
+	code, resp := admin.do("GET", "/api/v1/nodes/"+nodeID+"/terminal", nil, map[string]string{
+		"Origin": dynOrigin,
+	})
+	if code == 403 && errCode(resp) == "origin_rejected" {
+		t.Fatalf("hostTerminal rejected dynamic origin %s: %v", dynOrigin, resp)
+	}
+}

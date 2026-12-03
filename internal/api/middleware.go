@@ -228,6 +228,21 @@ func remoteIP(addr string) string {
 	return host
 }
 
+// originAllowed reports whether origin is accepted as a management UI origin.
+func (a *API) originAllowed(origin string) bool {
+	norm := strings.ToLower(strings.TrimSpace(origin))
+	if norm == "" {
+		return false
+	}
+	if a.AllowedOrigins[norm] {
+		return true
+	}
+	if a.IsAllowedOrigin != nil {
+		return a.IsAllowedOrigin(norm)
+	}
+	return false
+}
+
 // sameOrigin rejects state-changing requests whose Origin (or Referer) is not
 // one of the allowed management origins.
 func (a *API) sameOrigin(next http.Handler) http.Handler {
@@ -245,12 +260,7 @@ func (a *API) sameOrigin(next http.Handler) http.Handler {
 				}
 			}
 		}
-		normOrigin := strings.ToLower(origin)
-		allowed := normOrigin != "" && a.AllowedOrigins[normOrigin]
-		if !allowed && normOrigin != "" && a.IsAllowedOrigin != nil {
-			allowed = a.IsAllowedOrigin(normOrigin)
-		}
-		if !allowed {
+		if !a.originAllowed(origin) {
 			writeError(w, http.StatusForbidden, "origin_rejected", "请求来源不被允许")
 			return
 		}

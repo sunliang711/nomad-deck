@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
@@ -42,7 +41,7 @@ func (a *API) hostTerminal(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, auth.ErrForbidden)
 		return
 	}
-	if !a.AllowedOrigins[strings.ToLower(r.Header.Get("Origin"))] {
+	if !a.originAllowed(r.Header.Get("Origin")) {
 		writeError(w, http.StatusForbidden, "origin_rejected", "终端连接的来源不受信任")
 		return
 	}
@@ -80,7 +79,7 @@ func (a *API) hostTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool {
-		return a.AllowedOrigins[strings.ToLower(r.Header.Get("Origin"))]
+		return a.originAllowed(r.Header.Get("Origin"))
 	}, ReadBufferSize: 16 << 10, WriteBufferSize: 16 << 10}
 	browser, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {

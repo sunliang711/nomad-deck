@@ -1,17 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
-import { Activity, AlertTriangle, CheckCircle2, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Server as ServerIcon, Terminal, Trash2 } from 'lucide-react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Activity, AlertTriangle, ArrowLeft, CheckCircle2, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Server as ServerIcon, Terminal, Trash2 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, apiPut, fmtBytes, fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { copyText as copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { dockerHostPath } from '../lib/dockerNavigation';
+import { infraHostPath, infraListPath, type InfraHostTab, type InfraTab } from '../lib/infraNavigation';
+import { resolveTabParam } from '../lib/selectionMemory';
 import type { Locale } from '../lib/locale';
-import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
-import { Drawer } from '../components/Drawer';
 import { CodeEditor } from '../components/CodeEditor';
 import { TerminalModal } from '../components/TerminalModal';
 import {
@@ -26,6 +26,7 @@ import {
   ErrorAlert,
   InfoTip,
   Input,
+  LoadingState,
   Modal,
   PageHeader,
   PasswordConfirmModal,
@@ -77,15 +78,25 @@ function setupCommandForKey(k?: { public_key?: string; setup_command?: string } 
 }
 
 export function InfraPage() {
+  const { nodeId = '' } = useParams();
+  // 主机变化时隔离详情档案、预检状态与弹窗状态，避免跨主机复用。
+  return <InfraRuntimePage key={nodeId} nodeId={nodeId} />;
+}
+
+function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   const { isAdmin } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { locale, isEn, tr } = useI18n();
-  const { openTask } = useOpsDrawer();
   const toast = useToast();
   const askConfirm = useConfirm();
-  const [tab, setTab] = useState('nodes');
+
+  const topTab: InfraTab = resolveTabParam(searchParams, ['nodes', 'keys'] as const, 'nodes');
+  const hostTab: InfraHostTab = resolveTabParam(searchParams, ['overview', 'preflight', 'identity'] as const, 'overview');
+
   const [keys, setKeys] = useState<any[]>([]);
   const [nodes, setNodes] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [nodeModalErr, setNodeModalErr] = useState('');
   const [pushModalErr, setPushModalErr] = useState('');
@@ -115,27 +126,76 @@ export function InfraPage() {
   const [pushPassword, setPushPassword] = useState('');
   const [pushAndTest, setPushAndTest] = useState(true);
   const [pwResetNode, setPwResetNode] = useState<any>(null);
-  const [detailNode, setDetailNode] = useState<any>(null);
   const [terminalHost, setTerminalHost] = useState<{ id: string; name: string; address: string } | null>(null);
+
+  // Host detail state (for /infra/hosts/:nodeId)
+  const [detailNode, setDetailNode] = useState<any>(null);
   const [detailProbe, setDetailProbe] = useState<any>(null);
   const [detailWarnings, setDetailWarnings] = useState<string[]>([]);
   const [detailClonePeers, setDetailClonePeers] = useState<string[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailErr, setDetailErr] = useState('');
+  const [detailNotFound, setDetailNotFound] = useState(false);
   const [detailTesting, setDetailTesting] = useState(false);
   const [resettingMidId, setResettingMidId] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<{ id: string; top: number; right: number } | null>(null);
   const [saveAndTest, setSaveAndTest] = useState(true);
+  const activeNodeRef = useRef(nodeId);
+  activeNodeRef.current = nodeId;
+
+  const selectedHost = useMemo(() => {
+    if (!nodeId || detailNotFound) return null;
+    return detailNode || nodes.find((n) => n.id === nodeId) || null;
+  }, [detailNode, detailNotFound, nodeId, nodes]);
+
+  const switchTopTab = (next: InfraTab) => {
+    navigate(infraListPath(next));
+  };
+
+  const switchHostTab = (next: InfraHostTab) => {
+    if (nodeId) navigate(infraHostPath(nodeId, next));
+  };
+
+  const loadNodeDetail = useCallback(async (targetId: string) => {
+    if (!targetId) return;
+    setDetailLoading(true);
+    setDetailErr('');
+    setDetailNotFound(false);
+    try {
+      const res = await apiGet(`/api/v1/nodes/${encodeURIComponent(targetId)}`);
+      if (activeNodeRef.current !== targetId) return;
+      if (res.node) setDetailNode(res.node);
+      setDetailProbe(res.probe || null);
+      setDetailWarnings(Array.isArray(res.warnings) ? res.warnings : []);
+      setDetailClonePeers(Array.isArray(res.clone_peers) ? res.clone_peers : []);
+    } catch (ex: any) {
+      if (activeNodeRef.current !== targetId) return;
+      if (ex?.status === 404) {
+        setDetailNode(null);
+        setDetailNotFound(true);
+      }
+      setDetailErr(ex?.message || tr('加载主机详情失败', 'Failed to load host details'));
+    } finally {
+      if (activeNodeRef.current === targetId) setDetailLoading(false);
+    }
+  }, [tr]);
 
   const load = useCallback(async () => {
     setErr('');
     try {
-      const [kRes, nRes] = await Promise.all([apiGet('/api/v1/ssh-keys'), apiGet('/api/v1/nodes')]);
+      const [kRes, nRes] = await Promise.all([
+        apiGet('/api/v1/ssh-keys'),
+        apiGet('/api/v1/nodes'),
+        nodeId ? loadNodeDetail(nodeId) : Promise.resolve(),
+      ]);
       setKeys(kRes.ssh_keys || []);
       setNodes(nRes.nodes || []);
     } catch (ex: any) {
       setErr(ex?.message || tr('加载基础设施信息失败', 'Failed to load infrastructure data'));
+    } finally {
+      setLoading(false);
     }
-  }, [tr]);
+  }, [loadNodeDetail, nodeId, tr]);
 
   useEffect(() => {
     void load();
@@ -198,7 +258,7 @@ export function InfraPage() {
     setErr('');
     setNodeModalErr('');
     if (keys.length === 0) {
-      setTab('keys');
+      navigate(infraListPath('keys'));
       toast.info(tr('请先生成或导入 SSH 密钥，再添加主机', 'Generate or import an SSH key before adding hosts'));
       return;
     }
@@ -248,42 +308,14 @@ export function InfraPage() {
     setPushModalErr('');
   };
 
-  const openNodeDetail = useCallback(async (node: any, overrideWarnings?: string[], overridePeers?: string[]) => {
-    setDetailNode(node);
-    setDetailProbe(null);
-    setDetailWarnings(overrideWarnings || []);
-    setDetailClonePeers(overridePeers || []);
-    setDetailLoading(true);
-    try {
-      const res = await apiGet(`/api/v1/nodes/${node.id}`);
-      if (res.node) setDetailNode(res.node);
-      setDetailProbe(res.probe || null);
-      setDetailWarnings(Array.isArray(res.warnings) ? res.warnings : (overrideWarnings || []));
-      setDetailClonePeers(Array.isArray(res.clone_peers) ? res.clone_peers : (overridePeers || []));
-    } catch (ex: any) {
-      toast.error(ex?.message || tr(`加载主机 ${node.name} 详情失败`, `Failed to load details for host ${node.name}`), { position: 'top-right' });
-    } finally {
-      setDetailLoading(false);
-    }
-  }, [toast, tr]);
-
-  const closeDetailDrawer = () => {
-    setDetailNode(null);
-    setDetailProbe(null);
-    setDetailWarnings([]);
-    setDetailClonePeers([]);
-    setDetailLoading(false);
-  };
-
-  const notifyProbeResult = (node: any, warnings: string[], options?: { pushed?: boolean; prefix?: string; clonePeers?: string[] }) => {
+  const notifyProbeResult = (node: any, warnings: string[], options?: { prefix?: string }) => {
     const list = Array.isArray(warnings) ? warnings : [];
-    const peers = Array.isArray(options?.clonePeers) ? options.clonePeers : [];
     const name = node?.name || '';
     const viewAction = node?.id
       ? {
           label: tr('查看详情', 'View Details'),
           onClick: () => {
-            void openNodeDetail(node, list, peers);
+            navigate(infraHostPath(node.id, list.length > 0 ? 'preflight' : 'overview'));
           },
         }
       : undefined;
@@ -339,14 +371,14 @@ export function InfraPage() {
     if (!ok) return;
 
     setResettingMidId(node.id);
-    if (detailNode?.id === node.id) setDetailTesting(true);
+    if (nodeId === node.id) setDetailTesting(true);
     try {
       const res = await apiPost(`/api/v1/nodes/${node.id}/reset-machine-id`, {});
       const updated = res.node || node;
       const warnings = Array.isArray(res.warnings) ? res.warnings : [];
       const nextPeers = Array.isArray(res.clone_peers) ? res.clone_peers : [];
       setNodes((prev) => prev.map((x) => (x.id === node.id ? updated : x)));
-      if (detailNode?.id === node.id) {
+      if (activeNodeRef.current === node.id) {
         setDetailNode(updated);
         setDetailProbe(res.probe || null);
         setDetailWarnings(warnings);
@@ -354,7 +386,6 @@ export function InfraPage() {
       }
       notifyProbeResult(updated, warnings, {
         prefix: tr(`已为主机 ${updated.name} 重新生成节点 ID 并完成探测`, `Regenerated machine-id and re-probed host ${updated.name}`),
-        clonePeers: nextPeers,
       });
       await load();
     } catch (ex: any) {
@@ -414,15 +445,10 @@ export function InfraPage() {
           const warnings = testRes.warnings || [];
           const clonePeers: string[] = Array.isArray(testRes.clone_peers) ? testRes.clone_peers : [];
           notifyProbeResult(testedNode, warnings, {
-            pushed,
             prefix: pushed
               ? tr(`主机 ${testedNode.name || nodeForm.name} 已保存、推送公钥并连接成功`, `Host ${testedNode.name || nodeForm.name} saved, key pushed, and connected`)
               : tr(`主机 ${testedNode.name || nodeForm.name} 已保存并连接成功`, `Host ${testedNode.name || nodeForm.name} saved and connected`),
-            clonePeers,
           });
-          if (detailNode?.id === testedNode.id) {
-            void openNodeDetail(testedNode, warnings, clonePeers);
-          }
           if (clonePeers.length > 0 && !testedNode.is_control_plane_host && isAdmin) {
             detectedClonePeers = clonePeers;
             detectedCloneNode = testedNode;
@@ -444,9 +470,6 @@ export function InfraPage() {
         );
       }
       await load();
-      if (detailNode?.id && detailNode.id === savedNode?.id && !saveAndTest) {
-        void openNodeDetail(savedNode);
-      }
       if (detectedCloneNode && detectedClonePeers.length > 0) {
         void resetNodeMachineID(detectedCloneNode, detectedClonePeers);
       }
@@ -459,20 +482,20 @@ export function InfraPage() {
 
   const testNode = async (n: any) => {
     setErr('');
-    if (detailNode?.id === n.id) setDetailTesting(true);
+    if (nodeId === n.id) setDetailTesting(true);
     try {
       const res = await apiPost(`/api/v1/nodes/${n.id}/test`);
       const testedNode = res.node || n;
       const warnings = res.warnings || [];
       const clonePeers: string[] = Array.isArray(res.clone_peers) ? res.clone_peers : [];
-      notifyProbeResult(testedNode, warnings, { clonePeers });
-      await load();
-      if (detailNode?.id === n.id) {
+      notifyProbeResult(testedNode, warnings);
+      if (activeNodeRef.current === n.id) {
         setDetailNode(testedNode);
         setDetailProbe(res.probe || null);
         setDetailWarnings(warnings);
         setDetailClonePeers(clonePeers);
       }
+      await load();
       if (clonePeers.length > 0 && !testedNode.is_control_plane_host && isAdmin) {
         void resetNodeMachineID(testedNode, clonePeers);
       }
@@ -482,9 +505,6 @@ export function InfraPage() {
         durationMs: 6000,
       });
       await load();
-      if (detailNode?.id === n.id) {
-        void openNodeDetail(n);
-      }
     } finally {
       setDetailTesting(false);
     }
@@ -508,13 +528,8 @@ export function InfraPage() {
           const warnings = testRes.warnings || [];
           const clonePeers: string[] = Array.isArray(testRes.clone_peers) ? testRes.clone_peers : [];
           notifyProbeResult(testedNode, warnings, {
-            pushed: true,
             prefix: tr(`已向 ${testedNode.name} 推送公钥并连接成功`, `Key pushed to ${testedNode.name} and connected`),
-            clonePeers,
           });
-          if (detailNode?.id === targetNode.id) {
-            void openNodeDetail(testedNode, warnings, clonePeers);
-          }
           if (clonePeers.length > 0 && !testedNode.is_control_plane_host && isAdmin) {
             detectedClonePeers = clonePeers;
             detectedCloneNode = testedNode;
@@ -543,6 +558,35 @@ export function InfraPage() {
     navigate(dockerHostPath(n.id, 'config'));
   };
 
+  const openTerminalFor = (n: any) => {
+    const host = String(n.host);
+    const address = host.includes(':') ? `[${host}]` : host;
+    setTerminalHost({ id: n.id, name: n.name, address: `${n.ssh_user}@${address}:${n.ssh_port}` });
+  };
+
+  const handleDeleteNode = async (n: any, options?: { redirectToList?: boolean }) => {
+    if (
+      !(await askConfirm(tr(`确定要删除主机「${n.name}」(${n.host}) 吗？`, `Delete host "${n.name}" (${n.host})?`), {
+        title: tr('删除主机节点', 'Delete Host'),
+        confirmText: tr('确认删除', 'Delete'),
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    try {
+      await apiDelete(`/api/v1/nodes/${n.id}`);
+      toast.success(tr(`已删除主机 ${n.name}`, `Deleted host ${n.name}`));
+      if (options?.redirectToList || nodeId === n.id) {
+        navigate(infraListPath('nodes'), { replace: true });
+      } else {
+        await load();
+      }
+    } catch (ex: any) {
+      toast.error(ex?.message || tr('删除主机失败', 'Failed to delete host'));
+    }
+  };
+
   const copyText = (text: string, msg: string) => {
     void copyToClipboard(text)
       .then(() => toast.success(msg, { recordHistory: false }))
@@ -569,7 +613,7 @@ export function InfraPage() {
       const res = await apiPost(`/api/v1/nodes/${node.id}/metrics`, {});
       if (res.node) {
         setNodes((prev) => prev.map((x) => (x.id === node.id ? res.node : x)));
-        if (detailNode?.id === node.id) {
+        if (activeNodeRef.current === node.id) {
           setDetailNode(res.node);
         }
       }
@@ -583,14 +627,18 @@ export function InfraPage() {
     <div className="space-y-5">
       <PageHeader
         title={tr('基础设施', 'Infrastructure')}
-        subtitle={tr('纳管 Linux 主机节点、SSH Ed25519 密钥库、主机体检与 Docker Engine 管理', 'Manage Linux host nodes, SSH Ed25519 keys, host preflight checks, and Docker Engine')}
+        subtitle={
+          nodeId
+            ? tr('查看当前主机的实时资源、环境预检档案、SSH 连接指纹与节点身份。', 'View live resources, preflight checks, SSH fingerprint, and node identity for this host.')
+            : tr('纳管 Linux 主机节点、SSH Ed25519 密钥库、主机体检与 Docker Engine 管理', 'Manage Linux host nodes, SSH Ed25519 keys, host preflight checks, and Docker Engine')
+        }
         actions={
           <>
             <Button onClick={() => void load()}>
               <RefreshCw className="h-4 w-4" />
               <span>{tr('刷新', 'Refresh')}</span>
             </Button>
-            {isAdmin && tab === 'nodes' && (
+            {isAdmin && !nodeId && topTab === 'nodes' && (
               <>
                 <Button disabled={metricsBusy || nodes.length === 0} onClick={() => void refreshAllMetrics()}>
                   <Activity className="h-4 w-4" />
@@ -602,7 +650,7 @@ export function InfraPage() {
                 </Button>
               </>
             )}
-            {isAdmin && tab === 'keys' && (
+            {isAdmin && !nodeId && topTab === 'keys' && (
               <>
                 <Button onClick={() => setShowImportKey(true)}>{tr('导入私钥', 'Import Private Key')}</Button>
                 <Button variant="primary" onClick={() => setShowGenKey(true)}>
@@ -615,23 +663,451 @@ export function InfraPage() {
         }
       />
 
-      <SectionTabs
-        tabs={[
-          { id: 'nodes', label: tr('主机节点', 'Host Nodes'), badge: nodes.length },
-          {
-            id: 'keys',
-            label: tr('SSH 密钥库', 'SSH Keys'),
-            badge: keys.length,
-            tip: tr('控制面使用 Ed25519 私钥免密登录目标主机（首次连接支持 TOFU 主机指纹信任）。', 'The control plane uses Ed25519 private keys to access managed hosts (TOFU host key pinning on first connect).'),
-          },
-        ]}
-        active={tab}
-        onChange={setTab}
-      />
-
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
-      {tab === 'nodes' && (
+      {loading ? (
+        <LoadingState label={tr('正在加载基础设施数据...', 'Loading infrastructure data...')} />
+      ) : (
+        <>
+          <SectionTabs
+            tabs={[
+              { id: 'nodes', label: tr('主机节点', 'Host Nodes'), badge: nodes.length },
+              {
+                id: 'keys',
+                label: tr('SSH 密钥库', 'SSH Keys'),
+                badge: keys.length,
+                tip: tr('控制面使用 Ed25519 私钥免密登录目标主机（首次连接支持 TOFU 主机指纹信任）。', 'The control plane uses Ed25519 private keys to access managed hosts (TOFU host key pinning on first connect).'),
+              },
+            ]}
+            active={nodeId ? 'nodes' : topTab}
+            onChange={(id) => switchTopTab(id as InfraTab)}
+          />
+
+      {nodeId && (
+        <>
+          <nav aria-label={tr('主机详情导航', 'Host Detail Navigation')} className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Link to={infraListPath('nodes')} className="inline-flex items-center gap-1.5 text-indigo-600 hover:underline dark:text-indigo-400">
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              {tr('返回主机节点', 'Back to Host Nodes')}
+            </Link>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">{selectedHost?.name || nodeId}</span>
+          </nav>
+
+          {selectedHost ? (() => {
+            const dn = selectedHost;
+            const dp = detailProbe && typeof detailProbe === 'object' ? detailProbe : null;
+            const sshKeyObj = keys.find((k) => k.id === dn.ssh_key_id);
+            const cpuPct = typeof dn.cpu_percent === 'number' && dn.cpu_percent >= 0 ? dn.cpu_percent : null;
+            const memPct = typeof dn.mem_percent === 'number' && dn.mem_percent >= 0 ? dn.mem_percent : null;
+            const missingTools: string[] = Array.isArray(dp?.missing_tools) ? dp.missing_tools : [];
+            const aliases: string[] = Array.isArray(dn.address_aliases) ? dn.address_aliases : [];
+            const optWritable = typeof dp?.opt_writable === 'boolean' ? dp.opt_writable : null;
+            const swapEncrypted = typeof dp?.swap_encrypted === 'boolean' ? dp.swap_encrypted : null;
+            const isRootUser = dn.ssh_user === 'root' || dp?.is_root === true;
+            const dockerModeLabel = dockerModeLabelOf(dn.docker_mode, locale);
+            const dockerRunning = dn.docker_status === 'running' || dn.docker_status === 'active';
+            const dockerStatusLabel = dockerRunning ? dockerStatusLabelOf(dn.docker_status, locale) : tr('未运行', 'Not Running');
+
+            const preflightResultBanner = detailWarnings.length > 0 ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 space-y-2.5 text-xs dark:border-amber-500/30 dark:bg-amber-500/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>{tr(`环境预检提醒（${detailWarnings.length} 项）`, `Preflight Warnings (${detailWarnings.length})`)}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {hostTab !== 'preflight' && (
+                      <Button size="sm" onClick={() => switchHostTab('preflight')}>
+                        {tr('查看预检明细 →', 'Inspect Preflight →')}
+                      </Button>
+                    )}
+                    {isAdmin && detailClonePeers.length > 0 && !dn.is_control_plane_host && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={resettingMidId === dn.id}
+                        onClick={() => void resetNodeMachineID(dn, detailClonePeers)}
+                      >
+                        {tr('立即重新生成节点 ID', 'Regenerate Machine ID')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {hostTab === 'preflight' && (
+                  <>
+                    <ul className="list-disc space-y-1 pl-5 text-amber-900 dark:text-amber-200 leading-5">
+                      {detailWarnings.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                    {dn.swap_enabled && !swapEncrypted && (
+                      <div className="rounded-lg border border-amber-300/70 bg-white/75 px-3 py-2 text-[11px] leading-5 text-amber-950 dark:border-amber-500/30 dark:bg-slate-950/50 dark:text-amber-100">
+                        <div className="font-semibold">{tr('未加密 Swap 处理建议（仅部署 Vault 时涉及，只跑 Nomad 可忽略）：', 'Unencrypted Swap Recommendations (Vault only; Nomad ignores swap):')}</div>
+                        <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                          <li>
+                            <b>{tr('禁用 Swap（推荐）', 'Disable Swap (recommended)')}</b>{tr('：在目标主机执行 ', ': run ')}
+                            <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">sudo swapoff -a</code> {tr('并注释 ', 'and comment out ')}
+                            <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">/etc/fstab</code> {tr('中的 ', 'entries for ')}
+                            <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">swap</code> {tr('行（若有 zram 或 ', '(and disable any zram / ')}
+                            <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">.swap</code> {tr('服务一并停用），完成后点击上方「重新探测」。', 'units), then click "Re-probe" above.')}
+                          </li>
+                          <li>
+                            <b>{tr('改为加密 Swap', 'Use Encrypted Swap')}</b>{tr('：通过 ', ': mount via ')}
+                            <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">dm-crypt</code> /{' '}
+                            <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">cryptsetup</code> {tr('挂载为 ', 'on ')}
+                            <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">/dev/mapper/...</code>.
+                          </li>
+                          <li>
+                            <b>{tr('测试环境兜底', 'Test Environment Override')}</b>{tr('：若暂不关闭，也可在部署或扩容 Vault 时勾选「确认未加密 Swap 风险」后继续。', ': check "Confirm unencrypted swap risk" when deploying or joining Vault nodes.')}
+                          </li>
+                        </ul>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : dn.status === 'online' ? (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{tr('所有环境预检项均通过，可用于组建或扩展集群。', 'All preflight checks passed. Ready to provision or join clusters.')}</span>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-300">
+                {tr('该主机尚未连通或探测，可先推送/配置 SSH 公钥后点击上方「重新探测」。', 'Host not yet connected or probed. Push or configure the SSH key first, then click "Re-probe".')}
+              </div>
+            );
+
+            return (
+              <div className="space-y-4">
+                <div className="space-y-4 rounded-2xl border border-[#e3e8f1] bg-white p-5 dark:border-slate-800/90 dark:bg-[#0f172a]/95">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                        <ServerIcon className="h-5 w-5 shrink-0 text-indigo-500" aria-hidden="true" />
+                        <span className="break-all">{dn.name}</span>
+                        <StatusBadge value={dn.status || 'unknown'} />
+                        {dn.status === 'online' && (dn.time_sync === 'unsynced' || dn.time_sync === 'skewed') && (
+                          <Badge tone="amber">{tr('待校时', 'Clock Skew')}</Badge>
+                        )}
+                        {dn.is_control_plane_host && (
+                          <span className="inline-flex items-center gap-0.5">
+                            <Badge tone="amber">{tr('控制面同机', 'Control Plane Host')}</Badge>
+                            <InfoTip
+                              text={
+                                dn.control_plane_in_docker
+                                  ? tr(
+                                      '该主机与 NomadDeck 控制面同机，且当前控制面运行在 Docker 容器中：请勿重装或重启该主机 Docker，否则会中断控制面服务；组成多节点集群时，请在集群配置中将集群通信地址（advertise_addr）设为真实内网 IP 而非 127.0.0.1。',
+                                      'Co-located with NomadDeck control plane running inside a Docker container: do not reinstall or restart Docker here, as it will interrupt the control plane; use a real private IP (not 127.0.0.1) for advertise_addr in multi-node clusters.',
+                                    )
+                                  : tr(
+                                      '该主机与 NomadDeck 控制面同机：组成多节点集群时，请在集群配置中将集群通信地址（advertise_addr）设为真实内网 IP 而非 127.0.0.1。',
+                                      'Co-located with NomadDeck control plane: use a real private IP (not 127.0.0.1) for advertise_addr in multi-node clusters.',
+                                    )
+                              }
+                            />
+                          </span>
+                        )}
+                      </h2>
+                      <div className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
+                        {dn.ssh_user}@{dn.host}:{dn.ssh_port} ·{' '}
+                        {dn.last_checked_at
+                          ? tr(`最近探测 ${fmtTime(dn.last_checked_at, locale)}`, `Last probed ${fmtTime(dn.last_checked_at, locale)}`)
+                          : tr('尚未探测', 'Not probed yet')}
+                      </div>
+                    </div>
+
+                    {isAdmin && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {dn.status !== 'online' && (
+                          <Button size="sm" variant="primary" onClick={() => openPushModal(dn)}>
+                            {tr('推送公钥', 'Push Key')}
+                          </Button>
+                        )}
+                        <Button size="sm" loading={detailTesting} onClick={() => void testNode(dn)}>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>{tr('重新探测', 'Re-probe')}</span>
+                        </Button>
+                        <Button size="sm" onClick={() => openTerminalFor(dn)}>
+                          <Terminal className="h-3.5 w-3.5" />
+                          <span>{tr('打开终端', 'Open Terminal')}</span>
+                        </Button>
+                        <Button size="sm" onClick={() => void refreshNodeMetrics(dn)}>
+                          {tr('采集负载', 'Metrics')}
+                        </Button>
+                        <Button size="sm" onClick={() => openDocker(dn)}>
+                          Docker
+                        </Button>
+                        <Button size="sm" onClick={() => setPwResetNode(dn)}>
+                          {tr('重置指纹', 'Reset Key')}
+                        </Button>
+                        <Button size="sm" onClick={() => openEditNode(dn)}>
+                          {tr('编辑主机', 'Edit Host')}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger-outline"
+                          onClick={() => void handleDeleteNode(dn, { redirectToList: true })}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{tr('删除主机', 'Delete Host')}</span>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span>{dn.os_info || tr('系统信息待探测', 'OS Not Probed')}</span>
+                    <span className="font-mono">{dn.arch || '-'}</span>
+                    <span>
+                      CPU{' '}
+                      <span className="font-mono text-slate-800 dark:text-slate-200">
+                        {dn.cpu_cores > 0 ? tr(`${dn.cpu_cores} 核`, `${dn.cpu_cores} cores`) : '-'}
+                      </span>
+                    </span>
+                    <span>
+                      {tr('内存', 'Mem')}{' '}
+                      <span className="font-mono text-slate-800 dark:text-slate-200">
+                        {dn.mem_total_bytes > 0 ? fmtBytes(dn.mem_total_bytes) : '-'}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>Docker</span>
+                      <Badge tone={dn.docker_mode === 'absent' ? 'neutral' : 'blue'}>{dockerModeLabel}</Badge>
+                      {dn.docker_version && <span className="font-mono text-slate-800 dark:text-slate-200">{dn.docker_version}</span>}
+                      {dn.docker_mode && dn.docker_mode !== 'absent' && (
+                        <span className="text-slate-500">{dockerStatusLabel}</span>
+                      )}
+                    </span>
+                  </div>
+
+                  <SectionTabs
+                    variant="underline"
+                    tabs={[
+                      { id: 'overview', label: tr('概览与资源', 'Overview & Resources') },
+                      {
+                        id: 'preflight',
+                        label: tr('环境预检', 'Preflight Checks'),
+                        badge: detailWarnings.length > 0 ? detailWarnings.length : undefined,
+                      },
+                      { id: 'identity', label: tr('SSH 与节点身份', 'SSH & Host Identity') },
+                    ]}
+                    active={hostTab}
+                    onChange={(id) => switchHostTab(id as InfraHostTab)}
+                  />
+                </div>
+
+                <ErrorAlert message={detailErr} onClose={() => setDetailErr('')} />
+
+                {detailLoading && (
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {tr('正在加载完整探测档案…', 'Loading full probe profile...')}
+                  </div>
+                )}
+
+                {hostTab === 'overview' && (
+                  <div className="space-y-4">
+                    {preflightResultBanner}
+                    <Card title={tr('实时资源与系统', 'Live Resources & OS')}>
+                      <div className="space-y-4 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between text-slate-500">
+                              <span>CPU{dn.cpu_cores > 0 ? tr(` (${dn.cpu_cores} 核)`, ` (${dn.cpu_cores} cores)`) : ''}</span>
+                              <span className="font-mono text-slate-800 dark:text-slate-200">{cpuPct !== null ? `${cpuPct.toFixed(1)}%` : '-'}</span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${cpuPct !== null && cpuPct >= 85 ? 'bg-rose-500' : cpuPct !== null && cpuPct >= 65 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                style={{ width: `${Math.min(100, Math.max(0, cpuPct ?? 0))}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between text-slate-500">
+                              <span>{tr('内存', 'Memory')}{dn.mem_total_bytes > 0 ? ` (${fmtBytes(dn.mem_used_bytes)}/${fmtBytes(dn.mem_total_bytes)})` : ''}</span>
+                              <span className="font-mono text-slate-800 dark:text-slate-200">{memPct !== null ? `${memPct.toFixed(1)}%` : '-'}</span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${memPct !== null && memPct >= 85 ? 'bg-rose-500' : memPct !== null && memPct >= 65 ? 'bg-amber-500' : 'bg-sky-500'}`}
+                                style={{ width: `${Math.min(100, Math.max(0, memPct ?? 0))}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                          <div>
+                            <dt className="text-slate-500">{tr('操作系统', 'Operating System')}</dt>
+                            <dd className="mt-0.5 text-slate-900 dark:text-slate-100">{dn.os_info || '-'}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">{tr('架构 / 家族', 'Arch / Family')}</dt>
+                            <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">
+                              {[dn.arch, dn.os_family, dn.os_codename].filter(Boolean).join(' · ') || '-'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">{tr('内核版本', 'Kernel')}</dt>
+                            <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">{dp?.kernel || '-'}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">{tr('包管理器', 'Package Manager')}</dt>
+                            <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">{dn.package_manager || '-'}</dd>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <dt className="text-slate-500">Docker Engine</dt>
+                            <dd className="mt-0.5 flex flex-wrap items-center gap-2">
+                              <Badge tone={dn.docker_mode === 'absent' ? 'neutral' : 'blue'}>{dockerModeLabel}</Badge>
+                              {dn.docker_version && <span className="font-mono text-slate-800 dark:text-slate-200">{dn.docker_version}</span>}
+                              {dockerStatusLabelOf(dn.docker_status, locale) && <span className="text-slate-500">{dockerStatusLabelOf(dn.docker_status, locale)}</span>}
+                              {dn.docker_mode && dn.docker_mode !== 'absent' && (
+                                <Link
+                                  to={dockerHostPath(dn.id, 'inspect')}
+                                  className="text-indigo-600 hover:underline dark:text-indigo-400"
+                                >
+                                  {tr('巡检与清理 →', 'Inspect & Prune →')}
+                                </Link>
+                              )}
+                            </dd>
+                          </div>
+                        </dl>
+                      </div>
+                    </Card>
+                  </div>
+                )}
+
+                {hostTab === 'preflight' && (
+                  <div className="space-y-4">
+                    {preflightResultBanner}
+                    <Card title={tr('环境预检明细', 'Preflight Check Details')}>
+                      <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3.5 text-xs">
+                        <div>
+                          <dt className="text-slate-500"><TermLabel term={tr('时间同步', 'Clock Sync')} tip={tr('Raft 一致性依赖各节点系统时间同步（chrony / systemd-timesyncd），偏差过大会导致选举抖动或 TLS 校验异常。', 'Raft consensus depends on synchronized clocks (chrony / systemd-timesyncd); large skew causes leader elections or TLS failures.')} /></dt>
+                          <dd className={`mt-0.5 font-medium ${dn.time_sync === 'synced' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                            {timeSyncLabelOf(dn.time_sync, locale)} ({dn.clock_skew_ms ?? 0} ms)
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">{tr('提权权限（sudo）', 'Privilege (sudo)')}</dt>
+                          <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
+                            {isRootUser ? tr('root 直连', 'Direct root') : dn.sudo_ready ? tr('免密 sudo 就绪', 'Passwordless sudo ready') : dn.use_sudo ? tr('未就绪（需 NOPASSWD）', 'Not ready (NOPASSWD needed)') : tr('未启用', 'Disabled')}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">{tr('SELinux 模式', 'SELinux Mode')}</dt>
+                          <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">{dn.selinux_mode || '-'}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">
+                            <TermLabel
+                              term={tr('Swap 交换空间', 'Swap Memory')}
+                              tip={tr('Vault 默认使用 disable_mlock，若启用未加密 Swap，内存中的密钥可能被换出到磁盘；仅部署 Nomad 可忽略。部署 Vault 建议执行 sudo swapoff -a 并注释 /etc/fstab 中的 swap 行，或改用 dm-crypt 加密 Swap。', 'Vault defaults to disable_mlock; unencrypted swap may page secrets to disk (ignored for Nomad-only nodes). Disable swap or use dm-crypt for Vault.')}
+                            />
+                          </dt>
+                          <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
+                            {dn.status === 'unknown' ? '-' : dn.swap_enabled ? (swapEncrypted ? tr('已启用（已加密）', 'Enabled (encrypted)') : tr('已启用（未加密）', 'Enabled (unencrypted)')) : tr('已禁用', 'Disabled')}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">{tr('/opt/nomad-deck 目录', '/opt/nomad-deck Dir')}</dt>
+                          <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
+                            {optWritable === null ? '-' : optWritable ? tr('可写', 'Writable') : tr('不可写', 'Not writable')}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">{tr('基础命令检查', 'Base Tools')}</dt>
+                          <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
+                            {dp ? (missingTools.length === 0 ? tr('完整', 'Complete') : tr(`缺少：${missingTools.join('、')}`, `Missing: ${missingTools.join(', ')}`)) : '-'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </Card>
+                  </div>
+                )}
+
+                {hostTab === 'identity' && (
+                  <Card title={tr('SSH 连接与节点身份', 'SSH Connection & Host Identity')}>
+                    <dl className="space-y-3.5 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <dt className="text-slate-500">{tr('SSH 密钥', 'SSH Key')}</dt>
+                          <dd className="mt-0.5 text-slate-900 dark:text-slate-100">{sshKeyObj?.name || dn.ssh_key_id || '-'}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">{tr('主机公钥指纹（TOFU）', 'Host Key Fingerprint (TOFU)')}</dt>
+                          <dd className="mt-0.5 font-mono break-all text-slate-800 dark:text-slate-200">
+                            {dn.host_key_fingerprint || tr('尚未记录（首次连接时自动信任并固定）', 'Not recorded yet (pinned automatically on first connect)')}
+                          </dd>
+                        </div>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500"><TermLabel term={tr('节点 ID（/etc/machine-id）', 'Machine ID (/etc/machine-id)')} tip={tr('/etc/machine-id；控制面结合硬件 UUID、网卡 MAC 与主机指纹区分克隆虚拟机与重复登记。', '/etc/machine-id; combined with hardware UUID, MAC addresses, and host key to detect cloned VMs.')} /></dt>
+                        <dd className="mt-0.5 flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono break-all text-slate-800 dark:text-slate-200">{dn.machine_id || '-'}</span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {dn.machine_id && (
+                              <Button size="sm" onClick={() => copyText(dn.machine_id, tr('已复制节点 ID', 'Copied machine-id'))}>
+                                <Copy className="h-3 w-3" /> {tr('复制', 'Copy')}
+                              </Button>
+                            )}
+                            {isAdmin && !dn.is_control_plane_host && (
+                              <Button
+                                size="sm"
+                                loading={resettingMidId === dn.id}
+                                onClick={() => void resetNodeMachineID(dn, detailClonePeers)}
+                              >
+                                {tr('重新生成', 'Regenerate')}
+                              </Button>
+                            )}
+                          </div>
+                        </dd>
+                      </div>
+                      {(dp?.product_uuid || (Array.isArray(dp?.mac_addrs) && dp.mac_addrs.length > 0)) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <dt className="text-slate-500">{tr('硬件 UUID', 'Hardware UUID')}</dt>
+                            <dd className="mt-0.5 font-mono break-all text-slate-800 dark:text-slate-200">
+                              {dp?.product_uuid || '-'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">{tr('网卡 MAC', 'MAC Addresses')}</dt>
+                            <dd className="mt-0.5 font-mono break-all text-slate-800 dark:text-slate-200">
+                              {Array.isArray(dp?.mac_addrs) && dp.mac_addrs.length > 0 ? dp.mac_addrs.join(isEn ? ', ' : '、') : '-'}
+                            </dd>
+                          </div>
+                        </div>
+                      )}
+                      <div>
+                        <dt className="text-slate-500">{tr('地址别名', 'Address Aliases')}</dt>
+                        <dd className="mt-1 flex flex-wrap gap-1.5">
+                          {aliases.length > 0 ? aliases.map((a) => <Badge key={a}>{a}</Badge>) : <span className="text-slate-500">-</span>}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">{tr('备注', 'Notes')}</dt>
+                        <dd className="mt-0.5 whitespace-pre-wrap text-slate-800 dark:text-slate-200">{dn.notes || '-'}</dd>
+                      </div>
+                    </dl>
+                  </Card>
+                )}
+              </div>
+            );
+          })() : (
+            <Card>
+              <EmptyState
+                title={tr('未找到该主机节点', 'Host Not Found')}
+                description={detailErr || err || tr('该主机可能已被移除，请返回主机节点列表选择现有主机。', 'This host may have been removed. Return to the host list and select an existing host.')}
+                action={<Button onClick={() => navigate(infraListPath('nodes'))}>{tr('返回主机节点', 'Back to Host Nodes')}</Button>}
+              />
+            </Card>
+          )}
+        </>
+      )}
+
+      {!nodeId && topTab === 'nodes' && (
         <div className="space-y-4">
           {nodes.length > 0 && (() => {
             const onlineCount = nodes.filter((n) => n.status === 'online').length;
@@ -754,14 +1230,13 @@ export function InfraPage() {
                     <tr key={n.id}>
                       <td className="py-3.5 pr-4">
                         <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                          <button
-                            type="button"
-                            onClick={() => void openNodeDetail(n)}
-                            className="inline-flex items-center gap-1.5 text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-600 hover:underline underline-offset-2 dark:text-slate-100 dark:hover:text-indigo-400"
+                          <Link
+                            to={infraHostPath(n.id)}
+                            className="inline-flex items-center gap-1.5 text-left text-[13px] font-semibold text-indigo-600 hover:underline underline-offset-2 dark:text-indigo-400"
                           >
                             <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                             {n.name}
-                          </button>
+                          </Link>
                           {n.is_control_plane_host && (
                             <span className="inline-flex items-center gap-0.5">
                               <Badge tone="amber">{tr('控制面同机', 'Control Plane Host')}</Badge>
@@ -848,7 +1323,7 @@ export function InfraPage() {
                               {tr('推送公钥', 'Push Key')}
                             </Button>
                           )}
-                          <Button size="sm" onClick={() => void openNodeDetail(n)}>
+                          <Button size="sm" onClick={() => navigate(infraHostPath(n.id))}>
                             {tr('详情', 'Details')}
                           </Button>
                           {isAdmin && (
@@ -857,11 +1332,7 @@ export function InfraPage() {
                             </Button>
                           )}
                           {isAdmin && (
-                            <Button size="sm" onClick={() => {
-                              const host = String(n.host);
-                              const address = host.includes(':') ? `[${host}]` : host;
-                              setTerminalHost({ id: n.id, name: n.name, address: `${n.ssh_user}@${address}:${n.ssh_port}` });
-                            }}>
+                            <Button size="sm" onClick={() => openTerminalFor(n)}>
                               <Terminal className="h-3.5 w-3.5" />
                               {tr('打开终端', 'Open Terminal')}
                             </Button>
@@ -944,24 +1415,9 @@ export function InfraPage() {
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={async () => {
+                                  onClick={() => {
                                     setOpenMenu(null);
-                                    if (
-                                      !(await askConfirm(tr(`确定要删除主机「${n.name}」(${n.host}) 吗？`, `Delete host "${n.name}" (${n.host})?`), {
-                                        title: tr('删除主机节点', 'Delete Host'),
-                                        confirmText: tr('确认删除', 'Delete'),
-                                        danger: true,
-                                      }))
-                                    ) {
-                                      return;
-                                    }
-                                    void apiDelete(`/api/v1/nodes/${n.id}`)
-                                      .then(() => {
-                                        toast.success(tr(`已删除主机 ${n.name}`, `Deleted host ${n.name}`));
-                                        if (detailNode?.id === n.id) closeDetailDrawer();
-                                        return load();
-                                      })
-                                      .catch((ex) => toast.error(ex.message));
+                                    void handleDeleteNode(n);
                                   }}
                                   className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                                 >
@@ -985,7 +1441,7 @@ export function InfraPage() {
         </div>
       )}
 
-      {tab === 'keys' && (
+      {!nodeId && topTab === 'keys' && (
         <Card>
           {keys.length === 0 ? (
             <EmptyState icon={<KeyRound className="h-6 w-6" />} title={tr('先准备一把 SSH 密钥', 'Set Up an SSH Key First')} description={tr('已有免密登录私钥可直接导入；也可以生成新密钥，再向主机推送公钥。', 'Import an existing private key or generate a new Ed25519 key pair to push to hosts.')} action={isAdmin && <div className="flex flex-wrap gap-2 justify-center"><Button onClick={() => { setErr(''); setShowImportKey(true); }}>{tr('导入已有私钥', 'Import Private Key')}</Button><Button variant="primary" onClick={() => { setErr(''); setShowGenKey(true); }}>{tr('生成新密钥', 'Generate Key')}</Button></div>} />
@@ -1069,6 +1525,8 @@ export function InfraPage() {
             </div>
           )}
         </Card>
+      )}
+        </>
       )}
 
       {/* Generate SSH key modal */}
@@ -1325,305 +1783,8 @@ export function InfraPage() {
           await apiPost(`/api/v1/nodes/${target.id}/reset-fingerprint`, { current_password: pw });
           toast.success(tr(`已重置 ${target.name} 主机指纹`, `Reset host fingerprint for ${target.name}`), { position: 'top-right' });
           await load();
-          if (detailNode?.id === target.id) {
-            void openNodeDetail(target);
-          }
         }}
       />
-
-      {detailNode && (() => {
-        const dn = detailNode;
-        const dp = detailProbe && typeof detailProbe === 'object' ? detailProbe : null;
-        const sshKeyObj = keys.find((k) => k.id === dn.ssh_key_id);
-        const cpuPct = typeof dn.cpu_percent === 'number' && dn.cpu_percent >= 0 ? dn.cpu_percent : null;
-        const memPct = typeof dn.mem_percent === 'number' && dn.mem_percent >= 0 ? dn.mem_percent : null;
-        const missingTools: string[] = Array.isArray(dp?.missing_tools) ? dp.missing_tools : [];
-        const aliases: string[] = Array.isArray(dn.address_aliases) ? dn.address_aliases : [];
-        const optWritable = typeof dp?.opt_writable === 'boolean' ? dp.opt_writable : null;
-        const swapEncrypted = typeof dp?.swap_encrypted === 'boolean' ? dp.swap_encrypted : null;
-        const isRootUser = dn.ssh_user === 'root' || dp?.is_root === true;
-        return (
-          <Drawer
-            title={
-              <>
-                <ServerIcon className="h-4 w-4 text-indigo-500 shrink-0" />
-                <span className="truncate">{dn.name}</span>
-                <StatusBadge value={dn.status || 'unknown'} />
-                {dn.is_control_plane_host && <Badge tone="amber">{tr('控制面同机', 'Control Plane Host')}</Badge>}
-              </>
-            }
-            subtitle={`${dn.ssh_user}@${dn.host}:${dn.ssh_port} · ${dn.last_checked_at ? tr(`最近探测 ${fmtTime(dn.last_checked_at, locale)}`, `Last probed ${fmtTime(dn.last_checked_at, locale)}`) : tr('尚未探测', 'Not probed yet')}`}
-            width="lg"
-            onClose={closeDetailDrawer}
-            headerExtra={
-              isAdmin ? (
-                <Button size="sm" loading={detailTesting} onClick={() => void testNode(dn)}>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>{tr('重新探测', 'Re-probe')}</span>
-                </Button>
-              ) : undefined
-            }
-            footer={
-              <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {isAdmin && dn.status !== 'online' && (
-                    <Button size="sm" onClick={() => openPushModal(dn)}>{tr('推送公钥', 'Push Key')}</Button>
-                  )}
-                  {isAdmin && (
-                    <>
-                      <Button size="sm" onClick={() => void refreshNodeMetrics(dn)}>{tr('采集负载', 'Metrics')}</Button>
-                      <Button size="sm" onClick={() => void openDocker(dn)}>Docker</Button>
-                      <Button size="sm" onClick={() => setPwResetNode(dn)}>{tr('重置指纹', 'Reset Key')}</Button>
-                      <Button size="sm" onClick={() => openEditNode(dn)}>{tr('编辑主机', 'Edit Host')}</Button>
-                    </>
-                  )}
-                </div>
-                <Button size="sm" variant="primary" onClick={closeDetailDrawer}>{tr('关闭', 'Close')}</Button>
-              </div>
-            }
-          >
-            <div className="space-y-4 text-xs">
-              {detailLoading && (
-                <div className="text-slate-500 dark:text-slate-400">{tr('正在加载完整探测档案…', 'Loading full probe profile...')}</div>
-              )}
-
-              {detailWarnings.length > 0 ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 space-y-2.5 dark:border-amber-500/30 dark:bg-amber-500/10">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      <span>{tr(`环境预检提醒（${detailWarnings.length} 项）`, `Preflight Warnings (${detailWarnings.length})`)}</span>
-                    </div>
-                    {isAdmin && detailClonePeers.length > 0 && !dn.is_control_plane_host && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={resettingMidId === dn.id}
-                        onClick={() => void resetNodeMachineID(dn, detailClonePeers)}
-                      >
-                        {tr('立即重新生成节点 ID', 'Regenerate Machine ID')}
-                      </Button>
-                    )}
-                  </div>
-                  <ul className="list-disc space-y-1 pl-5 text-amber-900 dark:text-amber-200 leading-5">
-                    {detailWarnings.map((w, i) => (
-                      <li key={i}>{w}</li>
-                    ))}
-                  </ul>
-                  {dn.swap_enabled && !swapEncrypted && (
-                    <div className="rounded-lg border border-amber-300/70 bg-white/75 px-3 py-2 text-[11px] leading-5 text-amber-950 dark:border-amber-500/30 dark:bg-slate-950/50 dark:text-amber-100">
-                      <div className="font-semibold">{tr('未加密 Swap 处理建议（仅部署 Vault 时涉及，只跑 Nomad 可忽略）：', 'Unencrypted Swap Recommendations (Vault only; Nomad ignores swap):')}</div>
-                      <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                        <li>
-                          <b>{tr('禁用 Swap（推荐）', 'Disable Swap (recommended)')}</b>{tr('：在目标主机执行 ', ': run ')}
-                          <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">sudo swapoff -a</code> {tr('并注释 ', 'and comment out ')}
-                          <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">/etc/fstab</code> {tr('中的 ', 'entries for ')}
-                          <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">swap</code> {tr('行（若有 zram 或 ', '(and disable any zram / ')}
-                          <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">.swap</code> {tr('服务一并停用），完成后点击右上角「重新探测」。', 'units), then click "Re-probe" above.')}
-                        </li>
-                        <li>
-                          <b>{tr('改为加密 Swap', 'Use Encrypted Swap')}</b>{tr('：通过 ', ': mount via ')}
-                          <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">dm-crypt</code> /{' '}
-                          <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">cryptsetup</code> {tr('挂载为 ', 'on ')}
-                          <code className="rounded bg-amber-100 px-1 font-mono dark:bg-amber-950/60">/dev/mapper/...</code>.
-                        </li>
-                        <li>
-                          <b>{tr('测试环境兜底', 'Test Environment Override')}</b>{tr('：若暂不关闭，也可在部署或扩容 Vault 时勾选「确认未加密 Swap 风险」后继续。', ': check "Confirm unencrypted swap risk" when deploying or joining Vault nodes.')}
-                        </li>
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              ) : dn.status === 'online' ? (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{tr('所有环境预检项均通过，可用于组建或扩展集群。', 'All preflight checks passed. Ready to provision or join clusters.')}</span>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-slate-600 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-300">
-                  {tr('该主机尚未连通或探测，可先推送/配置 SSH 公钥后点击右上角「重新探测」。', 'Host not yet connected or probed. Push or configure the SSH key first, then click "Re-probe".')}
-                </div>
-              )}
-
-              <div className="rounded-xl border border-slate-200 p-4 space-y-3 dark:border-slate-800">
-                <div className="font-semibold text-slate-900 dark:text-slate-100">{tr('实时资源与系统', 'Live Resources & OS')}</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-slate-500">
-                      <span>CPU{dn.cpu_cores > 0 ? tr(` (${dn.cpu_cores} 核)`, ` (${dn.cpu_cores} cores)`) : ''}</span>
-                      <span className="font-mono text-slate-800 dark:text-slate-200">{cpuPct !== null ? `${cpuPct.toFixed(1)}%` : '-'}</span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded bg-slate-200 dark:bg-slate-800">
-                      <div
-                        className={`h-full ${cpuPct !== null && cpuPct >= 85 ? 'bg-rose-500' : cpuPct !== null && cpuPct >= 65 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                        style={{ width: `${Math.min(100, Math.max(0, cpuPct ?? 0))}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-slate-500">
-                      <span>{tr('内存', 'Memory')}{dn.mem_total_bytes > 0 ? ` (${fmtBytes(dn.mem_used_bytes)}/${fmtBytes(dn.mem_total_bytes)})` : ''}</span>
-                      <span className="font-mono text-slate-800 dark:text-slate-200">{memPct !== null ? `${memPct.toFixed(1)}%` : '-'}</span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded bg-slate-200 dark:bg-slate-800">
-                      <div
-                        className={`h-full ${memPct !== null && memPct >= 85 ? 'bg-rose-500' : memPct !== null && memPct >= 65 ? 'bg-amber-500' : 'bg-sky-500'}`}
-                        style={{ width: `${Math.min(100, Math.max(0, memPct ?? 0))}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
-                  <div>
-                    <dt className="text-slate-500">{tr('操作系统', 'Operating System')}</dt>
-                    <dd className="mt-0.5 text-slate-900 dark:text-slate-100">{dn.os_info || '-'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('架构 / 家族', 'Arch / Family')}</dt>
-                    <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">
-                      {[dn.arch, dn.os_family, dn.os_codename].filter(Boolean).join(' · ') || '-'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('内核版本', 'Kernel')}</dt>
-                    <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">{dp?.kernel || '-'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('包管理器', 'Package Manager')}</dt>
-                    <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">{dn.package_manager || '-'}</dd>
-                  </div>
-                  <div className="col-span-2">
-                    <dt className="text-slate-500">Docker Engine</dt>
-                    <dd className="mt-0.5 flex flex-wrap items-center gap-2">
-                      <Badge tone={dn.docker_mode === 'absent' ? 'neutral' : 'blue'}>{dockerModeLabelOf(dn.docker_mode, locale)}</Badge>
-                      {dn.docker_version && <span className="font-mono text-slate-800 dark:text-slate-200">{dn.docker_version}</span>}
-                      {dockerStatusLabelOf(dn.docker_status, locale) && <span className="text-slate-500">{dockerStatusLabelOf(dn.docker_status, locale)}</span>}
-                      {dn.docker_mode && dn.docker_mode !== 'absent' && (
-                        <Link
-                          to={dockerHostPath(dn.id, 'inspect')}
-                          onClick={closeDetailDrawer}
-                          className="text-indigo-600 hover:underline dark:text-indigo-400"
-                        >
-                          {tr('巡检与清理 →', 'Inspect & Prune →')}
-                        </Link>
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 p-4 space-y-3 dark:border-slate-800">
-                <div className="font-semibold text-slate-900 dark:text-slate-100">{tr('环境预检明细', 'Preflight Check Details')}</div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-                  <div>
-                    <dt className="text-slate-500"><TermLabel term={tr('时间同步', 'Clock Sync')} tip={tr('Raft 一致性依赖各节点系统时间同步（chrony / systemd-timesyncd），偏差过大会导致选举抖动或 TLS 校验异常。', 'Raft consensus depends on synchronized clocks (chrony / systemd-timesyncd); large skew causes leader elections or TLS failures.')} /></dt>
-                    <dd className={`mt-0.5 font-medium ${dn.time_sync === 'synced' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                      {timeSyncLabelOf(dn.time_sync, locale)} ({dn.clock_skew_ms ?? 0} ms)
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('提权权限（sudo）', 'Privilege (sudo)')}</dt>
-                    <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
-                      {isRootUser ? tr('root 直连', 'Direct root') : dn.sudo_ready ? tr('免密 sudo 就绪', 'Passwordless sudo ready') : dn.use_sudo ? tr('未就绪（需 NOPASSWD）', 'Not ready (NOPASSWD needed)') : tr('未启用', 'Disabled')}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('SELinux 模式', 'SELinux Mode')}</dt>
-                    <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">{dn.selinux_mode || '-'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">
-                      <TermLabel
-                        term={tr('Swap 交换空间', 'Swap Memory')}
-                        tip={tr('Vault 默认使用 disable_mlock，若启用未加密 Swap，内存中的密钥可能被换出到磁盘；仅部署 Nomad 可忽略。部署 Vault 建议执行 sudo swapoff -a 并注释 /etc/fstab 中的 swap 行，或改用 dm-crypt 加密 Swap。', 'Vault defaults to disable_mlock; unencrypted swap may page secrets to disk (ignored for Nomad-only nodes). Disable swap or use dm-crypt for Vault.')}
-                      />
-                    </dt>
-                    <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
-                      {dn.status === 'unknown' ? '-' : dn.swap_enabled ? (swapEncrypted ? tr('已启用（已加密）', 'Enabled (encrypted)') : tr('已启用（未加密）', 'Enabled (unencrypted)')) : tr('已禁用', 'Disabled')}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('/opt/nomad-deck 目录', '/opt/nomad-deck Dir')}</dt>
-                    <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
-                      {optWritable === null ? '-' : optWritable ? tr('可写', 'Writable') : tr('不可写', 'Not writable')}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('基础命令检查', 'Base Tools')}</dt>
-                    <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
-                      {dp ? (missingTools.length === 0 ? tr('完整', 'Complete') : tr(`缺少：${missingTools.join('、')}`, `Missing: ${missingTools.join(', ')}`)) : '-'}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 dark:border-slate-800">
-                <div className="font-semibold text-slate-900 dark:text-slate-100">{tr('SSH 连接与节点身份', 'SSH Connection & Host Identity')}</div>
-                <dl className="space-y-2.5">
-                  <div>
-                    <dt className="text-slate-500">{tr('SSH 密钥', 'SSH Key')}</dt>
-                    <dd className="mt-0.5 text-slate-900 dark:text-slate-100">{sshKeyObj?.name || dn.ssh_key_id || '-'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('主机公钥指纹（TOFU）', 'Host Key Fingerprint (TOFU)')}</dt>
-                    <dd className="mt-0.5 font-mono break-all text-slate-800 dark:text-slate-200">
-                      {dn.host_key_fingerprint || tr('尚未记录（首次连接时自动信任并固定）', 'Not recorded yet (pinned automatically on first connect)')}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500"><TermLabel term={tr('节点 ID（/etc/machine-id）', 'Machine ID (/etc/machine-id)')} tip={tr('/etc/machine-id；控制面结合硬件 UUID、网卡 MAC 与主机指纹区分克隆虚拟机与重复登记。', '/etc/machine-id; combined with hardware UUID, MAC addresses, and host key to detect cloned VMs.')} /></dt>
-                    <dd className="mt-0.5 flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono break-all text-slate-800 dark:text-slate-200">{dn.machine_id || '-'}</span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {dn.machine_id && (
-                          <Button size="sm" onClick={() => copyText(dn.machine_id, tr('已复制节点 ID', 'Copied machine-id'))}>
-                            <Copy className="h-3 w-3" /> {tr('复制', 'Copy')}
-                          </Button>
-                        )}
-                        {isAdmin && !dn.is_control_plane_host && (
-                          <Button
-                            size="sm"
-                            loading={resettingMidId === dn.id}
-                            onClick={() => void resetNodeMachineID(dn, detailClonePeers)}
-                          >
-                            {tr('重新生成', 'Regenerate')}
-                          </Button>
-                        )}
-                      </div>
-                    </dd>
-                  </div>
-                  {(dp?.product_uuid || (Array.isArray(dp?.mac_addrs) && dp.mac_addrs.length > 0)) && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <dt className="text-slate-500">{tr('硬件 UUID', 'Hardware UUID')}</dt>
-                        <dd className="mt-0.5 font-mono break-all text-slate-800 dark:text-slate-200">
-                          {dp?.product_uuid || '-'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500">{tr('网卡 MAC', 'MAC Addresses')}</dt>
-                        <dd className="mt-0.5 font-mono break-all text-slate-800 dark:text-slate-200">
-                          {Array.isArray(dp?.mac_addrs) && dp.mac_addrs.length > 0 ? dp.mac_addrs.join(isEn ? ', ' : '、') : '-'}
-                        </dd>
-                      </div>
-                    </div>
-                  )}
-                  <div>
-                    <dt className="text-slate-500">{tr('地址别名', 'Address Aliases')}</dt>
-                    <dd className="mt-1 flex flex-wrap gap-1.5">
-                      {aliases.length > 0 ? aliases.map((a) => <Badge key={a}>{a}</Badge>) : <span className="text-slate-500">-</span>}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">{tr('备注', 'Notes')}</dt>
-                    <dd className="mt-0.5 whitespace-pre-wrap text-slate-800 dark:text-slate-200">{dn.notes || '-'}</dd>
-                  </div>
-                </dl>
-              </div>
-            </div>
-          </Drawer>
-        );
-      })()}
     </div>
   );
 }

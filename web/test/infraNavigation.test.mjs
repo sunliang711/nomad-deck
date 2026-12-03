@@ -1,0 +1,18 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { infraHostPath, infraListPath } from '../src/lib/infraNavigation.ts';
+
+describe('Infra host navigation', () => {
+  it('builds host detail paths with encoded ID and optional sub-tab', () => {
+    assert.equal(infraHostPath('host / one'), '/infra/hosts/host%20%2F%20one');
+    assert.equal(infraHostPath('host-a', 'overview'), '/infra/hosts/host-a');
+    assert.equal(infraHostPath('host-a', 'preflight'), '/infra/hosts/host-a?tab=preflight');
+    assert.equal(infraHostPath('host-a', 'identity'), '/infra/hosts/host-a?tab=identity');
+  });
+
+  it('builds top-level infra list paths', () => {
+    assert.equal(infraListPath(), '/infra');
+    assert.equal(infraListPath('nodes'), '/infra');
+    assert.equal(infraListPath('keys'), '/infra?tab=keys');
+  });
+});

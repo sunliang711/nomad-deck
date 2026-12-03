@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Code2, Container, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { apiGet, apiPost, apiPut } from '../lib/api';
@@ -15,7 +15,7 @@ import {
 import { ArtifactProxyFields, type ArtifactProxyTestResult } from './ArtifactProxyFields';
 import { CodeEditor } from './CodeEditor';
 import { dockerModeLabelOf, dockerStatusLabelOf } from './DockerManageModal';
-import { Badge, Button, Card, ErrorAlert, Input, Modal, Select, StatusBadge, TermLabel } from './UI';
+import { Badge, Button, Card, ErrorAlert, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
 
 export interface HostVolumeDraft {
   name: string;
@@ -330,6 +330,8 @@ export function TelemetryFields({
   );
 }
 
+type NodeConfigTab = 'plugins' | 'storage' | 'node' | 'proxy' | 'advanced';
+
 export function ClientPluginFields({
   value,
   onChange,
@@ -341,6 +343,7 @@ export function ClientPluginFields({
   showReinstallCNI = false,
   reinstallCNI = false,
   onChangeReinstallCNI,
+  section,
 }: {
   value: ClientPluginDraft;
   onChange: (next: ClientPluginDraft) => void;
@@ -352,6 +355,7 @@ export function ClientPluginFields({
   showReinstallCNI?: boolean;
   reinstallCNI?: boolean;
   onChangeReinstallCNI?: (v: boolean) => void;
+  section?: NodeConfigTab;
 }) {
   const { locale, tr } = useI18n();
   const toggleDeny = (drv: string, checked: boolean) => {
@@ -364,7 +368,7 @@ export function ClientPluginFields({
   return (
     <div className="space-y-4 text-xs">
       {/* CNI 网络插件 */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+      <div hidden={Boolean(section && section !== 'plugins')} data-node-config-section="plugins" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-semibold text-slate-800 dark:text-slate-100">
             <TermLabel
@@ -422,7 +426,7 @@ export function ClientPluginFields({
       </div>
 
       {/* Host Volumes */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+      <div hidden={Boolean(section && section !== 'storage')} data-node-config-section="storage" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-semibold text-slate-800 dark:text-slate-100">
             <TermLabel
@@ -543,7 +547,7 @@ export function ClientPluginFields({
       </div>
 
       {/* Host Networks */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+      <div hidden={Boolean(section && section !== 'storage')} data-node-config-section="storage" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-semibold text-slate-800 dark:text-slate-100">
             <TermLabel
@@ -649,7 +653,7 @@ export function ClientPluginFields({
       </div>
 
       {/* Task Drivers: Docker / raw_exec / Denylist */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+      <div hidden={Boolean(section && section !== 'plugins')} data-node-config-section="plugins" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
         <div className="font-semibold text-slate-800 dark:text-slate-100">{tr('任务驱动插件（Docker / raw_exec / 驱动黑白名单）', 'Task Drivers (Docker / raw_exec / Denylist)')}</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-200">
@@ -693,6 +697,9 @@ export function ClientPluginFields({
             <span>{tr('启用 raw_exec（宿主机直接执行，无隔离）', 'Enable raw_exec (unisolated host execution)')}</span>
           </label>
         </div>
+        <details open={section ? undefined : true} className={section ? 'border-t border-slate-100 pt-3 dark:border-slate-800' : undefined}>
+          <summary hidden={!section} className="cursor-pointer text-slate-500 dark:text-slate-400">{tr('回收策略、私有仓库与驱动禁用', 'Garbage Collection, Registry & Driver Denylist')}</summary>
+          <div className="space-y-3 pt-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input
             label={tr('Docker 镜像 GC 延迟 (gc.image_delay)', 'Docker Image GC Delay')}
@@ -833,10 +840,12 @@ export function ClientPluginFields({
             onChange={(e) => onChange({ ...value, extra_denylist: e.target.value })}
           />
         </div>
+          </div>
+        </details>
       </div>
 
       {/* Node Pool / CPU / Meta */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+      <div hidden={Boolean(section && section !== 'node')} data-node-config-section="node" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
         <div className="font-semibold text-slate-800 dark:text-slate-100">{tr('节点资源池、算力与 Client Meta 标签', 'Node Pool, CPU Compute & Client Meta')}</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -1298,6 +1307,10 @@ export function NomadNodeConfigModal({
   const [dockerLoading, setDockerLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [tab, setTab] = useState<NodeConfigTab>('plugins');
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const initializedDraftKey = useRef('');
 
   const isClient = member ? member.role !== 'server' : false;
   const isInstalled = member?.install_state === 'installed';
@@ -1305,6 +1318,100 @@ export function NomadNodeConfigModal({
   const gen = Number(member?.config?.config_generation || 0);
   const clusterCNI = cluster?.settings?.cni_version || '';
   const showCNIProxyOption = isInstalled && isClient && draft.cni && (!member?.config?.cni || reinstallCNI || cniVersion !== clusterCNI);
+
+  const changes: Array<{ section: NodeConfigTab; label: string; before: string; after: string }> = [];
+  const describe = (value: unknown): string => {
+    if (typeof value === 'boolean') return value ? tr('开启', 'Enabled') : tr('关闭', 'Disabled');
+    if (Array.isArray(value)) return value.length ? value.join(', ') : tr('未配置', 'Not configured');
+    return String(value ?? '') || tr('未配置', 'Not configured');
+  };
+  const addChange = (section: NodeConfigTab, label: string, before: unknown, after: unknown) => {
+    if (JSON.stringify(before) !== JSON.stringify(after)) changes.push({ section, label, before: describe(before), after: describe(after) });
+  };
+  if (isClient) {
+    const original = clientPluginDraftFromConfig(member?.config);
+    addChange('plugins', tr('CNI 网络插件', 'CNI Network Plugins'), original.cni, draft.cni);
+    if (draft.cni) {
+      addChange('plugins', tr('集群 CNI 版本', 'Cluster CNI Version'), clusterCNI, cniVersion);
+      addChange('plugins', tr('重新安装 CNI', 'Reinstall CNI'), false, reinstallCNI);
+    }
+    addChange('plugins', 'raw_exec', original.raw_exec, draft.raw_exec);
+    const dockerLabels = {
+      volumes: tr('Docker 卷挂载', 'Docker Volumes'),
+      allow_privileged: tr('Docker 特权容器', 'Docker Privileged Containers'),
+      disable_image_gc: tr('关闭镜像自动 GC', 'Disable Image Auto-GC'),
+      image_gc_delay: tr('镜像 GC 延迟', 'Image GC Delay'),
+      disable_container_gc: tr('关闭容器自动 GC', 'Disable Container Auto-GC'),
+      extra_labels: tr('Docker 附加标签', 'Docker Extra Labels'),
+      auth_config: tr('私有仓库 Auth 文件', 'Registry Auth File'),
+    };
+    for (const key of Object.keys(dockerLabels) as Array<keyof typeof dockerLabels>) {
+      addChange('plugins', dockerLabels[key], original.docker[key], draft.docker[key]);
+    }
+    const danglingLabels = {
+      customized: tr('自定义悬空容器回收', 'Customize Dangling Container GC'),
+      enabled: tr('清理悬空容器', 'Clean Dangling Containers'),
+      dry_run: tr('悬空容器仅演练', 'Dangling Container Dry Run'),
+      period: tr('悬空容器巡检周期', 'Dangling Container GC Period'),
+      creation_grace: tr('悬空容器创建宽限期', 'Dangling Container Creation Grace'),
+    };
+    for (const key of Object.keys(danglingLabels) as Array<keyof typeof danglingLabels>) {
+      addChange('plugins', danglingLabels[key], original.docker.dangling_containers[key], draft.docker.dangling_containers[key]);
+    }
+    addChange('plugins', tr('驱动禁用列表', 'Driver Denylist'), [...original.driver_denylist].sort(), [...draft.driver_denylist].sort());
+    addChange('plugins', tr('其他禁用驱动', 'Additional Denied Drivers'), original.extra_denylist, draft.extra_denylist);
+    const volumeSummary = (items: HostVolumeDraft[]) => items.map((v) => `${v.name || tr('未命名', 'Unnamed')} → ${v.path} · ${v.read_only ? tr('只读', 'Read-only') : tr('读写', 'Read-write')}${v.create ? ` · ${tr('自动创建目录', 'Create directory')}` : ''}`);
+    const networkSummary = (items: HostNetworkDraft[]) => items.map((n) => `${n.name || tr('未命名', 'Unnamed')} · ${[n.cidr, n.interface, n.reserved_ports].filter(Boolean).join(' / ')}`);
+    addChange('storage', tr('宿主机挂载卷', 'Host Volumes'), volumeSummary(original.host_volumes), volumeSummary(draft.host_volumes));
+    addChange('storage', tr('宿主机网络', 'Host Networks'), networkSummary(original.host_networks), networkSummary(draft.host_networks));
+    addChange('node', 'Node Pool', original.node_pool, draft.node_pool);
+    addChange('node', tr('CPU 总算力覆盖', 'CPU Total Compute Override'), original.cpu_total_compute, draft.cpu_total_compute);
+    addChange('node', 'Client Meta', original.meta.map((m) => `${m.key}=${m.value}`), draft.meta.map((m) => `${m.key}=${m.value}`));
+    if (!isArtifactProxyDraftEqual(artifactProxy, artifactProxyDraftFrom(member?.config?.artifact_proxy))) {
+      // 代理密码只提交给原接口，变更预览不展示凭据。
+      changes.push({ section: 'proxy', label: tr('Artifact 拉取代理', 'Artifact Download Proxy'), before: tr('当前节点配置', 'Current node configuration'), after: tr('代理设置已修改', 'Proxy settings modified') });
+    }
+  }
+  if (cluster?.tls_enabled) {
+    addChange('proxy', tr('TLS 附加 SAN', 'Extra TLS SANs'), member?.config?.extra_sans || [], extraSANs.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean));
+  }
+  if (customHCL !== (member?.config?.custom_hcl || '')) {
+    changes.push({ section: 'advanced', label: tr('节点自定义 HCL', 'Node Custom HCL'), before: member?.config?.custom_hcl ? tr('已配置', 'Configured') : tr('未配置', 'Not configured'), after: customHCL.trim() ? tr('已修改', 'Modified') : tr('清空', 'Cleared') });
+  }
+  const tabs = [
+    ...(isClient ? [
+      { id: 'plugins', label: tr('插件与驱动', 'Plugins & Drivers') },
+      { id: 'storage', label: tr('存储与网络', 'Storage & Networks') },
+      { id: 'node', label: tr('节点属性', 'Node Properties') },
+    ] : []),
+    ...(isClient || cluster?.tls_enabled ? [{ id: 'proxy', label: tr('代理与安全', 'Proxy & Security') }] : []),
+    { id: 'advanced', label: tr('高级配置', 'Advanced') },
+  ].map((item) => ({ ...item, badge: changes.filter((change) => change.section === item.id).length || undefined }));
+
+  const confirmDiscard = async () => changes.length === 0 || askConfirm(
+    tr(`有 ${changes.length} 项修改尚未保存，确认放弃这些修改吗？`, `Discard ${changes.length} unsaved changes?`),
+    { title: tr('有未保存的修改', 'Unsaved Changes'), confirmText: tr('放弃修改', 'Discard Changes') },
+  );
+  const handleClose = async () => {
+    if (!busy && !testingArtifactProxy && await confirmDiscard()) onClose();
+  };
+
+  const validateForm = () => {
+    // 隐藏标签页仍保留表单字段，先定位首个无效字段再显示浏览器校验提示。
+    const invalid = formRef.current?.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:invalid, select:invalid, textarea:invalid');
+    if (invalid) {
+      const section = invalid.closest<HTMLElement>('[data-node-config-section]')?.dataset.nodeConfigSection as NodeConfigTab | undefined;
+      if (section) setTab(section);
+      requestAnimationFrame(() => invalid.reportValidity());
+      return false;
+    }
+    if (isClient && draft.cni && !cniVersion) {
+      setTab('plugins');
+      setErr(tr('启用 CNI 时请先选择集群 CNI 插件版本', 'Please select a cluster CNI plugin version when enabling CNI'));
+      return false;
+    }
+    return true;
+  };
 
   const refreshDockerInfo = useCallback(async () => {
     if (!member?.node_id || !isClient) return;
@@ -1320,7 +1427,15 @@ export function NomadNodeConfigModal({
   }, [member?.node_id, isClient]);
 
   useEffect(() => {
-    if (!open || !cluster || !member) return;
+    if (!open) {
+      initializedDraftKey.current = '';
+      return;
+    }
+    if (!cluster || !member) return;
+    // 仅在打开节点时初始化，避免后台轮询刷新覆盖未保存的编辑。
+    const draftKey = `${cluster.id}:${member.node_id}`;
+    if (initializedDraftKey.current === draftKey) return;
+    initializedDraftKey.current = draftKey;
     setDraft(clientPluginDraftFromConfig(member.config));
     setCniVersion(cluster.settings?.cni_version || '');
     setReinstallCNI(false);
@@ -1331,6 +1446,8 @@ export function NomadNodeConfigModal({
     setConfirmSingle(false);
     setDockerInfo(null);
     setErr('');
+    setTab(isClient ? 'plugins' : cluster.tls_enabled ? 'proxy' : 'advanced');
+    setReviewOpen(false);
 
     if (isClient) {
       void apiGet('/api/v1/releases/cni')
@@ -1349,9 +1466,12 @@ export function NomadNodeConfigModal({
     }
   }, [open, cluster, member, isClient, refreshDockerInfo]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cluster || !member) return;
+  const submit = async () => {
+    if (!cluster || !member || busy) return;
+    if (!validateForm()) {
+      setReviewOpen(false);
+      return;
+    }
     setBusy(true);
     setErr('');
     try {
@@ -1383,6 +1503,7 @@ export function NomadNodeConfigModal({
         confirm_single_node: confirmSingle,
       });
       await onSubmitted(res?.task?.id, tr(`更新节点配置: ${member.name}`, `Update Node Config: ${member.name}`));
+      setReviewOpen(false);
       onClose();
     } catch (ex: any) {
       setErr(ex?.message || tr('更新节点配置失败', 'Failed to update node config'));
@@ -1440,6 +1561,7 @@ export function NomadNodeConfigModal({
   };
 
   return (
+    <>
     <Modal
       open={open}
       title={
@@ -1449,13 +1571,36 @@ export function NomadNodeConfigModal({
         </span>
       }
       size="xl"
-      busy={busy}
-      onClose={onClose}
+      busy={busy || testingArtifactProxy}
+      onClose={() => void handleClose()}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {changes.length > 0 ? <Badge tone="amber">{tr(`${changes.length} 项修改未保存`, `${changes.length} unsaved changes`)}</Badge> : <span className="text-slate-500 dark:text-slate-400">{tr('配置与节点一致', 'Configuration unchanged')}</span>}
+            {isInstalled && gen > 1 && (
+              <Button type="button" size="sm" variant="ghost" disabled={busy || testingArtifactProxy} onClick={() => void handleRollback()}>
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{tr('回滚上一代际', 'Rollback Previous Gen')}</span>
+              </Button>
+            )}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2 sm:ml-auto">
+            <Button type="button" disabled={busy || testingArtifactProxy} onClick={() => void handleClose()}>{tr('取消', 'Cancel')}</Button>
+            <Button type="button" disabled={busy || testingArtifactProxy || changes.length === 0} onClick={() => setReviewOpen(true)}>{tr('查看变更', 'Review Changes')}</Button>
+            <Button type="button" variant="primary" loading={busy} disabled={testingArtifactProxy || changes.length === 0} onClick={() => formRef.current?.requestSubmit()}>
+              {isInstalled ? tr('保存并滚动生效', 'Save & Roll Out') : tr('保存配置', 'Save Config')}
+            </Button>
+          </div>
+        </div>
+      }
     >
-      <form onSubmit={submit} className="space-y-4 text-xs">
+      <form ref={formRef} noValidate onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && !testingArtifactProxy && changes.length > 0 && validateForm()) setReviewOpen(true);
+      }} className="space-y-4 text-xs">
         <ErrorAlert message={err} onClose={() => setErr('')} />
         {isClient && (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-950/30 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Container className="h-4 w-4 text-indigo-500 shrink-0" />
@@ -1472,7 +1617,8 @@ export function NomadNodeConfigModal({
                   size="sm"
                   variant={dockerInfo?.mode === 'absent' ? 'primary' : 'secondary'}
                   disabled={busy || dockerLoading || !member?.node_id}
-                  onClick={() => {
+                  onClick={async () => {
+                    if (!(await confirmDiscard())) return;
                     onClose();
                     navigate(`/docker?tab=config&node=${encodeURIComponent(member.node_id)}`);
                   }}
@@ -1502,8 +1648,13 @@ export function NomadNodeConfigModal({
             )}
           </div>
         )}
+        <div className="sticky -top-6 z-10 -mx-6 bg-white px-3 pt-2 dark:bg-slate-900">
+          <SectionTabs variant="underline" tabs={tabs} active={tab} onChange={(next) => setTab(next as NodeConfigTab)} />
+        </div>
+        <div role="tabpanel" aria-label={tabs.find((item) => item.id === tab)?.label} className="min-h-[280px]">
         {isClient ? (
           <ClientPluginFields
+            section={tab}
             value={draft}
             onChange={setDraft}
             cniVersions={cniVersions}
@@ -1521,6 +1672,7 @@ export function NomadNodeConfigModal({
           </div>
         )}
 
+        <div hidden={tab !== 'proxy'} data-node-config-section="proxy" className="space-y-4">
         {cluster?.tls_enabled && (
           <Input
             label={tr('节点 TLS 证书附加 SAN（可选，逗号分隔）', 'Extra Node TLS SANs (optional, comma-separated)')}
@@ -1547,10 +1699,13 @@ export function NomadNodeConfigModal({
             testResult={artifactProxyTestResult}
           />
         )}
+        </div>
 
+        <div hidden={tab !== 'advanced'} data-node-config-section="advanced">
         <CustomHCLSection scope="node" value={customHCL} onChange={setCustomHCL} includeClientPresets={isClient} />
+        </div>
 
-        {showCNIProxyOption && (
+        {showCNIProxyOption && tab === 'plugins' && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
             <span>{tr('CNI 插件下载：', 'CNI plugin download: ')}{nomadProxyEnabled ? tr('通过系统代理', 'Via System Proxy') : tr('直连', 'Direct')}</span>
             <Link to="/settings?tab=proxy" className="text-indigo-600 dark:text-indigo-400 hover:underline">
@@ -1558,6 +1713,7 @@ export function NomadNodeConfigModal({
             </Link>
           </div>
         )}
+        </div>
 
         {isInstalled && isSingleServer && (
           <label className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 cursor-pointer">
@@ -1572,25 +1728,40 @@ export function NomadNodeConfigModal({
           </label>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div>
-            {isInstalled && gen > 1 && (
-              <Button type="button" disabled={busy} onClick={() => void handleRollback()}>
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>{tr('回滚上一配置代际', 'Rollback Previous Gen')}</span>
-              </Button>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button type="button" disabled={busy} onClick={onClose}>
-              {tr('取消', 'Cancel')}
-            </Button>
-            <Button type="submit" variant="primary" loading={busy}>
-              {isInstalled ? tr('保存并滚动生效', 'Save & Roll Out') : tr('保存配置', 'Save Config')}
-            </Button>
-          </div>
-        </div>
       </form>
     </Modal>
+    <Modal
+      open={open && reviewOpen}
+      title={tr('确认节点配置变更', 'Confirm Node Configuration Changes')}
+      busy={busy}
+      onClose={() => setReviewOpen(false)}
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" disabled={busy} onClick={() => setReviewOpen(false)}>{tr('继续编辑', 'Continue Editing')}</Button>
+          <Button type="button" variant="primary" loading={busy} disabled={changes.length === 0} onClick={() => void submit()}>{tr('确认保存', 'Confirm Save')}</Button>
+        </div>
+      }
+    >
+      <div className="space-y-4 text-xs">
+        <ErrorAlert message={err} onClose={() => setErr('')} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge>{member?.name}</Badge>
+          {gen > 0 && <Badge>{tr(`配置代际 #${gen}`, `Gen #${gen}`)}</Badge>}
+          <Badge tone="amber">{tr(`${changes.length} 项修改`, `${changes.length} changes`)}</Badge>
+        </div>
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          {changes.map((change, index) => (
+            <div key={`${change.section}:${index}`} className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-[1fr_1fr_auto_1fr] sm:items-start">
+              <span className="font-medium text-slate-800 dark:text-slate-100">{change.label}</span>
+              <span className="break-words text-slate-500 dark:text-slate-400">{change.before}</span>
+              <span aria-hidden="true" className="text-slate-400">→</span>
+              <span className="break-words text-indigo-600 dark:text-indigo-300">{change.after}</span>
+            </div>
+          ))}
+        </div>
+        {isInstalled && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">{tr('保存后将下发配置并重启此节点的 Nomad 服务，可在运维任务中查看生效进度。', 'Saving deploys the configuration and restarts Nomad on this node. Track progress in the operations task.')}</div>}
+      </div>
+    </Modal>
+    </>
   );
 }

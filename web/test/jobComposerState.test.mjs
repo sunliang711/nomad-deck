@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { composerJobName, composerStorageKey, createComposerDraft, emptyComposerWorkspace, openComposerDraft, removeComposerDraft, restoreComposerWorkspace, serializeComposerWorkspace } from '../src/lib/jobComposerState.ts';
+import { composerDraftColor, composerJobName, composerStorageKey, createComposerDraft, emptyComposerWorkspace, openComposerDraft, removeComposerDraft, restoreComposerWorkspace, serializeComposerWorkspace } from '../src/lib/jobComposerState.ts';
 
 const input = { clusterId: 'cluster-a', clusterName: 'Cluster A', namespace: 'default', selectedJobId: 'api' };
 
@@ -69,5 +69,30 @@ describe('编排草稿工作区', () => {
     draft.source = '{"ID":';
     assert.equal(composerJobName(draft), 'api');
     assert.equal(createComposerDraft({ ...input, namespace: '*' }, 'b').namespace, 'default');
+  });
+
+  it('草稿颜色互不重复，恢复、重命名和关闭其它草稿后保持不变', () => {
+    let state = emptyComposerWorkspace();
+    for (let index = 0; index < 24; index++) state = openComposerDraft(state, { ...input, selectedJobId: `job-${index}` }, String(index));
+    const colors = state.drafts.map(composerDraftColor);
+    assert.equal(new Set(colors).size, 24);
+    state = restoreComposerWorkspace(serializeComposerWorkspace(state));
+    assert.deepEqual(state.drafts.map(composerDraftColor), colors);
+    state = removeComposerDraft(state, '0');
+    state.drafts[0].source = 'job "renamed" {}';
+    state = openComposerDraft(state, { ...input, selectedJobId: 'job-1' }, 'duplicate');
+    assert.equal(composerDraftColor(state.drafts[0]), colors[1]);
+    state = openComposerDraft(state, { ...input, selectedJobId: 'replacement' }, 'new');
+    assert.equal(new Set(state.drafts.map(composerDraftColor)).size, 24);
+  });
+
+  it('兼容旧草稿并修复重复或损坏的颜色标识', () => {
+    const drafts = ['old', 'duplicate', 'invalid'].map((id) => createComposerDraft(input, id));
+    delete drafts[0].colorIndex;
+    drafts[2].colorIndex = -1;
+    const state = restoreComposerWorkspace(JSON.stringify({ version: 1, drafts, activeId: null }));
+    assert.equal(state.drafts.length, 3);
+    assert.equal(new Set(state.drafts.map(composerDraftColor)).size, 3);
+    assert.deepEqual(restoreComposerWorkspace(serializeComposerWorkspace(state)), state);
   });
 });

@@ -4,6 +4,7 @@ export type ComposerMode = 'visual' | 'hcl' | 'json';
 
 export interface ComposerDraft {
   id: string;
+  colorIndex: number;
   clusterId: string;
   clusterName: string;
   namespace: string;
@@ -35,9 +36,10 @@ export function composerStorageKey(userId: string): string {
   return `nd_job_composer:v1:${userId}`;
 }
 
-export function createComposerDraft(input: OpenComposer, id: string): ComposerDraft {
+export function createComposerDraft(input: OpenComposer, id: string, colorIndex = 0): ComposerDraft {
   return {
     id,
+    colorIndex,
     clusterId: input.clusterId,
     clusterName: input.clusterName,
     namespace: input.namespace === '*' ? 'default' : input.namespace || 'default',
@@ -54,6 +56,17 @@ export function createComposerDraft(input: OpenComposer, id: string): ComposerDr
   };
 }
 
+function nextComposerColorIndex(drafts: ComposerDraft[]): number {
+  const used = new Set(drafts.map((draft) => draft.colorIndex));
+  let index = 0;
+  while (used.has(index)) index++;
+  return index;
+}
+
+export function composerDraftColor(draft: ComposerDraft): string {
+  return `hsl(${(draft.colorIndex * 137.50776405003785) % 360} 72% 60%)`;
+}
+
 // 同一集群、命名空间中的已有 Job 复用草稿，避免再次打开时覆盖未提交的修改。
 export function openComposerDraft(state: ComposerWorkspace, input: OpenComposer, id: string): ComposerWorkspace {
   const namespace = input.namespace === '*' ? 'default' : input.namespace || 'default';
@@ -61,7 +74,7 @@ export function openComposerDraft(state: ComposerWorkspace, input: OpenComposer,
     draft.clusterId === input.clusterId && draft.namespace === namespace && draft.selectedJobId === input.selectedJobId,
   );
   if (existing) return { ...state, activeId: existing.id };
-  const draft = createComposerDraft(input, id);
+  const draft = createComposerDraft(input, id, nextComposerColorIndex(state.drafts));
   return { drafts: [...state.drafts, draft], activeId: draft.id };
 }
 
@@ -135,7 +148,8 @@ export function restoreComposerWorkspace(raw: string | null): ComposerWorkspace 
         variables: stringMap(item.variables) ? item.variables : {},
         blueprintId: typeof item.blueprintId === 'string' ? item.blueprintId : '',
         customDescription: typeof item.customDescription === 'string' ? item.customDescription : '',
-      }, item.id);
+      }, item.id, Number.isSafeInteger(item.colorIndex) && item.colorIndex >= 0 && !drafts.some((draft) => draft.colorIndex === item.colorIndex)
+        ? item.colorIndex : nextComposerColorIndex(drafts));
       draft.sourceLoaded = item.sourceLoaded !== false;
       draft.templateName = typeof item.templateName === 'string' ? item.templateName : '';
       draft.templateDescription = typeof item.templateDescription === 'string' ? item.templateDescription : '';

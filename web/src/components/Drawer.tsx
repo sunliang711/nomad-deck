@@ -66,7 +66,7 @@ export function Drawer({
         event.stopPropagation();
         close.current();
       }
-      if (event.key === 'Tab') {
+      if (event.key === 'Tab' && !handlesDialogKey(event.target, event.key)) {
         const elements = focusable();
         const first = elements[0];
         const last = elements[elements.length - 1];

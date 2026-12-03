@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type TextareaHTMLAttributes } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { Annotation, Compartment, EditorState, Prec, RangeSetBuilder } from '@codemirror/state';
 import {
@@ -13,11 +13,12 @@ import {
   lineNumbers,
   placeholder as editorPlaceholder,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentLess } from '@codemirror/commands';
 import { Vim, getCM, vim } from '@replit/codemirror-vim';
 import { HelpCircle, Keyboard } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
+import { editorIndentation, indentTextarea, insertEditorTab, loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type EditorTabMode } from '../lib/editorIndentation';
 import {
   loadVimPreference,
   resolvePhysicalKeyForVim,
@@ -251,6 +252,9 @@ export function CodeEditor({
   const resolvedLabel = label ?? tr('代码编辑器', 'Code editor');
   const [internalVimEnabled, setInternalVimEnabled] = useState<boolean>(() => (allowVim ? loadVimPreference() : false));
   const [internalVimState, setInternalVimState] = useState<VimModeState>('normal');
+  const [tabMode, setTabMode] = useState<EditorTabMode>(loadEditorTabMode);
+
+  useEffect(() => subscribeEditorTabMode(setTabMode), []);
 
   useEffect(() => {
     if (!allowVim) return;
@@ -270,6 +274,9 @@ export function CodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const focusOnVimToggle = useRef(false);
   const vimCompartmentRef = useRef(new Compartment());
+  const indentationCompartmentRef = useRef(new Compartment());
+  const tabModeRef = useRef(tabMode);
+  tabModeRef.current = tabMode;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onVimModeChangeRef = useRef(onVimModeChange);
@@ -360,18 +367,32 @@ export function CodeEditor({
     const state = EditorState.create({
       doc: value,
       extensions: [
+        indentationCompartmentRef.current.of(editorIndentation(tabModeRef.current)),
+        // 编辑区优先处理 Tab，避免弹窗焦点管理或 Vim 默认映射抢走缩进。
+        Prec.highest(EditorView.domEventHandlers({
+          keydown(event, view) {
+            if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey || view.state.readOnly
+              || !view.contentDOM.contains(event.target as Node)) return false;
+            const vimState = (getCM(view) as any)?.state?.vim;
+            if (vimState && !vimState.insertMode && !vimState.visualMode) return false;
+            event.preventDefault();
+            event.stopPropagation();
+            return (event.shiftKey ? indentLess : insertEditorTab)(view);
+          },
+        })),
         vimCompartmentRef.current.of(buildVimExtensions(vimModeRef.current)),
         lineNumbers(),
         drawSelection(),
         highlightActiveLine(),
         history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of([{ key: 'Tab', run: (view) => !view.state.readOnly, shift: (view) => !view.state.readOnly }, ...defaultKeymap, ...historyKeymap]),
         editorTheme,
         ...(wrapLines ? [EditorView.lineWrapping] : []),
         ...(placeholder ? [editorPlaceholder(placeholder)] : []),
         EditorState.readOnly.of(readOnly),
         EditorView.contentAttributes.of({
           'aria-label': resolvedLabel,
+          ...(!readOnly ? { 'data-editor-input': '' } : {}),
           ...(id ? { id } : {}),
           ...(required ? { 'aria-required': 'true' } : {}),
           ...(spellCheck !== undefined ? { spellcheck: String(spellCheck) } : {}),
@@ -395,6 +416,10 @@ export function CodeEditor({
       viewRef.current = null;
     };
   }, [readOnly, editorHeight, theme, resolvedLabel, useNativeTextarea, wrapLines, id, required, placeholder, spellCheck]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: indentationCompartmentRef.current.reconfigure(editorIndentation(tabMode)) });
+  }, [tabMode]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -441,8 +466,19 @@ export function CodeEditor({
     }
   }, [value]);
 
+  const onTextareaKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey || readOnly || textarea?.disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const input = event.currentTarget;
+    const next = indentTextarea(input.value, input.selectionStart, input.selectionEnd, tabMode, event.shiftKey);
+    onChange?.(next.value);
+    input.value = next.value;
+    input.setSelectionRange(next.start, next.end);
+  };
+
   const editor = useNativeTextarea ? (
-    <textarea {...textarea} aria-label={resolvedLabel} readOnly={readOnly} value={value} onChange={(event) => onChange?.(event.target.value)} />
+    <textarea {...textarea} data-editor-input={!readOnly && !textarea?.disabled ? '' : undefined} aria-label={resolvedLabel} readOnly={readOnly} value={value} onChange={(event) => onChange?.(event.target.value)} onKeyDown={onTextareaKeyDown} />
   ) : (
     <div ref={hostRef} className="w-full" data-vim-editor={effectiveVimMode ? '' : undefined} />
   );
@@ -475,6 +511,18 @@ export function CodeEditor({
             <span className="font-mono text-[10px] opacity-80">{effectiveVimMode ? 'ON' : 'OFF'}</span>
           </button>
           {effectiveVimMode && <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>}
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300" title={tr('所有多行编辑框共享此设置', 'Shared by all multiline editors')}>
+            <span>{tr('Tab 缩进', 'Tab indentation')}</span>
+            <select
+              aria-label={tr('Tab 缩进方式', 'Tab indentation mode')}
+              value={tabMode}
+              onChange={(event) => saveEditorTabMode(event.target.value as EditorTabMode)}
+              className="rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="tab">{tr('Tab 字符', 'Tab character')}</option>
+              <option value="spaces-2">{tr('2 个空格', '2 spaces')}</option>
+            </select>
+          </label>
         </div>
         {effectiveVimMode && <VimShortcutHelp />}
       </div>

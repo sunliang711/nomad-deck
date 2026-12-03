@@ -100,6 +100,7 @@ export function isTopDialog(root: HTMLElement | null): boolean {
 export function handlesDialogKey(target: EventTarget | null, key: 'Escape' | 'Tab'): boolean {
   return target instanceof Element && (
     target.closest('[data-terminal-input]') !== null || (key === 'Escape' && target.closest('[data-vim-editor]') !== null)
+    || (key === 'Tab' && target.closest('[data-editor-input]') !== null)
   );
 }
 

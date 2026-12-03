@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { LayoutGrid, Minus, X } from 'lucide-react';
+import { Minus, X } from 'lucide-react';
 import { useAuth } from './auth';
 import { useI18n } from './i18n';
 import { useToast } from '../components/Toast';
 import { Modal } from '../components/UI';
 import { JobComposerPanel } from '../components/JobComposerPanel';
 import {
+  composerDraftColor,
   composerJobName,
   composerStorageKey,
   emptyComposerWorkspace,
@@ -152,7 +153,7 @@ function ComposerWorkspaceProvider({ children, userId }: { children: ReactNode; 
             return (
               <div key={draft.id} className="flex items-center rounded-xl border border-slate-200 bg-slate-50 transition hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-800">
                 <button type="button" onClick={() => commit({ ...current.current, activeId: draft.id })} aria-label={tr(`恢复编排：${name}`, `Restore composer: ${name}`)} title={name} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 text-left">
-                  <LayoutGrid className="h-4 w-4 shrink-0 text-indigo-500" />
+                  <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20" style={{ backgroundColor: composerDraftColor(draft) }} />
                   <span className="min-w-0"><span className="block truncate text-xs font-semibold text-slate-800 dark:text-slate-100">{name}</span><span className="block truncate text-[10px] text-slate-500">{draft.clusterName} · {draft.namespace}</span></span>
                 </button>
                 <button type="button" disabled={busyIds.has(draft.id)} onClick={() => closeDraft(draft.id)} aria-label={tr(`关闭编排：${name}`, `Close composer: ${name}`)} title={tr('关闭并删除草稿', 'Close and delete draft')} className="mr-1 rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-500/10"><X className="h-3.5 w-3.5" /></button>

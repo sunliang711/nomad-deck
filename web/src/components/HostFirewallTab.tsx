@@ -434,11 +434,17 @@ export function HostFirewallTab({
     };
     setDraft((prev) => ({ ...prev, rules: [newRule, ...prev.rules] }));
     setActiveChainTab('input');
-    toast.success(
+    toast.info(
       src
-        ? tr(`已添加规则：${src} → tcp/${port} 至 INPUT 列表`, `Added ${src} → tcp/${port} to INPUT rules`)
-        : tr(`已添加公开端口规则：tcp/${port} 至 INPUT 列表`, `Added public port tcp/${port} to INPUT rules`),
-      { position: 'top-right' },
+        ? tr(
+            `已加入 INPUT 草稿：${src} → tcp/${port}（尚未保存生效，请点击底部按钮保存或下发）`,
+            `Added ${src} → tcp/${port} to INPUT draft (not saved yet — click Save/Apply below)`,
+          )
+        : tr(
+            `已加入 INPUT 草稿：公开端口 tcp/${port}（尚未保存生效，请点击底部按钮保存或下发）`,
+            `Added public port tcp/${port} to INPUT draft (not saved yet — click Save/Apply below)`,
+          ),
+      { position: 'top-right', recordHistory: false },
     );
   };
 

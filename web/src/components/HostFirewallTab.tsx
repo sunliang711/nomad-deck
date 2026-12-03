@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -279,16 +279,24 @@ export function HostFirewallTab({
   });
   const [ruleFormErr, setRuleFormErr] = useState('');
 
-  const applyView = useCallback(
-    (fw: FirewallView, resetDraft: boolean) => {
-      setView(fw);
-      onStatusChange?.(fw.status || 'disabled');
-      if (resetDraft) {
-        setDraft(cloneConfig(fw.config));
-      }
-    },
-    [onStatusChange],
-  );
+  // Keep volatile context helpers / callbacks in refs so toast notifications or
+  // parent re-renders never re-trigger initial load and wipe unsaved draft edits.
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const trRef = useRef(tr);
+  trRef.current = tr;
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
+  const loadedNodeRef = useRef<string>('');
+  const autoInspectedNodeRef = useRef<string>('');
+
+  const applyView = useCallback((fw: FirewallView, resetDraft: boolean) => {
+    setView(fw);
+    onStatusChangeRef.current?.(fw.status || 'disabled');
+    if (resetDraft) {
+      setDraft(cloneConfig(fw.config));
+    }
+  }, []);
 
   const runInspect = useCallback(
     async (opts?: { silent?: boolean; resetDraft?: boolean }) => {
@@ -302,25 +310,25 @@ export function HostFirewallTab({
         }
         if (!opts?.silent) {
           if (res.firewall?.inspect?.custom_detected) {
-            toast.error(
-              tr('检测到该主机存在自定义防火墙，已拒绝接管', 'Custom firewall detected on host; management refused'),
+            toastRef.current.error(
+              trRef.current('检测到该主机存在自定义防火墙，已拒绝接管', 'Custom firewall detected on host; management refused'),
               { position: 'top-right', durationMs: 5000 },
             );
           } else {
-            toast.success(tr('主机防火墙环境检测完成', 'Host firewall environment inspected'), { position: 'top-right' });
+            toastRef.current.success(trRef.current('主机防火墙环境检测完成', 'Host firewall environment inspected'), { position: 'top-right' });
           }
         }
       } catch (ex: any) {
-        const msg = ex?.message || tr('防火墙环境检测失败', 'Firewall inspection failed');
+        const msg = ex?.message || trRef.current('防火墙环境检测失败', 'Firewall inspection failed');
         setInspectErr(msg);
         if (!opts?.silent) {
-          toast.error(msg, { position: 'top-right', durationMs: 5000 });
+          toastRef.current.error(msg, { position: 'top-right', durationMs: 5000 });
         }
       } finally {
         setInspecting(false);
       }
     },
-    [applyView, isAdmin, node.id, toast, tr],
+    [applyView, isAdmin, node.id],
   );
 
   const loadFirewall = useCallback(async () => {
@@ -333,24 +341,31 @@ export function HostFirewallTab({
         applyView(res.firewall, true);
       }
     } catch (ex: any) {
-      setErr(ex?.message || tr('加载防火墙配置失败', 'Failed to load firewall settings'));
+      setErr(ex?.message || trRef.current('加载防火墙配置失败', 'Failed to load firewall settings'));
     } finally {
       setLoading(false);
     }
-  }, [applyView, node.id, tr]);
+  }, [applyView, node.id]);
 
   useEffect(() => {
     let active = true;
+    const needLoad = loadedNodeRef.current !== node.id;
+    const needAutoInspect = isAdmin && node.status === 'online' && autoInspectedNodeRef.current !== node.id;
+    if (!needLoad && !needAutoInspect) return;
     void (async () => {
-      await loadFirewall();
-      if (active && isAdmin && node.status === 'online') {
+      if (needLoad) {
+        loadedNodeRef.current = node.id;
+        await loadFirewall();
+      }
+      if (active && needAutoInspect) {
+        autoInspectedNodeRef.current = node.id;
         await runInspect({ silent: true, resetDraft: false });
       }
     })();
     return () => {
       active = false;
     };
-  }, [isAdmin, loadFirewall, node.status, runInspect]);
+  }, [isAdmin, loadFirewall, node.id, node.status, runInspect]);
 
   const isDirty = useMemo(() => {
     if (!view) return false;

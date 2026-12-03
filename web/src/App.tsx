@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth';
 import { useI18n } from './lib/i18n';
 import { OpsDrawerProvider } from './lib/opsDrawer';
+import { JobComposerProvider } from './lib/jobComposer';
 import { Layout } from './components/Layout';
 import { LoadingState } from './components/UI';
 import { LoginPage, SessionExpiredModal } from './pages/LoginPage';
@@ -34,6 +35,7 @@ function AppRoutes() {
   }
   return (
     <OpsDrawerProvider>
+      <JobComposerProvider>
       <Layout>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
@@ -55,6 +57,7 @@ function AppRoutes() {
         </Routes>
       </Layout>
       {sessionExpired && <SessionExpiredModal />}
+      </JobComposerProvider>
     </OpsDrawerProvider>
   );
 }

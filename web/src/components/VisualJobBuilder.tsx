@@ -1,4 +1,4 @@
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowDown,
@@ -130,6 +130,8 @@ export interface VisualJobBuilderHandle {
 interface Props {
   clusterId: string;
   source: string;
+  initialDocument?: HCLDocument;
+  onDocumentChange?: (document: HCLDocument) => void;
   readOnly: boolean;
   onSourceChange: (source: string) => void;
   onValidityChange: (valid: boolean) => void;
@@ -244,11 +246,12 @@ function ValueEditor({
   const literal = literalValue(expression, field.kind);
   const [native, setNative] = useState(field.kind === 'expression' || literal === undefined);
   const raw = native || literal === undefined;
-  const listId = `hcl-values-${node.name}-${choices.join('-').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const inputId = useId();
+  const listId = `${inputId}-values`;
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <label className="font-mono font-semibold" htmlFor={`value-${node.name}`}>
+        <label className="font-mono font-semibold" htmlFor={inputId}>
           {node.name}
           {field.required ? ' *' : ''}
         </label>
@@ -265,7 +268,7 @@ function ValueEditor({
             value={expression}
             onChange={onChange}
             textarea={{
-              id: `value-${node.name}`,
+              id: inputId,
               rows: node.name === 'data' ? 8 : 3,
               disabled,
               spellCheck: false,
@@ -275,7 +278,7 @@ function ValueEditor({
           <div className="text-[11px] text-slate-500">{tr('原生 HCL 表达式，例如 var.cpu、["http"] 或模板 heredoc。', 'Raw HCL expression, e.g. var.cpu, ["http"], or heredoc template.')}</div>
         </div>
       ) : field.kind === 'bool' ? (
-        <Select id={`value-${node.name}`} aria-label={node.name} size="sm" disabled={disabled} value={expression} onChange={(e) => onChange(e.target.value)}>
+        <Select id={inputId} aria-label={node.name} size="sm" disabled={disabled} value={expression} onChange={(e) => onChange(e.target.value)}>
           <option value="true">true</option>
           <option value="false">false</option>
         </Select>
@@ -326,7 +329,7 @@ function ValueEditor({
           value={String(literal)}
           onChange={(value) => onChange(JSON.stringify(value))}
           textarea={{
-            id: `value-${node.name}`,
+            id: inputId,
             rows: 8,
             disabled,
             spellCheck: false,
@@ -335,7 +338,7 @@ function ValueEditor({
         />
       ) : (
         <input
-          id={`value-${node.name}`}
+          id={inputId}
           aria-label={node.name}
           type={field.kind === 'number' ? 'number' : 'text'}
           list={choices.length ? listId : undefined}
@@ -523,7 +526,7 @@ function SectionBox({
 }
 
 export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(function VisualJobBuilder(
-  { clusterId, source, readOnly, onSourceChange, onValidityChange },
+  { clusterId, source, initialDocument, onDocumentChange, readOnly, onSourceChange, onValidityChange },
   ref,
 ) {
   const { locale, isEn, tr } = useI18n();
@@ -576,6 +579,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     envVarName: 'APP_SECRET_FILE',
   });
 
+  const builderId = useId();
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const emittedSourcesRef = useRef<Set<string>>(new Set());
@@ -593,8 +597,9 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
   }, []);
   const requestRef = useRef(0);
   const mountedRef = useRef(true);
-  const callbacks = useRef({ onSourceChange, onValidityChange });
-  callbacks.current = { onSourceChange, onValidityChange };
+  const callbacks = useRef({ onSourceChange, onValidityChange, onDocumentChange });
+  callbacks.current = { onSourceChange, onValidityChange, onDocumentChange };
+  const restoredDocument = useRef(initialDocument);
 
   const pickInitialSelection = (doc: HCLDocument): NodePath => {
     const jobIdx = doc.nodes.findIndex((n) => n.kind === 'block' && n.name === 'job');
@@ -691,6 +696,8 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
       return;
     }
     lastClusterRef.current = clusterId;
+    // 刷新后优先恢复表单的最新结构，包括尚未完成 HCL 渲染的输入。
+    const savedDocument = restoredDocument.current;
     mountedRef.current = true;
     let active = true;
     docRef.current = null;
@@ -710,11 +717,14 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     })
       .then((res) => {
         if (!active) return;
-        docRef.current = res.document;
+        const nextDocument = savedDocument || res.document;
+        restoredDocument.current = undefined;
+        docRef.current = nextDocument;
+        callbacks.current.onDocumentChange?.(nextDocument);
         setRendering(true);
-        setDocument(res.document);
+        setDocument(nextDocument);
         setSchema(res.schema);
-        setSelected(pickInitialSelection(res.document));
+        setSelected(pickInitialSelection(nextDocument));
       })
       .catch((ex) => {
         if (active) setError(ex.message || tr('HCL 无法载入，请返回原生编辑器修正语法', 'Failed to parse HCL; fix syntax in Native HCL editor'));
@@ -757,6 +767,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     setUndo((history) => [...history.slice(-29), previous]);
     setRedo([]);
     docRef.current = next;
+    callbacks.current.onDocumentChange?.(next);
     setDocument(next);
     setSelected(path);
   };
@@ -779,6 +790,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
     const currentNode = nodeAt(previous, selected);
     const restoredNode = nodeAt(next, selected);
     docRef.current = next;
+    callbacks.current.onDocumentChange?.(next);
     setDocument(next);
     const sameNode = currentNode && restoredNode && currentNode.name === restoredNode.name
       && JSON.stringify(currentNode.labels) === JSON.stringify(restoredNode.labels);
@@ -1641,7 +1653,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   />
                   <input
                     aria-label={tr('宿主机网络', 'Host network')}
-                    list="vb-host-networks"
+                    list={`${builderId}-host-networks`}
                     disabled={readOnly}
                     value={p.hostNetwork}
                     placeholder={tr('默认 (留空)', 'Default')}
@@ -1661,7 +1673,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 </div>
               ))}
               {knownHostNetworks.length > 0 && (
-                <datalist id="vb-host-networks">
+                <datalist id={`${builderId}-host-networks`}>
                   {knownHostNetworks.map((name) => (
                     <option key={name} value={name} />
                   ))}
@@ -1843,7 +1855,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         </Select>
                         <input
                           aria-label={tr('卷来源名称', 'Volume source')}
-                          list="vb-host-volumes"
+                          list={`${builderId}-host-volumes`}
                           disabled={readOnly}
                           value={vSource}
                           placeholder={vType === 'csi' ? tr('CSI 卷 ID', 'CSI volume ID') : tr('宿主机 host_volume 名', 'Host host_volume name')}
@@ -1931,7 +1943,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               </div>
             )}
             {knownHostVolumes.length > 0 && (
-              <datalist id="vb-host-volumes">
+              <datalist id={`${builderId}-host-volumes`}>
                 {knownHostVolumes.map((name) => (
                   <option key={name} value={name} />
                 ))}

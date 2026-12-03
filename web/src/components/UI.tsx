@@ -1022,8 +1022,11 @@ export function LoadingState({ label }: { label?: string }) {
 
 export function Modal({
   open,
+  keepMounted = false,
   title,
   onClose,
+  onEscape,
+  headerActions,
   children,
   wide = false,
   size,
@@ -1036,11 +1039,14 @@ export function Modal({
   footer,
 }: {
   open: boolean;
+  keepMounted?: boolean;
   title: React.ReactNode;
   onClose: () => void;
+  onEscape?: () => void;
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
   wide?: boolean;
-  size?: 'md' | 'lg' | 'xl';
+  size?: 'md' | 'lg' | 'xl' | 'workspace';
   busy?: boolean;
   dismissible?: boolean;
   closeOnBackdrop?: boolean;
@@ -1049,12 +1055,15 @@ export function Modal({
   placement?: 'center' | 'right';
   footer?: React.ReactNode;
 }) {
-  if (!open) return null;
+  if (!open && !keepMounted) return null;
   const resolvedSize = size || (wide ? 'xl' : 'lg');
   return (
     <ModalDialog
+      active={open}
       title={title}
       onClose={onClose}
+      onEscape={onEscape}
+      headerActions={headerActions}
       size={resolvedSize}
       busy={busy}
       dismissible={dismissible}
@@ -1070,8 +1079,11 @@ export function Modal({
 }
 
 function ModalDialog({
+  active,
   title,
   onClose,
+  onEscape,
+  headerActions,
   children,
   size,
   busy,
@@ -1082,10 +1094,13 @@ function ModalDialog({
   placement,
   footer,
 }: {
+  active: boolean;
   title: React.ReactNode;
   onClose: () => void;
+  onEscape?: () => void;
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
-  size: 'md' | 'lg' | 'xl';
+  size: 'md' | 'lg' | 'xl' | 'workspace';
   busy: boolean;
   dismissible: boolean;
   closeOnBackdrop: boolean;
@@ -1097,12 +1112,13 @@ function ModalDialog({
   const { tr } = useI18n();
   const root = useRef<HTMLDivElement>(null);
   const backdropGuard = useMemo(() => createBackdropClickGuard(), []);
-  const closeRef = useRef(onClose);
+  const escapeRef = useRef(onEscape || onClose);
   const blockedRef = useRef(false);
-  closeRef.current = onClose;
+  escapeRef.current = onEscape || onClose;
   blockedRef.current = busy || !dismissible;
 
   useEffect(() => {
+    if (!active) return;
     const el = root.current;
     if (!el) return;
     const unregister = registerDialog(el);
@@ -1123,7 +1139,7 @@ function ModalDialog({
       if (event.key === 'Escape' && !blockedRef.current && !handlesDialogKey(event.target, event.key)) {
         event.preventDefault();
         event.stopPropagation();
-        closeRef.current();
+        escapeRef.current();
       }
       if (event.key === 'Tab' && !handlesDialogKey(event.target, event.key)) {
         const elements = focusable();
@@ -1146,12 +1162,14 @@ function ModalDialog({
       document.removeEventListener('keydown', onKeyDown, true);
       unregister();
     };
-  }, []);
+  }, [active]);
 
-  const maxW = size === 'md' ? 'max-w-md' : size === 'xl' ? 'max-w-4xl' : 'max-w-xl';
+  const maxW = size === 'workspace' ? 'max-w-[1600px] h-[calc(100dvh-40px)]' : size === 'md' ? 'max-w-md' : size === 'xl' ? 'max-w-4xl' : 'max-w-xl';
 
   return createPortal(
     <div
+      style={active ? undefined : { display: 'none' }}
+      aria-hidden={active ? undefined : true}
       className={`modal-backdrop ${placement === 'right' ? 'justify-end p-0' : ''} ${backdropClassName}`.trim()}
       onPointerDown={(e) => backdropGuard.onPointerDown(e)}
       onPointerUp={(e) => backdropGuard.onPointerUp(e)}
@@ -1183,17 +1201,20 @@ function ModalDialog({
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4 shrink-0 dark:border-slate-800">
           <h3 className="font-semibold text-base text-slate-900 dark:text-slate-100 truncate">{title}</h3>
-          {dismissible && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onClose}
-              aria-label={tr('关闭弹窗', 'Close modal')}
-              className="modal-close shrink-0 disabled:opacity-40"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {headerActions}
+            {dismissible && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onClose}
+                aria-label={tr('关闭弹窗', 'Close modal')}
+                className="modal-close shrink-0 disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto overscroll-contain p-6">{children}</div>
         {footer && <div className="shrink-0 border-t border-slate-200 bg-white px-6 py-4 dark:border-slate-800 dark:bg-slate-900">{footer}</div>}

@@ -15,6 +15,7 @@ import (
 	"nomad-deck/internal/backup"
 	"nomad-deck/internal/cron"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/firewall"
 	"nomad-deck/internal/hosts"
 	"nomad-deck/internal/integration"
 	"nomad-deck/internal/jobs"
@@ -35,6 +36,7 @@ type API struct {
 	DB           *db.DB
 	Auth         *auth.Service
 	Hosts        *hosts.Service
+	Firewall     *firewall.Service
 	Proxy        *netx.Manager
 	Ops          *ops.Engine
 	Releases     *release.Provider
@@ -151,6 +153,7 @@ func (a *API) Handler() http.Handler {
 			r.Get("/ssh-keys", a.listSSHKeys)
 			r.Get("/nodes", a.listNodes)
 			r.Get("/nodes/{id}", a.getNode)
+			r.Get("/nodes/{id}/firewall", a.getNodeFirewall)
 			r.Get("/settings", a.getSettings)
 			r.Get("/settings/proxy", a.getProxy)
 			r.Get("/releases/{product}", a.listReleases)
@@ -238,6 +241,11 @@ func (a *API) Handler() http.Handler {
 				r.Post("/nodes/metrics/refresh", a.refreshAllNodeMetrics)
 				r.Post("/nodes/{id}/reset-fingerprint", a.resetNodeFingerprint)
 				r.Post("/nodes/{id}/reset-machine-id", a.resetNodeMachineID)
+				r.Post("/nodes/{id}/firewall/inspect", a.inspectNodeFirewall)
+				r.Post("/nodes/{id}/firewall/preview", a.previewNodeFirewall)
+				r.Put("/nodes/{id}/firewall", a.saveNodeFirewall)
+				r.Post("/nodes/{id}/firewall/sync", a.syncNodeFirewall)
+				r.Post("/nodes/{id}/firewall/disable", a.disableNodeFirewall)
 
 				r.Post("/clusters", a.createCluster)
 				r.Delete("/clusters/{id}", a.deleteCluster)

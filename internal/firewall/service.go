@@ -1,0 +1,874 @@
+package firewall
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"nomad-deck/internal/audit"
+	"nomad-deck/internal/auth"
+	"nomad-deck/internal/db"
+	"nomad-deck/internal/hosts"
+	"nomad-deck/internal/sshx"
+)
+
+// RemoteRunner executes a shell script as root on node n. Overridable in tests.
+type RemoteRunner func(ctx context.Context, n *db.Node, script string) (stdout, stderr string, err error)
+
+// Service manages host firewall policies, custom-firewall detection, control-plane
+// DNS resolution, and SSH rule synchronization.
+type Service struct {
+	DB       *db.DB
+	Hosts    *hosts.Service
+	Audit    *audit.Recorder
+	Log      *slog.Logger
+	Resolver Resolver
+	Runner   RemoteRunner
+
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func (s *Service) nodeLock(nodeID string) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.locks == nil {
+		s.locks = map[string]*sync.Mutex{}
+	}
+	m := s.locks[nodeID]
+	if m == nil {
+		m = &sync.Mutex{}
+		s.locks[nodeID] = m
+	}
+	return m
+}
+
+func (s *Service) runRemote(ctx context.Context, n *db.Node, script string) (string, string, error) {
+	if s.Runner != nil {
+		return s.Runner(ctx, n, script)
+	}
+	if s.Hosts == nil {
+		return "", "", errors.New("主机 SSH 服务未初始化")
+	}
+	rctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	c, err := s.Hosts.Connect(rctx, n)
+	if err != nil {
+		return "", "", &auth.Error{Status: 502, Code: "ssh_failed", Message: "SSH 连接主机失败：" + err.Error()}
+	}
+	res, err := c.Run(rctx, script, sshx.RunOptions{Sudo: true})
+	var stdout, stderr string
+	if res != nil {
+		stdout = string(res.Stdout)
+		stderr = string(res.Stderr)
+	}
+	if err != nil {
+		detail := strings.TrimSpace(stderr)
+		if detail == "" {
+			detail = strings.TrimSpace(stdout)
+		}
+		if detail != "" {
+			return stdout, stderr, fmt.Errorf("%w: %s", err, detail)
+		}
+		return stdout, stderr, err
+	}
+	return stdout, stderr, nil
+}
+
+func (s *Service) loadNodeAndRecord(ctx context.Context, nodeID string) (*db.Node, *db.NodeFirewall, error) {
+	n, err := db.GetNode(ctx, s.DB.Reader, nodeID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil, &auth.Error{Status: 404, Code: "not_found", Message: "主机节点不存在"}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	rec, err := db.GetNodeFirewall(ctx, s.DB.Reader, nodeID)
+	if errors.Is(err, db.ErrNotFound) {
+		rec = db.DefaultNodeFirewall(nodeID)
+	} else if err != nil {
+		return nil, nil, err
+	}
+	return n, rec, nil
+}
+
+// Get returns the stored firewall configuration and sync status for nodeID.
+func (s *Service) Get(ctx context.Context, nodeID string) (*FirewallView, error) {
+	_, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return viewFromRecord(rec, nil), nil
+}
+
+// Inspect connects to the host over SSH, detects available backends, custom
+// firewall conflicts (excluding Docker rules), current runtime state, and SSH source IP.
+func (s *Service) Inspect(ctx context.Context, actor audit.Actor, nodeID string) (*FirewallView, error) {
+	lock := s.nodeLock(nodeID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	inspect, err := s.inspectRemote(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+
+	// Persist detected conflicts so the status stays visible on reload.
+	rec.UpdatedAt = s.DB.Now()
+	if inspect.CustomDetected {
+		rec.ConflictDetailsJSON = mustMarshalJSON(inspect.Conflicts, "[]")
+		rec.LastStatus = StatusBlocked
+		rec.LastError = formatConflictError(inspect.Conflicts)
+	} else {
+		rec.ConflictDetailsJSON = "[]"
+		if rec.LastStatus == StatusBlocked {
+			if rec.Enabled() && inspect.RuntimeBackend != "" {
+				rec.LastStatus = StatusActive
+			} else if !rec.Enabled() {
+				rec.LastStatus = StatusDisabled
+			}
+			rec.LastError = ""
+		}
+		if inspect.RuntimeBackend != "" {
+			rec.ActiveBackend = inspect.RuntimeBackend
+		} else if !rec.Enabled() {
+			rec.ActiveBackend = ""
+		}
+	}
+	if err := db.UpsertNodeFirewall(ctx, s.DB.Writer, rec); err != nil {
+		return nil, err
+	}
+
+	if s.Audit != nil && actor.Name != "" {
+		_ = s.Audit.Record(ctx, nil, audit.Event{
+			Actor:        actor,
+			Action:       "node.firewall_inspect",
+			ResourceType: "node",
+			ResourceID:   n.ID,
+			ResourceName: n.Name,
+			Summary: map[string]any{
+				"custom_detected": inspect.CustomDetected,
+				"docker_only":     inspect.DockerOnly,
+				"runtime_backend": inspect.RuntimeBackend,
+				"conflicts_count": len(inspect.Conflicts),
+			},
+		})
+	}
+	return viewFromRecord(rec, inspect), nil
+}
+
+// Preview resolves rules and renders the nftables/iptables output without touching the host.
+func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshClientIP string, sshPort int, backendHint string) (*PreviewResult, error) {
+	_, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	cache := parseResolveCache(rec.ResolveCacheJSON)
+	plan, _, err := ResolveConfig(ctx, cfg, cache, s.Resolver, s.DB.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	backend := plan.Config.Backend
+	if backend == BackendAuto {
+		if backendHint == BackendIPTables || backendHint == BackendNFT {
+			backend = backendHint
+		} else if rec.ActiveBackend == BackendIPTables || rec.ActiveBackend == BackendNFT {
+			backend = rec.ActiveBackend
+		} else {
+			backend = BackendNFT
+		}
+	}
+
+	var ruleset string
+	if !plan.Config.Enabled() {
+		ruleset = "# INPUT 与 FORWARD 均未启用，保存后不会在目标主机下发规则。"
+	} else if backend == BackendIPTables {
+		ruleset, err = RenderIPTablesPreview(plan)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		ruleset = RenderNFT(plan)
+	}
+
+	lockoutRisk := ""
+	if err := GuardSSHLockout(plan, sshClientIP, sshPort); err != nil {
+		lockoutRisk = err.Error()
+	}
+
+	return &PreviewResult{
+		Backend:     backend,
+		Fingerprint: plan.Fingerprint,
+		Ruleset:     ruleset,
+		Domains:     plan.Domains,
+		Degraded:    plan.Degraded,
+		Warnings:    plan.Warnings,
+		LockoutRisk: lockoutRisk,
+	}, nil
+}
+
+// Save validates, saves, and (when enabled) applies the host firewall rules via SSH.
+// When both INPUT and FORWARD are disabled, it saves the draft and cleans up any
+// active NomadDeck firewall rules on the host.
+func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, req SaveRequest) (*FirewallView, error) {
+	lock := s.nodeLock(nodeID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+
+	normCfg, err := ValidateAndNormalizeConfig(req.Config)
+	if err != nil {
+		return nil, err
+	}
+
+	now := s.DB.Now()
+	prevEnabled := rec.Enabled()
+	prevActiveBackend := rec.ActiveBackend
+
+	// Disabled mode: save draft; clean up remote rules if previously active.
+	if !normCfg.Enabled() {
+		var inspect *InspectResult
+		if prevEnabled || prevActiveBackend != "" {
+			if _, _, err := s.runRemote(ctx, n, RenderCleanupScript("all")); err != nil {
+				return nil, &auth.Error{Status: 502, Code: "firewall_cleanup_failed", Message: "清理远端防火墙规则失败：" + err.Error()}
+			}
+			inspect, _ = s.inspectRemote(ctx, n)
+		}
+		applyConfigToRecord(rec, normCfg)
+		rec.ActiveBackend = ""
+		rec.AppliedFingerprint = ""
+		rec.AppliedSnapshotJSON = "{}"
+		rec.LastStatus = StatusDisabled
+		rec.LastError = ""
+		rec.UpdatedAt = now
+		if err := db.UpsertNodeFirewall(ctx, s.DB.Writer, rec); err != nil {
+			return nil, err
+		}
+		if s.Audit != nil {
+			action := "node.firewall_save"
+			if prevEnabled {
+				action = "node.firewall_disable"
+			}
+			_ = s.Audit.Record(ctx, nil, audit.Event{
+				Actor:        actor,
+				Action:       action,
+				ResourceType: "node",
+				ResourceID:   n.ID,
+				ResourceName: n.Name,
+				Summary: map[string]any{
+					"rules": len(normCfg.Rules),
+				},
+			})
+		}
+		return viewFromRecord(rec, inspect), nil
+	}
+
+	// Enabled mode: inspect remote host first (custom firewall check + backend + SSH source).
+	inspect, err := s.inspectRemote(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	if inspect.CustomDetected {
+		rec.ConflictDetailsJSON = mustMarshalJSON(inspect.Conflicts, "[]")
+		rec.LastStatus = StatusBlocked
+		rec.LastError = formatConflictError(inspect.Conflicts)
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		conflictErr := &auth.Error{
+			Status:  409,
+			Code:    "custom_firewall_conflict",
+			Message: rec.LastError,
+		}
+		if s.Audit != nil {
+			_ = s.Audit.Record(ctx, nil, audit.Event{
+				Actor:        actor,
+				Action:       "node.firewall_apply",
+				ResourceType: "node",
+				ResourceID:   n.ID,
+				ResourceName: n.Name,
+				Summary: map[string]any{
+					"reason":    "custom_firewall_conflict",
+					"conflicts": inspect.Conflicts,
+				},
+				Err: conflictErr,
+			})
+		}
+		return nil, conflictErr
+	}
+
+	backend, err := chooseBackend(normCfg.Backend, inspect)
+	if err != nil {
+		return nil, err
+	}
+
+	prevCache := parseResolveCache(rec.ResolveCacheJSON)
+	plan, nextCache, err := ResolveConfig(ctx, normCfg, prevCache, s.Resolver, now)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := checkEmptyAllowlist(plan, req.ConfirmEmpty); err != nil {
+		return nil, err
+	}
+
+	sshPort := inspect.SSHServerPort
+	if sshPort <= 0 {
+		sshPort = n.SSHPort
+	}
+	if err := GuardSSHLockout(plan, inspect.SSHClientIP, sshPort); err != nil {
+		return nil, err
+	}
+
+	if err := s.applyPlanRemote(ctx, n, backend, plan, inspect); err != nil {
+		rec.LastError = err.Error()
+		rec.LastStatus = StatusError
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return nil, err
+	}
+
+	// Clean up previous backend only AFTER new backend succeeded (zero fail-open window).
+	if inspect.RuntimeBackend != "" && inspect.RuntimeBackend != backend {
+		_, _, _ = s.runRemote(ctx, n, RenderCleanupScript(inspect.RuntimeBackend))
+	}
+
+	snap := SnapshotFromPlan(backend, plan)
+	applyConfigToRecord(rec, normCfg)
+	rec.ActiveBackend = backend
+	rec.ResolveCacheJSON = mustMarshalJSON(nextCache, "{}")
+	rec.AppliedSnapshotJSON = mustMarshalJSON(snap, "{}")
+	rec.AppliedFingerprint = plan.Fingerprint
+	rec.ConflictDetailsJSON = "[]"
+	rec.LastError = ""
+	if plan.Degraded {
+		rec.LastStatus = StatusDegraded
+		rec.LastError = "部分域名本次解析失败，已沿用上次缓存地址"
+	} else {
+		rec.LastStatus = StatusActive
+	}
+	rec.LastSyncAt = now
+	rec.LastAppliedAt = now
+	rec.UpdatedAt = now
+
+	if err := db.UpsertNodeFirewall(ctx, s.DB.Writer, rec); err != nil {
+		return nil, err
+	}
+
+	// Re-inspect lightweight state to reflect fresh runtime info.
+	inspect.RuntimeBackend = backend
+	inspect.RuntimeInput = normCfg.InputEnabled
+	inspect.RuntimeForward = normCfg.ForwardEnabled
+	inspect.RuntimeFingerprint = plan.Fingerprint
+
+	if s.Audit != nil {
+		_ = s.Audit.Record(ctx, nil, audit.Event{
+			Actor:        actor,
+			Action:       "node.firewall_apply",
+			ResourceType: "node",
+			ResourceID:   n.ID,
+			ResourceName: n.Name,
+			Summary: map[string]any{
+				"backend":         backend,
+				"input_enabled":   normCfg.InputEnabled,
+				"forward_enabled": normCfg.ForwardEnabled,
+				"fingerprint":     plan.Fingerprint,
+				"degraded":        plan.Degraded,
+			},
+		})
+	}
+	return viewFromRecord(rec, inspect), nil
+}
+
+// Disable disables both chains and cleans up NomadDeck-managed firewall objects on the host.
+func (s *Service) Disable(ctx context.Context, actor audit.Actor, nodeID string) (*FirewallView, error) {
+	lock := s.nodeLock(nodeID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.runRemote(ctx, n, RenderCleanupScript("all")); err != nil {
+		return nil, &auth.Error{Status: 502, Code: "firewall_cleanup_failed", Message: "清理远端防火墙规则失败：" + err.Error()}
+	}
+	now := s.DB.Now()
+	rec.InputEnabled = false
+	rec.ForwardEnabled = false
+	rec.ActiveBackend = ""
+	rec.AppliedFingerprint = ""
+	rec.AppliedSnapshotJSON = "{}"
+	rec.LastStatus = StatusDisabled
+	rec.LastError = ""
+	rec.UpdatedAt = now
+	if err := db.UpsertNodeFirewall(ctx, s.DB.Writer, rec); err != nil {
+		return nil, err
+	}
+	inspect, _ := s.inspectRemote(ctx, n)
+	if s.Audit != nil {
+		_ = s.Audit.Record(ctx, nil, audit.Event{
+			Actor:        actor,
+			Action:       "node.firewall_disable",
+			ResourceType: "node",
+			ResourceID:   n.ID,
+			ResourceName: n.Name,
+		})
+	}
+	return viewFromRecord(rec, inspect), nil
+}
+
+// SyncNode resolves domains for nodeID and applies updates via SSH only when
+// resolved IPs changed, remote rules were lost (e.g. host reboot), or force=true.
+func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string, force bool) (*SyncResult, error) {
+	lock := s.nodeLock(nodeID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	out := &SyncResult{NodeID: n.ID, NodeName: n.Name}
+	if !rec.Enabled() {
+		out.Summary = "未启用防火墙，已跳过"
+		out.View = viewFromRecord(rec, nil)
+		return out, nil
+	}
+
+	now := s.DB.Now()
+	cfg := configFromRecord(rec)
+	prevCache := parseResolveCache(rec.ResolveCacheJSON)
+	prevSnap := parseAppliedSnapshot(rec.AppliedSnapshotJSON)
+
+	plan, nextCache, err := ResolveConfig(ctx, cfg, prevCache, s.Resolver, now)
+	if err != nil {
+		rec.LastStatus = StatusError
+		rec.LastError = err.Error()
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return out, err
+	}
+	out.Degraded = plan.Degraded
+
+	if err := checkEmptyAllowlist(plan, false); err != nil {
+		rec.LastStatus = StatusError
+		rec.LastError = err.Error()
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return out, err
+	}
+
+	inspect, err := s.inspectRemote(ctx, n)
+	if err != nil {
+		rec.LastStatus = StatusError
+		rec.LastError = err.Error()
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return out, err
+	}
+
+	if inspect.CustomDetected {
+		out.Blocked = true
+		rec.ConflictDetailsJSON = mustMarshalJSON(inspect.Conflicts, "[]")
+		rec.LastStatus = StatusBlocked
+		rec.LastError = formatConflictError(inspect.Conflicts)
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		out.Summary = rec.LastError
+		out.View = viewFromRecord(rec, inspect)
+		return out, &auth.Error{Status: 409, Code: "custom_firewall_conflict", Message: rec.LastError}
+	}
+
+	backend, err := chooseBackend(cfg.Backend, inspect)
+	if err != nil {
+		rec.LastStatus = StatusError
+		rec.LastError = err.Error()
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return out, err
+	}
+
+	remoteMissing := inspect.RuntimeBackend == "" ||
+		(cfg.InputEnabled && !inspect.RuntimeInput) ||
+		(cfg.ForwardEnabled && !inspect.RuntimeForward)
+	fingerprintChanged := plan.Fingerprint != rec.AppliedFingerprint ||
+		inspect.RuntimeFingerprint != plan.Fingerprint ||
+		inspect.RuntimeBackend != backend
+
+	if !force && !remoteMissing && !fingerprintChanged {
+		rec.ResolveCacheJSON = mustMarshalJSON(nextCache, "{}")
+		rec.ConflictDetailsJSON = "[]"
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		if plan.Degraded {
+			rec.LastStatus = StatusDegraded
+			rec.LastError = "部分域名本次解析失败，已沿用上次缓存地址"
+		} else {
+			rec.LastStatus = StatusActive
+			rec.LastError = ""
+		}
+		if err := db.UpsertNodeFirewall(ctx, s.DB.Writer, rec); err != nil {
+			return out, err
+		}
+		out.Summary = "解析结果与远端规则均无变化"
+		out.View = viewFromRecord(rec, inspect)
+		return out, nil
+	}
+
+	sshPort := inspect.SSHServerPort
+	if sshPort <= 0 {
+		sshPort = n.SSHPort
+	}
+	if err := GuardSSHLockout(plan, inspect.SSHClientIP, sshPort); err != nil {
+		rec.LastStatus = StatusError
+		rec.LastError = err.Error()
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return out, err
+	}
+
+	if err := s.applyPlanRemote(ctx, n, backend, plan, inspect); err != nil {
+		rec.LastStatus = StatusError
+		rec.LastError = err.Error()
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return out, err
+	}
+	if inspect.RuntimeBackend != "" && inspect.RuntimeBackend != backend {
+		_, _, _ = s.runRemote(ctx, n, RenderCleanupScript(inspect.RuntimeBackend))
+	}
+
+	snap := SnapshotFromPlan(backend, plan)
+	added4, rem4, added6, rem6 := DiffSnapshotIPs(prevSnap, snap)
+	out.Changed = true
+	out.Recovered = remoteMissing && plan.Fingerprint == rec.AppliedFingerprint
+	out.AddedV4, out.RemovedV4, out.AddedV6, out.RemovedV6 = added4, rem4, added6, rem6
+
+	rec.ActiveBackend = backend
+	rec.ResolveCacheJSON = mustMarshalJSON(nextCache, "{}")
+	rec.AppliedSnapshotJSON = mustMarshalJSON(snap, "{}")
+	rec.AppliedFingerprint = plan.Fingerprint
+	rec.ConflictDetailsJSON = "[]"
+	rec.LastSyncAt = now
+	rec.LastAppliedAt = now
+	rec.UpdatedAt = now
+	if plan.Degraded {
+		rec.LastStatus = StatusDegraded
+		rec.LastError = "部分域名本次解析失败，已沿用上次缓存地址"
+	} else {
+		rec.LastStatus = StatusActive
+		rec.LastError = ""
+	}
+	if err := db.UpsertNodeFirewall(ctx, s.DB.Writer, rec); err != nil {
+		return out, err
+	}
+
+	inspect.RuntimeBackend = backend
+	inspect.RuntimeInput = cfg.InputEnabled
+	inspect.RuntimeForward = cfg.ForwardEnabled
+	inspect.RuntimeFingerprint = plan.Fingerprint
+
+	switch {
+	case out.Recovered:
+		out.Summary = fmt.Sprintf("检测到远端规则缺失（可能已重启），已自动恢复（%s）", backend)
+	case len(added4)+len(rem4)+len(added6)+len(rem6) > 0:
+		out.Summary = fmt.Sprintf("解析地址有变动并已下发（IPv4 +%d/-%d，IPv6 +%d/-%d，后端 %s）",
+			len(added4), len(rem4), len(added6), len(rem6), backend)
+	default:
+		out.Summary = fmt.Sprintf("防火墙规则已同步（后端 %s）", backend)
+	}
+
+	if s.Audit != nil {
+		_ = s.Audit.Record(ctx, nil, audit.Event{
+			Actor:        actor,
+			Action:       "node.firewall_sync",
+			ResourceType: "node",
+			ResourceID:   n.ID,
+			ResourceName: n.Name,
+			Summary: map[string]any{
+				"backend":    backend,
+				"recovered":  out.Recovered,
+				"added_v4":   added4,
+				"removed_v4": rem4,
+				"added_v6":   added6,
+				"removed_v6": rem6,
+				"degraded":   plan.Degraded,
+			},
+		})
+	}
+	out.View = viewFromRecord(rec, inspect)
+	return out, nil
+}
+
+// SyncAllEnabled iterates all hosts with enabled firewall configs and syncs them.
+// Used by the built-in global cron job `host_firewall_sync`.
+func (s *Service) SyncAllEnabled(ctx context.Context, logf func(format string, args ...any)) (int, int, int, error) {
+	items, err := db.ListEnabledNodeFirewalls(ctx, s.DB.Reader)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if len(items) == 0 {
+		return 0, 0, 0, nil
+	}
+	actor := audit.ActorCron
+	var updated, unchanged, failed int
+	var errs []string
+	for _, item := range items {
+		res, syncErr := s.SyncNode(ctx, actor, item.NodeID, false)
+		name := item.NodeID
+		if res != nil && res.NodeName != "" {
+			name = res.NodeName
+		}
+		if syncErr != nil {
+			failed++
+			errs = append(errs, fmt.Sprintf("%s: %s", name, syncErr.Error()))
+			if logf != nil {
+				logf("✕ %s: %s", name, syncErr.Error())
+			}
+			continue
+		}
+		if res.Changed {
+			updated++
+			if logf != nil {
+				logf("↻ %s: %s", name, res.Summary)
+				for _, ip := range res.AddedV4 {
+					logf("    + IPv4 %s", ip)
+				}
+				for _, ip := range res.RemovedV4 {
+					logf("    - IPv4 %s", ip)
+				}
+				for _, ip := range res.AddedV6 {
+					logf("    + IPv6 %s", ip)
+				}
+				for _, ip := range res.RemovedV6 {
+					logf("    - IPv6 %s", ip)
+				}
+			}
+		} else {
+			unchanged++
+			if logf != nil {
+				logf("✓ %s: %s", name, res.Summary)
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return updated, unchanged, failed, fmt.Errorf("%s", strings.Join(errs, "；"))
+	}
+	return updated, unchanged, failed, nil
+}
+
+func (s *Service) inspectRemote(ctx context.Context, n *db.Node) (*InspectResult, error) {
+	stdout, _, err := s.runRemote(ctx, n, inspectScript)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInspectOutput(stdout, s.DB.Now()), nil
+}
+
+func (s *Service) applyPlanRemote(ctx context.Context, n *db.Node, backend string, plan *ResolvedPlan, inspect *InspectResult) error {
+	var script string
+	var err error
+	switch backend {
+	case BackendNFT:
+		script = RenderNFTApplyScript(plan)
+	case BackendIPTables:
+		script, err = RenderIPTablesApplyScript(plan, inspect.HasIP6Tables)
+		if err != nil {
+			return err
+		}
+	default:
+		return badRequest("不支持的后端：%q", backend)
+	}
+	if _, _, err := s.runRemote(ctx, n, script); err != nil {
+		return &auth.Error{Status: 502, Code: "firewall_apply_failed", Message: "下发防火墙规则失败：" + err.Error()}
+	}
+	return nil
+}
+
+func chooseBackend(requested string, inspect *InspectResult) (string, error) {
+	switch requested {
+	case "", BackendAuto:
+		if inspect.HasNFT {
+			return BackendNFT, nil
+		}
+		if inspect.HasIPTables && inspect.HasIPSet {
+			return BackendIPTables, nil
+		}
+		return "", badRequest("目标主机未检测到可用防火墙后端（需要 nftables，或 iptables + iptables-restore + ipset）")
+	case BackendNFT:
+		if !inspect.HasNFT {
+			return "", badRequest("目标主机未安装 nft 命令，无法使用 nftables 后端")
+		}
+		return BackendNFT, nil
+	case BackendIPTables:
+		if !inspect.HasIPTables || !inspect.HasIPSet {
+			return "", badRequest("目标主机缺少 iptables / iptables-restore / ipset，无法使用 iptables 后端")
+		}
+		return BackendIPTables, nil
+	default:
+		return "", badRequest("不支持的防火墙后端：%q", requested)
+	}
+}
+
+func checkEmptyAllowlist(plan *ResolvedPlan, confirmEmpty bool) error {
+	if confirmEmpty {
+		return nil
+	}
+	if plan.Config.InputEnabled && plan.Input.IsEmpty() {
+		return &auth.Error{
+			Status:  400,
+			Code:    "empty_allowlist",
+			Message: "拒绝下发：INPUT 链解析后白名单为空（没有任何有效 IP/网段或公开端口），启用将阻断全部入站流量",
+		}
+	}
+	if plan.Config.ForwardEnabled && plan.Forward.IsEmpty() {
+		return &auth.Error{
+			Status:  400,
+			Code:    "empty_allowlist",
+			Message: "拒绝下发：FORWARD 链解析后白名单为空，启用将阻断全部转发流量（如需强制空白名单拦截请勾选确认）",
+		}
+	}
+	return nil
+}
+
+func formatConflictError(conflicts []CustomFirewallConflict) string {
+	if len(conflicts) == 0 {
+		return "检测到目标主机已存在自定义防火墙，已拒绝配置"
+	}
+	parts := make([]string, 0, min(len(conflicts), 3))
+	for i, c := range conflicts {
+		if i >= 3 {
+			break
+		}
+		parts = append(parts, fmt.Sprintf("[%s] %s", c.Source, c.Summary))
+	}
+	more := ""
+	if len(conflicts) > 3 {
+		more = fmt.Sprintf("（另有 %d 项）", len(conflicts)-3)
+	}
+	return "目标主机已存在非 Docker 自定义防火墙，拒绝接管配置：" + strings.Join(parts, "；") + more
+}
+
+func applyConfigToRecord(rec *db.NodeFirewall, cfg Config) {
+	rec.InputEnabled = cfg.InputEnabled
+	rec.ForwardEnabled = cfg.ForwardEnabled
+	rec.Backend = cfg.Backend
+	rec.IPv6Mode = cfg.IPv6Mode
+	rec.ICMPv6AcceptRA = cfg.ICMPv6AcceptRA
+	rec.ICMPv6AcceptMLD = cfg.ICMPv6AcceptMLD
+	rec.ICMPv6AcceptEcho = cfg.ICMPv6AcceptEcho
+	rec.ICMPv6AcceptRedir = cfg.ICMPv6AcceptRedir
+	rec.RulesJSON = mustMarshalJSON(cfg.Rules, "[]")
+}
+
+func configFromRecord(rec *db.NodeFirewall) Config {
+	cfg := DefaultConfig()
+	if rec == nil {
+		return cfg
+	}
+	cfg.InputEnabled = rec.InputEnabled
+	cfg.ForwardEnabled = rec.ForwardEnabled
+	if rec.Backend != "" {
+		cfg.Backend = rec.Backend
+	}
+	if rec.IPv6Mode != "" {
+		cfg.IPv6Mode = rec.IPv6Mode
+	}
+	cfg.ICMPv6AcceptRA = rec.ICMPv6AcceptRA
+	cfg.ICMPv6AcceptMLD = rec.ICMPv6AcceptMLD
+	cfg.ICMPv6AcceptEcho = rec.ICMPv6AcceptEcho
+	cfg.ICMPv6AcceptRedir = rec.ICMPv6AcceptRedir
+	var rules []Rule
+	if json.Unmarshal([]byte(rec.RulesJSON), &rules) == nil && rules != nil {
+		cfg.Rules = rules
+	}
+	return cfg
+}
+
+func parseResolveCache(raw string) ResolveCache {
+	c := ResolveCache{}
+	if strings.TrimSpace(raw) != "" && raw != "{}" {
+		_ = json.Unmarshal([]byte(raw), &c)
+	}
+	return c
+}
+
+func parseAppliedSnapshot(raw string) *AppliedSnapshot {
+	if strings.TrimSpace(raw) == "" || raw == "{}" {
+		return nil
+	}
+	var s AppliedSnapshot
+	if json.Unmarshal([]byte(raw), &s) != nil || s.Fingerprint == "" {
+		return nil
+	}
+	return &s
+}
+
+func parseConflicts(raw string) []CustomFirewallConflict {
+	out := []CustomFirewallConflict{}
+	if strings.TrimSpace(raw) != "" && raw != "[]" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+	return out
+}
+
+func viewFromRecord(rec *db.NodeFirewall, inspect *InspectResult) *FirewallView {
+	cfg := configFromRecord(rec)
+	v := &FirewallView{
+		NodeID:          rec.NodeID,
+		Config:          cfg,
+		ActiveBackend:   rec.ActiveBackend,
+		Status:          rec.LastStatus,
+		LastError:       rec.LastError,
+		Conflicts:       parseConflicts(rec.ConflictDetailsJSON),
+		ResolveCache:    parseResolveCache(rec.ResolveCacheJSON),
+		AppliedSnapshot: parseAppliedSnapshot(rec.AppliedSnapshotJSON),
+		Warnings:        DetectShadowWarnings(cfg.Rules),
+		Inspect:         inspect,
+	}
+	if v.Status == "" {
+		v.Status = StatusDisabled
+	}
+	if v.Warnings == nil {
+		v.Warnings = []ShadowWarning{}
+	}
+	if !rec.LastSyncAt.IsZero() {
+		v.LastSyncAt = db.FormatTime(rec.LastSyncAt)
+	}
+	if !rec.LastAppliedAt.IsZero() {
+		v.LastAppliedAt = db.FormatTime(rec.LastAppliedAt)
+	}
+	if !rec.UpdatedAt.IsZero() {
+		v.UpdatedAt = db.FormatTime(rec.UpdatedAt)
+	}
+	return v
+}
+
+func mustMarshalJSON(v any, fallback string) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fallback
+	}
+	return string(b)
+}

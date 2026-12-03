@@ -1,0 +1,1406 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  Info,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+} from 'lucide-react';
+import { apiGet, apiPost, apiPut, fmtTime } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
+import { useToast } from './Toast';
+import { useConfirm } from './ConfirmDialog';
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorAlert,
+  Input,
+  LoadingState,
+  Modal,
+  Select,
+} from './UI';
+
+export type FirewallChain = 'input' | 'forward';
+
+export interface FirewallRule {
+  id: string;
+  chain: FirewallChain;
+  src: string;
+  proto?: string;
+  dport?: string;
+  family?: 'both' | 'v4only' | 'v6only';
+  v6_prefix?: number;
+  comment?: string;
+  enabled: boolean;
+}
+
+export interface FirewallConfig {
+  input_enabled: boolean;
+  forward_enabled: boolean;
+  backend: 'auto' | 'nft' | 'iptables';
+  ipv6_mode: 'on' | 'off';
+  icmpv6_accept_ra: boolean;
+  icmpv6_accept_mld: boolean;
+  icmpv6_accept_echo: boolean;
+  icmpv6_accept_redirect: boolean;
+  rules: FirewallRule[];
+}
+
+interface ResolvedDomainEntry {
+  v4?: string[];
+  v6?: string[];
+  updated_at?: string;
+}
+
+interface DomainResolutionInfo {
+  domain: string;
+  v4?: string[];
+  v6?: string[];
+  used_cache?: boolean;
+  error?: string;
+  updated_at?: string;
+}
+
+interface ShadowWarning {
+  chain: string;
+  src: string;
+  message: string;
+}
+
+interface CustomFirewallConflict {
+  kind: string;
+  source: string;
+  summary: string;
+}
+
+interface InspectResult {
+  supported_backends?: string[];
+  recommended_backend?: string;
+  has_nft?: boolean;
+  has_iptables?: boolean;
+  has_ip6tables?: boolean;
+  has_ipset?: boolean;
+  docker_present?: boolean;
+  docker_only?: boolean;
+  custom_detected?: boolean;
+  conflicts?: CustomFirewallConflict[];
+  runtime_backend?: string;
+  runtime_input?: boolean;
+  runtime_forward?: boolean;
+  runtime_fingerprint?: string;
+  ssh_client_ip?: string;
+  ssh_server_port?: number;
+  inspected_at?: string;
+}
+
+interface AppliedSnapshot {
+  backend: string;
+  fingerprint: string;
+  domains?: Record<string, DomainResolutionInfo>;
+}
+
+interface FirewallView {
+  node_id: string;
+  config: FirewallConfig;
+  active_backend: string;
+  status: string;
+  last_error: string;
+  conflicts: CustomFirewallConflict[];
+  resolve_cache: Record<string, ResolvedDomainEntry>;
+  applied_snapshot?: AppliedSnapshot;
+  warnings: ShadowWarning[];
+  last_sync_at?: string;
+  last_applied_at?: string;
+  updated_at?: string;
+  inspect?: InspectResult;
+}
+
+interface PreviewResult {
+  backend: string;
+  fingerprint: string;
+  ruleset: string;
+  domains: Record<string, DomainResolutionInfo>;
+  degraded: boolean;
+  warnings: ShadowWarning[];
+  lockout_risk?: string;
+}
+
+const DEFAULT_CONFIG: FirewallConfig = {
+  input_enabled: false,
+  forward_enabled: false,
+  backend: 'auto',
+  ipv6_mode: 'on',
+  icmpv6_accept_ra: true,
+  icmpv6_accept_mld: true,
+  icmpv6_accept_echo: false,
+  icmpv6_accept_redirect: false,
+  rules: [],
+};
+
+function isDomainLiteral(raw: string): boolean {
+  const s = raw.trim().toLowerCase().replace(/\.$/, '');
+  if (!s || s.includes('/') || s.includes(':')) return false;
+  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(s)) return false;
+  return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(s);
+}
+
+function makeClientRuleId(): string {
+  return `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function cloneConfig(cfg?: FirewallConfig | null): FirewallConfig {
+  const src = cfg || DEFAULT_CONFIG;
+  return {
+    input_enabled: Boolean(src.input_enabled),
+    forward_enabled: Boolean(src.forward_enabled),
+    backend: src.backend || 'auto',
+    ipv6_mode: src.ipv6_mode || 'on',
+    icmpv6_accept_ra: src.icmpv6_accept_ra !== false,
+    icmpv6_accept_mld: src.icmpv6_accept_mld !== false,
+    icmpv6_accept_echo: Boolean(src.icmpv6_accept_echo),
+    icmpv6_accept_redirect: Boolean(src.icmpv6_accept_redirect),
+    rules: Array.isArray(src.rules)
+      ? src.rules.map((r) => ({
+          id: r.id || makeClientRuleId(),
+          chain: r.chain === 'forward' ? 'forward' : 'input',
+          src: r.src || '',
+          proto: r.proto || '',
+          dport: r.dport || '',
+          family: r.family || 'both',
+          v6_prefix: r.v6_prefix || 0,
+          comment: r.comment || '',
+          enabled: r.enabled !== false,
+        }))
+      : [],
+  };
+}
+
+function backendLabel(backend: string | undefined, tr: (zh: string, en: string) => string): string {
+  switch (backend) {
+    case 'nft':
+      return 'nftables';
+    case 'iptables':
+      return 'iptables + ipset';
+    case 'auto':
+      return tr('自动（优先 nftables）', 'Auto (prefer nftables)');
+    default:
+      return '-';
+  }
+}
+
+export function HostFirewallTab({
+  node,
+  onStatusChange,
+}: {
+  node: { id: string; name: string; status?: string; ssh_port?: number };
+  onStatusChange?: (status: string) => void;
+}) {
+  const { isAdmin } = useAuth();
+  const { locale, tr } = useI18n();
+  const toast = useToast();
+  const askConfirm = useConfirm();
+
+  const [view, setView] = useState<FirewallView | null>(null);
+  const [draft, setDraft] = useState<FirewallConfig>(DEFAULT_CONFIG);
+  const [loading, setLoading] = useState(true);
+  const [inspecting, setInspecting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [disabling, setDisabling] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [err, setErr] = useState('');
+  const [inspectErr, setInspectErr] = useState('');
+
+  const [activeChainTab, setActiveChainTab] = useState<FirewallChain>('input');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [previewResult, setPreviewResult] = useState<PreviewResult | null>(null);
+
+  // Rule add/edit modal state
+  const [ruleModalOpen, setRuleModalOpen] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [ruleForm, setRuleForm] = useState<{
+    chain: FirewallChain;
+    src: string;
+    proto: '' | 'tcp' | 'udp';
+    dport: string;
+    family: 'both' | 'v4only' | 'v6only';
+    v6_prefix: string;
+    comment: string;
+    enabled: boolean;
+  }>({
+    chain: 'input',
+    src: '',
+    proto: '',
+    dport: '',
+    family: 'both',
+    v6_prefix: '',
+    comment: '',
+    enabled: true,
+  });
+  const [ruleFormErr, setRuleFormErr] = useState('');
+
+  const applyView = useCallback(
+    (fw: FirewallView, resetDraft: boolean) => {
+      setView(fw);
+      onStatusChange?.(fw.status || 'disabled');
+      if (resetDraft) {
+        setDraft(cloneConfig(fw.config));
+      }
+    },
+    [onStatusChange],
+  );
+
+  const runInspect = useCallback(
+    async (opts?: { silent?: boolean; resetDraft?: boolean }) => {
+      if (!isAdmin) return;
+      setInspecting(true);
+      setInspectErr('');
+      try {
+        const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/inspect`, {});
+        if (res.firewall) {
+          applyView(res.firewall, Boolean(opts?.resetDraft));
+        }
+        if (!opts?.silent) {
+          if (res.firewall?.inspect?.custom_detected) {
+            toast.error(
+              tr('检测到该主机存在自定义防火墙，已拒绝接管', 'Custom firewall detected on host; management refused'),
+              { position: 'top-right', durationMs: 5000 },
+            );
+          } else {
+            toast.success(tr('主机防火墙环境检测完成', 'Host firewall environment inspected'), { position: 'top-right' });
+          }
+        }
+      } catch (ex: any) {
+        const msg = ex?.message || tr('防火墙环境检测失败', 'Firewall inspection failed');
+        setInspectErr(msg);
+        if (!opts?.silent) {
+          toast.error(msg, { position: 'top-right', durationMs: 5000 });
+        }
+      } finally {
+        setInspecting(false);
+      }
+    },
+    [applyView, isAdmin, node.id, toast, tr],
+  );
+
+  const loadFirewall = useCallback(async () => {
+    setLoading(true);
+    setErr('');
+    setInspectErr('');
+    try {
+      const res = await apiGet(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall`);
+      if (res.firewall) {
+        applyView(res.firewall, true);
+      }
+    } catch (ex: any) {
+      setErr(ex?.message || tr('加载防火墙配置失败', 'Failed to load firewall settings'));
+    } finally {
+      setLoading(false);
+    }
+  }, [applyView, node.id, tr]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      await loadFirewall();
+      if (active && isAdmin && node.status === 'online') {
+        await runInspect({ silent: true, resetDraft: false });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, loadFirewall, node.status, runInspect]);
+
+  const isDirty = useMemo(() => {
+    if (!view) return false;
+    return JSON.stringify(draft) !== JSON.stringify(cloneConfig(view.config));
+  }, [draft, view]);
+
+  const inputRules = useMemo(() => draft.rules.filter((r) => r.chain === 'input'), [draft.rules]);
+  const forwardRules = useMemo(() => draft.rules.filter((r) => r.chain === 'forward'), [draft.rules]);
+  const visibleRules = activeChainTab === 'input' ? inputRules : forwardRules;
+
+  const conflicts = view?.inspect?.conflicts?.length
+    ? view.inspect.conflicts
+    : view?.conflicts || [];
+  const hasConflict = Boolean(view?.inspect?.custom_detected || conflicts.length > 0);
+  const sshClientIP = view?.inspect?.ssh_client_ip || '';
+  const sshServerPort = view?.inspect?.ssh_server_port || node.ssh_port || 22;
+
+  const controlPlaneCovered = useMemo(() => {
+    if (!sshClientIP) return false;
+    return inputRules.some(
+      (r) =>
+        r.enabled &&
+        ((r.src === sshClientIP && (!r.proto || (r.proto === 'tcp' && (!r.dport || r.dport.split(',').includes(String(sshServerPort)))))) ||
+          (r.src === '' && r.proto === 'tcp' && (r.dport || '').split(',').includes(String(sshServerPort)))),
+    );
+  }, [inputRules, sshClientIP, sshServerPort]);
+
+  const addControlPlaneRule = () => {
+    if (!sshClientIP) return;
+    const newRule: FirewallRule = {
+      id: makeClientRuleId(),
+      chain: 'input',
+      src: sshClientIP,
+      proto: 'tcp',
+      dport: String(sshServerPort),
+      family: 'both',
+      v6_prefix: 0,
+      comment: tr('NomadDeck 控制面 SSH', 'NomadDeck Control Plane SSH'),
+      enabled: true,
+    };
+    setDraft((prev) => ({ ...prev, rules: [newRule, ...prev.rules] }));
+    setActiveChainTab('input');
+    toast.success(
+      tr(`已将控制面来源 ${sshClientIP} (tcp/${sshServerPort}) 加入 INPUT 规则草稿`, `Added control plane ${sshClientIP} (tcp/${sshServerPort}) to INPUT draft`),
+      { position: 'top-right' },
+    );
+  };
+
+  const openAddRule = (chain: FirewallChain) => {
+    setEditingRuleId(null);
+    setRuleForm({
+      chain,
+      src: '',
+      proto: '',
+      dport: '',
+      family: 'both',
+      v6_prefix: '',
+      comment: '',
+      enabled: true,
+    });
+    setRuleFormErr('');
+    setRuleModalOpen(true);
+  };
+
+  const openEditRule = (rule: FirewallRule) => {
+    setEditingRuleId(rule.id);
+    setRuleForm({
+      chain: rule.chain,
+      src: rule.src || '',
+      proto: (rule.proto === 'tcp' || rule.proto === 'udp' ? rule.proto : '') as '' | 'tcp' | 'udp',
+      dport: rule.dport || '',
+      family: rule.family || 'both',
+      v6_prefix: rule.v6_prefix ? String(rule.v6_prefix) : '',
+      comment: rule.comment || '',
+      enabled: rule.enabled,
+    });
+    setRuleFormErr('');
+    setRuleModalOpen(true);
+  };
+
+  const submitRuleForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRuleFormErr('');
+    const src = ruleForm.src.trim();
+    const proto = ruleForm.proto;
+    const dport = ruleForm.dport.trim();
+
+    if (!src && (!proto || !dport)) {
+      setRuleFormErr(tr('来源留空（公开端口）时，必须选择协议并填写目的端口。', 'Protocol and destination port are required for public port rules.'));
+      return;
+    }
+    if ((proto && !dport) || (!proto && dport)) {
+      setRuleFormErr(tr('协议与目的端口必须成对填写。', 'Protocol and destination port must be specified together.'));
+      return;
+    }
+
+    let v6PrefixNum = 0;
+    if (ruleForm.v6_prefix.trim()) {
+      const n = Number(ruleForm.v6_prefix.trim());
+      if (!Number.isInteger(n) || n < 1 || n > 128) {
+        setRuleFormErr(tr('IPv6 前缀长度需为 1～128 的整数。', 'IPv6 prefix length must be an integer between 1 and 128.'));
+        return;
+      }
+      if (!isDomainLiteral(src)) {
+        setRuleFormErr(tr('IPv6 前缀收敛仅适用于域名来源，静态网段请直接填写 CIDR。', 'IPv6 prefix masking only applies to domain sources.'));
+        return;
+      }
+      if (ruleForm.family === 'v4only') {
+        setRuleFormErr(tr('仅 IPv4（v4only）不能与 IPv6 前缀收敛同时设置。', 'v4only cannot be combined with IPv6 prefix masking.'));
+        return;
+      }
+      v6PrefixNum = n;
+    }
+
+    const nextRule: FirewallRule = {
+      id: editingRuleId || makeClientRuleId(),
+      chain: ruleForm.chain,
+      src,
+      proto: proto || '',
+      dport: proto ? dport : '',
+      family: src ? ruleForm.family : 'both',
+      v6_prefix: v6PrefixNum,
+      comment: ruleForm.comment.trim(),
+      enabled: ruleForm.enabled,
+    };
+
+    setDraft((prev) => {
+      if (editingRuleId) {
+        return {
+          ...prev,
+          rules: prev.rules.map((r) => (r.id === editingRuleId ? nextRule : r)),
+        };
+      }
+      return {
+        ...prev,
+        rules: [...prev.rules, nextRule],
+      };
+    });
+    setRuleModalOpen(false);
+  };
+
+  const toggleRuleEnabled = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      rules: prev.rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)),
+    }));
+  };
+
+  const deleteRule = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      rules: prev.rules.filter((r) => r.id !== id),
+    }));
+  };
+
+  const doSave = async (confirmEmpty = false) => {
+    setSaving(true);
+    setErr('');
+    try {
+      const res = await apiPut(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall`, {
+        config: draft,
+        confirm_empty: confirmEmpty,
+      });
+      if (res.firewall) {
+        applyView(res.firewall, true);
+      }
+      const enabledNow = draft.input_enabled || draft.forward_enabled;
+      toast.success(
+        enabledNow
+          ? tr('防火墙配置已保存并下发至主机', 'Firewall rules saved and applied to host')
+          : tr('防火墙配置草稿已保存', 'Firewall draft saved'),
+        { position: 'top-right' },
+      );
+    } catch (ex: any) {
+      if (ex?.code === 'empty_allowlist' && !confirmEmpty) {
+        const ok = await askConfirm(
+          tr(
+            `${ex.message}\n\n确认仍要按空白名单下发吗？（将阻断对应链的所有新流量）`,
+            `${ex.message}\n\nProceed with an empty allowlist anyway?`,
+          ),
+          {
+            title: tr('确认应用空白名单', 'Confirm Empty Allowlist'),
+            confirmText: tr('强制下发', 'Apply Anyway'),
+            danger: true,
+          },
+        );
+        if (ok) {
+          await doSave(true);
+          return;
+        }
+      }
+      setErr(ex?.message || tr('保存防火墙配置失败', 'Failed to save firewall configuration'));
+      if (ex?.code === 'custom_firewall_conflict') {
+        void loadFirewall();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const doPreview = async () => {
+    setPreviewing(true);
+    setErr('');
+    try {
+      const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/preview`, {
+        config: draft,
+        ssh_client_ip: sshClientIP,
+        ssh_server_port: sshServerPort,
+        backend_hint: view?.inspect?.recommended_backend || view?.active_backend || '',
+      });
+      setPreviewResult(res.preview || null);
+    } catch (ex: any) {
+      setErr(ex?.message || tr('预览防火墙规则失败', 'Failed to preview firewall rules'));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const doSync = async () => {
+    setSyncing(true);
+    setErr('');
+    try {
+      const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/sync`, { force: false });
+      if (res.firewall) {
+        applyView(res.firewall, false);
+      }
+      toast.success(res.summary || tr('防火墙同步完成', 'Firewall sync completed'), { position: 'top-right' });
+    } catch (ex: any) {
+      setErr(ex?.message || tr('同步防火墙失败', 'Failed to sync firewall'));
+      if (ex?.code === 'custom_firewall_conflict') {
+        void loadFirewall();
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const doDisable = async () => {
+    const ok = await askConfirm(
+      tr(
+        `确定停用主机「${node.name}」上的 NomadDeck 防火墙并清理所有已下发的防火墙规则吗？（已编写的规则列表会保留在草稿中）`,
+        `Disable NomadDeck firewall on "${node.name}" and remove all managed rules from the host? (Your rules will be kept as a draft.)`,
+      ),
+      {
+        title: tr('停用并清理防火墙', 'Disable & Clean Up Firewall'),
+        confirmText: tr('确认停用', 'Disable'),
+        danger: true,
+      },
+    );
+    if (!ok) return;
+    setDisabling(true);
+    setErr('');
+    try {
+      const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/disable`, {});
+      if (res.firewall) {
+        applyView(res.firewall, true);
+      }
+      toast.success(tr('已停用防火墙并清理远端规则', 'Firewall disabled and remote rules removed'), { position: 'top-right' });
+    } catch (ex: any) {
+      setErr(ex?.message || tr('停用防火墙失败', 'Failed to disable firewall'));
+    } finally {
+      setDisabling(false);
+    }
+  };
+
+  const statusBadge = () => {
+    const st = view?.status || 'disabled';
+    if (st === 'active') {
+      return (
+        <Badge tone="green">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {tr('已生效', 'Active')}
+        </Badge>
+      );
+    }
+    if (st === 'degraded') {
+      return (
+        <Badge tone="amber">
+          <AlertTriangle className="h-3.5 w-3.5" />
+          {tr('已生效（DNS 降级缓存）', 'Active (DNS Fallback)')}
+        </Badge>
+      );
+    }
+    if (st === 'blocked_custom_firewall') {
+      return (
+        <Badge tone="red">
+          <ShieldAlert className="h-3.5 w-3.5" />
+          {tr('已有自定义防火墙（已拒绝）', 'Custom Firewall Blocked')}
+        </Badge>
+      );
+    }
+    if (st === 'error') {
+      return (
+        <Badge tone="red">
+          <ShieldAlert className="h-3.5 w-3.5" />
+          {tr('同步异常', 'Sync Error')}
+        </Badge>
+      );
+    }
+    return (
+      <Badge tone="neutral">
+        <ShieldOff className="h-3.5 w-3.5" />
+        {tr('未启用', 'Disabled')}
+      </Badge>
+    );
+  };
+
+  const getDomainResolved = (src: string): { v4: string[]; v6: string[]; usedCache?: boolean; error?: string } | null => {
+    if (!isDomainLiteral(src)) return null;
+    const key = src.trim().toLowerCase().replace(/\.$/, '');
+    const snap = view?.applied_snapshot?.domains?.[key];
+    if (snap) {
+      return {
+        v4: snap.v4 || [],
+        v6: snap.v6 || [],
+        usedCache: snap.used_cache,
+        error: snap.error,
+      };
+    }
+    const cached = view?.resolve_cache?.[key];
+    if (cached) {
+      return {
+        v4: cached.v4 || [],
+        v6: cached.v6 || [],
+      };
+    }
+    return null;
+  };
+
+  if (loading) {
+    return <LoadingState label={tr('正在加载主机防火墙设置...', 'Loading host firewall settings...')} />;
+  }
+
+  const anyEnabledInDraft = draft.input_enabled || draft.forward_enabled;
+  const anyEnabledInSaved = Boolean(view?.config?.input_enabled || view?.config?.forward_enabled || view?.inspect?.runtime_backend);
+
+  return (
+    <div className="space-y-4">
+      <ErrorAlert message={err} onClose={() => setErr('')} />
+      {inspectErr && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          {tr(`环境探测提示：${inspectErr}`, `Inspection notice: ${inspectErr}`)}
+        </div>
+      )}
+
+      {/* Card 1: Status & Environment */}
+      <Card
+        title={
+          <div className="flex flex-wrap items-center gap-2">
+            <Shield className="h-4 w-4 text-indigo-500" />
+            <span>{tr('防火墙状态与主机环境', 'Firewall Status & Host Environment')}</span>
+            {statusBadge()}
+            {view?.active_backend && (
+              <Badge tone="blue">{backendLabel(view.active_backend, tr)}</Badge>
+            )}
+            {view?.inspect?.docker_only && !hasConflict && (
+              <Badge tone="green">{tr('仅含 Docker 规则（允许接管）', 'Docker Rules Only (Eligible)')}</Badge>
+            )}
+          </div>
+        }
+        actions={
+          isAdmin && (
+            <>
+              <Button size="sm" loading={inspecting} onClick={() => void runInspect({ silent: false, resetDraft: false })}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{tr('环境检测', 'Inspect Host')}</span>
+              </Button>
+              <Button size="sm" loading={previewing} onClick={() => void doPreview()}>
+                <Eye className="h-3.5 w-3.5" />
+                <span>{tr('预览规则', 'Preview Rules')}</span>
+              </Button>
+              {Boolean(view?.config?.input_enabled || view?.config?.forward_enabled) && !hasConflict && (
+                <Button size="sm" loading={syncing} onClick={() => void doSync()}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>{tr('立即同步', 'Sync Now')}</span>
+                </Button>
+              )}
+              {anyEnabledInSaved && (
+                <Button size="sm" variant="danger-outline" loading={disabling} onClick={() => void doDisable()}>
+                  <ShieldOff className="h-3.5 w-3.5" />
+                  <span>{tr('停用并清理', 'Disable & Clean')}</span>
+                </Button>
+              )}
+            </>
+          )
+        }
+      >
+        <div className="space-y-3.5 text-xs">
+          {/* Custom Firewall Conflict Refusal Banner */}
+          {hasConflict && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/90 p-3.5 space-y-2 dark:border-rose-500/35 dark:bg-rose-500/10">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-rose-800 dark:text-rose-200">
+                  <ShieldAlert className="h-4 w-4 shrink-0" />
+                  <span>
+                    {tr(
+                      '检测到目标主机已有非 Docker 自定义防火墙，已拒绝配置和下发规则',
+                      'Existing non-Docker custom firewall detected; configuration and rollout refused',
+                    )}
+                  </span>
+                </div>
+                {isAdmin && (
+                  <Button size="sm" loading={inspecting} onClick={() => void runInspect({ silent: false, resetDraft: false })}>
+                    {tr('清理后重新检测', 'Re-check Host')}
+                  </Button>
+                )}
+              </div>
+              <p className="text-rose-700 dark:text-rose-300 leading-5">
+                {tr(
+                  '为避免与主机原有防火墙策略冲突，NomadDeck 仅接管空白防火墙或仅包含 Docker 自动生成规则的主机。请先在目标主机停用/清理以下冲突项后再重新检测：',
+                  'To avoid conflicting with existing firewall policies, NomadDeck only manages hosts with no custom firewall (Docker auto-generated rules are excluded). Remove or disable the following items first:',
+                )}
+              </p>
+              <ul className="list-disc pl-5 space-y-1 font-mono text-[11px] text-rose-900 dark:text-rose-200">
+                {conflicts.map((c, idx) => (
+                  <li key={idx}>
+                    <span className="font-semibold">[{c.source}]</span> {c.summary}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {view?.last_error && !hasConflict && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              {view.last_error}
+            </div>
+          )}
+
+          {/* Control-plane SSH lockout guard bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+              <Info className="h-4 w-4 shrink-0 text-indigo-500" />
+              <span>
+                {sshClientIP ? (
+                  <>
+                    {tr('当前控制面 SSH 连入来源：', 'Control plane SSH source: ')}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-900 border border-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700">
+                      {sshClientIP} → tcp/{sshServerPort}
+                    </code>
+                    {controlPlaneCovered ? (
+                      <span className="ml-2 inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {tr('已在 INPUT 规则中放行', 'Allowed in INPUT rules')}
+                      </span>
+                    ) : (
+                      <span className="ml-2 text-amber-600 dark:text-amber-400">
+                        {tr('（启用 INPUT 链时必须放行此来源，否则防锁门机制将拒绝下发）', '(Must be allowed when INPUT is enabled to prevent SSH lockout)')}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  tr(
+                    '点击右上角「环境检测」可探测目标主机可用防火墙后端、自定义规则冲突以及控制面 SSH 来源 IP。',
+                    'Click "Inspect Host" to check supported backends, custom firewall conflicts, and control-plane SSH source IP.',
+                  )
+                )}
+              </span>
+            </div>
+            {isAdmin && sshClientIP && !controlPlaneCovered && (
+              <Button size="sm" onClick={addControlPlaneRule}>
+                <Plus className="h-3.5 w-3.5" />
+                <span>{tr('一键加入 INPUT 白名单', 'Add to INPUT Allowlist')}</span>
+              </Button>
+            )}
+          </div>
+
+          {/* Summary metadata grid */}
+          <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">{tr('主机可用后端', 'Available Backends')}</dt>
+              <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">
+                {view?.inspect
+                  ? (view.inspect.supported_backends || []).length > 0
+                    ? (view.inspect.supported_backends || []).map((b) => backendLabel(b, tr)).join(' / ')
+                    : tr('未检测到可用后端', 'None detected')
+                  : tr('待检测', 'Pending inspect')}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">{tr('远端托管运行态', 'Remote Runtime')}</dt>
+              <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
+                {view?.inspect?.runtime_backend ? (
+                  <span className="font-mono">
+                    {backendLabel(view.inspect.runtime_backend, tr)} ·{' '}
+                    {[
+                      view.inspect.runtime_input ? 'INPUT' : '',
+                      view.inspect.runtime_forward ? 'FORWARD' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' + ') || '-'}
+                  </span>
+                ) : (
+                  <span className="text-slate-500">{tr('未挂载规则', 'No active rules')}</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">{tr('最近检测 / 生效', 'Last Sync / Applied')}</dt>
+              <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
+                {view?.last_sync_at ? fmtTime(view.last_sync_at, locale) : '-'}
+                {view?.last_applied_at ? ` / ${fmtTime(view.last_applied_at, locale)}` : ''}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">{tr('域名定期同步与重启恢复', 'Domain Sync & Recovery')}</dt>
+              <dd className="mt-0.5 text-slate-700 dark:text-slate-300">
+                {tr('由全局内置任务驱动 · ', 'Driven by global cron · ')}
+                <Link to="/cron" className="text-indigo-600 hover:underline dark:text-indigo-400">
+                  {tr('查看定时任务 →', 'Open Cron →')}
+                </Link>
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </Card>
+
+      {/* Card 2: Chain Toggles & Peer INPUT / FORWARD Rules */}
+      <Card
+        title={tr('白名单规则配置（INPUT / FORWARD 平级）', 'Allowlist Rules (Peer INPUT & FORWARD)')}
+        description={tr(
+          '两条链相互独立、各自启停；域名由控制面定期解析，仅在地址变动或主机重启规则丢失时通过 SSH 原子刷新。',
+          'Both chains are peers with independent toggles. Domains are resolved periodically by the control plane and pushed via SSH on change or host reboot.',
+        )}
+      >
+        <div className="space-y-4">
+          {/* Independent chain toggles */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div
+              className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                draft.input_enabled
+                  ? 'border-indigo-200 bg-indigo-50/50 dark:border-indigo-500/35 dark:bg-indigo-500/10'
+                  : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/40'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <span>INPUT {tr('链（宿主机入站）', 'Chain (Host Inbound)')}</span>
+                  <Badge tone={draft.input_enabled ? 'green' : 'neutral'}>
+                    {draft.input_enabled ? tr('已开启', 'Enabled') : tr('已关闭', 'Disabled')}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {tr(`已配置 ${inputRules.length} 条规则（启用 ${inputRules.filter((r) => r.enabled).length} 条）`, `${inputRules.length} rules (${inputRules.filter((r) => r.enabled).length} enabled)`)}
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={draft.input_enabled}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, input_enabled: e.target.checked }))}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>{tr('启用', 'Enable')}</span>
+              </label>
+            </div>
+
+            <div
+              className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                draft.forward_enabled
+                  ? 'border-indigo-200 bg-indigo-50/50 dark:border-indigo-500/35 dark:bg-indigo-500/10'
+                  : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/40'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <span>FORWARD {tr('链（转发流量）', 'Chain (Forwarded Traffic)')}</span>
+                  <Badge tone={draft.forward_enabled ? 'green' : 'neutral'}>
+                    {draft.forward_enabled ? tr('已开启', 'Enabled') : tr('已关闭', 'Disabled')}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {tr(`已配置 ${forwardRules.length} 条规则（启用 ${forwardRules.filter((r) => r.enabled).length} 条）`, `${forwardRules.length} rules (${forwardRules.filter((r) => r.enabled).length} enabled)`)}
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={draft.forward_enabled}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, forward_enabled: e.target.checked }))}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>{tr('启用', 'Enable')}</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Sub-tabs for INPUT vs FORWARD rules */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveChainTab('input')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition ${
+                  activeChainTab === 'input'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {tr('INPUT 规则', 'INPUT Rules')} ({inputRules.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveChainTab('forward')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition ${
+                  activeChainTab === 'forward'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {tr('FORWARD 规则', 'FORWARD Rules')} ({forwardRules.length})
+              </button>
+            </div>
+            {isAdmin && (
+              <Button size="sm" variant="primary" onClick={() => openAddRule(activeChainTab)}>
+                <Plus className="h-3.5 w-3.5" />
+                <span>
+                  {activeChainTab === 'input'
+                    ? tr('添加 INPUT 规则', 'Add INPUT Rule')
+                    : tr('添加 FORWARD 规则', 'Add FORWARD Rule')}
+                </span>
+              </Button>
+            )}
+          </div>
+
+          {/* Chain-specific guidance */}
+          {activeChainTab === 'input' ? (
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-300 leading-5">
+              {tr(
+                'INPUT 链管控发往宿主机本机服务（如 SSH、Nomad、Vault）的新入站流量，自动放行回环 lo 与已建立连接（established,related），未命中白名单的新连接将被丢弃。',
+                'INPUT gates new inbound connections to host services (SSH, Nomad, Vault). Loopback and established/related traffic are always allowed; unmatched new connections are dropped.',
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-sky-200/90 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200 leading-5">
+              <div className="font-semibold mb-0.5">{tr('Docker 与容器转发流量提示', 'Docker & Container Forwarding Notice')}</div>
+              {tr(
+                '如需允许外部访问 Docker 映射端口的流量，请在 FORWARD 链中配置，且目的端口需填写容器内实际监听端口（例如 -p 8080:80 应填写 80）。另外，容器主动访问外网也会经过 FORWARD 链，如需允许容器出网，请将容器网段（例如 172.17.0.0/16）作为普通白名单规则加入。',
+                'To allow traffic to Docker published ports, configure rules in FORWARD using the container internal listening port (e.g. 80 for -p 8080:80). Container outbound traffic also traverses FORWARD; add the container subnet (e.g. 172.17.0.0/16) as a regular allowlist rule if containers need outbound access.',
+              )}
+            </div>
+          )}
+
+          {/* Shadow warnings */}
+          {view?.warnings && view.warnings.filter((w) => w.chain === activeChainTab).length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 space-y-1">
+              {view.warnings
+                .filter((w) => w.chain === activeChainTab)
+                .map((w, i) => (
+                  <div key={i} className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{w.message}</span>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {/* Rules table */}
+          {visibleRules.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              {activeChainTab === 'input'
+                ? tr('暂未配置 INPUT 白名单规则。可点击右上角添加域名、IP/CIDR 或公开端口。', 'No INPUT rules yet. Add a domain, IP/CIDR, or public port.')
+                : tr('暂未配置 FORWARD 白名单规则。如无需管控转发/容器流量，可保持 FORWARD 链关闭。', 'No FORWARD rules yet. Leave FORWARD disabled if you do not need forwarding rules.')}
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                <thead className="bg-slate-50/80 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2.5 text-left font-medium w-14">{tr('启用', 'On')}</th>
+                    <th className="px-3 py-2.5 text-left font-medium">{tr('来源（域名 / IP / CIDR）', 'Source (Domain / IP / CIDR)')}</th>
+                    <th className="px-3 py-2.5 text-left font-medium">{tr('协议 / 目的端口', 'Proto / Dest Port')}</th>
+                    <th className="px-3 py-2.5 text-left font-medium">{tr('地址家族 / 前缀', 'Family / Prefix')}</th>
+                    <th className="px-3 py-2.5 text-left font-medium">{tr('备注', 'Comment')}</th>
+                    {isAdmin && <th className="px-3 py-2.5 text-right font-medium w-24">{tr('操作', 'Actions')}</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 bg-white dark:bg-slate-950/30">
+                  {visibleRules.map((r) => {
+                    const domInfo = getDomainResolved(r.src);
+                    return (
+                      <tr key={r.id} className={!r.enabled ? 'opacity-55' : undefined}>
+                        <td className="px-3 py-2.5 align-top">
+                          <input
+                            type="checkbox"
+                            disabled={!isAdmin}
+                            checked={r.enabled}
+                            onChange={() => toggleRuleEnabled(r.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 align-top">
+                          <div className="font-mono text-slate-900 dark:text-slate-100">
+                            {r.src ? r.src : <Badge tone="blue">{tr('任意来源（公开端口）', 'Any Source (Public Port)')}</Badge>}
+                          </div>
+                          {domInfo && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
+                              {domInfo.v4.map((ip) => (
+                                <span
+                                  key={`v4-${ip}`}
+                                  className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                >
+                                  {ip}
+                                </span>
+                              ))}
+                              {domInfo.v6.map((ip) => (
+                                <span
+                                  key={`v6-${ip}`}
+                                  className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                >
+                                  {ip}
+                                </span>
+                              ))}
+                              {domInfo.usedCache && (
+                                <Badge tone="amber">{tr('缓存回退', 'Cached Fallback')}</Badge>
+                              )}
+                              {domInfo.v4.length === 0 && domInfo.v6.length === 0 && (
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  {domInfo.error || tr('待解析', 'Pending DNS')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 align-top font-mono text-slate-800 dark:text-slate-200">
+                          {r.proto && r.dport ? `${r.proto.toUpperCase()} ${r.dport}` : <span className="font-sans text-slate-500">{tr('全部端口', 'All Ports')}</span>}
+                        </td>
+                        <td className="px-3 py-2.5 align-top">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Badge tone="neutral">
+                              {r.family === 'v4only'
+                                ? 'IPv4'
+                                : r.family === 'v6only'
+                                  ? 'IPv6'
+                                  : tr('双栈', 'Dual')}
+                            </Badge>
+                            {r.v6_prefix ? <Badge tone="blue">v6 /{r.v6_prefix}</Badge> : null}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 align-top text-slate-600 dark:text-slate-400 max-w-[220px] truncate" title={r.comment || ''}>
+                          {r.comment || '-'}
+                        </td>
+                        {isAdmin && (
+                          <td className="px-3 py-2.5 align-top text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditRule(r)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                title={tr('编辑规则', 'Edit Rule')}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteRule(r.id)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                                title={tr('删除规则', 'Delete Rule')}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {/* Card 3: Advanced Settings (Collapsible) */}
+      <Card bodyClassName="p-0">
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="flex w-full items-center justify-between px-5 py-3.5 text-left text-sm font-semibold text-slate-900 dark:text-slate-100 hover:bg-slate-50/70 dark:hover:bg-slate-900/40 rounded-2xl transition"
+        >
+          <span>{tr('高级参数（防火墙后端、IPv6 与 ICMPv6）', 'Advanced Settings (Backend, IPv6 & ICMPv6)')}</span>
+          {showAdvanced ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
+        </button>
+        {showAdvanced && (
+          <div className="border-t border-slate-100 dark:border-slate-800/90 p-5 space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {tr('防火墙后端', 'Firewall Backend')}
+                </label>
+                <Select
+                  disabled={!isAdmin}
+                  value={draft.backend}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, backend: e.target.value as FirewallConfig['backend'] }))}
+                >
+                  <option value="auto">{tr('自动选择（优先 nftables，回退 iptables + ipset）', 'Auto (prefer nftables, fallback iptables + ipset)')}</option>
+                  <option value="nft">nftables</option>
+                  <option value="iptables">iptables + ipset</option>
+                </Select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {tr('IPv6 处理模式', 'IPv6 Mode')}
+                </label>
+                <Select
+                  disabled={!isAdmin}
+                  value={draft.ipv6_mode}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, ipv6_mode: e.target.value as 'on' | 'off' }))}
+                >
+                  <option value="on">{tr('开启（放行必要 ICMPv6 及 IPv6 白名单）', 'On (allow essential ICMPv6 & IPv6 allowlist)')}</option>
+                  <option value="off">{tr('关闭（在防火墙层丢弃全部入站 IPv6）', 'Off (drop all IPv6 traffic in firewall)')}</option>
+                </Select>
+              </div>
+            </div>
+
+            {draft.ipv6_mode === 'on' && (
+              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="font-medium text-slate-700 dark:text-slate-300">
+                  {tr('ICMPv6 附加放行项（差错报文与邻居发现 NS/NA 默认放行）', 'Additional ICMPv6 Allowances (Errors & NS/NA always allowed)')}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={draft.icmpv6_accept_ra}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, icmpv6_accept_ra: e.target.checked }))}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>{tr('放行路由通告 RS/RA（SLAAC 自动配置依赖）', 'Accept Router Advertisements (RS/RA)')}</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={draft.icmpv6_accept_mld}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, icmpv6_accept_mld: e.target.checked }))}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>{tr('放行组播监听发现 MLD', 'Accept MLD')}</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={draft.icmpv6_accept_echo}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, icmpv6_accept_echo: e.target.checked }))}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>{tr('放行 ICMPv6 Echo（ping6）', 'Accept ICMPv6 Echo (ping6)')}</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={draft.icmpv6_accept_redirect}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, icmpv6_accept_redirect: e.target.checked }))}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>{tr('放行 ICMPv6 重定向（默认关闭）', 'Accept ICMPv6 Redirect (off by default)')}</span>
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {/* Bottom Save Bar */}
+      {isAdmin && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e3e8f1] bg-white px-5 py-3.5 dark:border-slate-800/90 dark:bg-[#0f172a]/95">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {hasConflict && anyEnabledInDraft
+              ? tr('检测到已有自定义防火墙，已禁止下发启用；清理冲突项并重新检测后可应用。', 'Custom firewall conflict detected; rollout blocked until cleared and re-inspected.')
+              : isDirty
+                ? tr('配置有未保存的改动。', 'You have unsaved changes.')
+                : tr('当前草稿与已保存配置一致。', 'Draft matches saved configuration.')}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {isDirty && (
+              <Button size="sm" onClick={() => view && setDraft(cloneConfig(view.config))}>
+                {tr('放弃改动', 'Discard')}
+              </Button>
+            )}
+            <Button size="sm" loading={previewing} onClick={() => void doPreview()}>
+              <Eye className="h-3.5 w-3.5" />
+              <span>{tr('预览生成规则', 'Preview Ruleset')}</span>
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={saving}
+              disabled={hasConflict && anyEnabledInDraft}
+              onClick={() => void doSave(false)}
+            >
+              <span>
+                {anyEnabledInDraft
+                  ? tr('保存并下发规则', 'Save & Apply Rules')
+                  : anyEnabledInSaved
+                    ? tr('保存并停用防火墙', 'Save & Disable Firewall')
+                    : tr('保存草稿', 'Save Draft')}
+              </span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Rule Modal */}
+      <Modal
+        open={ruleModalOpen}
+        onClose={() => setRuleModalOpen(false)}
+        title={
+          editingRuleId
+            ? tr(`编辑 ${ruleForm.chain.toUpperCase()} 规则`, `Edit ${ruleForm.chain.toUpperCase()} Rule`)
+            : tr(`添加 ${ruleForm.chain.toUpperCase()} 规则`, `Add ${ruleForm.chain.toUpperCase()} Rule`)
+        }
+      >
+        <form onSubmit={submitRuleForm} className="space-y-4 text-xs">
+          <ErrorAlert message={ruleFormErr} onClose={() => setRuleFormErr('')} />
+          <div>
+            <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {tr('来源（域名 / IPv4 / IPv6 / CIDR，留空表示任意来源的公开端口）', 'Source (Domain / IP / CIDR; leave blank for public port)')}
+            </label>
+            <Input
+              value={ruleForm.src}
+              onChange={(e) => setRuleForm((prev) => ({ ...prev, src: e.target.value }))}
+              placeholder="office.example.com / 203.0.113.10 / 172.17.0.0/16"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('协议（留空表示全部端口）', 'Protocol (blank = all ports)')}
+              </label>
+              <Select
+                value={ruleForm.proto}
+                onChange={(e) =>
+                  setRuleForm((prev) => ({
+                    ...prev,
+                    proto: e.target.value as '' | 'tcp' | 'udp',
+                    dport: e.target.value ? prev.dport : '',
+                  }))
+                }
+              >
+                <option value="">{tr('全部端口（不限协议）', 'All Ports (Any Protocol)')}</option>
+                <option value="tcp">TCP</option>
+                <option value="udp">UDP</option>
+              </Select>
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {ruleForm.chain === 'forward'
+                  ? tr('目的端口（Docker 场景填容器内端口）', 'Dest Port (Container port for Docker)')
+                  : tr('目的端口（支持逗号和区间）', 'Dest Port (comma / range supported)')}
+              </label>
+              <Input
+                disabled={!ruleForm.proto}
+                value={ruleForm.dport}
+                onChange={(e) => setRuleForm((prev) => ({ ...prev, dport: e.target.value }))}
+                placeholder="22,443 或 8000-8100"
+              />
+            </div>
+          </div>
+
+          {ruleForm.src.trim() !== '' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {tr('地址家族限定', 'Address Family')}
+                </label>
+                <Select
+                  value={ruleForm.family}
+                  onChange={(e) =>
+                    setRuleForm((prev) => ({
+                      ...prev,
+                      family: e.target.value as 'both' | 'v4only' | 'v6only',
+                      v6_prefix: e.target.value === 'v4only' ? '' : prev.v6_prefix,
+                    }))
+                  }
+                >
+                  <option value="both">{tr('双栈（IPv4 + IPv6）', 'Dual Stack (IPv4 + IPv6)')}</option>
+                  <option value="v4only">{tr('仅 IPv4（v4only）', 'IPv4 Only (v4only)')}</option>
+                  <option value="v6only">{tr('仅 IPv6（v6only）', 'IPv6 Only (v6only)')}</option>
+                </Select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {tr('动态 IPv6 前缀收敛（仅域名，如 64）', 'Dynamic IPv6 Prefix (domain only, e.g. 64)')}
+                </label>
+                <Input
+                  disabled={!isDomainLiteral(ruleForm.src) || ruleForm.family === 'v4only'}
+                  value={ruleForm.v6_prefix}
+                  onChange={(e) => setRuleForm((prev) => ({ ...prev, v6_prefix: e.target.value }))}
+                  placeholder={tr('留空表示 /128 精确匹配', 'Blank = /128 exact match')}
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {tr('备注（可选）', 'Comment (optional)')}
+            </label>
+            <Input
+              value={ruleForm.comment}
+              onChange={(e) => setRuleForm((prev) => ({ ...prev, comment: e.target.value }))}
+              placeholder={tr('例如：办公网出口 / Docker 容器出网', 'e.g. Office egress / Docker bridge')}
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button size="sm" onClick={() => setRuleModalOpen(false)}>
+              {tr('取消', 'Cancel')}
+            </Button>
+            <Button size="sm" variant="primary" type="submit">
+              {editingRuleId ? tr('更新规则', 'Update Rule') : tr('添加到列表', 'Add Rule')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Dry-run Preview Modal */}
+      <Modal
+        open={Boolean(previewResult)}
+        onClose={() => setPreviewResult(null)}
+        title={tr('防火墙规则预览（Dry-run，未修改目标主机）', 'Firewall Ruleset Preview (Dry-run)')}
+        size="lg"
+      >
+        {previewResult && (
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="blue">{backendLabel(previewResult.backend, tr)}</Badge>
+              <Badge tone="neutral">ndfw:{previewResult.fingerprint}</Badge>
+              {previewResult.degraded && (
+                <Badge tone="amber">{tr('存在 DNS 降级（已使用缓存）', 'DNS degraded (cached fallback)')}</Badge>
+              )}
+            </div>
+
+            {previewResult.lockout_risk && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+                {previewResult.lockout_risk}
+              </div>
+            )}
+
+            {Object.keys(previewResult.domains || {}).length > 0 && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5">
+                <div className="font-semibold text-slate-700 dark:text-slate-200">
+                  {tr('控制面域名解析结果', 'Control-Plane DNS Resolution')}
+                </div>
+                {Object.values(previewResult.domains).map((d) => (
+                  <div key={d.domain} className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">{d.domain}</span>
+                    <span className="text-slate-400">→</span>
+                    {[...(d.v4 || []), ...(d.v6 || [])].length > 0 ? (
+                      [...(d.v4 || []), ...(d.v6 || [])].map((ip) => (
+                        <span key={ip} className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
+                          {ip}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-rose-600 dark:text-rose-400">{d.error || tr('无记录', 'No records')}</span>
+                    )}
+                    {d.used_cache && <Badge tone="amber">{tr('缓存', 'Cached')}</Badge>}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <pre className="max-h-[420px] overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-3.5 font-mono text-[11px] leading-5 text-slate-100 dark:border-slate-800">
+              {previewResult.ruleset}
+            </pre>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

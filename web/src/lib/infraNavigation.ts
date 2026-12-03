@@ -1,5 +1,5 @@
 export type InfraTab = 'nodes' | 'keys';
-export type InfraHostTab = 'overview' | 'preflight' | 'identity';
+export type InfraHostTab = 'overview' | 'preflight' | 'identity' | 'firewall';
 
 export function infraListPath(tab: InfraTab = 'nodes'): string {
   return tab === 'keys' ? '/infra?tab=keys' : '/infra';

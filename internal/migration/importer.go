@@ -1051,6 +1051,14 @@ func (m *merger) row(ctx context.Context, table string, row map[string]any) (boo
 		}
 		row[col] = nv
 	}
+	if table == "node_firewalls" {
+		if nid := db.RowString(row, "node_id"); nid != "" {
+			var existing int
+			if m.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM node_firewalls WHERE node_id = ?`, nid).Scan(&existing) == nil && existing > 0 {
+				return false, nil
+			}
+		}
+	}
 	// Rewrite references embedded in JSON columns.
 	for col, keys := range jsonRefs[table] {
 		doc := map[string]any{}

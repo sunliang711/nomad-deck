@@ -626,6 +626,7 @@ func (s *Scheduler) recordExecutionAudit(ctx context.Context, j *db.CronJob, rec
 
 var highFreqRoutineJobs = map[string]bool{
 	"cluster_health_check":    true,
+	"host_firewall_sync":      true,
 	"vault_auto_unseal_watch": true,
 	"system_proxy_check":      true,
 }

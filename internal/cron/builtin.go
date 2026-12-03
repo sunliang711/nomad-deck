@@ -52,6 +52,7 @@ type BuiltinDef struct {
 // Builtins lists the built-in jobs with their default schedules.
 var Builtins = []BuiltinDef{
 	{"cluster_health_check", "主机与集群健康巡检", "定时探测纳管主机在线状态、时钟偏差以及 Nomad / Vault 集群健康情况。", "cron", "*/5 * * * *", 300},
+	{"host_firewall_sync", "主机防火墙域名同步", "定期解析已启用防火墙主机的白名单域名，检测 IP 变动或远端规则缺失时通过 SSH 自动更新。", "cron", "*/5 * * * *", 300},
 	{"cert_expiry_check", "证书临期检查", "巡检集群 mTLS CA 与节点证书剩余有效期，触发仪表盘预警。", "cron", "0 8 * * *", 300},
 	{"vault_token_renew", "Vault 运维 Token 续租", "自动续租 Vault 运维 Token，防止托管运维权限过期。", "cron", "0 */6 * * *", 300},
 	{"vault_auto_unseal_watch", "Vault 自动解封巡检", "巡检已启用自动解封的 Vault 节点并在重启密封后自动解封。", "cron", "*/2 * * * *", 300},
@@ -111,11 +112,28 @@ type Platform struct {
 	ValidateBackupSelection func(context.Context, *migration.Selection) error
 	// SelfUpdateCheck queries the latest release.
 	SelfUpdateCheck func(ctx context.Context) (string, error)
+	// FirewallSync resolves domain rules and syncs all enabled host firewalls.
+	FirewallSync func(ctx context.Context, logf func(string, ...any)) (updated, unchanged, failed int, err error)
 }
 
 // Install registers the built-in handlers and custom job types.
 func (s *Scheduler) Install(p *Platform) {
 	s.Register("cluster_health_check", p.healthCheck(s))
+	s.Register("host_firewall_sync", func(ctx context.Context, r *Run) (string, error) {
+		if p.FirewallSync == nil {
+			return "", Skip("主机防火墙模块未启用")
+		}
+		updated, unchanged, failed, err := p.FirewallSync(ctx, r.Logf)
+		total := updated + unchanged + failed
+		if total == 0 && err == nil {
+			return "", Skip("尚无已启用防火墙的主机")
+		}
+		summary := fmt.Sprintf("检查 %d 台主机（更新 %d，无变化 %d，异常 %d）", total, updated, unchanged, failed)
+		if err != nil {
+			return summary, err
+		}
+		return summary, nil
+	})
 	s.Register("cert_expiry_check", p.certCheck(s))
 	s.Register("vault_token_renew", func(ctx context.Context, r *Run) (string, error) {
 		if p.Vault == nil {

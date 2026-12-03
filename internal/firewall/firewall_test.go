@@ -1,0 +1,591 @@
+package firewall
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"nomad-deck/internal/audit"
+	"nomad-deck/internal/auth"
+	"nomad-deck/internal/db"
+)
+
+type stubResolver struct {
+	v4 map[string][]string
+	v6 map[string][]string
+	e4 map[string]error
+	e6 map[string]error
+}
+
+func (r *stubResolver) LookupIP(_ context.Context, network, host string) ([]net.IP, error) {
+	if network == "ip4" {
+		if err := r.e4[host]; err != nil {
+			return nil, err
+		}
+		var out []net.IP
+		for _, s := range r.v4[host] {
+			out = append(out, net.ParseIP(s))
+		}
+		if len(out) == 0 {
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		}
+		return out, nil
+	}
+	if err := r.e6[host]; err != nil {
+		return nil, err
+	}
+	var out []net.IP
+	for _, s := range r.v6[host] {
+		out = append(out, net.ParseIP(s))
+	}
+	if len(out) == 0 {
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	return out, nil
+}
+
+func TestRuleValidation(t *testing.T) {
+	valid := Config{
+		InputEnabled: true,
+		Backend:      BackendAuto,
+		IPv6Mode:     IPv6ModeOn,
+		Rules: []Rule{
+			{Chain: ChainInput, Src: "Office.Example.COM.", Enabled: true},
+			{Chain: ChainInput, Src: "203.0.113.10", Proto: "tcp", Dport: "443,22,8000-8002,8003", Enabled: true},
+			{Chain: ChainInput, Src: "home.example.com", Proto: "tcp", Dport: "22", V6Prefix: 64, Enabled: true},
+			{Chain: ChainInput, Src: "", Proto: "udp", Dport: "51820", Enabled: true},
+			{Chain: ChainForward, Src: "172.17.0.0/16", Enabled: true},
+			{Chain: ChainForward, Src: "", Proto: "tcp", Dport: "80", Enabled: true},
+		},
+	}
+	got, err := ValidateAndNormalizeConfig(valid)
+	if err != nil {
+		t.Fatalf("expected valid config, got error: %v", err)
+	}
+	if got.Rules[0].Src != "office.example.com" {
+		t.Fatalf("domain not normalized: %q", got.Rules[0].Src)
+	}
+	if got.Rules[1].Dport != "22,443,8000-8003" {
+		t.Fatalf("port spec not canonicalized: %q", got.Rules[1].Dport)
+	}
+
+	invalidCases := []struct {
+		name string
+		rule Rule
+	}{
+		{"zero v4 cidr", Rule{Chain: ChainInput, Src: "0.0.0.0/0", Enabled: true}},
+		{"zero v6 cidr", Rule{Chain: ChainInput, Src: "::/0", Enabled: true}},
+		{"malformed v6 triple colon", Rule{Chain: ChainInput, Src: "2001:db8:::1", Enabled: true}},
+		{"malformed v6 leading colon", Rule{Chain: ChainInput, Src: ":2001:db8::1", Enabled: true}},
+		{"v4only on ipv6", Rule{Chain: ChainInput, Src: "2001:db8::1", Family: FamilyV4Only, Enabled: true}},
+		{"v6only on ipv4", Rule{Chain: ChainInput, Src: "10.0.0.1", Family: FamilyV6Only, Enabled: true}},
+		{"v6prefix on static ip", Rule{Chain: ChainInput, Src: "2001:db8::1", V6Prefix: 64, Enabled: true}},
+		{"v6prefix with v4only", Rule{Chain: ChainInput, Src: "example.com", Family: FamilyV4Only, V6Prefix: 64, Enabled: true}},
+		{"public port missing dport", Rule{Chain: ChainInput, Src: "", Proto: "tcp", Enabled: true}},
+		{"public port with v4only", Rule{Chain: ChainInput, Src: "", Proto: "tcp", Dport: "443", Family: FamilyV4Only, Enabled: true}},
+		{"proto without dport", Rule{Chain: ChainInput, Src: "10.0.0.1", Proto: "tcp", Enabled: true}},
+		{"dport without proto", Rule{Chain: ChainInput, Src: "10.0.0.1", Dport: "22", Enabled: true}},
+		{"reversed port range", Rule{Chain: ChainInput, Src: "10.0.0.1", Proto: "tcp", Dport: "100-50", Enabled: true}},
+		{"invalid chain", Rule{Chain: "output", Src: "10.0.0.1", Enabled: true}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ValidateAndNormalizeRule(tc.rule, 1); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestPruneAndShadowWarnings(t *testing.T) {
+	in := []netip.Prefix{
+		netip.MustParsePrefix("192.168.1.10/32"),
+		netip.MustParsePrefix("192.168.1.0/24"),
+		netip.MustParsePrefix("192.168.1.128/25"),
+		netip.MustParsePrefix("10.0.0.1/32"),
+	}
+	pruned := PruneCoveredPrefixes(in)
+	if len(pruned) != 2 || pruned[0].String() != "10.0.0.1/32" || pruned[1].String() != "192.168.1.0/24" {
+		t.Fatalf("unexpected pruned prefixes: %v", pruned)
+	}
+
+	rules := []Rule{
+		{Chain: ChainInput, Src: "office.example.com", Family: FamilyV4Only, Enabled: true},
+		{Chain: ChainInput, Src: "office.example.com", Proto: "tcp", Dport: "22", Family: FamilyBoth, Enabled: true},
+		{Chain: ChainInput, Src: "other.example.com", Family: FamilyV4Only, Enabled: true},
+		{Chain: ChainInput, Src: "other.example.com", Proto: "tcp", Dport: "22", Family: FamilyV6Only, Enabled: true},
+	}
+	warns := DetectShadowWarnings(rules)
+	if len(warns) != 1 || !strings.Contains(warns[0].Message, "仅在 IPv6 上生效") {
+		t.Fatalf("unexpected shadow warnings: %+v", warns)
+	}
+}
+
+func TestResolveFallbackAndLockoutGuard(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	prevCache := ResolveCache{
+		"flaky.example.com": {V4: []string{"198.51.100.7"}, UpdatedAt: "2026-12-03T09:00:00Z"},
+	}
+	res := &stubResolver{
+		v4: map[string][]string{
+			"good.example.com": {"203.0.113.20"},
+		},
+		v6: map[string][]string{
+			"good.example.com": {"2001:db8:abcd:1::1234", "2001:db8:abcd:1::5678"},
+		},
+		e4: map[string]error{
+			"flaky.example.com": errors.New("dns timeout"),
+		},
+	}
+	cfg := Config{
+		InputEnabled:   true,
+		ForwardEnabled: true,
+		Backend:        BackendNFT,
+		IPv6Mode:       IPv6ModeOn,
+		ICMPv6AcceptRA: true,
+		Rules: []Rule{
+			{Chain: ChainInput, Src: "good.example.com", V6Prefix: 64, Enabled: true},
+			{Chain: ChainInput, Src: "flaky.example.com", Proto: "tcp", Dport: "22", Enabled: true},
+			{Chain: ChainForward, Src: "172.17.0.0/16", Enabled: true},
+		},
+	}
+	plan, nextCache, err := ResolveConfig(context.Background(), cfg, prevCache, res, now)
+	if err != nil {
+		t.Fatalf("ResolveConfig failed: %v", err)
+	}
+	if !plan.Degraded {
+		t.Fatalf("expected degraded=true when flaky domain fell back to cache")
+	}
+	if len(plan.Input.AllowV6) != 1 || plan.Input.AllowV6[0].String() != "2001:db8:abcd:1::/64" {
+		t.Fatalf("expected collapsed /64 IPv6 prefix, got %v", plan.Input.AllowV6)
+	}
+	if len(nextCache["flaky.example.com"].V4) != 1 || nextCache["flaky.example.com"].V4[0] != "198.51.100.7" {
+		t.Fatalf("expected flaky domain cache preserved, got %+v", nextCache["flaky.example.com"])
+	}
+
+	// Lockout guard checks
+	if err := GuardSSHLockout(plan, "203.0.113.20", 22); err != nil {
+		t.Fatalf("expected good domain IP allowed for ssh, got %v", err)
+	}
+	if err := GuardSSHLockout(plan, "198.51.100.7", 22); err != nil {
+		t.Fatalf("expected cached domain IP allowed for tcp/22, got %v", err)
+	}
+	if err := GuardSSHLockout(plan, "198.51.100.7", 2222); err == nil {
+		t.Fatalf("expected tcp/2222 rejected for port-22-only rule")
+	}
+	if err := GuardSSHLockout(plan, "192.0.2.99", 22); err == nil {
+		t.Fatalf("expected unlisted control plane IP rejected")
+	}
+}
+
+func TestCustomFirewallDetection(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+	t.Run("clean debian skeleton with nft", func(t *testing.T) {
+		raw := `===ND_FW_META===
+has_nft=1
+has_iptables=1
+has_iptables-restore=1
+has_ip6tables=1
+has_ip6tables-restore=1
+has_ipset=0
+has_docker=0
+has_dockerd=0
+mgr_ufw=Status: inactive
+svc_firewalld=inactive
+svc_fail2ban=inactive
+===ND_FW_SSH===
+ssh_connection=10.1.1.5 54321 10.1.1.29 22
+===ND_FW_NFT_JSON===
+{"nftables":[{"metainfo":{"version":"1.0.6"}},{"table":{"family":"inet","name":"filter"}},{"chain":{"family":"inet","table":"filter","name":"input","type":"filter","hook":"input","prio":0,"policy":"accept"}},{"chain":{"family":"inet","table":"filter","name":"forward","type":"filter","hook":"forward","prio":0,"policy":"accept"}},{"chain":{"family":"inet","table":"filter","name":"output","type":"filter","hook":"output","prio":0,"policy":"accept"}}]}
+===ND_FW_NFT_TEXT===
+===ND_FW_IPT4===
+===ND_FW_IPT6===
+===ND_FW_END===
+`
+		got := ParseInspectOutput(raw, now)
+		if got.CustomDetected {
+			t.Fatalf("expected clean host, got conflicts: %+v", got.Conflicts)
+		}
+		if got.SSHClientIP != "10.1.1.5" || got.SSHServerPort != 22 {
+			t.Fatalf("unexpected ssh session: %s:%d", got.SSHClientIP, got.SSHServerPort)
+		}
+		if got.Recommended != BackendNFT {
+			t.Fatalf("expected nft recommended, got %q", got.Recommended)
+		}
+	})
+
+	t.Run("docker only rules excluded across filter nat raw and nft", func(t *testing.T) {
+		raw := `===ND_FW_META===
+has_nft=1
+has_iptables=1
+has_iptables-restore=1
+has_ip6tables=1
+has_ip6tables-restore=1
+has_ipset=1
+has_docker=1
+has_dockerd=1
+===ND_FW_SSH===
+ssh_connection=10.1.1.5 50000 10.1.1.29 22
+===ND_FW_NFT_JSON===
+{"nftables":[
+  {"table":{"family":"ip","name":"filter"}},
+  {"chain":{"family":"ip","table":"filter","name":"INPUT","type":"filter","hook":"input","prio":0,"policy":"accept"}},
+  {"chain":{"family":"ip","table":"filter","name":"FORWARD","type":"filter","hook":"forward","prio":0,"policy":"drop"}},
+  {"chain":{"family":"ip","table":"filter","name":"OUTPUT","type":"filter","hook":"output","prio":0,"policy":"accept"}},
+  {"chain":{"family":"ip","table":"filter","name":"DOCKER"}},
+  {"chain":{"family":"ip","table":"filter","name":"DOCKER-USER"}},
+  {"chain":{"family":"ip","table":"filter","name":"DOCKER-FORWARD"}},
+  {"rule":{"family":"ip","table":"filter","chain":"FORWARD","expr":[{"counter":{}},{"jump":{"target":"DOCKER-USER"}}]}},
+  {"rule":{"family":"ip","table":"filter","chain":"FORWARD","expr":[{"counter":{}},{"jump":{"target":"DOCKER-FORWARD"}}]}},
+  {"rule":{"family":"ip","table":"filter","chain":"DOCKER-USER","expr":[{"counter":{}},{"return":null}]}}
+]}
+===ND_FW_IPT4===
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+-A PREROUTING -d 172.17.0.2/32 ! -i docker0 -j DROP
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:DOCKER - [0:0]
+-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER
+-A OUTPUT ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL -j DOCKER
+-A POSTROUTING -s 172.17.0.0/16 ! -o docker0 -j MASQUERADE
+-A POSTROUTING -s 172.17.0.2/32 -d 172.17.0.2/32 -p tcp -m tcp --dport 80 -j MASQUERADE
+COMMIT
+*filter
+:INPUT ACCEPT [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:DOCKER - [0:0]
+:DOCKER-FORWARD - [0:0]
+:DOCKER-ISOLATION-STAGE-1 - [0:0]
+:DOCKER-ISOLATION-STAGE-2 - [0:0]
+:DOCKER-USER - [0:0]
+-A FORWARD -j DOCKER-USER
+-A FORWARD -j DOCKER-FORWARD
+-A DOCKER-USER -j RETURN
+COMMIT
+===ND_FW_IPT6===
+===ND_FW_END===
+`
+		got := ParseInspectOutput(raw, now)
+		if got.CustomDetected {
+			t.Fatalf("expected Docker-only rules excluded, got conflicts: %+v", got.Conflicts)
+		}
+		if !got.DockerOnly || !got.DockerPresent {
+			t.Fatalf("expected DockerOnly=true, got %+v", got)
+		}
+	})
+
+	t.Run("custom rule in DOCKER-USER is detected as conflict", func(t *testing.T) {
+		raw := `===ND_FW_META===
+has_nft=1
+has_iptables=1
+has_iptables-restore=1
+has_docker=1
+===ND_FW_SSH===
+===ND_FW_NFT_JSON===
+===ND_FW_IPT4===
+*filter
+:INPUT ACCEPT [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:DOCKER - [0:0]
+:DOCKER-USER - [0:0]
+-A FORWARD -j DOCKER-USER
+-A DOCKER-USER -s 1.2.3.4/32 -j DROP
+-A DOCKER-USER -j RETURN
+COMMIT
+===ND_FW_IPT6===
+===ND_FW_END===
+`
+		got := ParseInspectOutput(raw, now)
+		if !got.CustomDetected {
+			t.Fatalf("expected custom rule in DOCKER-USER to be rejected")
+		}
+	})
+
+	t.Run("ufw and custom INPUT rule and custom nft table are rejected", func(t *testing.T) {
+		raw := `===ND_FW_META===
+has_nft=1
+has_iptables=1
+has_iptables-restore=1
+mgr_ufw=Status: active
+svc_fail2ban=active
+===ND_FW_SSH===
+===ND_FW_NFT_JSON===
+{"nftables":[
+  {"table":{"family":"inet","name":"domain_whitelist"}},
+  {"chain":{"family":"inet","table":"domain_whitelist","name":"input_gate","type":"filter","hook":"input","prio":-100,"policy":"accept"}},
+  {"rule":{"family":"inet","table":"domain_whitelist","chain":"input_gate","expr":[{"drop":null}]}}
+]}
+===ND_FW_IPT4===
+*filter
+:INPUT DROP [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+-A INPUT -p tcp --dport 22 -j ACCEPT
+COMMIT
+===ND_FW_IPT6===
+===ND_FW_END===
+`
+		got := ParseInspectOutput(raw, now)
+		if !got.CustomDetected || len(got.Conflicts) < 4 {
+			t.Fatalf("expected multiple conflicts, got %+v", got.Conflicts)
+		}
+	})
+
+	t.Run("nomad-deck self managed nft table is recognized and not a conflict", func(t *testing.T) {
+		raw := `===ND_FW_META===
+has_nft=1
+===ND_FW_SSH===
+===ND_FW_NFT_JSON===
+{"nftables":[
+  {"table":{"family":"inet","name":"nomad_deck_firewall"}},
+  {"chain":{"family":"inet","table":"nomad_deck_firewall","name":"input_gate","type":"filter","hook":"input","prio":-100,"policy":"accept"}},
+  {"chain":{"family":"inet","table":"nomad_deck_firewall","name":"forward_gate","type":"filter","hook":"forward","prio":-100,"policy":"accept"}},
+  {"rule":{"family":"inet","table":"nomad_deck_firewall","chain":"input_gate","comment":"ndfw:abcdef0123456789","expr":[{"drop":null}]}}
+]}
+===ND_FW_IPT4===
+===ND_FW_IPT6===
+===ND_FW_END===
+`
+		got := ParseInspectOutput(raw, now)
+		if got.CustomDetected {
+			t.Fatalf("self managed table should not be conflict: %+v", got.Conflicts)
+		}
+		if got.RuntimeBackend != BackendNFT || !got.RuntimeInput || !got.RuntimeForward || got.RuntimeFingerprint != "abcdef0123456789" {
+			t.Fatalf("unexpected runtime state: %+v", got)
+		}
+	})
+}
+
+func TestRenderNFTAndIPTables(t *testing.T) {
+	res := &stubResolver{
+		v4: map[string][]string{"office.example.com": {"203.0.113.10"}},
+		v6: map[string][]string{"office.example.com": {"2001:db8::10"}},
+	}
+	cfg := Config{
+		InputEnabled:    true,
+		ForwardEnabled:  true,
+		Backend:         BackendAuto,
+		IPv6Mode:        IPv6ModeOn,
+		ICMPv6AcceptRA:  true,
+		ICMPv6AcceptMLD: true,
+		Rules: []Rule{
+			{Chain: ChainInput, Src: "office.example.com", Enabled: true},
+			{Chain: ChainInput, Src: "", Proto: "tcp", Dport: "443", Enabled: true},
+			{Chain: ChainForward, Src: "172.17.0.0/16", Enabled: true},
+			{Chain: ChainForward, Src: "office.example.com", Proto: "tcp", Dport: "8080-8082", Enabled: true},
+		},
+	}
+	plan, _, err := ResolveConfig(context.Background(), cfg, nil, res, time.Now())
+	if err != nil {
+		t.Fatalf("ResolveConfig: %v", err)
+	}
+	nft := RenderNFT(plan)
+	for _, want := range []string{
+		"table inet nomad_deck_firewall",
+		"chain input_gate",
+		"type filter hook input priority -100; policy accept;",
+		"chain forward_gate",
+		"type filter hook forward priority -100; policy accept;",
+		`comment "ndfw:` + plan.Fingerprint + `"`,
+		"ip saddr 203.0.113.10 tcp dport 8080-8082 return",
+	} {
+		if !strings.Contains(nft, want) {
+			t.Fatalf("expected nft output to contain %q, got:\n%s", want, nft)
+		}
+	}
+
+	iptScript, err := RenderIPTablesApplyScript(plan, true)
+	if err != nil {
+		t.Fatalf("RenderIPTablesApplyScript: %v", err)
+	}
+	for _, want := range []string{
+		"ensure_jump iptables INPUT NOMAD_DECK_FW",
+		"ensure_jump iptables FORWARD NOMAD_DECK_FW_FWD",
+		"203.0.113.10,tcp:8080",
+		"203.0.113.10,tcp:8082",
+		`--comment "ndfw:` + plan.Fingerprint + `"`,
+	} {
+		if !strings.Contains(iptScript, want) {
+			t.Fatalf("expected iptables script to contain %q", want)
+		}
+	}
+}
+
+func TestServiceLifecycleAndCronSync(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer d.Close()
+
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	d.Now = func() time.Time { return now }
+
+	key := &db.SSHKey{
+		ID: db.NewID(), Name: "k1", Algorithm: "ed25519",
+		PublicKey: "ssh-ed25519 AAAA", PrivateKeyEncrypted: "enc", Fingerprint: "SHA256:abc", CreatedAt: now,
+	}
+	if err := db.InsertSSHKey(ctx, d.Writer, key); err != nil {
+		t.Fatalf("insert key: %v", err)
+	}
+	node := &db.Node{
+		ID: db.NewID(), Name: "node-a", Host: "10.1.1.29", SSHPort: 22, SSHUser: "root",
+		SSHKeyID: key.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.InsertNode(ctx, d.Writer, node); err != nil {
+		t.Fatalf("insert node: %v", err)
+	}
+
+	resolver := &stubResolver{
+		v4: map[string][]string{"office.example.com": {"10.1.1.5"}},
+	}
+
+	remoteCustom := false
+	remoteHasManaged := false
+	remoteFingerprint := ""
+	remoteInput := false
+	remoteForward := false
+	applyCalls := 0
+	cleanupCalls := 0
+
+	runner := func(_ context.Context, _ *db.Node, script string) (string, string, error) {
+		if strings.Contains(script, "===ND_FW_META===") {
+			ufw := "Status: inactive"
+			if remoteCustom {
+				ufw = "Status: active"
+			}
+			nftJSON := `{"nftables":[]}`
+			if remoteHasManaged {
+				var chains []string
+				if remoteInput {
+					chains = append(chains, `{"chain":{"family":"inet","table":"nomad_deck_firewall","name":"input_gate","type":"filter","hook":"input","prio":-100,"policy":"accept"}}`)
+					chains = append(chains, `{"rule":{"family":"inet","table":"nomad_deck_firewall","chain":"input_gate","comment":"ndfw:`+remoteFingerprint+`","expr":[{"drop":null}]}}`)
+				}
+				if remoteForward {
+					chains = append(chains, `{"chain":{"family":"inet","table":"nomad_deck_firewall","name":"forward_gate","type":"filter","hook":"forward","prio":-100,"policy":"accept"}}`)
+				}
+				nftJSON = `{"nftables":[{"table":{"family":"inet","name":"nomad_deck_firewall"}},` + strings.Join(chains, ",") + `]}`
+			}
+			out := "===ND_FW_META===\nhas_nft=1\nhas_docker=1\nmgr_ufw=" + ufw + "\n===ND_FW_SSH===\nssh_connection=10.1.1.5 55555 10.1.1.29 22\n===ND_FW_NFT_JSON===\n" + nftJSON + "\n===ND_FW_IPT4===\n===ND_FW_IPT6===\n===ND_FW_END===\n"
+			return out, "", nil
+		}
+		if strings.Contains(script, "nft delete table") {
+			cleanupCalls++
+			remoteHasManaged = false
+			remoteInput = false
+			remoteForward = false
+			remoteFingerprint = ""
+			return "", "", nil
+		}
+		if strings.Contains(script, "nft -f -") {
+			applyCalls++
+			remoteHasManaged = true
+			remoteInput = strings.Contains(script, "chain input_gate")
+			remoteForward = strings.Contains(script, "chain forward_gate")
+			if m := reNDFWComment.FindStringSubmatch(script); len(m) == 2 {
+				remoteFingerprint = m[1]
+			}
+			return "", "", nil
+		}
+		return "", "", nil
+	}
+
+	svc := &Service{DB: d, Resolver: resolver, Runner: runner}
+	actor := audit.Actor{Name: "admin"}
+
+	// 1. Custom firewall blocks enabling.
+	remoteCustom = true
+	_, err = svc.Save(ctx, actor, node.ID, SaveRequest{
+		Config: Config{
+			InputEnabled: true,
+			Rules:        []Rule{{Chain: ChainInput, Src: "office.example.com", Enabled: true}},
+		},
+	})
+	var aerr *auth.Error
+	if !errors.As(err, &aerr) || aerr.Code != "custom_firewall_conflict" {
+		t.Fatalf("expected custom_firewall_conflict, got %v", err)
+	}
+	if applyCalls != 0 {
+		t.Fatalf("must not apply when custom firewall detected")
+	}
+
+	// 2. Lockout guard blocks enabling when control-plane IP is not covered.
+	remoteCustom = false
+	_, err = svc.Save(ctx, actor, node.ID, SaveRequest{
+		Config: Config{
+			InputEnabled: true,
+			Rules:        []Rule{{Chain: ChainInput, Src: "198.51.100.1", Enabled: true}},
+		},
+	})
+	if !errors.As(err, &aerr) || aerr.Code != "ssh_lockout_risk" {
+		t.Fatalf("expected ssh_lockout_risk, got %v", err)
+	}
+
+	// 3. Valid save applies nft rules.
+	view, err := svc.Save(ctx, actor, node.ID, SaveRequest{
+		Config: Config{
+			InputEnabled:   true,
+			ForwardEnabled: true,
+			Backend:        BackendAuto,
+			IPv6Mode:       IPv6ModeOn,
+			ICMPv6AcceptRA: true,
+			Rules: []Rule{
+				{Chain: ChainInput, Src: "office.example.com", Enabled: true},
+				{Chain: ChainForward, Src: "172.17.0.0/16", Enabled: true},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	if view.Status != StatusActive || view.ActiveBackend != BackendNFT || applyCalls != 1 {
+		t.Fatalf("unexpected view after apply: status=%s backend=%s applyCalls=%d", view.Status, view.ActiveBackend, applyCalls)
+	}
+
+	// 4. SyncNode with unchanged DNS & intact remote rules does NOT re-apply.
+	sr, err := svc.SyncNode(ctx, actor, node.ID, false)
+	if err != nil || sr.Changed || applyCalls != 1 {
+		t.Fatalf("expected no-op sync, got changed=%v applyCalls=%d err=%v", sr.Changed, applyCalls, err)
+	}
+
+	// 5. Simulate host reboot (remote rules vanished) -> control plane recovers them!
+	remoteHasManaged = false
+	remoteInput = false
+	remoteForward = false
+	remoteFingerprint = ""
+	sr, err = svc.SyncNode(ctx, actor, node.ID, false)
+	if err != nil || !sr.Changed || !sr.Recovered || applyCalls != 2 {
+		t.Fatalf("expected reboot recovery, got changed=%v recovered=%v applyCalls=%d err=%v", sr.Changed, sr.Recovered, applyCalls, err)
+	}
+
+	// 6. Simulate domain IP change -> control plane updates rules via SSH!
+	resolver.v4["office.example.com"] = []string{"10.1.1.5", "203.0.113.88"}
+	sr, err = svc.SyncNode(ctx, actor, node.ID, false)
+	if err != nil || !sr.Changed || sr.Recovered || applyCalls != 3 {
+		t.Fatalf("expected DNS delta apply, got changed=%v recovered=%v applyCalls=%d err=%v", sr.Changed, sr.Recovered, applyCalls, err)
+	}
+	if len(sr.AddedV4) != 1 || sr.AddedV4[0] != "203.0.113.88" {
+		t.Fatalf("expected AddedV4=[203.0.113.88], got %v", sr.AddedV4)
+	}
+
+	// 7. Disable cleans up remote rules.
+	view, err = svc.Disable(ctx, actor, node.ID)
+	if err != nil || view.Status != StatusDisabled || cleanupCalls != 1 {
+		t.Fatalf("Disable failed: view=%+v cleanupCalls=%d err=%v", view, cleanupCalls, err)
+	}
+}

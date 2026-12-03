@@ -12,7 +12,7 @@ import "strings"
 
 // Core tables are always exported, in dependency order.
 var CoreTables = []string{
-	"system_settings", "ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody",
+	"system_settings", "ssh_keys", "nodes", "node_firewalls", "clusters", "cluster_nodes", "vault_secrets_custody",
 	"vault_unseal_key_generations", "cluster_integrations", "integration_roles", "job_templates", "cron_jobs",
 }
 
@@ -25,13 +25,13 @@ var companions = map[string][]string{"operation_tasks": {"operation_task_steps"}
 
 // mergeOrder lists the tables a merge import writes, in dependency order.
 var mergeOrder = []string{
-	"system_settings", "ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations",
+	"system_settings", "ssh_keys", "nodes", "node_firewalls", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations",
 	"cluster_integrations", "integration_roles", "job_templates", "cron_jobs",
 }
 
 // insertOrder is the dependency order of every exportable table.
 var insertOrder = []string{
-	"admins", "system_settings", "ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody",
+	"admins", "system_settings", "ssh_keys", "nodes", "node_firewalls", "clusters", "cluster_nodes", "vault_secrets_custody",
 	"vault_unseal_key_generations", "cluster_integrations", "integration_roles", "job_templates", "job_revisions",
 	"cron_jobs", "cron_job_runs", "operation_tasks", "operation_task_steps", "audit_logs",
 }

@@ -106,8 +106,8 @@ func TestSchedulingPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Stop()
-	if len(Builtins) != 10 {
-		t.Fatal("ten built-in jobs")
+	if len(Builtins) != 11 {
+		t.Fatal("eleven built-in jobs")
 	}
 	disableAll(t, s)
 	j := jobByKey(t, s, "cert_expiry_check")

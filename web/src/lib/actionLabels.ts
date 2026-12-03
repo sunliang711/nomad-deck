@@ -72,6 +72,11 @@ export const ACTION_LABELS_ZH: Record<string, string> = {
   'node.reset_fingerprint': '重置主机指纹',
   'node.reset_machine_id': '重生成节点 ID',
   'node.set_aliases': '设置主机别名',
+  'node.firewall_inspect': '检测主机防火墙环境',
+  'node.firewall_save': '保存主机防火墙草稿',
+  'node.firewall_apply': '应用主机防火墙规则',
+  'node.firewall_sync': '同步主机防火墙域名规则',
+  'node.firewall_disable': '停用主机防火墙',
 
   // 集群与 Vault
   'cluster.create': '创建集群配置',
@@ -226,6 +231,11 @@ export const ACTION_LABELS_EN: Record<string, string> = {
   'node.reset_fingerprint': 'Reset Host Fingerprint',
   'node.reset_machine_id': 'Regenerate Node ID',
   'node.set_aliases': 'Set Host Aliases',
+  'node.firewall_inspect': 'Inspect Host Firewall',
+  'node.firewall_save': 'Save Host Firewall Draft',
+  'node.firewall_apply': 'Apply Host Firewall Rules',
+  'node.firewall_sync': 'Sync Host Firewall Domains',
+  'node.firewall_disable': 'Disable Host Firewall',
 
   'cluster.create': 'Create Cluster Config',
   'cluster.update': 'Update Cluster Config',

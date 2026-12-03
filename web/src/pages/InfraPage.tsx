@@ -13,6 +13,7 @@ import type { Locale } from '../lib/locale';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { CodeEditor } from '../components/CodeEditor';
+import { HostFirewallTab } from '../components/HostFirewallTab';
 import { TerminalModal } from '../components/TerminalModal';
 import {
   dockerModeLabelOf,
@@ -92,7 +93,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   const askConfirm = useConfirm();
 
   const topTab: InfraTab = resolveTabParam(searchParams, ['nodes', 'keys'] as const, 'nodes');
-  const hostTab: InfraHostTab = resolveTabParam(searchParams, ['overview', 'preflight', 'identity'] as const, 'overview');
+  const hostTab: InfraHostTab = resolveTabParam(searchParams, ['overview', 'preflight', 'identity', 'firewall'] as const, 'overview');
 
   const [keys, setKeys] = useState<any[]>([]);
   const [nodes, setNodes] = useState<any[]>([]);
@@ -891,6 +892,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                         badge: detailWarnings.length > 0 ? detailWarnings.length : undefined,
                       },
                       { id: 'identity', label: tr('SSH 与节点身份', 'SSH & Host Identity') },
+                      { id: 'firewall', label: tr('防火墙设置', 'Firewall') },
                     ]}
                     active={hostTab}
                     onChange={(id) => switchHostTab(id as InfraHostTab)}
@@ -1092,6 +1094,10 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                       </div>
                     </dl>
                   </Card>
+                )}
+
+                {hostTab === 'firewall' && (
+                  <HostFirewallTab node={dn} />
                 )}
               </div>
             );

@@ -1,0 +1,258 @@
+package firewall
+
+import (
+	"net/netip"
+	"time"
+)
+
+const (
+	NFTFamily       = "inet"
+	NFTTable        = "nomad_deck_firewall"
+	NFTInputChain   = "input_gate"
+	NFTForwardChain = "forward_gate"
+	NFTPriority     = -100
+
+	IPTInputChain   = "NOMAD_DECK_FW"
+	IPTForwardChain = "NOMAD_DECK_FW_FWD"
+
+	IPSetInV4      = "ndfw_in_v4"
+	IPSetInV6      = "ndfw_in_v6"
+	IPSetInV4Port  = "ndfw_in_v4p"
+	IPSetInV6Port  = "ndfw_in_v6p"
+	IPSetFwdV4     = "ndfw_fwd_v4"
+	IPSetFwdV6     = "ndfw_fwd_v6"
+	IPSetFwdV4Port = "ndfw_fwd_v4p"
+	IPSetFwdV6Port = "ndfw_fwd_v6p"
+
+	ChainInput   = "input"
+	ChainForward = "forward"
+
+	BackendAuto     = "auto"
+	BackendNFT      = "nft"
+	BackendIPTables = "iptables"
+
+	FamilyBoth   = "both"
+	FamilyV4Only = "v4only"
+	FamilyV6Only = "v6only"
+
+	IPv6ModeOn  = "on"
+	IPv6ModeOff = "off"
+
+	StatusDisabled = "disabled"
+	StatusActive   = "active"
+	StatusDegraded = "degraded"
+	StatusBlocked  = "blocked_custom_firewall"
+	StatusError    = "error"
+
+	// MaxIPTablesPortRangeSpan caps per-range port expansion for ipset hash:net,port.
+	MaxIPTablesPortRangeSpan = 1024
+)
+
+// Rule is a single allowlist rule on either INPUT or FORWARD.
+type Rule struct {
+	ID       string `json:"id"`
+	Chain    string `json:"chain"`               // input | forward
+	Src      string `json:"src"`                 // domain | IPv4 | IPv6 | CIDR | "" (public port)
+	Proto    string `json:"proto,omitempty"`     // "" | tcp | udp
+	Dport    string `json:"dport,omitempty"`     // "" | "22" | "22,443" | "8000-8100"
+	Family   string `json:"family,omitempty"`    // both | v4only | v6only
+	V6Prefix int    `json:"v6_prefix,omitempty"` // 0 (unset) or 1..128 (domain only)
+	Comment  string `json:"comment,omitempty"`
+	Enabled  bool   `json:"enabled"`
+}
+
+// Config is the user-editable firewall policy for a single host.
+type Config struct {
+	InputEnabled       bool   `json:"input_enabled"`
+	ForwardEnabled     bool   `json:"forward_enabled"`
+	Backend            string `json:"backend"` // auto | nft | iptables
+	IPv6Mode           string `json:"ipv6_mode"` // on | off
+	ICMPv6AcceptRA     bool   `json:"icmpv6_accept_ra"`
+	ICMPv6AcceptMLD    bool   `json:"icmpv6_accept_mld"`
+	ICMPv6AcceptEcho   bool   `json:"icmpv6_accept_echo"`
+	ICMPv6AcceptRedir  bool   `json:"icmpv6_accept_redirect"`
+	Rules              []Rule `json:"rules"`
+}
+
+// Enabled reports whether at least one chain is enabled.
+func (c Config) Enabled() bool {
+	return c.InputEnabled || c.ForwardEnabled
+}
+
+// DefaultConfig returns the default disabled firewall policy.
+func DefaultConfig() Config {
+	return Config{
+		Backend:          BackendAuto,
+		IPv6Mode:         IPv6ModeOn,
+		ICMPv6AcceptRA:   true,
+		ICMPv6AcceptMLD:  true,
+		ICMPv6AcceptEcho: false,
+		ICMPv6AcceptRedir: false,
+		Rules:            []Rule{},
+	}
+}
+
+// ResolvedDomainEntry stores the last known good DNS resolution for a domain.
+type ResolvedDomainEntry struct {
+	V4        []string `json:"v4"`
+	V6        []string `json:"v6"`
+	UpdatedAt string   `json:"updated_at"`
+}
+
+// ResolveCache maps normalized domain name -> last successful resolution.
+type ResolveCache map[string]ResolvedDomainEntry
+
+// PortRange is an inclusive TCP/UDP destination port interval.
+type PortRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+// ResolvedPortRule is a resolved source prefix paired with protocol and merged port range.
+type ResolvedPortRule struct {
+	Prefix netip.Prefix
+	Proto  string
+	Range  PortRange
+}
+
+// ResolvedChain holds the normalized, deduplicated, pruned rule elements for one chain.
+type ResolvedChain struct {
+	AllowV4     []netip.Prefix
+	AllowV6     []netip.Prefix
+	PortRulesV4 []ResolvedPortRule
+	PortRulesV6 []ResolvedPortRule
+	PublicTCP   []PortRange
+	PublicUDP   []PortRange
+}
+
+// IsEmpty reports whether the chain allows no traffic at all.
+func (c ResolvedChain) IsEmpty() bool {
+	return len(c.AllowV4) == 0 && len(c.AllowV6) == 0 &&
+		len(c.PortRulesV4) == 0 && len(c.PortRulesV6) == 0 &&
+		len(c.PublicTCP) == 0 && len(c.PublicUDP) == 0
+}
+
+// DomainResolutionInfo reports the live DNS outcome for one domain during a resolution pass.
+type DomainResolutionInfo struct {
+	Domain    string   `json:"domain"`
+	V4        []string `json:"v4"`
+	V6        []string `json:"v6"`
+	UsedCache bool     `json:"used_cache"`
+	Error     string   `json:"error,omitempty"`
+	UpdatedAt string   `json:"updated_at,omitempty"`
+}
+
+// ShadowWarning warns when a full-port rule shadows a port-scoped rule for the same source.
+type ShadowWarning struct {
+	Chain   string `json:"chain"`
+	Src     string `json:"src"`
+	Message string `json:"message"`
+}
+
+// ResolvedPlan is the complete compiled firewall state ready to render or compare.
+type ResolvedPlan struct {
+	Config      Config
+	Input       ResolvedChain
+	Forward     ResolvedChain
+	Domains     map[string]DomainResolutionInfo
+	Degraded    bool
+	Warnings    []ShadowWarning
+	Fingerprint string
+}
+
+// CustomFirewallConflict describes a detected non-Docker, non-NomadDeck firewall artifact.
+type CustomFirewallConflict struct {
+	Kind    string `json:"kind"`    // service | iptables | ip6tables | nftables
+	Source  string `json:"source"`  // e.g. "ufw", "iptables filter/INPUT", "nft inet/filter"
+	Summary string `json:"summary"` // human-readable detail
+}
+
+// InspectResult holds live SSH inspection results for a host's firewall environment.
+type InspectResult struct {
+	SupportedBackends []string                 `json:"supported_backends"` // ["nft", "iptables"]
+	Recommended       string                   `json:"recommended_backend"`
+	HasNFT            bool                     `json:"has_nft"`
+	HasIPTables       bool                     `json:"has_iptables"`
+	HasIP6Tables      bool                     `json:"has_ip6tables"`
+	HasIPSet          bool                     `json:"has_ipset"`
+	DockerPresent     bool                     `json:"docker_present"`
+	DockerOnly        bool                     `json:"docker_only"`
+	CustomDetected    bool                     `json:"custom_detected"`
+	Conflicts         []CustomFirewallConflict `json:"conflicts"`
+	RuntimeBackend    string                   `json:"runtime_backend"` // "" | nft | iptables
+	RuntimeInput      bool                     `json:"runtime_input"`
+	RuntimeForward    bool                     `json:"runtime_forward"`
+	RuntimeFingerprint string                  `json:"runtime_fingerprint"`
+	SSHClientIP       string                   `json:"ssh_client_ip"`
+	SSHServerPort     int                      `json:"ssh_server_port"`
+	InspectedAt       time.Time                `json:"inspected_at"`
+}
+
+// ChainSnapshot stores human-readable applied elements for UI display and delta logging.
+type ChainSnapshot struct {
+	AllowV4     []string `json:"allow_v4"`
+	AllowV6     []string `json:"allow_v6"`
+	PortRulesV4 []string `json:"port_rules_v4"`
+	PortRulesV6 []string `json:"port_rules_v6"`
+	PublicTCP   []string `json:"public_tcp"`
+	PublicUDP   []string `json:"public_udp"`
+}
+
+// AppliedSnapshot records the last successfully applied resolved state.
+type AppliedSnapshot struct {
+	Backend     string                          `json:"backend"`
+	Fingerprint string                          `json:"fingerprint"`
+	Input       ChainSnapshot                   `json:"input"`
+	Forward     ChainSnapshot                   `json:"forward"`
+	Domains     map[string]DomainResolutionInfo `json:"domains"`
+}
+
+// SaveRequest is the API payload for saving/applying host firewall settings.
+type SaveRequest struct {
+	Config       Config `json:"config"`
+	ConfirmEmpty bool   `json:"confirm_empty,omitempty"`
+}
+
+// PreviewResult is returned by dry-run preview without modifying the remote host.
+type PreviewResult struct {
+	Backend     string                          `json:"backend"`
+	Fingerprint string                          `json:"fingerprint"`
+	Ruleset     string                          `json:"ruleset"`
+	Domains     map[string]DomainResolutionInfo `json:"domains"`
+	Degraded    bool                            `json:"degraded"`
+	Warnings    []ShadowWarning                 `json:"warnings"`
+	LockoutRisk string                          `json:"lockout_risk,omitempty"`
+}
+
+// FirewallView is the full JSON payload returned to the Host Firewall UI tab.
+type FirewallView struct {
+	NodeID          string                   `json:"node_id"`
+	Config          Config                   `json:"config"`
+	ActiveBackend   string                   `json:"active_backend"`
+	Status          string                   `json:"status"`
+	LastError       string                   `json:"last_error"`
+	Conflicts       []CustomFirewallConflict `json:"conflicts"`
+	ResolveCache    ResolveCache             `json:"resolve_cache"`
+	AppliedSnapshot *AppliedSnapshot         `json:"applied_snapshot,omitempty"`
+	Warnings        []ShadowWarning          `json:"warnings"`
+	LastSyncAt      string                   `json:"last_sync_at,omitempty"`
+	LastAppliedAt   string                   `json:"last_applied_at,omitempty"`
+	UpdatedAt       string                   `json:"updated_at,omitempty"`
+	Inspect         *InspectResult           `json:"inspect,omitempty"`
+}
+
+// SyncResult describes the outcome of syncing one host's firewall.
+type SyncResult struct {
+	NodeID       string
+	NodeName     string
+	Changed      bool
+	Recovered    bool
+	Degraded     bool
+	Blocked      bool
+	Summary      string
+	AddedV4      []string
+	RemovedV4    []string
+	AddedV6      []string
+	RemovedV6    []string
+	View         *FirewallView
+}

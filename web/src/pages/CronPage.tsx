@@ -80,6 +80,10 @@ const BUILTIN_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
     zh: '定时探测纳管主机在线状态、时钟偏差以及 Nomad / Vault 集群健康情况。',
     en: 'Periodically probes managed host reachability, clock skew, and Nomad / Vault cluster health.',
   },
+  host_firewall_sync: {
+    zh: '定期解析已启用防火墙主机的白名单域名，检测 IP 变动或远端规则缺失时通过 SSH 自动更新。',
+    en: 'Periodically resolves allowlist domains for enabled host firewalls and pushes SSH updates on IP change or host reboot.',
+  },
   cert_expiry_check: {
     zh: '巡检集群 mTLS CA 与节点证书剩余有效期，触发仪表盘预警。',
     en: 'Checks remaining validity of cluster mTLS CAs and node certificates and raises dashboard warnings.',

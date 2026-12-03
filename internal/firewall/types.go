@@ -226,19 +226,23 @@ type PreviewResult struct {
 
 // FirewallView is the full JSON payload returned to the Host Firewall UI tab.
 type FirewallView struct {
-	NodeID          string                   `json:"node_id"`
-	Config          Config                   `json:"config"`
-	ActiveBackend   string                   `json:"active_backend"`
-	Status          string                   `json:"status"`
-	LastError       string                   `json:"last_error"`
-	Conflicts       []CustomFirewallConflict `json:"conflicts"`
-	ResolveCache    ResolveCache             `json:"resolve_cache"`
-	AppliedSnapshot *AppliedSnapshot         `json:"applied_snapshot,omitempty"`
-	Warnings        []ShadowWarning          `json:"warnings"`
-	LastSyncAt      string                   `json:"last_sync_at,omitempty"`
-	LastAppliedAt   string                   `json:"last_applied_at,omitempty"`
-	UpdatedAt       string                   `json:"updated_at,omitempty"`
-	Inspect         *InspectResult           `json:"inspect,omitempty"`
+	NodeID             string                   `json:"node_id"`
+	IsControlPlaneHost bool                     `json:"is_control_plane_host"`
+	SSHPort            int                      `json:"ssh_port"`
+	ControlPlanePort   int                      `json:"control_plane_port,omitempty"`
+	ClientIP           string                   `json:"client_ip,omitempty"`
+	Config             Config                   `json:"config"`
+	ActiveBackend      string                   `json:"active_backend"`
+	Status             string                   `json:"status"`
+	LastError          string                   `json:"last_error"`
+	Conflicts          []CustomFirewallConflict `json:"conflicts"`
+	ResolveCache       ResolveCache             `json:"resolve_cache"`
+	AppliedSnapshot    *AppliedSnapshot         `json:"applied_snapshot,omitempty"`
+	Warnings           []ShadowWarning          `json:"warnings"`
+	LastSyncAt         string                   `json:"last_sync_at,omitempty"`
+	LastAppliedAt      string                   `json:"last_applied_at,omitempty"`
+	UpdatedAt          string                   `json:"updated_at,omitempty"`
+	Inspect            *InspectResult           `json:"inspect,omitempty"`
 }
 
 // SyncResult describes the outcome of syncing one host's firewall.

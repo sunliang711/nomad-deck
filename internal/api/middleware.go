@@ -245,7 +245,12 @@ func (a *API) sameOrigin(next http.Handler) http.Handler {
 				}
 			}
 		}
-		if origin == "" || !a.AllowedOrigins[strings.ToLower(origin)] {
+		normOrigin := strings.ToLower(origin)
+		allowed := normOrigin != "" && a.AllowedOrigins[normOrigin]
+		if !allowed && normOrigin != "" && a.IsAllowedOrigin != nil {
+			allowed = a.IsAllowedOrigin(normOrigin)
+		}
+		if !allowed {
 			writeError(w, http.StatusForbidden, "origin_rejected", "请求来源不被允许")
 			return
 		}

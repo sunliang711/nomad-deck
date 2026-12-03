@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -158,7 +159,8 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		LocalIdentity:        localID,
 		ControlPlaneInDocker: hosts.DetectDockerContainer(),
 	}
-	fwSvc := &firewall.Service{DB: d, Hosts: hostSvc, Audit: rec, Log: log}
+	cpPort := listenPortOf(cfg.Listen)
+	fwSvc := &firewall.Service{DB: d, Hosts: hostSvc, Audit: rec, Log: log, ControlPlanePort: cpPort}
 	proxy := &netx.Manager{DB: d, Keys: keys}
 	releases := &release.Provider{DB: d, CacheDir: filepath.Join(cfg.DataDir, "cache", "releases")}
 	vaultSvc := &vault.Service{DB: d, Keys: keys, Audit: rec, Hosts: hostSvc, Ops: engine, Releases: releases, Proxy: proxy,
@@ -198,7 +200,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		FirewallSync: fwSvc.SyncAllEnabled})
 	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Ops: engine, Pool: pool,
 		Vault: vaultSvc, Nomad: nomadSvc, Cron: sched, Backup: backupSvc, Rotation: rotSvc, SelfUpdate: selfUpdateSvc}
-	origins, err := AllowedOrigins(cfg)
+	origins, originChecker, err := NewOriginChecker(cfg)
 	if err != nil {
 		d.Close()
 		return nil, err
@@ -211,9 +213,21 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
 		WorkloadMigration: workloads,
-		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, TrustedProxies: trusted,
+		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, IsAllowedOrigin: originChecker, TrustedProxies: trusted,
 		HTTPS: cfg.TLS.Mode != config.TLSModeProxy || isHTTPS(cfg), Ready: &app.ready}
 	return app, nil
+}
+
+func listenPortOf(listen string) int {
+	_, portStr, err := net.SplitHostPort(listen)
+	if err != nil {
+		return 8555
+	}
+	p, err := strconv.Atoi(portStr)
+	if err != nil || p <= 0 || p > 65535 {
+		return 8555
+	}
+	return p
 }
 
 func isHTTPS(cfg *config.Config) bool {

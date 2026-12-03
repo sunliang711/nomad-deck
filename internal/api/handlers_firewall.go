@@ -13,7 +13,7 @@ func (a *API) getNodeFirewall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "not_implemented", "防火墙模块未初始化")
 		return
 	}
-	v, err := a.Firewall.Get(r.Context(), chi.URLParam(r, "id"))
+	v, err := a.Firewall.Get(r.Context(), chi.URLParam(r, "id"), clientIPFrom(r.Context()))
 	if err != nil {
 		a.writeErr(w, r, err)
 		return
@@ -48,7 +48,7 @@ func (a *API) previewNodeFirewall(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	res, err := a.Firewall.Preview(r.Context(), chi.URLParam(r, "id"), req.Config, req.SSHClientIP, req.SSHServerPort, req.BackendHint)
+	res, err := a.Firewall.Preview(r.Context(), chi.URLParam(r, "id"), req.Config, req.SSHClientIP, req.SSHServerPort, req.BackendHint, clientIPFrom(r.Context()))
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

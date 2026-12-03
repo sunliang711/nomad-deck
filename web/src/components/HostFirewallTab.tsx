@@ -113,6 +113,10 @@ interface AppliedSnapshot {
 
 interface FirewallView {
   node_id: string;
+  is_control_plane_host?: boolean;
+  ssh_port?: number;
+  control_plane_port?: number;
+  client_ip?: string;
   config: FirewallConfig;
   active_backend: string;
   status: string;
@@ -154,6 +158,30 @@ function isDomainLiteral(raw: string): boolean {
   if (!s || s.includes('/') || s.includes(':')) return false;
   if (/^(\d{1,3}\.){3}\d{1,3}$/.test(s)) return false;
   return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(s);
+}
+
+function portSpecCovers(spec: string | undefined, targetPort: number): boolean {
+  if (!spec || targetPort <= 0) return false;
+  for (const part of spec.split(',')) {
+    const token = part.trim();
+    if (!token) continue;
+    if (token.includes('-')) {
+      const [a, b] = token.split('-', 2);
+      const start = Number(a);
+      const end = Number(b);
+      if (Number.isInteger(start) && Number.isInteger(end) && targetPort >= start && targetPort <= end) {
+        return true;
+      }
+    } else if (Number(token) === targetPort) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isLoopbackAddr(ip: string): boolean {
+  const s = ip.trim().toLowerCase();
+  return s === '127.0.0.1' || s === '::1' || s.startsWith('127.');
 }
 
 function makeClientRuleId(): string {
@@ -337,36 +365,64 @@ export function HostFirewallTab({
     ? view.inspect.conflicts
     : view?.conflicts || [];
   const hasConflict = Boolean(view?.inspect?.custom_detected || conflicts.length > 0);
+  const isControlPlaneHost = Boolean(view?.is_control_plane_host);
   const sshClientIP = view?.inspect?.ssh_client_ip || '';
-  const sshServerPort = view?.inspect?.ssh_server_port || node.ssh_port || 22;
+  const sshServerPort = view?.inspect?.ssh_server_port || view?.ssh_port || node.ssh_port || 22;
+  const controlPlanePort = view?.control_plane_port || 0;
+  const webClientIP = view?.client_ip || '';
 
-  const controlPlaneCovered = useMemo(() => {
-    if (!sshClientIP) return false;
-    return inputRules.some(
-      (r) =>
-        r.enabled &&
-        ((r.src === sshClientIP && (!r.proto || (r.proto === 'tcp' && (!r.dport || r.dport.split(',').includes(String(sshServerPort)))))) ||
-          (r.src === '' && r.proto === 'tcp' && (r.dport || '').split(',').includes(String(sshServerPort)))),
-    );
-  }, [inputRules, sshClientIP, sshServerPort]);
+  const isPortCovered = useCallback(
+    (port: number, sourceIP: string): boolean => {
+      if (port <= 0) return true;
+      return inputRules.some((r) => {
+        if (!r.enabled) return false;
+        const tcpMatch = !r.proto || (r.proto === 'tcp' && portSpecCovers(r.dport, port));
+        if (!tcpMatch) return false;
+        // Public port (src empty) covers all sources
+        if (!r.src) return Boolean(r.proto === 'tcp' && portSpecCovers(r.dport, port));
+        if (!sourceIP) return false;
+        if (r.src === sourceIP) return true;
+        if (isDomainLiteral(r.src)) {
+          const key = r.src.trim().toLowerCase().replace(/\.$/, '');
+          const snap = view?.applied_snapshot?.domains?.[key];
+          const cached = view?.resolve_cache?.[key];
+          const ips = [...(snap?.v4 || cached?.v4 || []), ...(snap?.v6 || cached?.v6 || [])];
+          if (ips.includes(sourceIP)) return true;
+        }
+        return false;
+      });
+    },
+    [inputRules, view?.applied_snapshot?.domains, view?.resolve_cache],
+  );
 
-  const addControlPlaneRule = () => {
-    if (!sshClientIP) return;
+  const effectiveSSHGuardIP = isControlPlaneHost && (!sshClientIP || isLoopbackAddr(sshClientIP)) ? webClientIP : sshClientIP;
+  const sshPortCovered = useMemo(
+    () => isPortCovered(sshServerPort, effectiveSSHGuardIP),
+    [effectiveSSHGuardIP, isPortCovered, sshServerPort],
+  );
+  const webPortCovered = useMemo(
+    () => (isControlPlaneHost && controlPlanePort > 0 ? isPortCovered(controlPlanePort, webClientIP) : true),
+    [controlPlanePort, isControlPlaneHost, isPortCovered, webClientIP],
+  );
+
+  const quickAddInputPortRule = (port: number, src: string, comment: string) => {
     const newRule: FirewallRule = {
       id: makeClientRuleId(),
       chain: 'input',
-      src: sshClientIP,
+      src,
       proto: 'tcp',
-      dport: String(sshServerPort),
+      dport: String(port),
       family: 'both',
       v6_prefix: 0,
-      comment: tr('NomadDeck 控制面 SSH', 'NomadDeck Control Plane SSH'),
+      comment,
       enabled: true,
     };
     setDraft((prev) => ({ ...prev, rules: [newRule, ...prev.rules] }));
     setActiveChainTab('input');
     toast.success(
-      tr(`已将控制面来源 ${sshClientIP} (tcp/${sshServerPort}) 加入 INPUT 规则草稿`, `Added control plane ${sshClientIP} (tcp/${sshServerPort}) to INPUT draft`),
+      src
+        ? tr(`已添加规则：${src} → tcp/${port} 至 INPUT 列表`, `Added ${src} → tcp/${port} to INPUT rules`)
+        : tr(`已添加公开端口规则：tcp/${port} 至 INPUT 列表`, `Added public port tcp/${port} to INPUT rules`),
       { position: 'top-right' },
     );
   };
@@ -752,41 +808,116 @@ export function HostFirewallTab({
             </div>
           )}
 
-          {/* Control-plane SSH lockout guard bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/50">
-            <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
-              <Info className="h-4 w-4 shrink-0 text-indigo-500" />
-              <span>
-                {sshClientIP ? (
-                  <>
-                    {tr('当前控制面 SSH 连入来源：', 'Control plane SSH source: ')}
+          {/* Control-plane SSH & Web lockout guard bar */}
+          <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+                <Info className="h-4 w-4 shrink-0 text-indigo-500" />
+                <span>
+                  {tr('SSH 管理端口保护：', 'SSH Port Guard: ')}
+                  <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-900 border border-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700">
+                    {effectiveSSHGuardIP ? `${effectiveSSHGuardIP} → tcp/${sshServerPort}` : `tcp/${sshServerPort}`}
+                  </code>
+                  {sshPortCovered ? (
+                    <span className="ml-2 inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {tr('已在 INPUT 规则中放行', 'Covered in INPUT rules')}
+                    </span>
+                  ) : (
+                    <span className="ml-2 text-amber-600 dark:text-amber-400">
+                      {tr('（启用 INPUT 时必须放行，可不填源 IP 直接放行端口，或限定来源）', '(Required when INPUT is enabled — public port or source rule)')}
+                    </span>
+                  )}
+                </span>
+              </div>
+              {isAdmin && !sshPortCovered && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      quickAddInputPortRule(
+                        sshServerPort,
+                        '',
+                        tr('主机 SSH 端口', 'Host SSH Port'),
+                      )
+                    }
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{tr(`公开端口 ${sshServerPort}`, `Allow Port ${sshServerPort}`)}</span>
+                  </Button>
+                  {effectiveSSHGuardIP && !isLoopbackAddr(effectiveSSHGuardIP) && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        quickAddInputPortRule(
+                          sshServerPort,
+                          effectiveSSHGuardIP,
+                          tr('控制面/管理员 SSH 来源', 'Control Plane / Admin SSH'),
+                        )
+                      }
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{tr(`仅放行 ${effectiveSSHGuardIP}`, `Allow ${effectiveSSHGuardIP} Only`)}</span>
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {isControlPlaneHost && controlPlanePort > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
+                  <Shield className="h-4 w-4 shrink-0 text-amber-500" />
+                  <span>
+                    {tr('控制面同机 Web 端口保护：', 'Control Plane Web Port Guard: ')}
                     <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-900 border border-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700">
-                      {sshClientIP} → tcp/{sshServerPort}
+                      {webClientIP ? `${webClientIP} → tcp/${controlPlanePort}` : `tcp/${controlPlanePort}`}
                     </code>
-                    {controlPlaneCovered ? (
+                    {webPortCovered ? (
                       <span className="ml-2 inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {tr('已在 INPUT 规则中放行', 'Allowed in INPUT rules')}
+                        {tr('已在 INPUT 规则中放行', 'Covered in INPUT rules')}
                       </span>
                     ) : (
-                      <span className="ml-2 text-amber-600 dark:text-amber-400">
-                        {tr('（启用 INPUT 链时必须放行此来源，否则防锁门机制将拒绝下发）', '(Must be allowed when INPUT is enabled to prevent SSH lockout)')}
+                      <span className="ml-2 text-rose-600 dark:text-rose-400">
+                        {tr(`（启用 INPUT 时必须放行 tcp/${controlPlanePort}，否则会断开控制面访问）`, `(Must allow tcp/${controlPlanePort} when INPUT is enabled to avoid UI lockout)`)}
                       </span>
                     )}
-                  </>
-                ) : (
-                  tr(
-                    '点击右上角「环境检测」可探测目标主机可用防火墙后端、自定义规则冲突以及控制面 SSH 来源 IP。',
-                    'Click "Inspect Host" to check supported backends, custom firewall conflicts, and control-plane SSH source IP.',
-                  )
+                  </span>
+                </div>
+                {isAdmin && !webPortCovered && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        quickAddInputPortRule(
+                          controlPlanePort,
+                          '',
+                          tr('NomadDeck 控制面端口', 'NomadDeck Control Plane Port'),
+                        )
+                      }
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{tr(`公开端口 ${controlPlanePort}`, `Allow Port ${controlPlanePort}`)}</span>
+                    </Button>
+                    {webClientIP && !isLoopbackAddr(webClientIP) && (
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          quickAddInputPortRule(
+                            controlPlanePort,
+                            webClientIP,
+                            tr('当前浏览器控制面访问', 'Current Browser Control Plane Access'),
+                          )
+                        }
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{tr(`仅放行 ${webClientIP}`, `Allow ${webClientIP} Only`)}</span>
+                      </Button>
+                    )}
+                  </div>
                 )}
-              </span>
-            </div>
-            {isAdmin && sshClientIP && !controlPlaneCovered && (
-              <Button size="sm" onClick={addControlPlaneRule}>
-                <Plus className="h-3.5 w-3.5" />
-                <span>{tr('一键加入 INPUT 白名单', 'Add to INPUT Allowlist')}</span>
-              </Button>
+              </div>
             )}
           </div>
 

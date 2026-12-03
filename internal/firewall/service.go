@@ -23,15 +23,65 @@ type RemoteRunner func(ctx context.Context, n *db.Node, script string) (stdout, 
 // Service manages host firewall policies, custom-firewall detection, control-plane
 // DNS resolution, and SSH rule synchronization.
 type Service struct {
-	DB       *db.DB
-	Hosts    *hosts.Service
-	Audit    *audit.Recorder
-	Log      *slog.Logger
-	Resolver Resolver
-	Runner   RemoteRunner
+	DB               *db.DB
+	Hosts            *hosts.Service
+	Audit            *audit.Recorder
+	Log              *slog.Logger
+	Resolver         Resolver
+	Runner           RemoteRunner
+	ControlPlanePort int
+	// IsControlPlaneHost overrides control-plane co-location detection in tests.
+	IsControlPlaneHost func(*db.Node) bool
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+}
+
+func (s *Service) isControlPlaneNode(n *db.Node) bool {
+	if n == nil {
+		return false
+	}
+	if s.IsControlPlaneHost != nil {
+		return s.IsControlPlaneHost(n)
+	}
+	if s.Hosts != nil {
+		return s.Hosts.IsControlPlaneHost(n)
+	}
+	return false
+}
+
+func (s *Service) defaultRecordForNode(n *db.Node) *db.NodeFirewall {
+	rec := db.DefaultNodeFirewall(n.ID)
+	sshPort := n.SSHPort
+	if sshPort <= 0 {
+		sshPort = 22
+	}
+	rules := []Rule{
+		{
+			ID:      "default-ssh",
+			Chain:   ChainInput,
+			Src:     "",
+			Proto:   "tcp",
+			Dport:   fmt.Sprintf("%d", sshPort),
+			Family:  FamilyBoth,
+			Comment: "主机 SSH 端口（可按需补充来源 IP/域名）",
+			Enabled: true,
+		},
+	}
+	if s.isControlPlaneNode(n) && s.ControlPlanePort > 0 && s.ControlPlanePort != sshPort {
+		rules = append(rules, Rule{
+			ID:      "default-control-plane",
+			Chain:   ChainInput,
+			Src:     "",
+			Proto:   "tcp",
+			Dport:   fmt.Sprintf("%d", s.ControlPlanePort),
+			Family:  FamilyBoth,
+			Comment: "NomadDeck 控制面端口（可按需补充来源 IP/域名）",
+			Enabled: true,
+		})
+	}
+	rec.RulesJSON = mustMarshalJSON(rules, "[]")
+	return rec
 }
 
 func (s *Service) nodeLock(nodeID string) *sync.Mutex {
@@ -90,7 +140,7 @@ func (s *Service) loadNodeAndRecord(ctx context.Context, nodeID string) (*db.Nod
 	}
 	rec, err := db.GetNodeFirewall(ctx, s.DB.Reader, nodeID)
 	if errors.Is(err, db.ErrNotFound) {
-		rec = db.DefaultNodeFirewall(nodeID)
+		rec = s.defaultRecordForNode(n)
 	} else if err != nil {
 		return nil, nil, err
 	}
@@ -98,12 +148,12 @@ func (s *Service) loadNodeAndRecord(ctx context.Context, nodeID string) (*db.Nod
 }
 
 // Get returns the stored firewall configuration and sync status for nodeID.
-func (s *Service) Get(ctx context.Context, nodeID string) (*FirewallView, error) {
-	_, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+func (s *Service) Get(ctx context.Context, nodeID, webClientIP string) (*FirewallView, error) {
+	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
-	return viewFromRecord(rec, nil), nil
+	return s.viewForNode(n, rec, nil, webClientIP), nil
 }
 
 // Inspect connects to the host over SSH, detects available backends, custom
@@ -163,12 +213,12 @@ func (s *Service) Inspect(ctx context.Context, actor audit.Actor, nodeID string)
 			},
 		})
 	}
-	return viewFromRecord(rec, inspect), nil
+	return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
 }
 
 // Preview resolves rules and renders the nftables/iptables output without touching the host.
-func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshClientIP string, sshPort int, backendHint string) (*PreviewResult, error) {
-	_, rec, err := s.loadNodeAndRecord(ctx, nodeID)
+func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshClientIP string, sshPort int, backendHint, webClientIP string) (*PreviewResult, error) {
+	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -201,10 +251,20 @@ func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshCli
 		ruleset = RenderNFT(plan)
 	}
 
-	lockoutRisk := ""
-	if err := GuardSSHLockout(plan, sshClientIP, sshPort); err != nil {
-		lockoutRisk = err.Error()
+	if sshPort <= 0 {
+		sshPort = n.SSHPort
 	}
+	isCP := s.isControlPlaneNode(n)
+	var risks []string
+	if err := GuardSSHLockout(plan, sshClientIP, sshPort); err != nil {
+		risks = append(risks, err.Error())
+	} else if err := GuardControlPlaneSSHLockout(plan, isCP, webClientIP, sshPort); err != nil {
+		risks = append(risks, err.Error())
+	}
+	if err := GuardControlPlaneWebLockout(plan, isCP, webClientIP, s.ControlPlanePort); err != nil {
+		risks = append(risks, err.Error())
+	}
+	lockoutRisk := strings.Join(risks, "；")
 
 	return &PreviewResult{
 		Backend:     backend,
@@ -274,7 +334,7 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 				},
 			})
 		}
-		return viewFromRecord(rec, inspect), nil
+		return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
 	}
 
 	// Enabled mode: inspect remote host first (custom firewall check + backend + SSH source).
@@ -329,7 +389,14 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 	if sshPort <= 0 {
 		sshPort = n.SSHPort
 	}
+	isCP := s.isControlPlaneNode(n)
 	if err := GuardSSHLockout(plan, inspect.SSHClientIP, sshPort); err != nil {
+		return nil, err
+	}
+	if err := GuardControlPlaneSSHLockout(plan, isCP, actor.ClientIP, sshPort); err != nil {
+		return nil, err
+	}
+	if err := GuardControlPlaneWebLockout(plan, isCP, actor.ClientIP, s.ControlPlanePort); err != nil {
 		return nil, err
 	}
 
@@ -390,7 +457,7 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 			},
 		})
 	}
-	return viewFromRecord(rec, inspect), nil
+	return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
 }
 
 // Disable disables both chains and cleans up NomadDeck-managed firewall objects on the host.
@@ -428,7 +495,7 @@ func (s *Service) Disable(ctx context.Context, actor audit.Actor, nodeID string)
 			ResourceName: n.Name,
 		})
 	}
-	return viewFromRecord(rec, inspect), nil
+	return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
 }
 
 // SyncNode resolves domains for nodeID and applies updates via SSH only when
@@ -445,7 +512,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 	out := &SyncResult{NodeID: n.ID, NodeName: n.Name}
 	if !rec.Enabled() {
 		out.Summary = "未启用防火墙，已跳过"
-		out.View = viewFromRecord(rec, nil)
+		out.View = s.viewForNode(n, rec, nil, actor.ClientIP)
 		return out, nil
 	}
 
@@ -493,7 +560,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 		rec.UpdatedAt = now
 		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
 		out.Summary = rec.LastError
-		out.View = viewFromRecord(rec, inspect)
+		out.View = s.viewForNode(n, rec, inspect, actor.ClientIP)
 		return out, &auth.Error{Status: 409, Code: "custom_firewall_conflict", Message: rec.LastError}
 	}
 
@@ -530,7 +597,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 			return out, err
 		}
 		out.Summary = "解析结果与远端规则均无变化"
-		out.View = viewFromRecord(rec, inspect)
+		out.View = s.viewForNode(n, rec, inspect, actor.ClientIP)
 		return out, nil
 	}
 
@@ -617,7 +684,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 			},
 		})
 	}
-	out.View = viewFromRecord(rec, inspect)
+	out.View = s.viewForNode(n, rec, inspect, actor.ClientIP)
 	return out, nil
 }
 
@@ -831,6 +898,22 @@ func parseConflicts(raw string) []CustomFirewallConflict {
 		_ = json.Unmarshal([]byte(raw), &out)
 	}
 	return out
+}
+
+func (s *Service) viewForNode(n *db.Node, rec *db.NodeFirewall, inspect *InspectResult, webClientIP string) *FirewallView {
+	v := viewFromRecord(rec, inspect)
+	if n != nil {
+		v.IsControlPlaneHost = s.isControlPlaneNode(n)
+		v.SSHPort = n.SSHPort
+		if v.SSHPort <= 0 {
+			v.SSHPort = 22
+		}
+	}
+	if v.IsControlPlaneHost && s.ControlPlanePort > 0 {
+		v.ControlPlanePort = s.ControlPlanePort
+	}
+	v.ClientIP = strings.TrimSpace(webClientIP)
+	return v
 }
 
 func viewFromRecord(rec *db.NodeFirewall, inspect *InspectResult) *FirewallView {

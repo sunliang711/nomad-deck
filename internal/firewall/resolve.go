@@ -418,8 +418,84 @@ func GuardSSHLockout(plan *ResolvedPlan, clientIP string, sshPort int) error {
 	return &auth.Error{
 		Status: 400,
 		Code:   "ssh_lockout_risk",
-		Message: fmt.Sprintf("防锁门拦截：当前 INPUT 白名单未放行控制面来源 %s 访问 tcp/%d，下发后 NomadDeck 将无法再次 SSH 连接该主机。请先将该来源（或对应域名/网段）加入 INPUT 白名单",
-			addr.String(), sshPort),
+		Message: fmt.Sprintf("防锁门拦截：当前 INPUT 白名单未放行控制面来源 %s 访问 tcp/%d，下发后 NomadDeck 将无法再次 SSH 连接该主机。请放行 tcp/%d 端口或将该来源（或对应域名/网段）加入 INPUT 白名单",
+			addr.String(), sshPort, sshPort),
+	}
+}
+
+// GuardControlPlaneWebLockout verifies that when managing the control-plane host
+// itself, plan.Input permits webClientIP to access the NomadDeck Web listen port
+// (either via a public port rule or a source-matched rule).
+func GuardControlPlaneWebLockout(plan *ResolvedPlan, isControlPlaneHost bool, webClientIP string, controlPlanePort int) error {
+	if plan == nil || !plan.Config.InputEnabled || !isControlPlaneHost || controlPlanePort <= 0 {
+		return nil
+	}
+	ipStr := strings.TrimSpace(webClientIP)
+	if ipStr == "" {
+		return nil
+	}
+	addr, err := netip.ParseAddr(ipStr)
+	if err != nil {
+		return nil
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return nil
+	}
+	if addr.Is6() && plan.Config.IPv6Mode == IPv6ModeOff {
+		return &auth.Error{
+			Status: 400,
+			Code:   "web_lockout_risk",
+			Message: fmt.Sprintf("防锁门拦截：当前主机与 NomadDeck 控制面同机，你正通过 IPv6（%s）访问控制面端口 tcp/%d，但配置关闭了 IPv6（ipv6_mode=off），下发后将无法访问控制台",
+				addr.String(), controlPlanePort),
+		}
+	}
+	if chainPermitsTCP(plan.Input, addr, controlPlanePort) {
+		return nil
+	}
+	return &auth.Error{
+		Status: 400,
+		Code:   "web_lockout_risk",
+		Message: fmt.Sprintf("防锁门拦截：当前主机与 NomadDeck 控制面同机，但 INPUT 白名单未放行当前访问来源 %s 访问控制面端口 tcp/%d，下发后将无法访问 Web 控制台。请放行 tcp/%d 端口（可不填来源 IP，或限定为你的来源 IP/域名）",
+			addr.String(), controlPlanePort, controlPlanePort),
+	}
+}
+
+// GuardControlPlaneSSHLockout ensures that on a control-plane co-located host (where
+// control-plane SSH may traverse loopback), the current admin's external client IP
+// can still reach the host SSH port (either via public port or source rule).
+func GuardControlPlaneSSHLockout(plan *ResolvedPlan, isControlPlaneHost bool, webClientIP string, sshPort int) error {
+	if plan == nil || !plan.Config.InputEnabled || !isControlPlaneHost || sshPort <= 0 {
+		return nil
+	}
+	ipStr := strings.TrimSpace(webClientIP)
+	if ipStr == "" {
+		return nil
+	}
+	addr, err := netip.ParseAddr(ipStr)
+	if err != nil {
+		return nil
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return nil
+	}
+	if addr.Is6() && plan.Config.IPv6Mode == IPv6ModeOff {
+		return &auth.Error{
+			Status: 400,
+			Code:   "ssh_lockout_risk",
+			Message: fmt.Sprintf("防锁门拦截：当前主机与控制面同机，你正通过 IPv6（%s）操作，但配置关闭了 IPv6（ipv6_mode=off），下发后将无法通过 IPv6 连接该主机 SSH 端口 tcp/%d",
+				addr.String(), sshPort),
+		}
+	}
+	if chainPermitsTCP(plan.Input, addr, sshPort) {
+		return nil
+	}
+	return &auth.Error{
+		Status: 400,
+		Code:   "ssh_lockout_risk",
+		Message: fmt.Sprintf("防锁门拦截：当前主机与控制面同机，但 INPUT 白名单未放行当前访问来源 %s 访问 SSH 端口 tcp/%d。请放行 tcp/%d 端口（可不填来源 IP，或限定为你的来源 IP/域名）",
+			addr.String(), sshPort, sshPort),
 	}
 }
 

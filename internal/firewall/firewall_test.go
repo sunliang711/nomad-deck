@@ -679,3 +679,99 @@ func TestServiceLifecycleAndCronSync(t *testing.T) {
 		t.Fatalf("Disable failed: view=%+v cleanupCalls=%d err=%v", view, cleanupCalls, err)
 	}
 }
+
+func TestDefaultRulesAndControlPlaneWebLockout(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer d.Close()
+
+	now := time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC)
+	d.Now = func() time.Time { return now }
+
+	key := &db.SSHKey{
+		ID: db.NewID(), Name: "k1", Algorithm: "ed25519",
+		PublicKey: "ssh-ed25519 AAAA", PrivateKeyEncrypted: "enc", Fingerprint: "SHA256:abc", CreatedAt: now,
+	}
+	if err := db.InsertSSHKey(ctx, d.Writer, key); err != nil {
+		t.Fatalf("insert key: %v", err)
+	}
+	cpNode := &db.Node{
+		ID: db.NewID(), Name: "cp-host", Host: "10.2.24.178", SSHPort: 22, SSHUser: "root",
+		SSHKeyID: key.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.InsertNode(ctx, d.Writer, cpNode); err != nil {
+		t.Fatalf("insert node: %v", err)
+	}
+
+	runner := func(_ context.Context, _ *db.Node, script string) (string, string, error) {
+		if strings.Contains(script, "===ND_FW_META===") {
+			return "===ND_FW_META===\nhas_nft=1\n===ND_FW_SSH===\nssh_connection=127.0.0.1 40000 127.0.0.1 22\n===ND_FW_NFT_JSON===\n{\"nftables\":[]}\n===ND_FW_IPT4===\n===ND_FW_IPT6===\n===ND_FW_END===\n", "", nil
+		}
+		return "", "", nil
+	}
+
+	svc := &Service{
+		DB:                 d,
+		Resolver:           &stubResolver{},
+		Runner:             runner,
+		ControlPlanePort:   8555,
+		IsControlPlaneHost: func(n *db.Node) bool { return n.ID == cpNode.ID },
+	}
+
+	// 1. Default view for unconfigured control-plane host pre-fills TCP 22 and TCP 8555 (public port, src optional).
+	view, err := svc.Get(ctx, cpNode.ID, "10.2.1.201")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !view.IsControlPlaneHost || view.ControlPlanePort != 8555 || view.ClientIP != "10.2.1.201" {
+		t.Fatalf("unexpected control-plane metadata: %+v", view)
+	}
+	if len(view.Config.Rules) != 2 || view.Config.Rules[0].Dport != "22" || view.Config.Rules[1].Dport != "8555" {
+		t.Fatalf("expected default TCP 22 and 8555 rules, got %+v", view.Config.Rules)
+	}
+
+	// 2. Enabling INPUT with ONLY TCP 22 (forgetting 8555) is rejected with web_lockout_risk!
+	actor := audit.Actor{Name: "admin", ClientIP: "10.2.1.201"}
+	_, err = svc.Save(ctx, actor, cpNode.ID, SaveRequest{
+		Config: Config{
+			InputEnabled: true,
+			Rules: []Rule{
+				{Chain: ChainInput, Src: "", Proto: "tcp", Dport: "22", Enabled: true},
+			},
+		},
+	})
+	var aerr *auth.Error
+	if !errors.As(err, &aerr) || aerr.Code != "web_lockout_risk" {
+		t.Fatalf("expected web_lockout_risk when 8555 omitted on control-plane host, got %v", err)
+	}
+
+	// 3. Enabling INPUT with ONLY TCP 8555 (forgetting SSH 22 for external admin IP) is rejected with ssh_lockout_risk!
+	_, err = svc.Save(ctx, actor, cpNode.ID, SaveRequest{
+		Config: Config{
+			InputEnabled: true,
+			Rules: []Rule{
+				{Chain: ChainInput, Src: "", Proto: "tcp", Dport: "8555", Enabled: true},
+			},
+		},
+	})
+	if !errors.As(err, &aerr) || aerr.Code != "ssh_lockout_risk" {
+		t.Fatalf("expected ssh_lockout_risk when SSH 22 omitted on control-plane host, got %v", err)
+	}
+
+	// 4. Enabling INPUT with both pure port rules (22 and 8555, no src IP) succeeds!
+	saved, err := svc.Save(ctx, actor, cpNode.ID, SaveRequest{
+		Config: Config{
+			InputEnabled: true,
+			Rules: []Rule{
+				{Chain: ChainInput, Src: "", Proto: "tcp", Dport: "22", Enabled: true},
+				{Chain: ChainInput, Src: "", Proto: "tcp", Dport: "8555", Enabled: true},
+			},
+		},
+	})
+	if err != nil || saved.Status != StatusActive {
+		t.Fatalf("expected pure-port 22+8555 to succeed, got status=%v err=%v", saved, err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"nomad-deck/internal/config"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/firewall"
 )
@@ -166,5 +167,48 @@ func TestHostFirewallAPIAndRBAC(t *testing.T) {
 	}
 	if !foundCron {
 		t.Fatalf("expected built-in cron job host_firewall_sync to be seeded")
+	}
+}
+
+func TestDynamicOriginCheckerForLateDHCP(t *testing.T) {
+	orig := localHostsFunc
+	t.Cleanup(func() { localHostsFunc = orig })
+
+	// Simulate boot before DHCP obtains 10.2.24.178.
+	current := []string{"127.0.0.1", "localhost"}
+	localHostsFunc = func() []string { return current }
+
+	cfg := &config.Config{
+		Listen: "0.0.0.0:8555",
+		TLS:    config.TLSConfig{Mode: config.TLSModeAuto},
+	}
+	initial, check, err := NewOriginChecker(cfg)
+	if err != nil {
+		t.Fatalf("NewOriginChecker: %v", err)
+	}
+	if initial["https://10.2.24.178:8555"] {
+		t.Fatalf("DHCP IP should not be in initial map yet")
+	}
+	if check == nil {
+		t.Fatalf("expected dynamic origin checker when public_url is empty")
+	}
+
+	// DHCP lease arrives after startup.
+	current = []string{"127.0.0.1", "localhost", "10.2.24.178"}
+	if !check("https://10.2.24.178:8555") {
+		t.Fatalf("expected dynamic checker to accept newly acquired DHCP IP")
+	}
+	if check("https://evil.example.com:8555") {
+		t.Fatalf("expected unknown external origin to remain rejected")
+	}
+
+	// Explicit public_url stays strictly static.
+	cfg.Server.PublicURL = "https://deck.example.com"
+	staticInitial, staticCheck, err := NewOriginChecker(cfg)
+	if err != nil {
+		t.Fatalf("NewOriginChecker(public_url): %v", err)
+	}
+	if staticCheck != nil || !staticInitial["https://deck.example.com"] {
+		t.Fatalf("expected strict static origin when public_url is set")
 	}
 }

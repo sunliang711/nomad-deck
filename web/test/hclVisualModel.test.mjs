@@ -11,14 +11,17 @@ import {
   addServiceCheck,
   addTaskEnvRow,
   addTaskTemplateBlock,
+  addTopLevelVariable,
   declareAndBindTaskPort,
   declareAndMountTaskVolume,
+  defaultExprForVariableType,
   findJobPath,
   findChildBlock,
   getAttrExpr,
   listChildBlocks,
   listGroupPorts,
   listTaskEnvRows,
+  listTopLevelVariables,
   listUnhandledBlocks,
   parseLiteralStringList,
   setAttrExpr,
@@ -300,4 +303,35 @@ test('declaring and mounting a volume uses the selected declaration and preserve
   assert.equal(declareAndMountTaskVolume(next, groupPath, taskPath, {
     name: 'shared', type: 'host', source: 'other', readOnly: false,
   }, '/other'), next);
+});
+
+test('addTopLevelVariable scaffolds variables before job, ensures unique names, and preserves job comments', () => {
+  const doc0 = baseDoc();
+  const res1 = addTopLevelVariable(doc0);
+  assert.deepEqual(res1.path, [0]);
+  assert.equal(nodeAt(res1.document, [0]).name, 'variable');
+  assert.equal(nodeAt(res1.document, [0]).labels[0], 'var_1');
+  assert.equal(getAttrExpr(res1.document, [0], 'type'), 'string');
+  assert.equal(getAttrExpr(res1.document, [0], 'default'), undefined);
+  assert.equal(findJobPath(res1.document)[0], 1);
+  assert.equal(nodeAt(res1.document, [1]).leading, '\n# top comment\n');
+
+  const res2 = addTopLevelVariable(res1.document, { name: 'replicas', type: 'number', defaultExpr: '2', description: 'instance count' });
+  assert.deepEqual(res2.path, [1]);
+  assert.equal(nodeAt(res2.document, [1]).labels[0], 'replicas');
+  assert.equal(getAttrExpr(res2.document, [1], 'type'), 'number');
+  assert.equal(getAttrExpr(res2.document, [1], 'default'), '2');
+  assert.equal(getAttrExpr(res2.document, [1], 'description'), '"instance count"');
+  assert.equal(findJobPath(res2.document)[0], 2);
+
+  const res3 = addTopLevelVariable(res2.document, { name: 'replicas' });
+  assert.deepEqual(res3.path, [2]);
+  assert.equal(nodeAt(res3.document, [2]).labels[0], 'replicas_2');
+  assert.deepEqual(listTopLevelVariables(res3.document).map((v) => v.label), ['var_1', 'replicas', 'replicas_2']);
+
+  assert.equal(defaultExprForVariableType('string'), '""');
+  assert.equal(defaultExprForVariableType('number'), '0');
+  assert.equal(defaultExprForVariableType('bool'), 'false');
+  assert.equal(defaultExprForVariableType('list(string)'), '[]');
+  assert.equal(defaultExprForVariableType('map(string)'), '{}');
 });

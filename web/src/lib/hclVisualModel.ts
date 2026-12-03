@@ -1010,3 +1010,75 @@ export function listUnhandledBlocks(doc: HCLDocument, bodyPath: NodePath, handle
   });
   return out;
 }
+
+export const VARIABLE_TYPE_PRESETS = [
+  'string',
+  'number',
+  'bool',
+  'any',
+  'list(string)',
+  'list(number)',
+  'set(string)',
+  'map(string)',
+] as const;
+
+export function listTopLevelVariables(doc: HCLDocument): IndexedBlock[] {
+  return listChildBlocks(doc, [], 'variable');
+}
+
+export function defaultExprForVariableType(typeExpr?: string): string {
+  const t = (typeExpr || '').trim();
+  if (t === 'number') return '0';
+  if (t === 'bool') return 'false';
+  if (t.startsWith('list(') || t.startsWith('set(') || t === 'list' || t === 'set') return '[]';
+  if (t.startsWith('map(') || t.startsWith('object(') || t === 'map') return '{}';
+  return '""';
+}
+
+export function addTopLevelVariable(
+  doc: HCLDocument,
+  preset: { name?: string; type?: string; defaultExpr?: string; description?: string } = {},
+): { document: HCLDocument; path: NodePath } {
+  const existingNames = new Set(listTopLevelVariables(doc).map((v) => v.label));
+  const stem = preset.name || 'var';
+  let varName = preset.name || 'var_1';
+  if (existingNames.has(varName)) {
+    let suffix = preset.name ? 2 : 1;
+    while (existingNames.has(`${stem}_${suffix}`)) suffix++;
+    varName = `${stem}_${suffix}`;
+  }
+
+  const varNodes: HCLNode[] = [
+    { kind: 'attribute', name: 'type', expression: preset.type || 'string', leading: '\n' },
+  ];
+  if (preset.defaultExpr !== undefined) {
+    varNodes.push({ kind: 'attribute', name: 'default', expression: preset.defaultExpr, leading: '\n' });
+  }
+  if (preset.description !== undefined) {
+    varNodes.push({ kind: 'attribute', name: 'description', expression: JSON.stringify(preset.description), leading: '\n' });
+  }
+
+  let insertIdx = doc.nodes.length;
+  const next = editDocument(doc, (draft) => {
+    const jobIdx = draft.nodes.findIndex((n) => n.kind === 'block' && n.name === 'job');
+    let lastVarBeforeJob = -1;
+    const limit = jobIdx >= 0 ? jobIdx : draft.nodes.length;
+    for (let i = 0; i < limit; i++) {
+      const n = draft.nodes[i];
+      if (n.kind === 'block' && n.name === 'variable') lastVarBeforeJob = i;
+    }
+    insertIdx = lastVarBeforeJob >= 0 ? lastVarBeforeJob + 1 : jobIdx >= 0 ? jobIdx : draft.nodes.length;
+    const node: HCLNode = {
+      kind: 'block',
+      name: 'variable',
+      labels: [varName],
+      leading: insertIdx === 0 ? '' : '\n',
+      body: { nodes: varNodes, trailing: '\n' },
+    };
+    draft.nodes.splice(insertIdx, 0, node);
+    if (insertIdx === 0 && draft.nodes[1] && !draft.nodes[1].leading.startsWith('\n')) {
+      draft.nodes[1].leading = `\n${draft.nodes[1].leading}`;
+    }
+  });
+  return { document: next, path: [insertIdx] };
+}

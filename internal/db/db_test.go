@@ -200,3 +200,45 @@ func TestMigrationSafeKeepBackupWeekly(t *testing.T) {
 		t.Fatalf("expected custom schedule to be preserved, got %q", got.CronExpr)
 	}
 }
+
+func TestMigrationSafeKeepDefaultSMTPSelection(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	d, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := d.NowString()
+	if err := PutSettingJSON(ctx, d.Writer, "backup.selection", map[string]any{
+		"items": []string{"nomad_jobs", "vault_kv", "vault_jwt_roles", "safekeep_config"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 18`); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	var sel struct {
+		Items []string `json:"items"`
+	}
+	if err := GetSettingJSON(ctx, d.Reader, "backup.selection", &sel); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range sel.Items {
+		if item == "smtp_config" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected smtp_config appended by migration 18, got %v", sel.Items)
+	}
+}

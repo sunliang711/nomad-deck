@@ -189,6 +189,18 @@ func (s *Service) loadConfig(ctx context.Context) (*storedConfig, error) {
 	return cfg, nil
 }
 
+func defaultBackupSelection() *migration.Selection {
+	return &migration.Selection{
+		Items: []string{
+			migration.SelectJobs,
+			migration.SelectKV,
+			migration.SelectRoles,
+			migration.SelectSafeKeep,
+			migration.SelectSMTP,
+		},
+	}
+}
+
 func (s *Service) buildConfigView(cfg *storedConfig) ConfigView {
 	tv := make([]TargetView, 0, len(cfg.Targets))
 	offsite := 0
@@ -198,11 +210,15 @@ func (s *Service) buildConfigView(cfg *storedConfig) ConfigView {
 			offsite++
 		}
 	}
+	sel := cfg.Selection
+	if sel == nil || len(sel.Items) == 0 {
+		sel = defaultBackupSelection()
+	}
 	return ConfigView{
 		Enabled:              cfg.Enabled,
 		PassphraseSet:        cfg.Passphrase != "",
 		IncludeHistory:       cfg.IncludeHistory,
-		Selection:            cfg.Selection,
+		Selection:            sel,
 		Targets:              tv,
 		OffsiteTargetCount:   offsite,
 		MissingOffsiteTarget: offsite == 0,

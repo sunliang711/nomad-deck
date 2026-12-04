@@ -793,7 +793,7 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 	if err := validateClient(&in.ClientSettings); err != nil {
 		return nil, err
 	}
-	if !IsClient(m.Role) && (in.CNI || in.RawExec || len(in.HostVolumes) > 0 || len(in.HostNetworks) > 0 || len(in.Meta) > 0 || in.NodePool != "" || in.ArtifactProxy != nil) {
+	if !IsClient(m.Role) && (in.CNI || in.RawExec || len(in.HostVolumes) > 0 || len(in.HostNetworks) > 0 || len(in.Meta) > 0 || in.NodePool != "" || in.ArtifactProxy != nil || in.NetworkInterface != "" || in.PreferredAddressFamily != "") {
 		return nil, badRequest("纯 Server 节点不支持 Client 配置")
 	}
 	for _, h := range in.ExtraSANs {
@@ -1114,8 +1114,10 @@ type SettingsInput struct {
 	CNIVersion            *string            `json:"cni_version"`
 	ArtifactProxy         *PullProxy         `json:"artifact_proxy"`
 	ArtifactProxyPassword *string            `json:"artifact_proxy_password"`
-	CustomHCL             *string            `json:"custom_hcl"`
-	UseProxy              *bool              `json:"use_proxy"`
+	CustomHCL                    *string            `json:"custom_hcl"`
+	ClientNetworkInterface       *string            `json:"client_network_interface"`
+	ClientPreferredAddressFamily *string            `json:"client_preferred_address_family"`
+	UseProxy                     *bool              `json:"use_proxy"`
 	ConfirmSingle         bool               `json:"confirm_single_node"`
 }
 
@@ -1188,6 +1190,24 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 				return nil, err
 			}
 			cl.Settings.CustomHCL, rollout = trimmed, true
+		}
+	}
+	if in.ClientNetworkInterface != nil {
+		iface, _, err := normalizeClientNetwork(*in.ClientNetworkInterface, "", true)
+		if err != nil {
+			return nil, err
+		}
+		if iface != cl.Settings.ClientNetworkInterface {
+			cl.Settings.ClientNetworkInterface, rollout = iface, true
+		}
+	}
+	if in.ClientPreferredAddressFamily != nil {
+		_, family, err := normalizeClientNetwork("", *in.ClientPreferredAddressFamily, false)
+		if err != nil {
+			return nil, err
+		}
+		if family != cl.Settings.ClientPreferredAddressFamily {
+			cl.Settings.ClientPreferredAddressFamily, rollout = family, true
 		}
 	}
 	if in.CNIVersion != nil && *in.CNIVersion != cl.Settings.CNIVersion {

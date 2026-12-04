@@ -154,6 +154,17 @@ type genInput struct {
 func (s *Service) nodeConfig(gi *genInput, m *db.ClusterNode, gen int) NodeConfig {
 	cl := gi.cl
 	mc := memberConfig(m)
+	netIface := mc.NetworkInterface
+	if netIface == "" {
+		netIface = cl.Settings.ClientNetworkInterface
+	}
+	prefFamily := mc.PreferredAddressFamily
+	if prefFamily == "" {
+		prefFamily = cl.Settings.ClientPreferredAddressFamily
+	}
+	if prefFamily == "auto" {
+		prefFamily = ""
+	}
 	var addrs []string
 	for _, sv := range servers(gi.members) {
 		addrs = append(addrs, sv.AdvertiseAddr)
@@ -163,7 +174,8 @@ func (s *Service) nodeConfig(gi *genInput, m *db.ClusterNode, gen int) NodeConfi
 		Servers: addrs, BootstrapN: len(addrs), GossipKey: gi.gossip, TLS: cl.TLSEnabled, VerifyHTTPS: cl.Settings.VerifyHTTPSClient,
 		UI: cl.Settings.UI, Telemetry: !cl.Settings.DisableTelemetry, TelemetryOptions: cl.Settings.Telemetry,
 		JobGC: cl.Settings.JobGCThreshold, NodePool: mc.NodePool, Meta: mc.Meta, HostVolumes: mc.HostVolumes,
-		HostNetworks: mc.HostNetworks, Docker: mc.Docker, RawExec: mc.RawExec, Denylist: mc.Denylist, CNI: mc.CNI,
+		HostNetworks: mc.HostNetworks, NetworkInterface: netIface, PreferredAddressFamily: prefFamily,
+		Docker: mc.Docker, RawExec: mc.RawExec, Denylist: mc.Denylist, CNI: mc.CNI,
 		CPUTotal: mc.CPUTotalCompute, ClusterCustomHCL: cl.Settings.CustomHCL, NodeCustomHCL: mc.CustomHCL}
 }
 

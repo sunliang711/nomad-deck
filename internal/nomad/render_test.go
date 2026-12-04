@@ -41,6 +41,7 @@ func sampleConfig(role string) NodeConfig {
 			ExtraLabels: []string{"job_name", "task_group_name", "task_name", "namespace", "node_name", "short_alloc_id"},
 		},
 		RawExec: true, Denylist: []string{"java"}, CNI: true, CPUTotal: 4000,
+		NetworkInterface: "ens18", PreferredAddressFamily: "ipv4",
 		ClusterCustomHCL: `leave_on_interrupt = true`,
 		NodeCustomHCL: `client {
   network_interface                  = "lo"
@@ -69,6 +70,13 @@ func TestRenderFiles(t *testing.T) {
 		}
 		if IsServer(role) && strings.Contains(base, `retry_join = ["10.0.0.11:4648"`) {
 			t.Errorf("server joins itself")
+		}
+		if IsClient(role) {
+			if !strings.Contains(base, `network_interface        = "ens18"`) || !strings.Contains(base, `preferred_address_family = "ipv4"`) {
+				t.Errorf("%s: missing client network settings in base:\n%s", role, base)
+			}
+		} else if strings.Contains(base, "network_interface") || strings.Contains(base, "preferred_address_family") {
+			t.Errorf("%s: server should not render client network settings:\n%s", role, base)
 		}
 		if _, ok := names["80-docker.hcl"]; ok != IsClient(role) {
 			t.Errorf("%s: docker fragment presence wrong", role)

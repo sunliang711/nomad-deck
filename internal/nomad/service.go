@@ -82,6 +82,10 @@ type Settings struct {
 	Consul json.RawMessage `json:"consul,omitempty"`
 	// CustomHCL holds optional cluster-wide custom Nomad HCL (90-cluster-custom.hcl).
 	CustomHCL string `json:"custom_hcl,omitempty"`
+	// ClientNetworkInterface and ClientPreferredAddressFamily set cluster-wide defaults
+	// for Client nodes (overridable per node). PreferredAddressFamily defaults to "ipv4".
+	ClientNetworkInterface       string `json:"client_network_interface,omitempty"`
+	ClientPreferredAddressFamily string `json:"client_preferred_address_family,omitempty"`
 }
 
 func (s *Settings) defaults() {
@@ -94,16 +98,21 @@ func (s *Settings) defaults() {
 	if s.SerfPort == 0 {
 		s.SerfPort = 4648
 	}
+	if s.ClientPreferredAddressFamily == "" {
+		s.ClientPreferredAddressFamily = "ipv4"
+	}
 }
 
 // ClientSettings are the client-side options of a member (ignored on pure
 // servers).
 type ClientSettings struct {
-	NodePool     string            `json:"node_pool,omitempty"`
-	Meta         map[string]string `json:"meta,omitempty"`
-	HostVolumes  []HostVolume      `json:"host_volumes,omitempty"`
-	HostNetworks []HostNetwork     `json:"host_networks,omitempty"`
-	Docker       DockerDriver      `json:"docker"`
+	NodePool               string            `json:"node_pool,omitempty"`
+	Meta                   map[string]string `json:"meta,omitempty"`
+	HostVolumes            []HostVolume      `json:"host_volumes,omitempty"`
+	HostNetworks           []HostNetwork     `json:"host_networks,omitempty"`
+	NetworkInterface       string            `json:"network_interface,omitempty"`
+	PreferredAddressFamily string            `json:"preferred_address_family,omitempty"`
+	Docker                 DockerDriver      `json:"docker"`
 	RawExec      bool              `json:"raw_exec"`
 	Denylist     []string          `json:"driver_denylist,omitempty"`
 	CNI          bool              `json:"cni"`
@@ -235,9 +244,11 @@ type CreateInput struct {
 	HTTPPort          int                   `json:"http_port"`
 	RPCPort           int                   `json:"rpc_port"`
 	SerfPort          int                   `json:"serf_port"`
-	CNIVersion        string                `json:"cni_version"`
-	CustomHCL         string                `json:"custom_hcl"`
-	ClientDefaults    ClientSettings        `json:"client_defaults"`
+	CNIVersion                   string                `json:"cni_version"`
+	CustomHCL                    string                `json:"custom_hcl"`
+	ClientNetworkInterface       string                `json:"client_network_interface"`
+	ClientPreferredAddressFamily string                `json:"client_preferred_address_family"`
+	ClientDefaults               ClientSettings        `json:"client_defaults"`
 	Nodes             []cluster.MemberInput `json:"nodes"`
 }
 
@@ -341,8 +352,30 @@ func validateTelemetry(t *TelemetrySettings) error {
 	return nil
 }
 
+func normalizeClientNetwork(iface, family string, allowEmptyFamily bool) (string, string, error) {
+	iface = strings.TrimSpace(iface)
+	family = strings.TrimSpace(family)
+	if iface != "" && !reInterfaceName.MatchString(iface) {
+		return "", "", badRequest("Client 默认网卡名 %q 不合法", iface)
+	}
+	switch family {
+	case "":
+		if !allowEmptyFamily {
+			family = "ipv4"
+		}
+	case "auto", "ipv4", "ipv6":
+	default:
+		return "", "", badRequest("Client 优先地址族需为 ipv4、ipv6、auto 或留空")
+	}
+	return iface, family, nil
+}
+
 // validateClient checks client settings.
 func validateClient(c *ClientSettings) error {
+	var err error
+	if c.NetworkInterface, c.PreferredAddressFamily, err = normalizeClientNetwork(c.NetworkInterface, c.PreferredAddressFamily, true); err != nil {
+		return err
+	}
 	if c.NodePool != "" && !reRegion.MatchString(c.NodePool) {
 		return badRequest("Node Pool 名称不合法")
 	}
@@ -487,6 +520,10 @@ func (s *Service) CreateCluster(ctx context.Context, actor audit.Actor, in Creat
 	if err := validateClient(&in.ClientDefaults); err != nil {
 		return nil, err
 	}
+	var err error
+	if in.ClientNetworkInterface, in.ClientPreferredAddressFamily, err = normalizeClientNetwork(in.ClientNetworkInterface, in.ClientPreferredAddressFamily, false); err != nil {
+		return nil, err
+	}
 	in.JobGCThreshold = strings.TrimSpace(in.JobGCThreshold)
 	if in.JobGCThreshold != "" {
 		if d, err := time.ParseDuration(in.JobGCThreshold); err != nil || d < 0 {
@@ -505,7 +542,8 @@ func (s *Service) CreateCluster(ctx context.Context, actor audit.Actor, in Creat
 	}
 	st := Settings{HTTPPort: in.HTTPPort, RPCPort: in.RPCPort, SerfPort: in.SerfPort, AllowInsecureHTTP: in.AllowInsecureHTTP,
 		VerifyHTTPSClient: in.VerifyHTTPSClient, DisableTelemetry: in.DisableTelemetry, JobGCThreshold: in.JobGCThreshold,
-		CNIVersion: in.CNIVersion, CustomHCL: in.CustomHCL}
+		CNIVersion: in.CNIVersion, CustomHCL: in.CustomHCL,
+		ClientNetworkInterface: in.ClientNetworkInterface, ClientPreferredAddressFamily: in.ClientPreferredAddressFamily}
 	if in.Telemetry != nil {
 		st.Telemetry = *in.Telemetry
 		if in.Telemetry.PrometheusMetrics != nil && in.Telemetry.PublishAllocationMetrics != nil && in.Telemetry.PublishNodeMetrics != nil {

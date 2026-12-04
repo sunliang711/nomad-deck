@@ -12,6 +12,14 @@ import {
   isArtifactProxyDraftEqual,
   type ArtifactProxyDraft,
 } from '../lib/artifactProxy';
+import {
+  hasCustomHCLClientNetworkOverride,
+  normalizeClusterPreferredFamily,
+  normalizeNodePreferredFamily,
+  preferredAddressFamilyLabel,
+  type ClusterPreferredAddressFamily,
+  type PreferredAddressFamily,
+} from '../lib/nomadClientNetwork';
 import { ArtifactProxyFields, type ArtifactProxyTestResult } from './ArtifactProxyFields';
 import { CodeEditor } from './CodeEditor';
 import { dockerModeLabelOf, dockerStatusLabelOf } from './DockerManageModal';
@@ -62,6 +70,8 @@ export interface ClientPluginDraft {
   extra_denylist: string;
   host_volumes: HostVolumeDraft[];
   host_networks: HostNetworkDraft[];
+  network_interface: string;
+  preferred_address_family: PreferredAddressFamily;
   meta: MetaDraft[];
   docker: {
     allow_privileged: boolean;
@@ -125,6 +135,8 @@ export function defaultClientPluginDraft(): ClientPluginDraft {
     extra_denylist: '',
     host_volumes: [],
     host_networks: [],
+    network_interface: '',
+    preferred_address_family: '',
     meta: [],
     docker: {
       allow_privileged: false,
@@ -184,6 +196,8 @@ export function clientPluginDraftFromConfig(cfg: any): ClientPluginDraft {
     extra_denylist: extraDeny,
     host_volumes: vols,
     host_networks: nets,
+    network_interface: c.network_interface || '',
+    preferred_address_family: normalizeNodePreferredFamily(c.preferred_address_family),
     meta: metaRows,
     docker: {
       allow_privileged: Boolean(d.allow_privileged),
@@ -249,6 +263,8 @@ export function buildClientSettingsPayload(draft: ClientPluginDraft) {
     driver_denylist: denylist.length > 0 ? denylist : undefined,
     host_volumes: hostVolumes.length > 0 ? hostVolumes : undefined,
     host_networks: hostNetworks.length > 0 ? hostNetworks : undefined,
+    network_interface: draft.network_interface.trim() || undefined,
+    preferred_address_family: draft.preferred_address_family || undefined,
     meta: Object.keys(meta).length > 0 ? meta : undefined,
     docker: {
       allow_privileged: draft.docker.allow_privileged,
@@ -330,6 +346,92 @@ export function TelemetryFields({
   );
 }
 
+export function ClientNetworkFields({
+  scope,
+  networkInterface,
+  onChangeNetworkInterface,
+  preferredAddressFamily,
+  onChangePreferredAddressFamily,
+  clusterNetworkInterface,
+  clusterPreferredAddressFamily = 'ipv4',
+  customHCL,
+}: {
+  scope: 'cluster' | 'node';
+  networkInterface: string;
+  onChangeNetworkInterface: (v: string) => void;
+  preferredAddressFamily: string;
+  onChangePreferredAddressFamily: (v: string) => void;
+  clusterNetworkInterface?: string;
+  clusterPreferredAddressFamily?: ClusterPreferredAddressFamily;
+  customHCL?: string;
+}) {
+  const { tr } = useI18n();
+  const hasHCLConflict = hasCustomHCLClientNetworkOverride(customHCL);
+  const clusterFamilyText = preferredAddressFamilyLabel(clusterPreferredAddressFamily, tr);
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3 text-xs">
+      <div className="font-semibold text-slate-800 dark:text-slate-100">
+        <TermLabel
+          term={
+            scope === 'cluster'
+              ? tr('Client 默认网络（地址族与网卡）', 'Client Default Network (Address Family & Interface)')
+              : tr('Client 默认网络覆盖（地址族与网卡）', 'Client Default Network Override (Address Family & Interface)')
+          }
+          tip={tr(
+            '写入 10-base.hcl 的 client { network_interface / preferred_address_family }。双栈网卡（同时有 IPv4 和 IPv6）未指定优先地址族时，Nomad 可能会把 Job 端口绑定到 IPv6 地址上。',
+            'Written to client { network_interface / preferred_address_family } in 10-base.hcl. On dual-stack interfaces (both IPv4 and IPv6), leaving preferred_address_family unset may cause Nomad to bind Job ports onto IPv6.',
+          )}
+        />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Select
+          label={tr('优先地址族 (preferred_address_family)', 'Preferred Address Family')}
+          value={preferredAddressFamily}
+          onChange={(e) => onChangePreferredAddressFamily(e.target.value)}
+        >
+          {scope === 'node' && (
+            <option value="">{tr(`继承集群默认（${clusterFamilyText}）`, `Inherit cluster default (${clusterFamilyText})`)}</option>
+          )}
+          <option value="ipv4">{scope === 'cluster' ? tr('优先 IPv4 (ipv4) · 推荐', 'Prefer IPv4 (ipv4) · Recommended') : tr('优先 IPv4 (ipv4)', 'Prefer IPv4 (ipv4)')}</option>
+          <option value="ipv6">{tr('优先 IPv6 (ipv6)', 'Prefer IPv6 (ipv6)')}</option>
+          <option value="auto">{tr('自动探测 (不指定)', 'Auto-detect (omit)')}</option>
+        </Select>
+        <Input
+          label={tr('默认指纹网卡 (network_interface，可选)', 'Default Interface (network_interface, optional)')}
+          placeholder={
+            scope === 'node' && clusterNetworkInterface
+              ? tr(`继承集群默认 (${clusterNetworkInterface})`, `Inherit cluster default (${clusterNetworkInterface})`)
+              : tr('留空自动探测（例如 ens18 / eth0 / lo）', 'Blank for auto-detect (e.g. ens18 / eth0 / lo)')
+          }
+          pattern="[A-Za-z0-9._:-]{1,64}"
+          value={networkInterface}
+          onChange={(e) => onChangeNetworkInterface(e.target.value)}
+        />
+      </div>
+      <p className="text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+        {scope === 'cluster'
+          ? tr(
+              '对集群内所有 Client / Server+Client 节点生效（单机可覆盖）。双栈主机建议保持「优先 IPv4」；修改后需重跑存量 Job 才会按新地址重新分配端口。',
+              'Applies to all Client / Server+Client nodes unless overridden per node. Prefer IPv4 is recommended on dual-stack hosts; existing Jobs must be re-run to rebind ports.',
+            )
+          : tr(
+              '留空表示沿用集群默认；修改后仅对之后新调度的 Allocation 生效，已运行 Job 需重新部署或重启任务才会换绑宿主机端口。',
+              'Leave blank to inherit cluster defaults. Changes apply to newly scheduled allocations; running Jobs must be re-run to rebind host ports.',
+            )}
+      </p>
+      {hasHCLConflict && (
+        <p className="rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+          {tr(
+            '检测到下方「自定义 HCL」中也设置了 preferred_address_family 或 network_interface，生效时自定义 HCL 会覆盖此处表单设置，建议统一移至此处管理。',
+            'Custom HCL below also defines preferred_address_family or network_interface and will override this form; consider removing it from Custom HCL.',
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type NodeConfigTab = 'plugins' | 'storage' | 'node' | 'proxy' | 'advanced';
 
 export function ClientPluginFields({
@@ -344,6 +446,10 @@ export function ClientPluginFields({
   reinstallCNI = false,
   onChangeReinstallCNI,
   section,
+  hideClientNetwork = false,
+  clusterNetworkInterface,
+  clusterPreferredAddressFamily,
+  customHCL,
 }: {
   value: ClientPluginDraft;
   onChange: (next: ClientPluginDraft) => void;
@@ -356,6 +462,10 @@ export function ClientPluginFields({
   reinstallCNI?: boolean;
   onChangeReinstallCNI?: (v: boolean) => void;
   section?: NodeConfigTab;
+  hideClientNetwork?: boolean;
+  clusterNetworkInterface?: string;
+  clusterPreferredAddressFamily?: ClusterPreferredAddressFamily;
+  customHCL?: string;
 }) {
   const { locale, tr } = useI18n();
   const toggleDeny = (drv: string, checked: boolean) => {
@@ -424,6 +534,24 @@ export function ClientPluginFields({
           </div>
         )}
       </div>
+
+      {/* Client Default Network */}
+      {!hideClientNetwork && (
+        <div hidden={Boolean(section && section !== 'storage')} data-node-config-section="storage">
+          <ClientNetworkFields
+            scope="node"
+            networkInterface={value.network_interface}
+            onChangeNetworkInterface={(next) => onChange({ ...value, network_interface: next })}
+            preferredAddressFamily={value.preferred_address_family}
+            onChangePreferredAddressFamily={(next) =>
+              onChange({ ...value, preferred_address_family: normalizeNodePreferredFamily(next) })
+            }
+            clusterNetworkInterface={clusterNetworkInterface}
+            clusterPreferredAddressFamily={clusterPreferredAddressFamily}
+            customHCL={customHCL}
+          />
+        </div>
+      )}
 
       {/* Host Volumes */}
       <div hidden={Boolean(section && section !== 'storage')} data-node-config-section="storage" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
@@ -1066,6 +1194,8 @@ export function NomadClusterSettingsPanel({
   const [execEnabled, setExecEnabled] = useState(true);
   const [artifactProxy, setArtifactProxy] = useState<ArtifactProxyDraft>(emptyArtifactProxyDraft);
   const [artifactProxyResetKey, setArtifactProxyResetKey] = useState(0);
+  const [clientNetworkInterface, setClientNetworkInterface] = useState('');
+  const [clientPreferredAddressFamily, setClientPreferredAddressFamily] = useState<ClusterPreferredAddressFamily>('ipv4');
   const [customHCL, setCustomHCL] = useState('');
   const [nomadProxyEnabled, setNomadProxyEnabled] = useState(false);
   const [systemArtifactProxyEnabled, setSystemArtifactProxyEnabled] = useState(false);
@@ -1091,6 +1221,8 @@ export function NomadClusterSettingsPanel({
     setExecEnabled(st.exec_enabled !== false);
     setArtifactProxy(artifactProxyDraftFrom(st.artifact_proxy));
     setArtifactProxyResetKey((k) => k + 1);
+    setClientNetworkInterface(st.client_network_interface || '');
+    setClientPreferredAddressFamily(normalizeClusterPreferredFamily(st.client_preferred_address_family));
     setCustomHCL(st.custom_hcl || '');
     setConfirmSingle(false);
     setErr('');
@@ -1131,6 +1263,8 @@ export function NomadClusterSettingsPanel({
         jobGC !== (st.job_gc_threshold || '') ||
         execEnabled !== (st.exec_enabled !== false) ||
         !isArtifactProxyDraftEqual(artifactProxy, initArtifactProxy) ||
+        clientNetworkInterface !== (st.client_network_interface || '') ||
+        clientPreferredAddressFamily !== normalizeClusterPreferredFamily(st.client_preferred_address_family) ||
         customHCL !== (st.custom_hcl || '') ||
         JSON.stringify(telemetryDraft) !== JSON.stringify(initTelemetry)),
   );
@@ -1148,6 +1282,8 @@ export function NomadClusterSettingsPanel({
         job_gc_threshold: jobGC.trim(),
         exec_enabled: execEnabled,
         ...buildArtifactProxyPayload(artifactProxy),
+        client_network_interface: clientNetworkInterface.trim(),
+        client_preferred_address_family: clientPreferredAddressFamily,
         custom_hcl: customHCL,
         confirm_single_node: confirmSingle,
         ui: {
@@ -1236,6 +1372,14 @@ export function NomadClusterSettingsPanel({
           )}
         </div>
         <TelemetryFields value={telemetryDraft} onChange={setTelemetryDraft} />
+        <ClientNetworkFields
+          scope="cluster"
+          networkInterface={clientNetworkInterface}
+          onChangeNetworkInterface={setClientNetworkInterface}
+          preferredAddressFamily={clientPreferredAddressFamily}
+          onChangePreferredAddressFamily={(v) => setClientPreferredAddressFamily(normalizeClusterPreferredFamily(v))}
+          customHCL={customHCL}
+        />
         <ArtifactProxyFields
           scope="cluster"
           value={artifactProxy}
@@ -1362,6 +1506,8 @@ export function NomadNodeConfigModal({
     addChange('plugins', tr('其他禁用驱动', 'Additional Denied Drivers'), original.extra_denylist, draft.extra_denylist);
     const volumeSummary = (items: HostVolumeDraft[]) => items.map((v) => `${v.name || tr('未命名', 'Unnamed')} → ${v.path} · ${v.read_only ? tr('只读', 'Read-only') : tr('读写', 'Read-write')}${v.create ? ` · ${tr('自动创建目录', 'Create directory')}` : ''}`);
     const networkSummary = (items: HostNetworkDraft[]) => items.map((n) => `${n.name || tr('未命名', 'Unnamed')} · ${[n.cidr, n.interface, n.reserved_ports].filter(Boolean).join(' / ')}`);
+    addChange('storage', tr('默认指纹网卡', 'Default Network Interface'), original.network_interface, draft.network_interface);
+    addChange('storage', tr('优先地址族', 'Preferred Address Family'), original.preferred_address_family, draft.preferred_address_family);
     addChange('storage', tr('宿主机挂载卷', 'Host Volumes'), volumeSummary(original.host_volumes), volumeSummary(draft.host_volumes));
     addChange('storage', tr('宿主机网络', 'Host Networks'), networkSummary(original.host_networks), networkSummary(draft.host_networks));
     addChange('node', 'Node Pool', original.node_pool, draft.node_pool);
@@ -1665,6 +1811,9 @@ export function NomadNodeConfigModal({
             showReinstallCNI={isInstalled && Boolean(member?.config?.cni)}
             reinstallCNI={reinstallCNI}
             onChangeReinstallCNI={setReinstallCNI}
+            clusterNetworkInterface={cluster?.settings?.client_network_interface || ''}
+            clusterPreferredAddressFamily={normalizeClusterPreferredFamily(cluster?.settings?.client_preferred_address_family)}
+            customHCL={customHCL}
           />
         ) : (
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-slate-600 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-300">

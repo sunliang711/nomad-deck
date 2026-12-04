@@ -145,8 +145,10 @@ type NodeConfig struct {
 	NodePool         string
 	Meta             map[string]string
 	HostVolumes      []HostVolume
-	HostNetworks     []HostNetwork
-	Docker           DockerDriver
+	HostNetworks           []HostNetwork
+	NetworkInterface       string
+	PreferredAddressFamily string
+	Docker                 DockerDriver
 	RawExec          bool
 	Denylist         []string
 	CNI              bool
@@ -238,6 +240,12 @@ func RenderBase(c NodeConfig) string {
 		}
 		if c.CPUTotal > 0 {
 			fmt.Fprintf(&b, "  cpu_total_compute = %d\n", c.CPUTotal)
+		}
+		if c.NetworkInterface != "" {
+			fmt.Fprintf(&b, "  network_interface        = %q\n", c.NetworkInterface)
+		}
+		if c.PreferredAddressFamily == "ipv4" || c.PreferredAddressFamily == "ipv6" {
+			fmt.Fprintf(&b, "  preferred_address_family = %q\n", c.PreferredAddressFamily)
 		}
 		fmt.Fprintf(&b, "\n  server_join {\n    retry_join = %s\n  }\n}\n\n", quoteList(join))
 	}

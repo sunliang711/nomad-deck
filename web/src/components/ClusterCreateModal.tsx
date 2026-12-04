@@ -5,6 +5,7 @@ import { apiGet, apiPost } from '../lib/api';
 import {
   buildClientSettingsPayload,
   buildTelemetryPayload,
+  ClientNetworkFields,
   ClientPluginFields,
   defaultClientPluginDraft,
   defaultTelemetryDraft,
@@ -12,6 +13,7 @@ import {
   type ClientPluginDraft,
   type TelemetryDraft,
 } from './NomadConfigModals';
+import { normalizeClusterPreferredFamily, type ClusterPreferredAddressFamily } from '../lib/nomadClientNetwork';
 import { Badge, Button, EmptyState, ErrorAlert, Input, Modal, Select, StatusBadge } from './UI';
 import { useI18n } from '../lib/i18n';
 import { isLoopbackAddress } from '../lib/net';
@@ -36,6 +38,8 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
   const [cniVersion, setCniVersion] = useState('');
   const [jobGCThreshold, setJobGCThreshold] = useState('');
   const [telemetryDraft, setTelemetryDraft] = useState<TelemetryDraft>(defaultTelemetryDraft);
+  const [clientNetworkInterface, setClientNetworkInterface] = useState('');
+  const [clientPreferredAddressFamily, setClientPreferredAddressFamily] = useState<ClusterPreferredAddressFamily>('ipv4');
   const [clientDefaults, setClientDefaults] = useState<ClientPluginDraft>(defaultClientPluginDraft);
   const [allowInsecureHTTP, setAllowInsecureHTTP] = useState(false);
   const [verifyHTTPSClient, setVerifyHTTPSClient] = useState(false);
@@ -74,6 +78,8 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
     setCniVersion('');
     setJobGCThreshold('');
     setTelemetryDraft(defaultTelemetryDraft());
+    setClientNetworkInterface('');
+    setClientPreferredAddressFamily('ipv4');
     setClientDefaults(defaultClientPluginDraft());
     setAllowInsecureHTTP(false);
     setVerifyHTTPSClient(false);
@@ -117,6 +123,8 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
             cni_version: cniVersion.trim() || undefined,
             job_gc_threshold: jobGCThreshold.trim() || undefined,
             ...buildTelemetryPayload(telemetryDraft),
+            client_network_interface: clientNetworkInterface.trim() || undefined,
+            client_preferred_address_family: clientPreferredAddressFamily,
             client_defaults: buildClientSettingsPayload(clientDefaults),
           }
         : {};
@@ -372,7 +380,15 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                       onChange={(e) => setJobGCThreshold(e.target.value)}
                     />
                     <TelemetryFields value={telemetryDraft} onChange={setTelemetryDraft} />
+                    <ClientNetworkFields
+                      scope="cluster"
+                      networkInterface={clientNetworkInterface}
+                      onChangeNetworkInterface={setClientNetworkInterface}
+                      preferredAddressFamily={clientPreferredAddressFamily}
+                      onChangePreferredAddressFamily={(v) => setClientPreferredAddressFamily(normalizeClusterPreferredFamily(v))}
+                    />
                     <ClientPluginFields
+                      hideClientNetwork
                       value={clientDefaults}
                       onChange={setClientDefaults}
                       cniVersions={cniVersions}

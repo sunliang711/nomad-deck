@@ -427,6 +427,88 @@ func TestUndeployedNodeConfigAndCNISettings(t *testing.T) {
 	}
 }
 
+func TestNomadClientNetworkInheritanceAndValidation(t *testing.T) {
+	e := newSvcEnv(t)
+	ctx := context.Background()
+	cl := e.load()
+	if cl.Settings.ClientPreferredAddressFamily != "ipv4" {
+		t.Fatalf("expected default cluster preferred_address_family ipv4, got %q", cl.Settings.ClientPreferredAddressFamily)
+	}
+
+	// Pure server rejects client network settings.
+	if _, err := e.s.UpdateNodeConfig(ctx, testActor, cl.ID, "h1", NodeConfigInput{
+		ClientSettings: ClientSettings{PreferredAddressFamily: "ipv4"},
+	}); err == nil {
+		t.Fatal("expected pure server to reject client network settings")
+	}
+
+	// Switch member to pending server_client for pre-deploy config & inheritance checks.
+	if _, err := e.s.DB.Writer.Exec(`UPDATE cluster_nodes SET role = ?, install_state = 'pending' WHERE cluster_id = ?`, RoleServerClient, cl.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject invalid cluster and node network settings.
+	badIface := "eth 0"
+	if _, err := e.s.UpdateSettings(ctx, testActor, cl.ID, SettingsInput{ClientNetworkInterface: &badIface}); err == nil {
+		t.Fatal("expected invalid cluster interface name to fail")
+	}
+	badFam := "dual"
+	if _, err := e.s.UpdateSettings(ctx, testActor, cl.ID, SettingsInput{ClientPreferredAddressFamily: &badFam}); err == nil {
+		t.Fatal("expected invalid cluster preferred_address_family to fail")
+	}
+	if _, err := e.s.UpdateNodeConfig(ctx, testActor, cl.ID, "h1", NodeConfigInput{
+		ClientSettings: ClientSettings{PreferredAddressFamily: "bad"},
+	}); err == nil {
+		t.Fatal("expected invalid node preferred_address_family to fail")
+	}
+
+	// Set cluster defaults and test inheritance vs node overrides.
+	clusterIface := "ens18"
+	clusterFam := "ipv4"
+	if _, err := e.s.UpdateSettings(ctx, testActor, cl.ID, SettingsInput{
+		ClientNetworkInterface:       &clusterIface,
+		ClientPreferredAddressFamily: &clusterFam,
+	}); err != nil {
+		t.Fatalf("update cluster network defaults: %v", err)
+	}
+	cl = e.load()
+	members, err := db.ListClusterNodes(ctx, e.s.DB.Reader, cl.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi := &genInput{cl: cl, members: members}
+
+	// Default member inherits cluster interface and preferred_address_family.
+	m1, err := memberByNode(members, "h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nc1 := e.s.nodeConfig(gi, m1, 1)
+	if nc1.NetworkInterface != "ens18" || nc1.PreferredAddressFamily != "ipv4" {
+		t.Fatalf("expected inherited network config (ens18/ipv4), got (%q/%q)", nc1.NetworkInterface, nc1.PreferredAddressFamily)
+	}
+
+	// Override on node: auto omits preferred_address_family from 10-base.hcl.
+	if _, err := e.s.UpdateNodeConfig(ctx, testActor, cl.ID, "h1", NodeConfigInput{
+		ClientSettings: ClientSettings{NetworkInterface: "eth0", PreferredAddressFamily: "auto"},
+	}); err != nil {
+		t.Fatalf("update node network overrides: %v", err)
+	}
+	members, err = db.ListClusterNodes(ctx, e.s.DB.Reader, cl.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1, _ = memberByNode(members, "h1")
+	nc1Override := e.s.nodeConfig(gi, m1, 1)
+	if nc1Override.NetworkInterface != "eth0" || nc1Override.PreferredAddressFamily != "" {
+		t.Fatalf("expected node override (eth0/empty), got (%q/%q)", nc1Override.NetworkInterface, nc1Override.PreferredAddressFamily)
+	}
+	baseHCL := RenderBase(nc1Override)
+	if !strings.Contains(baseHCL, `network_interface        = "eth0"`) || strings.Contains(baseHCL, "preferred_address_family") {
+		t.Fatalf("unexpected rendered base HCL for auto override:\n%s", baseHCL)
+	}
+}
+
 func TestNomadUILoginOTT(t *testing.T) {
 	e := newSvcEnv(t)
 	ctx := context.Background()

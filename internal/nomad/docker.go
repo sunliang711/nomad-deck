@@ -52,13 +52,23 @@ type PullProxy struct {
 // (clusters.config_json.docker_defaults) or a host's overrides
 // (nodes.docker_config_json). Zero fields inherit.
 type DockerConfig struct {
-	Version         string     `json:"version,omitempty"`
-	AutoInstall     bool       `json:"auto_install,omitempty"`
-	RegistryMirrors []string   `json:"registry_mirrors,omitempty"`
-	DataRoot        string     `json:"data_root,omitempty"`
-	LogMaxSize      string     `json:"log_max_size,omitempty"`
-	LogMaxFile      int        `json:"log_max_file,omitempty"`
-	PullProxy       *PullProxy `json:"pull_proxy,omitempty"`
+	Version         string         `json:"version,omitempty"`
+	AutoInstall     bool           `json:"auto_install,omitempty"`
+	RegistryMirrors []string       `json:"registry_mirrors,omitempty"`
+	DataRoot        string         `json:"data_root,omitempty"`
+	LogMaxSize      string         `json:"log_max_size,omitempty"`
+	LogMaxFile      int            `json:"log_max_file,omitempty"`
+	PullProxy       *PullProxy     `json:"pull_proxy,omitempty"`
+	ExtraDaemonJSON map[string]any `json:"extra_daemon_json,omitempty"`
+}
+
+var reservedDaemonJSONKeys = map[string]bool{
+	"live-restore":     true,
+	"log-driver":       true,
+	"log-opts":         true,
+	"registry-mirrors": true,
+	"data-root":        true,
+	"proxies":          true,
 }
 
 func init() {
@@ -113,6 +123,31 @@ func (c *DockerConfig) validate() error {
 	if err := validateProxySetting(c.PullProxy, "镜像拉取代理"); err != nil {
 		return err
 	}
+	if len(c.ExtraDaemonJSON) > 0 {
+		raw, err := json.Marshal(c.ExtraDaemonJSON)
+		if err != nil {
+			return badRequest("自定义 daemon.json 配置格式不合法")
+		}
+		if len(raw) > 64*1024 {
+			return badRequest("自定义 daemon.json 配置过大（上限 64 KiB）")
+		}
+		keys := make([]string, 0, len(c.ExtraDaemonJSON))
+		for k := range c.ExtraDaemonJSON {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if strings.TrimSpace(k) == "" || k != strings.TrimSpace(k) {
+				return badRequest("自定义 daemon.json 存在空键名或首尾空白键名")
+			}
+			if reservedDaemonJSONKeys[k] {
+				return badRequest("daemon.json 字段 %q 由表单或平台托管，请在对应表单项中配置", k)
+			}
+			if c.ExtraDaemonJSON[k] == nil {
+				return badRequest("daemon.json 字段 %q 的值不能为 null", k)
+			}
+		}
+	}
 	return nil
 }
 
@@ -136,6 +171,16 @@ func mergeDocker(defaults, host DockerConfig) DockerConfig {
 	}
 	if host.PullProxy != nil {
 		out.PullProxy = host.PullProxy
+	}
+	if len(defaults.ExtraDaemonJSON) > 0 || len(host.ExtraDaemonJSON) > 0 {
+		merged := make(map[string]any, len(defaults.ExtraDaemonJSON)+len(host.ExtraDaemonJSON))
+		for k, v := range defaults.ExtraDaemonJSON {
+			merged[k] = v
+		}
+		for k, v := range host.ExtraDaemonJSON {
+			merged[k] = v
+		}
+		out.ExtraDaemonJSON = merged
 	}
 	return out
 }
@@ -238,11 +283,16 @@ func (s *Service) noProxyList(ctx context.Context, d *dockerHost, extra []string
 
 // RenderDaemonJSON renders the managed daemon.json.
 func RenderDaemonJSON(c DockerConfig, proxyURL string, noProxy []string, includeDataRoot bool) ([]byte, error) {
-	m := map[string]any{
-		"live-restore": true,
-		"log-driver":   "json-file",
-		"log-opts":     map[string]string{"max-size": c.LogMaxSize, "max-file": strconv.Itoa(c.LogMaxFile)},
+	m := make(map[string]any, len(c.ExtraDaemonJSON)+6)
+	for k, v := range c.ExtraDaemonJSON {
+		if reservedDaemonJSONKeys[k] || v == nil {
+			continue
+		}
+		m[k] = v
 	}
+	m["live-restore"] = true
+	m["log-driver"] = "json-file"
+	m["log-opts"] = map[string]string{"max-size": c.LogMaxSize, "max-file": strconv.Itoa(c.LogMaxFile)}
 	if len(c.RegistryMirrors) > 0 {
 		m["registry-mirrors"] = c.RegistryMirrors
 	}
@@ -664,7 +714,9 @@ func (s *Service) writeDaemonConfig(ctx context.Context, nc *cluster.NodeCtx, d 
 	if err != nil {
 		return "", fmt.Errorf("daemon.json 校验或生效失败：%w", err)
 	}
-	nc.Step.Logf("托管的 daemon.json 已校验并生效（live-restore、日志轮转%s）", map[bool]string{true: "、镜像拉取代理", false: ""}[proxyURL != ""])
+	nc.Step.Logf("托管的 daemon.json 已校验并生效（live-restore、日志轮转%s%s）",
+		map[bool]string{true: "、镜像拉取代理", false: ""}[proxyURL != ""],
+		map[bool]string{true: "、自定义扩展配置", false: ""}[len(eff.ExtraDaemonJSON) > 0])
 	return strings.TrimSpace(out), nil
 }
 
@@ -1196,7 +1248,7 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 	if in.DataRoot != "" && in.DataRoot != d.host.DataRoot && d.node.DockerMode != "absent" {
 		return nil, badRequest("data-root 只能在首次安装时设置")
 	}
-	if d.node.DockerMode == "external" && (len(in.RegistryMirrors) > 0 || in.LogMaxSize != "" || in.LogMaxFile != 0) {
+	if d.node.DockerMode == "external" && (len(in.RegistryMirrors) > 0 || in.LogMaxSize != "" || in.LogMaxFile != 0 || len(in.ExtraDaemonJSON) > 0) {
 		return nil, badRequest("external 模式只托管镜像拉取代理，其余守护进程配置不由 NomadDeck 管理")
 	}
 	cfg := in.DockerConfig
@@ -1244,9 +1296,25 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 	if err != nil {
 		return nil, err
 	}
+	summary := map[string]any{"pull_proxy": proxyMode(cfg.PullProxy)}
+	if keys := extraDaemonKeys(cfg.ExtraDaemonJSON); len(keys) > 0 {
+		summary["extra_daemon_json_keys"] = keys
+	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "docker.config", ResourceType: "node", ResourceID: nodeID,
-		ResourceName: d.node.Name, OperationTaskID: task.ID, Summary: map[string]any{"pull_proxy": proxyMode(cfg.PullProxy)}})
+		ResourceName: d.node.Name, OperationTaskID: task.ID, Summary: summary})
 	return task, nil
+}
+
+func extraDaemonKeys(m map[string]any) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 var reURLCreds = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
@@ -1281,8 +1349,12 @@ func (s *Service) PutDockerDefaults(ctx context.Context, actor audit.Actor, clus
 	if err := s.saveSettings(ctx, cl); err != nil {
 		return err
 	}
+	summary := map[string]any{"version": cfg.Version, "auto_install": cfg.AutoInstall, "pull_proxy": proxyMode(cfg.PullProxy)}
+	if keys := extraDaemonKeys(cfg.ExtraDaemonJSON); len(keys) > 0 {
+		summary["extra_daemon_json_keys"] = keys
+	}
 	return s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "docker.defaults", ResourceType: "cluster", ResourceID: clusterID,
-		ResourceName: cl.Name, Summary: map[string]any{"version": cfg.Version, "auto_install": cfg.AutoInstall, "pull_proxy": proxyMode(cfg.PullProxy)}})
+		ResourceName: cl.Name, Summary: summary})
 }
 
 // ---- Proxy test ----

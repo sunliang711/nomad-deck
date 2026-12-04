@@ -178,6 +178,78 @@ func TestDockerConfigMergeAndRender(t *testing.T) {
 	}
 }
 
+func TestDockerExtraDaemonJSONMergeValidateAndRender(t *testing.T) {
+	defaults := DockerConfig{
+		LogMaxSize: "80m",
+		ExtraDaemonJSON: map[string]any{
+			"ipv6":          true,
+			"fixed-cidr-v6": "fd00::/80",
+			"mtu":           1450,
+		},
+	}
+	host := DockerConfig{
+		ExtraDaemonJSON: map[string]any{
+			"fixed-cidr-v6": "fd01::/80",
+			"ip6tables":     true,
+		},
+	}
+	if err := defaults.validate(); err != nil {
+		t.Fatalf("defaults validate failed: %v", err)
+	}
+	if err := host.validate(); err != nil {
+		t.Fatalf("host validate failed: %v", err)
+	}
+
+	d := &dockerHost{defaults: defaults, host: host}
+	eff := d.effective()
+	if eff.ExtraDaemonJSON["ipv6"] != true || eff.ExtraDaemonJSON["fixed-cidr-v6"] != "fd01::/80" ||
+		eff.ExtraDaemonJSON["ip6tables"] != true || eff.ExtraDaemonJSON["mtu"] != 1450 {
+		t.Fatalf("unexpected merged extra_daemon_json: %+v", eff.ExtraDaemonJSON)
+	}
+	// Ensure merging did not mutate defaults or host maps.
+	if defaults.ExtraDaemonJSON["fixed-cidr-v6"] != "fd00::/80" {
+		t.Fatalf("defaults map mutated: %+v", defaults.ExtraDaemonJSON)
+	}
+	if _, ok := host.ExtraDaemonJSON["ipv6"]; ok {
+		t.Fatalf("host map mutated: %+v", host.ExtraDaemonJSON)
+	}
+
+	rendered, err := RenderDaemonJSON(eff, "", nil, false)
+	if err != nil {
+		t.Fatalf("RenderDaemonJSON failed: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(rendered, &parsed); err != nil {
+		t.Fatalf("unmarshal rendered daemon.json: %v", err)
+	}
+	if parsed["ipv6"] != true || parsed["fixed-cidr-v6"] != "fd01::/80" || parsed["ip6tables"] != true || parsed["live-restore"] != true {
+		t.Fatalf("unexpected rendered daemon.json:\n%s", rendered)
+	}
+
+	for _, reserved := range []string{"live-restore", "log-driver", "log-opts", "registry-mirrors", "data-root", "proxies"} {
+		bad := DockerConfig{ExtraDaemonJSON: map[string]any{reserved: "override"}}
+		if err := bad.validate(); err == nil {
+			t.Fatalf("expected reserved key %q to be rejected", reserved)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		m    map[string]any
+	}{
+		{name: "empty key", m: map[string]any{"": true}},
+		{name: "padded key", m: map[string]any{" ipv6 ": true}},
+		{name: "null value", m: map[string]any{"ipv6": nil}},
+		{name: "oversized", m: map[string]any{"blob": strings.Repeat("a", 65*1024)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := DockerConfig{ExtraDaemonJSON: tc.m}
+			if err := bad.validate(); err == nil {
+				t.Fatalf("expected %s to be rejected", tc.name)
+			}
+		})
+	}
+}
+
 // 验证未填写版本时可安装最新版，并保留显式配置的优先级。
 func TestDockerInstallVersion(t *testing.T) {
 	for _, tc := range []struct {

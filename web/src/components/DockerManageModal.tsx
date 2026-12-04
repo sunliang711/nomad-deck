@@ -1,16 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Copy, Sparkles } from 'lucide-react';
 import { apiGet, apiPost, apiPut } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import {
+  buildDaemonJSONPreview,
   buildDockerConfigPayload,
+  DOCKER_INSECURE_REGISTRIES_SNIPPET,
+  DOCKER_IPV6_SNIPPET,
   dockerConfigDraftFrom,
   emptyDockerConfigDraft,
+  formatExtraDaemonJSONError,
+  mergeExtraDaemonJSONSnippet,
+  parseExtraDaemonJSON,
   type DockerConfigDraft,
   type PullProxyMode,
 } from '../lib/dockerConfig';
 import { useI18n } from '../lib/i18n';
 import { getLocale, trText, type Locale } from '../lib/locale';
 import { useOpsDrawer } from '../lib/opsDrawer';
+import { CodeEditor } from './CodeEditor';
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, SecretInput, Select, StatusBadge, TermLabel } from './UI';
 
@@ -44,6 +53,7 @@ export function DockerDaemonConfigFields({
   externalOnly = false,
   inheritLabel,
   systemPullProxyEnabled,
+  clusterDefaults,
 }: {
   value: DockerConfigDraft;
   onChange: (next: DockerConfigDraft) => void;
@@ -53,8 +63,51 @@ export function DockerDaemonConfigFields({
   externalOnly?: boolean;
   inheritLabel?: string;
   systemPullProxyEnabled?: boolean;
+  clusterDefaults?: any;
 }) {
   const { tr } = useI18n();
+  const toast = useToast();
+  const [snippetErr, setSnippetErr] = useState('');
+
+  const preview = useMemo(
+    () =>
+      buildDaemonJSONPreview(value, {
+        clusterDefaults,
+        effectiveDataRoot,
+        includeDataRoot: dataRootEditable,
+        systemPullProxyEnabled,
+      }),
+    [value, clusterDefaults, effectiveDataRoot, dataRootEditable, systemPullProxyEnabled],
+  );
+
+  const inlineJsonError = useMemo(() => {
+    if (snippetErr) return snippetErr;
+    if (preview.parseError) return formatExtraDaemonJSONError(preview.parseError, tr);
+    return '';
+  }, [snippetErr, preview.parseError, tr]);
+
+  const applySnippet = (snippet: Record<string, unknown>) => {
+    const res = mergeExtraDaemonJSONSnippet(value.extra_daemon_json, snippet);
+    if (!res.ok) {
+      setSnippetErr(formatExtraDaemonJSONError(res.error, tr));
+      return;
+    }
+    setSnippetErr('');
+    onChange({ ...value, extra_daemon_json: res.text });
+  };
+
+  const formatExtraJSON = () => {
+    const res = parseExtraDaemonJSON(value.extra_daemon_json);
+    if (!res.ok) {
+      setSnippetErr(formatExtraDaemonJSONError(res.error, tr));
+      return;
+    }
+    setSnippetErr('');
+    onChange({
+      ...value,
+      extra_daemon_json: Object.keys(res.value).length > 0 ? JSON.stringify(res.value, null, 2) : '',
+    });
+  };
 
   return (
     <div className="space-y-3">
@@ -171,6 +224,105 @@ export function DockerDaemonConfigFields({
           />
         )}
       </div>
+
+      {!externalOnly && (
+        <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-700/80 dark:bg-slate-950/40">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-medium text-slate-800 dark:text-slate-100">
+              <TermLabel
+                term={tr('自定义 daemon.json 附加配置（JSON）', 'Custom daemon.json Overrides (JSON)')}
+                tip={tr(
+                  '可填写 ipv6、fixed-cidr-v6、ip6tables、insecure-registries、mtu 等任意 Docker 守护进程参数；live-restore、log-driver、log-opts、registry-mirrors、data-root、proxies 由上方表单与平台托管，请勿重复填写。',
+                  'Add any extra Docker daemon options (e.g. ipv6, fixed-cidr-v6, ip6tables, insecure-registries, mtu). Managed keys (live-restore, log-driver, log-opts, registry-mirrors, data-root, proxies) are controlled by the form above.',
+                )}
+              />
+            </div>
+            {!disabled && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" variant="ghost" onClick={() => applySnippet(DOCKER_IPV6_SNIPPET)}>
+                  <Sparkles className="h-3 w-3" />
+                  <span>{tr('填入 IPv6', 'Insert IPv6')}</span>
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => applySnippet(DOCKER_INSECURE_REGISTRIES_SNIPPET)}>
+                  <Sparkles className="h-3 w-3" />
+                  <span>{tr('填入 HTTP 仓库', 'Insert Insecure Registry')}</span>
+                </Button>
+                <Button size="sm" variant="ghost" onClick={formatExtraJSON} disabled={!value.extra_daemon_json.trim()}>
+                  <span>{tr('格式化', 'Format')}</span>
+                </Button>
+                {value.extra_daemon_json.trim() && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSnippetErr('');
+                      onChange({ ...value, extra_daemon_json: '' });
+                    }}
+                  >
+                    <span>{tr('清空', 'Clear')}</span>
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>{tr('附加 JSON 对象（留空表示不额外覆盖）', 'Extra JSON object (leave blank for none)')}</span>
+                <span className="font-mono">{'{"ipv6": true, ...}'}</span>
+              </div>
+              <CodeEditor
+                value={value.extra_daemon_json}
+                onChange={(next) => {
+                  if (snippetErr) setSnippetErr('');
+                  onChange({ ...value, extra_daemon_json: next });
+                }}
+                readOnly={disabled}
+                height="210px"
+                label={tr('自定义 daemon.json 附加配置', 'Custom daemon.json overrides')}
+              />
+              {inlineJsonError && (
+                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400" role="alert">
+                  {inlineJsonError}
+                </p>
+              )}
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>{tr('最终 daemon.json 实时预览（凭据已脱敏）', 'Effective daemon.json Preview (redacted)')}</span>
+                <div className="flex items-center gap-1.5">
+                  {preview.parseError && (
+                    <Badge tone="amber">{tr('草稿有误，暂未合并', 'Draft invalid')}</Badge>
+                  )}
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-500/10"
+                    onClick={() =>
+                      void copyText(preview.json)
+                        .then(() => toast.success(tr('已复制 daemon.json 预览', 'Copied daemon.json preview')))
+                        .catch((ex) => toast.error(ex?.message || tr('复制失败', 'Copy failed')))
+                    }
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>{tr('复制', 'Copy')}</span>
+                  </button>
+                </div>
+              </div>
+              <pre className="h-[210px] overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-[11px] leading-5 text-emerald-200 dark:border-slate-800">
+                {preview.json}
+              </pre>
+              <p className="text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+                {tr(
+                  '下发时会在目标主机先执行 dockerd --validate 校验并重启 Docker；若新配置无法启动会自动回滚到上一份配置。',
+                  'Validated on the host with dockerd --validate before restarting Docker; rolls back automatically if Docker fails to start.',
+                )}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -289,6 +441,13 @@ export function DockerManagePanel({
   const saveDockerCfg = async () => {
     if (!node || dockerBusy) return;
     setDockerErr('');
+    if (dockerInfo?.mode !== 'external') {
+      const parsedExtra = parseExtraDaemonJSON(dockerCfg.extra_daemon_json);
+      if (!parsedExtra.ok) {
+        setDockerErr(formatExtraDaemonJSONError(parsedExtra.error, tr));
+        return;
+      }
+    }
     setDockerBusy(true);
     try {
       const payload = buildDockerConfigPayload(dockerCfg, {
@@ -482,6 +641,7 @@ export function DockerManagePanel({
               effectiveDataRoot={dockerInfo.effective?.data_root}
               externalOnly={dockerInfo.mode === 'external'}
               systemPullProxyEnabled={dockerPullProxyEnabled}
+              clusterDefaults={dockerInfo.cluster_defaults}
               inheritLabel={
                 dockerInfo.cluster_id
                   ? tr('沿用所属集群默认模板 / 系统代理', 'Inherit Cluster Defaults / System Proxy')

@@ -42,6 +42,10 @@ import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useConfirm } from '../components/ConfirmDialog';
 import {
+  formatExtraDaemonJSONError,
+  parseExtraDaemonJSON,
+} from '../lib/dockerConfig';
+import {
   DockerDaemonConfigFields,
   DockerManagePanel,
   buildDockerConfigPayload,
@@ -575,6 +579,11 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
 
   const handleSaveClusterDefaults = async () => {
     if (!selectedCluster || defaultsBusy) return;
+    const parsedExtra = parseExtraDaemonJSON(clusterCfg.extra_daemon_json);
+    if (!parsedExtra.ok) {
+      setErr(formatExtraDaemonJSONError(parsedExtra.error, tr));
+      return;
+    }
     setDefaultsBusy(true);
     setErr('');
     try {
@@ -953,7 +962,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
           {nodeId && selectedHost && tab === 'config' && isAdmin && (
             <Card
               title={tr('宿主机 Docker 安装、配置与升级', 'Host Docker Install, Config & Upgrade')}
-              description={tr('安装或升级当前宿主机的 Docker Engine、接管外部安装，或配置 daemon.json 镜像加速与拉取代理。', 'Install or upgrade Docker Engine on this host, adopt an existing engine, or configure daemon.json mirrors and pull proxy.')}
+              description={tr('安装或升级当前宿主机的 Docker Engine、接管外部安装，或配置 daemon.json 镜像加速、拉取代理与自定义参数。', 'Install or upgrade Docker Engine on this host, adopt an existing engine, or configure daemon.json mirrors, pull proxy, and custom options.')}
             >
               <DockerManagePanel
                 node={{ id: selectedHost.id, name: selectedHost.name }}

@@ -103,6 +103,7 @@ type scan struct {
 	safeKeepRows          int
 	safeKeepTargets       []safeKeepTargetMeta
 	hasSafeKeepPassphrase bool
+	smtpRows              int
 	workloadOrigins       *[]WorkloadOrigin
 }
 
@@ -277,8 +278,11 @@ func (s *Service) scanBundle(ctx context.Context, path, passphrase string) (*sca
 			switch table {
 			case "system_settings":
 				key := db.RowString(row, "key")
-				if onlySafeKeepSelection(selection.Items) && !safeKeepSetting(key) {
+				if !settingAllowed(selection.Items, key) {
 					return badRequest("迁移包含有未声明的系统设置：%s", key)
+				}
+				if smtpSetting(key) {
+					sc.smtpRows++
 				}
 				if safeKeepSetting(key) {
 					sc.safeKeepRows++
@@ -359,12 +363,16 @@ func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy s
 		for _, t := range m.Tables {
 			ti := TableImpact{Table: t, InBundle: sc.rows[t], Replaced: s.count(ctx, `SELECT COUNT(*) FROM `+t)}
 			if t == "system_settings" {
-				if onlySafeKeepSelection(m.SelectedItems) {
-					ti.Replaced = s.count(ctx, `SELECT COUNT(*) FROM system_settings WHERE `+localSettingFilter+` AND `+safeKeepSettingFilter)
-					ti.Note = "仅替换 SafeKeep 灾备配置（backup.*），其余系统设置保持不变；备份设置导入后处于停用状态"
-				} else {
-					ti.Replaced = s.count(ctx, `SELECT COUNT(*) FROM system_settings WHERE `+localSettingFilter)
+				ti.Replaced = s.count(ctx, `SELECT COUNT(*) FROM system_settings WHERE `+settingSQLFilter(m.SelectedItems))
+				switch {
+				case hasFullSystemSettings(m.SelectedItems):
 					ti.Note = "实例本地设置（激活状态、自更新、对外地址）保持不变；含 SafeKeep 在内的备份设置导入后处于停用状态"
+				case slices.Contains(m.SelectedItems, SelectSafeKeep) && slices.Contains(m.SelectedItems, SelectSMTP):
+					ti.Note = "仅替换 SafeKeep 灾备配置（backup.*）与 SMTP 邮件通知配置（smtp.*），其余系统设置保持不变；备份设置导入后处于停用状态"
+				case slices.Contains(m.SelectedItems, SelectSafeKeep):
+					ti.Note = "仅替换 SafeKeep 灾备配置（backup.*），其余系统设置保持不变；备份设置导入后处于停用状态"
+				case slices.Contains(m.SelectedItems, SelectSMTP):
+					ti.Note = "仅替换 SMTP 邮件与通知配置（smtp.*），其余系统设置保持不变"
 				}
 			}
 			rep.Tables = append(rep.Tables, ti)
@@ -408,14 +416,17 @@ func (s *Service) analyse(ctx context.Context, sc *scan, m *Manifest, strategy s
 		for _, t := range m.Tables {
 			ti := TableImpact{Table: t, InBundle: sc.rows[t]}
 			if t == "system_settings" {
-				if sc.safeKeepRows > 0 {
-					if onlySafeKeepSelection(m.SelectedItems) {
-						ti.Note = "合并导入 SafeKeep 灾备配置（目标重名将自动改名，其余系统设置保持不变）"
-					} else {
-						ti.Note = fmt.Sprintf("合并模式仅导入其中 %d 条 SafeKeep 灾备配置，其余系统设置不覆盖", sc.safeKeepRows)
+				if sc.safeKeepRows > 0 || sc.smtpRows > 0 {
+					var parts []string
+					if sc.safeKeepRows > 0 {
+						parts = append(parts, fmt.Sprintf("%d 条 SafeKeep 灾备配置（目标重名将自动改名）", sc.safeKeepRows))
 					}
+					if sc.smtpRows > 0 {
+						parts = append(parts, fmt.Sprintf("%d 条 SMTP 邮件与通知配置（目标未配置时导入，已有则保留现有配置）", sc.smtpRows))
+					}
+					ti.Note = "合并导入 " + strings.Join(parts, "、")
 				} else {
-					ti.Note = "合并模式不导入该表（未含 SafeKeep 灾备配置）"
+					ti.Note = "合并模式不导入该表（未含 SafeKeep 或 SMTP 配置）"
 				}
 			} else if !contains(mergeOrder, t) {
 				ti.Note = "合并模式不导入该表"
@@ -857,15 +868,15 @@ type importer interface {
 
 // replacer clears the bundle's tables and restores them as they were.
 type replacer struct {
-	s            *Service
-	tx           *sql.Tx
-	tables       []string
-	onlySafeKeep bool
+	s      *Service
+	tx     *sql.Tx
+	tables []string
+	items  []string
 }
 
 func (r *replacer) begin(ctx context.Context, m *Manifest) error {
 	r.tables = m.Tables
-	r.onlySafeKeep = onlySafeKeepSelection(m.SelectedItems)
+	r.items = m.SelectedItems
 	for i := len(insertOrder) - 1; i >= 0; i-- {
 		t := insertOrder[i]
 		if !contains(m.Tables, t) {
@@ -873,10 +884,7 @@ func (r *replacer) begin(ctx context.Context, m *Manifest) error {
 		}
 		q := `DELETE FROM ` + t
 		if t == "system_settings" {
-			q += ` WHERE ` + localSettingFilter
-			if r.onlySafeKeep {
-				q += ` AND ` + safeKeepSettingFilter
-			}
+			q += ` WHERE ` + settingSQLFilter(r.items)
 		}
 		if _, err := r.tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -888,7 +896,7 @@ func (r *replacer) begin(ctx context.Context, m *Manifest) error {
 func (r *replacer) row(ctx context.Context, table string, row map[string]any) (bool, error) {
 	if table == "system_settings" {
 		key := db.RowString(row, "key")
-		if localSetting(key) || (r.onlySafeKeep && !safeKeepSetting(key)) {
+		if !settingAllowed(r.items, key) {
 			return false, nil
 		}
 	}
@@ -966,6 +974,8 @@ type merger struct {
 	metas                 map[string]*tableMeta
 	existingTargetsLoaded bool
 	existingTargetIDs     map[string]bool
+	smtpChecked           bool
+	smtpTargetExists      bool
 	incomingOffsite       map[string]OffsiteSnapshot
 }
 
@@ -1155,10 +1165,30 @@ func (m *merger) hasExistingTargetID(ctx context.Context, id string) bool {
 	return m.existingTargetIDs[id]
 }
 
+func (m *merger) hasExistingSMTP(ctx context.Context) bool {
+	if !m.smtpChecked {
+		m.smtpChecked = true
+		var n int
+		if m.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM system_settings WHERE `+smtpSettingFilter).Scan(&n) == nil && n > 0 {
+			m.smtpTargetExists = true
+		}
+	}
+	return m.smtpTargetExists
+}
+
 func (m *merger) mergeSettingRow(ctx context.Context, row map[string]any) (bool, error) {
 	key := db.RowString(row, "key")
-	if localSetting(key) || !safeKeepSetting(key) {
+	if localSetting(key) || (!safeKeepSetting(key) && !smtpSetting(key)) {
 		return false, nil
+	}
+	if smtpSetting(key) {
+		if m.hasExistingSMTP(ctx) {
+			return false, nil
+		}
+		if err := m.s.sealSecrets(row, db.SecretsOf("system_settings")); err != nil {
+			return false, err
+		}
+		return true, insertRow(ctx, m.tx, "system_settings", row)
 	}
 	now := m.s.DB.NowString()
 	switch key {

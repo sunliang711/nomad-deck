@@ -23,6 +23,7 @@ import (
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/migration"
+	"nomad-deck/internal/notify"
 	"nomad-deck/internal/vaultbackup"
 )
 
@@ -34,6 +35,7 @@ type Service struct {
 	Audit     *audit.Recorder
 	Migration *migration.Service
 	Drivers   map[string]cluster.Driver
+	Notify    *notify.Dispatcher
 	DataDir   string
 	Log       *slog.Logger
 
@@ -294,6 +296,7 @@ func (s *Service) runBackupForTargets(ctx context.Context, cfg *storedConfig, ta
 		Status: status, SizeBytes: sizeBytes, SHA256: sha, ObjectName: objName,
 		Targets: results, ErrorMessage: errMsg, StartedAt: now, FinishedAt: &fin,
 	}
+	s.notifyBackupResult(notify.EventBackupControlPlane, "控制面灾备包", objName, sizeBytes, results, uploadErr, trigger)
 	return rv, uploadErr
 }
 
@@ -648,10 +651,13 @@ func (s *Service) CronBackupTarget(ctx context.Context, r *cron.Run, targetID, c
 	}
 	snap, err := drv.TakeSnapshot(ctx, cl.ID, "scheduled", audit.ActorCron.Name)
 	if err != nil {
+		s.notifyBackupResult(notify.EventBackupRaftSnapshot, fmt.Sprintf("集群 %s Raft 快照备份", cl.Name), "", 0, nil, err, "scheduled")
 		return "", err
 	}
-	if err := s.offsiteToTargets(ctx, cfg, targets, r, snap, cl.Name); err != nil {
-		return "", err
+	offErr := s.offsiteToTargets(ctx, cfg, targets, r, snap, cl.Name)
+	s.notifyBackupResult(notify.EventBackupRaftSnapshot, fmt.Sprintf("集群 %s Raft 快照备份", cl.Name), snap.ID, snap.SizeBytes, nil, offErr, "scheduled")
+	if offErr != nil {
+		return "", offErr
 	}
 	return fmt.Sprintf("集群 %s 快照 %s 已加密并上传到 %s", cl.Name, snap.ID, targets[0].Name), nil
 }

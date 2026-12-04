@@ -33,6 +33,7 @@ import (
 	"nomad-deck/internal/migration"
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/nomad"
+	"nomad-deck/internal/notify"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/release"
 	"nomad-deck/internal/rotation"
@@ -73,6 +74,7 @@ type App struct {
 	Hosts      *hosts.Service
 	Firewall   *firewall.Service
 	Ops        *ops.Engine
+	Notify     *notify.Dispatcher
 	Pool       *sshx.Pool
 	Vault      *vault.Service
 	Nomad      *nomad.Service
@@ -162,6 +164,10 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	cpPort := listenPortOf(cfg.Listen)
 	fwSvc := &firewall.Service{DB: d, Hosts: hostSvc, Audit: rec, Log: log, ControlPlanePort: cpPort}
 	proxy := &netx.Manager{DB: d, Keys: keys}
+	notifyMgr := &notify.Manager{DB: d, Keys: keys}
+	notifyDisp := notify.NewDispatcher(ctx, notifyMgr, rec, log)
+	engine.Notify = notifyDisp
+	rec.OnRecord = notify.AuditHook(notifyDisp)
 	releases := &release.Provider{DB: d, CacheDir: filepath.Join(cfg.DataDir, "cache", "releases")}
 	vaultSvc := &vault.Service{DB: d, Keys: keys, Audit: rec, Hosts: hostSvc, Ops: engine, Releases: releases, Proxy: proxy,
 		DataDir: cfg.DataDir, Log: log}
@@ -175,7 +181,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	wb := &workbench.Service{DB: d, Audit: rec, Nomad: nomadSvc, Log: log}
 	wb.Init()
 	drivers := map[string]cluster.Driver{"nomad": nomadSvc.Driver(), "vault": vaultSvc.Driver()}
-	sched := &cron.Scheduler{DB: d, Audit: rec, Ops: engine, Log: log}
+	sched := &cron.Scheduler{DB: d, Audit: rec, Ops: engine, Notify: notifyDisp, Log: log}
 	rotSvc := &rotation.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log}
 	resched := func() { sched.Reschedule(context.Background()) }
 	workloads := &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations}
@@ -184,7 +190,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		AfterImport:   []func(){authSvc.Revocations.RevokeAll, pool.Close, resched},
 		AfterActivate: []func(){resched}}
 	mig.CleanupTempImports()
-	backupSvc := &backup.Service{DB: d, Keys: keys, Audit: rec, Migration: mig, Drivers: drivers, DataDir: cfg.DataDir, Log: log}
+	backupSvc := &backup.Service{DB: d, Keys: keys, Audit: rec, Migration: mig, Drivers: drivers, Notify: notifyDisp, DataDir: cfg.DataDir, Log: log}
 	if err := db.FailRunningBackupRuns(ctx, d.Writer, "控制面重启导致备份任务中断", d.Now()); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("recover backup runs: %w", err)
@@ -198,7 +204,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		Proxy: proxy, DataDir: cfg.DataDir, Backup: backupSvc.CronBackup, BackupTarget: backupSvc.CronBackupTarget,
 		ValidateBackupTarget: backupSvc.ValidateTarget, ValidateBackupSelection: mig.ValidateSelection, SelfUpdateCheck: selfUpdateSvc.CronCheck,
 		FirewallSync: fwSvc.SyncAllEnabled})
-	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Ops: engine, Pool: pool,
+	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Ops: engine, Notify: notifyDisp, Pool: pool,
 		Vault: vaultSvc, Nomad: nomadSvc, Cron: sched, Backup: backupSvc, Rotation: rotSvc, SelfUpdate: selfUpdateSvc}
 	origins, originChecker, err := NewOriginChecker(cfg)
 	if err != nil {
@@ -210,7 +216,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		pr, _ := config.ParsePrefix(p)
 		trusted = append(trusted, pr)
 	}
-	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
+	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
 		WorkloadMigration: workloads,
 		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, IsAllowedOrigin: originChecker, TrustedProxies: trusted,
@@ -250,6 +256,9 @@ func (a *App) Run(ctx context.Context) error {
 	defer func() {
 		cancelRun()
 		bgWG.Wait()
+		if a.Notify != nil {
+			a.Notify.Wait()
+		}
 	}()
 	if a.SelfUpdate != nil {
 		a.SelfUpdate.OnRestart = func(code int) {

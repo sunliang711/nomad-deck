@@ -20,6 +20,7 @@ import (
 	"nomad-deck/internal/jobs"
 	"nomad-deck/internal/migration"
 	"nomad-deck/internal/netx"
+	"nomad-deck/internal/notify"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/vault"
 )
@@ -271,6 +272,7 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, 8)
 		online := 0
+		var offlineNodes []string
 		for _, n := range nodes {
 			wg.Add(1)
 			go func(n *db.Node) {
@@ -281,7 +283,9 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
-					r.Logf("主机 %s（%s）不可达：%v", n.Name, n.Host, err)
+					msg := fmt.Sprintf("主机 %s（%s）不可达：%v", n.Name, n.Host, err)
+					r.Logf("%s", msg)
+					offlineNodes = append(offlineNodes, msg)
 					return
 				}
 				online++
@@ -294,6 +298,7 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 			return "", err
 		}
 		skipped := 0
+		var unhealthyClusters []string
 		for _, c := range clusters {
 			d := p.Drivers[c.Type]
 			if d == nil || c.InitState != db.InitInitialized || c.MaintenanceMode {
@@ -306,8 +311,29 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 			if fresh, err := db.GetCluster(ctx, s.DB.Reader, c.ID); err == nil {
 				health[fresh.HealthStatus]++
 				if fresh.HealthStatus != "healthy" {
-					r.Logf("集群 %s 状态：%s", c.Name, fresh.HealthStatus)
+					msg := fmt.Sprintf("集群 %s 状态：%s", c.Name, fresh.HealthStatus)
+					r.Logf("%s", msg)
+					unhealthyClusters = append(unhealthyClusters, msg)
 				}
+			}
+		}
+		if s.Notify != nil {
+			if len(offlineNodes) > 0 || len(unhealthyClusters) > 0 {
+				var lines []string
+				lines = append(lines, offlineNodes...)
+				lines = append(lines, unhealthyClusters...)
+				s.Notify.Dispatch(notify.Event{
+					Key:          notify.EventCronHealthAlert,
+					Succeeded:    false,
+					Subject:      fmt.Sprintf("集群健康巡检异常（离线主机 %d 台，异常集群 %d 个）", len(offlineNodes), len(unhealthyClusters)),
+					Body:         strings.Join(lines, "\n"),
+					ResourceType: "cron_job",
+					ResourceName: "cluster_health_check",
+					DedupKey:     "cron:health_alert",
+					Cooldown:     time.Hour,
+				})
+			} else {
+				s.Notify.ClearCooldown("cron:health_alert")
 			}
 		}
 		parts := []string{fmt.Sprintf("主机在线 %d/%d", online, len(nodes))}
@@ -378,17 +404,36 @@ func (p *Platform) certCheck(s *Scheduler) Handler {
 		if err != nil {
 			return "", err
 		}
+		var alertLines []string
 		for _, a := range alerts {
 			who := a.ClusterName
 			if a.Node != "" {
 				who += " / " + a.Node
 			}
-			r.Logf("%s：%s 剩余 %d 天（%s 到期）", who, certKind[a.Kind], a.DaysLeft, a.ExpiresAt.Format("2006-01-02"))
+			line := fmt.Sprintf("%s：%s 剩余 %d 天（%s 到期）", who, certKind[a.Kind], a.DaysLeft, a.ExpiresAt.Format("2006-01-02"))
+			r.Logf("%s", line)
+			alertLines = append(alertLines, line)
 		}
 		if len(alerts) == 0 {
+			if s.Notify != nil {
+				s.Notify.ClearCooldown("cron:cert_expiry")
+			}
 			return "没有临期证书", nil
 		}
-		return fmt.Sprintf("%d 张证书将在 %d 天内到期", len(alerts), db.IntSetting(ctx, s.DB.Reader, "cert.alert_days", DefaultCertAlertDays)), nil
+		summary := fmt.Sprintf("%d 张证书将在 %d 天内到期", len(alerts), db.IntSetting(ctx, s.DB.Reader, "cert.alert_days", DefaultCertAlertDays))
+		if s.Notify != nil {
+			s.Notify.Dispatch(notify.Event{
+				Key:          notify.EventCertExpiryAlert,
+				Succeeded:    false,
+				Subject:      "证书临期告警：" + summary,
+				Body:         strings.Join(alertLines, "\n"),
+				ResourceType: "certificate",
+				ResourceName: "cert_expiry_check",
+				DedupKey:     "cron:cert_expiry",
+				Cooldown:     24 * time.Hour,
+			})
+		}
+		return summary, nil
 	}
 }
 

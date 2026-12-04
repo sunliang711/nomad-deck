@@ -14,7 +14,7 @@ const ACTION_GROUPS: Array<{ group: string; groupEn: string; actions: string[] }
   { group: '集群与证书', groupEn: 'Clusters & Certs', actions: ['cluster.create', 'cluster.deploy', 'cluster.upgrade', 'cluster.join_node', 'cluster.remove_node', 'cluster.certs_renew', 'cluster.ca_rotate', 'cluster.gossip_rotate', 'cluster.maintenance', 'cluster.uninstall'] },
   { group: 'Vault 与联动', groupEn: 'Vault & Integrations', actions: ['vault.init', 'vault.unseal', 'vault.seal', 'vault.rekey', 'vault.root_token', 'vault.root_token_revoke', 'integration.create', 'integration.apply', 'integration.delete'] },
   { group: 'Job 与定时', groupEn: 'Jobs & Cron', actions: ['nomad.job_apply', 'nomad.job_stop', 'nomad.job_purge', 'cron.create', 'cron.update', 'cron.delete', 'cron.run'] },
-  { group: '设置与灾备', groupEn: 'Settings & DR', actions: ['settings.update', 'settings.proxy_update', 'settings.master_key_rotate', 'backup.config_update', 'backup.run', 'migration.export', 'migration.import', 'migration.activate', 'self_update.start', 'self_update.rollback'] },
+  { group: '设置与灾备', groupEn: 'Settings & DR', actions: ['settings.update', 'settings.proxy_update', 'settings.smtp_update', 'settings.smtp_test', 'notify.email', 'settings.master_key_rotate', 'backup.config_update', 'backup.run', 'migration.export', 'migration.import', 'migration.activate', 'self_update.start', 'self_update.rollback'] },
 ];
 
 function shortId(id?: string): string {

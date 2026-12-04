@@ -391,4 +391,93 @@ func TestSafeKeepConfigMergeAndCronTargetRewrite(t *testing.T) {
 	}
 }
 
+func TestSMTPConfigMigrationIsolated(t *testing.T) {
+	ctx := context.Background()
+	src := instance(t, 1)
+	now := src.DB.NowString()
+	enc := func(svc *Service, pt, aad string) string {
+		ct, err := svc.Keys.EncryptString(pt, aad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct
+	}
+	smtpJSON := `{"enabled":true,"host":"smtp.src.local","port":465,"tls_mode":"tls","username":"bot","from":"bot@src.local","to":["ops@src.local"],"rules":{"backup_control_plane":"always"}}`
+	for _, st := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('proxy.password', ?, 1, ?)`, []any{enc(src, "src-proxy", db.SettingAAD("proxy.password")), now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('smtp.config', ?, 0, ?)`, []any{smtpJSON, now}},
+		{`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('smtp.password', ?, 1, ?)`, []any{enc(src, "src-smtp-pw", db.SettingAAD("smtp.password")), now}},
+	} {
+		if _, err := src.DB.Writer.Exec(st.q, st.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var buf bytes.Buffer
+	m, err := src.Export(ctx, ExportOptions{Selection: &Selection{Items: []string{SelectSMTP}}, Passphrase: "long-enough-pass", CreatedBy: "t"}, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Rows["system_settings"] != 2 {
+		t.Fatalf("expected 2 smtp.* settings exported, got %v", m.Rows)
+	}
+	if bytes.Contains(buf.Bytes(), []byte("src-proxy")) || bytes.Contains(buf.Bytes(), []byte("src-smtp-pw")) {
+		t.Fatal("plaintext secret leaked in bundle")
+	}
+
+	// Merge into fresh target without existing SMTP imports SMTP settings and keeps unrelated settings.
+	dstFresh := instance(t, 2)
+	if _, err := dstFresh.DB.Writer.Exec(`INSERT INTO admins (id, username, password_hash, role, created_at, updated_at) VALUES ('a', 'root', 'x', 'admin', ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dstFresh.DB.Writer.Exec(`INSERT INTO system_settings (key, value, is_secret, updated_at) VALUES ('proxy.password', ?, 1, ?)`,
+		enc(dstFresh, "dst-proxy", db.SettingAAD("proxy.password")), now); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := dstFresh.Preview(ctx, "s", "a", bytes.NewReader(buf.Bytes()), "long-enough-pass", StrategyMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dstFresh.Apply(ctx, audit.Actor{Name: "root"}, "s", "a", rep.PreviewToken); err != nil {
+		t.Fatal(err)
+	}
+	rawPW, _, err := db.GetSetting(ctx, dstFresh.DB.Reader, "smtp.password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, err := dstFresh.Keys.DecryptString(rawPW, db.SettingAAD("smtp.password")); err != nil || pt != "src-smtp-pw" {
+		t.Fatalf("expected re-encrypted smtp.password, got %q err=%v", pt, err)
+	}
+	rawCfg, _, err := db.GetSetting(ctx, dstFresh.DB.Reader, "smtp.config")
+	if err != nil || !strings.Contains(rawCfg, "smtp.src.local") {
+		t.Fatalf("expected merged smtp.config, got %q err=%v", rawCfg, err)
+	}
+
+	// Replace on target preserves existing proxy.password while replacing smtp.*.
+	if _, err := dstFresh.DB.Writer.Exec(`UPDATE system_settings SET value = '{"enabled":true,"host":"old.local"}', updated_at = ? WHERE key = 'smtp.config'`, now); err != nil {
+		t.Fatal(err)
+	}
+	rep2, err := dstFresh.Preview(ctx, "s2", "a", bytes.NewReader(buf.Bytes()), "long-enough-pass", StrategyReplace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep2.Tables) != 1 || rep2.Tables[0].Replaced != 2 {
+		t.Fatalf("expected only 2 smtp.* rows replaced, got %+v", rep2.Tables)
+	}
+	if _, err := dstFresh.Apply(ctx, audit.Actor{Name: "root"}, "s2", "a", rep2.PreviewToken); err != nil {
+		t.Fatal(err)
+	}
+	rawProxy, _, _ := db.GetSetting(ctx, dstFresh.DB.Reader, "proxy.password")
+	if pt, err := dstFresh.Keys.DecryptString(rawProxy, db.SettingAAD("proxy.password")); err != nil || pt != "dst-proxy" {
+		t.Fatalf("unrelated proxy.password changed: %q err=%v", pt, err)
+	}
+	rawCfg2, _, _ := db.GetSetting(ctx, dstFresh.DB.Reader, "smtp.config")
+	if !strings.Contains(rawCfg2, "smtp.src.local") {
+		t.Fatalf("smtp.config was not replaced: %q", rawCfg2)
+	}
+}
+
 func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }

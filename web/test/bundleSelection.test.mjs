@@ -11,9 +11,9 @@ describe('bundleSelection helpers', () => {
   it('returns the same default workload selection as system migration', () => {
     const first = defaultBundleSelection();
     const second = defaultBundleSelection();
-    assert.deepEqual(first, { items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles', 'safekeep_config'] });
+    assert.deepEqual(first, { items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles', 'safekeep_config', 'smtp_config'] });
     first.items.push('admins');
-    assert.deepEqual(second, { items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles', 'safekeep_config'] });
+    assert.deepEqual(second, { items: ['nomad_jobs', 'vault_kv', 'vault_jwt_roles', 'safekeep_config', 'smtp_config'] });
   });
 
   it('resolves target types for legacy bundles', () => {

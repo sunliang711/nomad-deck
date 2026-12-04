@@ -24,6 +24,7 @@ import (
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/notify"
 	"nomad-deck/internal/ops"
 )
 
@@ -43,10 +44,11 @@ type Handler func(ctx context.Context, r *Run) (string, error)
 
 // Scheduler drives the scheduled jobs.
 type Scheduler struct {
-	DB    *db.DB
-	Audit *audit.Recorder
-	Ops   *ops.Engine
-	Log   *slog.Logger
+	DB     *db.DB
+	Audit  *audit.Recorder
+	Ops    *ops.Engine
+	Notify *notify.Dispatcher
+	Log    *slog.Logger
 	// Now overrides the clock (tests).
 	Now func() time.Time
 
@@ -438,6 +440,7 @@ func (s *Scheduler) execute(parent context.Context, j *db.CronJob, rec *db.CronR
 		s.Log.Warn("scheduled job failed", "job", j.JobKey, "status", status, "err", cleanSummary)
 	}
 	s.recordExecutionAudit(bg, j, rec, actor, status, cleanSummary, r.detail())
+	s.notifyRunOutcome(j, rec, status, cleanSummary, r.detail())
 	s.mu.Lock()
 	delete(s.running, j.ID)
 	q, again := s.queued[j.ID]

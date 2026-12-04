@@ -37,8 +37,9 @@ type Event struct {
 
 // Recorder persists audit events.
 type Recorder struct {
-	DB  *db.DB
-	Log *slog.Logger
+	DB       *db.DB
+	Log      *slog.Logger
+	OnRecord func(Event)
 }
 
 // Record redacts and stores an event using q (a transaction or the writer pool).
@@ -80,6 +81,9 @@ func (r *Recorder) Record(ctx context.Context, q db.Querier, ev Event) error {
 			r.Log.Error("write audit log failed", "action", ev.Action, "err", err)
 		}
 		return err
+	}
+	if r.OnRecord != nil && ev.Action != "notify.email" {
+		r.OnRecord(ev)
 	}
 	return nil
 }

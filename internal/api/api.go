@@ -22,6 +22,7 @@ import (
 	"nomad-deck/internal/migration"
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/nomad"
+	"nomad-deck/internal/notify"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/release"
 	"nomad-deck/internal/rotation"
@@ -38,6 +39,7 @@ type API struct {
 	Hosts        *hosts.Service
 	Firewall     *firewall.Service
 	Proxy        *netx.Manager
+	Notify       *notify.Manager
 	Ops          *ops.Engine
 	Releases     *release.Provider
 	Vault        *vault.Service
@@ -157,6 +159,7 @@ func (a *API) Handler() http.Handler {
 			r.Get("/nodes/{id}/firewall", a.getNodeFirewall)
 			r.Get("/settings", a.getSettings)
 			r.Get("/settings/proxy", a.getProxy)
+			r.Get("/settings/smtp", a.getSMTP)
 			r.Get("/releases/{product}", a.listReleases)
 			r.Get("/operations", a.listOperations)
 			r.Get("/cron-jobs", a.listCronJobs)
@@ -395,6 +398,9 @@ func (a *API) Handler() http.Handler {
 				r.Put("/settings/proxy", a.putProxy)
 				r.Post("/settings/proxy/test", a.testProxy)
 				r.Post("/settings/proxy/reveal", a.revealProxyPassword)
+				r.Put("/settings/smtp", a.putSMTP)
+				r.Post("/settings/smtp/test", a.testSMTP)
+				r.Post("/settings/smtp/reveal", a.revealSMTPPassword)
 				r.Post("/settings/proxy/sync-docker", a.syncDockerProxy)
 				r.Get("/settings/proxy/sync-nomad-artifact/preview", a.previewSyncNomadArtifactProxy)
 				r.Post("/settings/proxy/sync-nomad-artifact", a.syncNomadArtifactProxy)

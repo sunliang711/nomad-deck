@@ -9,8 +9,17 @@ import { loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type Edit
 import { loadVimPreference, saveVimPreference, subscribeVimPreference } from '../lib/vimMode';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { CodeEditor } from '../components/CodeEditor';
+import { SmtpSettingsTab } from '../components/SmtpSettingsTab';
 import { useToast } from '../components/Toast';
 import { useConfirm, type BeforeNavigateDetail } from '../components/ConfirmDialog';
+import {
+  buildSMTPPayload,
+  buildSMTPSnap,
+  defaultSMTPConfigState,
+  hydrateSMTPConfigState,
+  validateSMTPForm,
+  type SMTPConfigState,
+} from '../lib/notify';
 import {
   Badge,
   Button,
@@ -87,9 +96,9 @@ export function SettingsPage() {
   const { openTask, openTaskList } = useOpsDrawer();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const validTabs = ['general', 'releases', 'clusters', 'proxy', 'editor', 'security'] as const;
+  const validTabs = ['general', 'releases', 'clusters', 'proxy', 'notifications', 'editor', 'security'] as const;
   const tab = resolveTabParam(searchParams, validTabs, 'general');
-  const setTab = (next: 'general' | 'releases' | 'clusters' | 'proxy' | 'editor' | 'security') => {
+  const setTab = (next: 'general' | 'releases' | 'clusters' | 'proxy' | 'notifications' | 'editor' | 'security') => {
     const params = buildTabSearchParams(searchParams, next, 'general');
     if (params.toString() !== searchParams.toString()) {
       setSearchParams(params);
@@ -100,9 +109,12 @@ export function SettingsPage() {
   const [savingProxy, setSavingProxy] = useState(false);
   const [testingProxy, setTestingProxy] = useState(false);
   const [clearingProxy, setClearingProxy] = useState(false);
+  const [savingSMTP, setSavingSMTP] = useState(false);
 
   const [settings, setSettings] = useState<Record<string, any>>({});
   const [savedSettingsSnap, setSavedSettingsSnap] = useState('');
+  const [smtp, setSmtp] = useState<SMTPConfigState>(defaultSMTPConfigState);
+  const [savedSMTPSnap, setSavedSMTPSnap] = useState('');
 
   const [proxy, setProxy] = useState<any>({
     configured: false,
@@ -191,7 +203,11 @@ export function SettingsPage() {
     setLoading(true);
     setErr('');
     try {
-      const [sRes, pRes] = await Promise.all([apiGet('/api/v1/settings'), apiGet('/api/v1/settings/proxy')]);
+      const [sRes, pRes, nRes] = await Promise.all([
+        apiGet('/api/v1/settings'),
+        apiGet('/api/v1/settings/proxy'),
+        apiGet('/api/v1/settings/smtp'),
+      ]);
       const nextSettings = { ...(sRes.settings || {}) };
       if (typeof nextSettings['release.cni_checksums'] !== 'string') {
         nextSettings['release.cni_checksums'] = JSON.stringify(nextSettings['release.cni_checksums'] || {}, null, 2);
@@ -221,6 +237,10 @@ export function SettingsPage() {
       setProxy(nextProxy);
       setSavedProxySnap(buildProxySnap(nextProxy));
 
+      const nextSMTP = hydrateSMTPConfigState(nRes?.smtp);
+      setSmtp(nextSMTP);
+      setSavedSMTPSnap(buildSMTPSnap(nextSMTP));
+
       if (isAdmin) {
         const mkRes = await apiGet('/api/v1/settings/master-key');
         setMasterKey(mkRes.master_key);
@@ -238,9 +258,10 @@ export function SettingsPage() {
 
   const settingsDirty = savedSettingsSnap !== '' && buildSettingsSnap(settings) !== savedSettingsSnap;
   const proxyDirty = savedProxySnap !== '' && buildProxySnap(proxy) !== savedProxySnap;
+  const smtpDirty = savedSMTPSnap !== '' && buildSMTPSnap(smtp) !== savedSMTPSnap;
 
   useEffect(() => {
-    if (!settingsDirty && !proxyDirty) return;
+    if (!settingsDirty && !proxyDirty && !smtpDirty) return;
     const beforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
@@ -260,7 +281,29 @@ export function SettingsPage() {
       window.removeEventListener('beforeunload', beforeUnload);
       window.removeEventListener('nomad-deck:before-navigate', beforeNavigate);
     };
-  }, [settingsDirty, proxyDirty, askConfirm, tr]);
+  }, [settingsDirty, proxyDirty, smtpDirty, askConfirm, tr]);
+
+  const saveSMTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errMsg = validateSMTPForm(smtp, smtp.enabled, isEn);
+    if (errMsg) {
+      toast.error(errMsg);
+      return;
+    }
+    setErr('');
+    setSavingSMTP(true);
+    try {
+      const res = await apiPut('/api/v1/settings/smtp', buildSMTPPayload(smtp));
+      const nextSMTP = hydrateSMTPConfigState(res?.smtp);
+      setSmtp(nextSMTP);
+      setSavedSMTPSnap(buildSMTPSnap(nextSMTP));
+      toast.success(tr('SMTP 邮件通知配置已保存', 'SMTP notification settings saved'));
+    } catch (ex: any) {
+      toast.error(ex?.message || tr('保存通知配置失败', 'Failed to save SMTP settings'));
+    } finally {
+      setSavingSMTP(false);
+    }
+  };
 
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -584,6 +627,12 @@ export function SettingsPage() {
             label: tr('下载代理', 'Download Proxy'),
             title: tr('配置控制面访问 HashiCorp / GitHub / Release 下载时使用的代理与默认生效范围', 'Configure outbound proxy for HashiCorp, GitHub, and release downloads'),
             badge: proxy.configured ? tr('已启用', 'Enabled') : tr('直连', 'Direct'),
+          },
+          {
+            id: 'notifications',
+            label: tr('消息通知', 'Notifications'),
+            title: tr('配置 SMTP 邮件通知服务器并选择需要推送告警的集群、巡检与安全事件', 'Configure SMTP relay and subscribe to cluster, cron, backup, and security events'),
+            badge: smtp.enabled ? tr('已启用', 'Enabled') : tr('未启用', 'Off'),
           },
           {
             id: 'editor',
@@ -1072,6 +1121,17 @@ export function SettingsPage() {
                 )}
               </form>
             </Card>
+          )}
+
+          {tab === 'notifications' && (
+            <SmtpSettingsTab
+              isAdmin={isAdmin}
+              smtp={smtp}
+              dirty={smtpDirty}
+              saving={savingSMTP}
+              onChange={setSmtp}
+              onSave={saveSMTP}
+            />
           )}
 
           {tab === 'security' && isAdmin && masterKey && (

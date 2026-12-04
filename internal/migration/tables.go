@@ -55,6 +55,14 @@ func safeKeepSetting(key string) bool {
 
 const safeKeepSettingFilter = `key GLOB 'backup.*'`
 
+// smtpSetting reports whether a system_settings key stores SMTP and
+// notification configuration.
+func smtpSetting(key string) bool {
+	return strings.HasPrefix(key, "smtp.")
+}
+
+const smtpSettingFilter = `key GLOB 'smtp.*'`
+
 // uniqueNames lists tables whose name column is unique; merge imports
 // rename clashing rows instead of failing (clusters excepted: a clash
 // blocks the merge).

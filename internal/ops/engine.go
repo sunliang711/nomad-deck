@@ -15,6 +15,7 @@ import (
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/notify"
 )
 
 // DefaultSharedTimeout bounds tasks holding shared locks.
@@ -45,6 +46,7 @@ type Engine struct {
 	DB      *db.DB
 	Locks   *LockManager
 	Hub     *Hub
+	Notify  *notify.Dispatcher
 	Log     *slog.Logger
 	DataDir string
 
@@ -247,6 +249,7 @@ func (e *Engine) execute(ctx context.Context, cancel context.CancelFunc, rec *db
 		}
 		_ = db.MarkRunningStepsInterrupted(bg, e.DB.Writer, rec.ID, e.DB.Now())
 		e.Hub.Finish(rec.ID, status, msg)
+		e.notifyCompletion(rec, status, msg)
 	}
 	release, err := e.Locks.Acquire(ctx, s.Locks)
 	if err != nil {

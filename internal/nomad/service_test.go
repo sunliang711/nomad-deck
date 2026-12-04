@@ -447,6 +447,41 @@ func TestNomadClientNetworkInheritanceAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Verify saving explicit "ipv4" on a legacy initialized cluster (whose ConfigJSON
+	// omitted client_preferred_address_family) triggers a rollout once, and a repeat save does not.
+	gossipEnc, err := e.s.Keys.EncryptString("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", db.ClusterGossipKeyAAD(cl.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.DB.Writer.Exec(`UPDATE clusters SET tls_enabled = 0, init_state = ?, gossip_key_encrypted = ? WHERE id = ?`, db.InitInitialized, gossipEnc, cl.ID); err != nil {
+		t.Fatal(err)
+	}
+	legacyFam := "ipv4"
+	rolloutTask, err := e.s.UpdateSettings(ctx, testActor, cl.ID, SettingsInput{
+		ClientPreferredAddressFamily: &legacyFam,
+		ConfirmSingle:                true,
+	})
+	if err != nil {
+		t.Fatalf("legacy cluster ipv4 rollout failed: %v", err)
+	}
+	if rolloutTask == nil {
+		t.Fatal("expected saving ipv4 on legacy initialized cluster to trigger rollout")
+	}
+	waitTask(t, e.s, rolloutTask.ID)
+	repeatTask, err := e.s.UpdateSettings(ctx, testActor, cl.ID, SettingsInput{
+		ClientPreferredAddressFamily: &legacyFam,
+		ConfirmSingle:                true,
+	})
+	if err != nil {
+		t.Fatalf("repeat cluster ipv4 save failed: %v", err)
+	}
+	if repeatTask != nil {
+		t.Fatalf("expected repeat ipv4 save not to trigger extra rollout, got task %s", repeatTask.ID)
+	}
+	if _, err := e.s.DB.Writer.Exec(`UPDATE clusters SET init_state = ? WHERE id = ?`, db.InitUninitialized, cl.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Reject invalid cluster and node network settings.
 	badIface := "eth 0"
 	if _, err := e.s.UpdateSettings(ctx, testActor, cl.ID, SettingsInput{ClientNetworkInterface: &badIface}); err == nil {

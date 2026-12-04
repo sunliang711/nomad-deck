@@ -3,6 +3,7 @@ package nomad
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1133,6 +1134,8 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 	if err != nil {
 		return nil, err
 	}
+	var rawSettings Settings
+	_ = json.Unmarshal([]byte(cl.ConfigJSON), &rawSettings)
 	rollout := false
 	cniChanged := false
 	if in.PublicAPIURL != nil && *in.PublicAPIURL != cl.PublicAPIURL {
@@ -1206,7 +1209,7 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 		if err != nil {
 			return nil, err
 		}
-		if family != cl.Settings.ClientPreferredAddressFamily {
+		if family != cl.Settings.ClientPreferredAddressFamily || rawSettings.ClientPreferredAddressFamily == "" {
 			cl.Settings.ClientPreferredAddressFamily, rollout = family, true
 		}
 	}

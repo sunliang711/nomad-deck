@@ -5,11 +5,14 @@ import { apiGet, apiPost, apiPut } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { buildTabSearchParams, resolveTabParam } from '../lib/selectionMemory';
 import { useI18n } from '../lib/i18n';
+import { loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type EditorTabMode } from '../lib/editorIndentation';
+import { loadVimPreference, saveVimPreference, subscribeVimPreference } from '../lib/vimMode';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { CodeEditor } from '../components/CodeEditor';
 import { useToast } from '../components/Toast';
 import { useConfirm, type BeforeNavigateDetail } from '../components/ConfirmDialog';
 import {
+  Badge,
   Button,
   Card,
   ErrorAlert,
@@ -84,9 +87,9 @@ export function SettingsPage() {
   const { openTask, openTaskList } = useOpsDrawer();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const validTabs = ['general', 'releases', 'clusters', 'proxy', 'security'] as const;
+  const validTabs = ['general', 'releases', 'clusters', 'proxy', 'editor', 'security'] as const;
   const tab = resolveTabParam(searchParams, validTabs, 'general');
-  const setTab = (next: 'general' | 'releases' | 'clusters' | 'proxy' | 'security') => {
+  const setTab = (next: 'general' | 'releases' | 'clusters' | 'proxy' | 'editor' | 'security') => {
     const params = buildTabSearchParams(searchParams, next, 'general');
     if (params.toString() !== searchParams.toString()) {
       setSearchParams(params);
@@ -128,6 +131,31 @@ export function SettingsPage() {
   const [masterKey, setMasterKey] = useState<any>(null);
   const [showRotatePw, setShowRotatePw] = useState(false);
   const [err, setErr] = useState('');
+  const [vimEnabled, setVimEnabled] = useState<boolean>(loadVimPreference);
+  const [editorTabMode, setEditorTabMode] = useState<EditorTabMode>(loadEditorTabMode);
+
+  useEffect(() => subscribeVimPreference(setVimEnabled), []);
+  useEffect(() => subscribeEditorTabMode(setEditorTabMode), []);
+
+  const handleVimToggle = (next: boolean) => {
+    setVimEnabled(next);
+    saveVimPreference(next);
+    toast.success(
+      next
+        ? tr('已开启多行文本框 Vim 模式（保存在当前浏览器）', 'Enabled Vim mode for multiline editors (saved in this browser)')
+        : tr('已关闭多行文本框 Vim 模式（保存在当前浏览器）', 'Disabled Vim mode for multiline editors (saved in this browser)'),
+    );
+  };
+
+  const handleTabModeChange = (next: EditorTabMode) => {
+    setEditorTabMode(next);
+    saveEditorTabMode(next);
+    toast.success(
+      next === 'tab'
+        ? tr('Tab 缩进已切换为 Tab 字符（保存在当前浏览器）', 'Tab indentation set to Tab character (saved in this browser)')
+        : tr('Tab 缩进已切换为 2 个空格（保存在当前浏览器）', 'Tab indentation set to 2 spaces (saved in this browser)'),
+    );
+  };
 
   const buildSettingsSnap = (obj: Record<string, any>) => {
     const out: Record<string, any> = {};
@@ -537,7 +565,7 @@ export function SettingsPage() {
     <div className="space-y-5">
       <PageHeader
         title={tr('系统设置', 'Settings')}
-        subtitle={tr('全局调度参数、官方发行版下载源、下载代理与数据库主密钥轮换', 'Global scheduling parameters, release mirrors, download proxy, and database master key rotation')}
+        subtitle={tr('全局调度参数、官方发行版下载源、下载代理、编辑器偏好与数据库主密钥轮换', 'Global scheduling parameters, release mirrors, download proxy, editor preferences, and database master key rotation')}
         actions={
           <Button onClick={() => void load()} loading={loading}>
             {!loading && <RefreshCw className="h-4 w-4" />}
@@ -557,6 +585,11 @@ export function SettingsPage() {
             title: tr('配置控制面访问 HashiCorp / GitHub / Release 下载时使用的代理与默认生效范围', 'Configure outbound proxy for HashiCorp, GitHub, and release downloads'),
             badge: proxy.configured ? tr('已启用', 'Enabled') : tr('直连', 'Direct'),
           },
+          {
+            id: 'editor',
+            label: tr('编辑器偏好', 'Editor Preferences'),
+            title: tr('配置多行文本框的 Vim 模式与 Tab 缩进方式（仅保存在当前浏览器）', 'Configure Vim mode and Tab indentation for multiline editors (browser-local only)'),
+          },
           ...(isAdmin
             ? [
                 {
@@ -573,7 +606,69 @@ export function SettingsPage() {
 
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
-      {loading ? (
+      {tab === 'editor' ? (
+        <Card
+          title={tr('编辑器偏好（仅当前浏览器）', 'Editor Preferences (Browser Local)')}
+          description={tr(
+            '以下设置保存在当前浏览器的 localStorage 中，修改后立即对全站所有可编辑多行文本框生效，不会上传到服务端，也不影响其他用户或设备。',
+            'Saved in this browser’s localStorage only. Changes apply immediately to all editable multiline textboxes and are not stored on the server.',
+          )}
+          actions={<Badge tone="blue">{tr('浏览器本地', 'Browser Local')}</Badge>}
+        >
+          <div className="max-w-3xl divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="flex flex-col gap-3 py-4 first:pt-0 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  {tr('多行文本框 Vim 模式', 'Vim Mode for Multiline Editors')}
+                </div>
+                <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  {tr(
+                    '开启后，全站可编辑的多行文本框与 HCL / JSON 代码编辑器将启用 Vim 键位（Normal / Insert / Visual 模式，支持 :w 触发校验或保存），并在编辑区顶部显示当前模式与快捷键速查。',
+                    'Enable Vim keybindings (Normal / Insert / Visual modes, :w validation/save) for all editable multiline textboxes and code editors, displaying a mode badge and shortcut help above the editor.',
+                  )}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2.5 sm:pl-6">
+                <Switch
+                  checked={vimEnabled}
+                  label={tr('开启多行文本框 Vim 模式', 'Enable Vim mode for multiline editors')}
+                  onChange={handleVimToggle}
+                />
+                <span className="w-14 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {vimEnabled ? tr('已开启', 'Enabled') : tr('已关闭', 'Disabled')}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  {tr('Tab 键缩进方式', 'Tab Key Indentation')}
+                </div>
+                <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  {tr(
+                    '设置在多行文本框与代码编辑器中按 Tab / Shift+Tab 键时插入或调整的缩进单位（支持单光标插入与多行选区整体缩进）。',
+                    'Choose the indentation unit inserted or adjusted when pressing Tab / Shift+Tab in multiline textboxes and code editors.',
+                  )}
+                </p>
+              </div>
+              <div className="shrink-0 sm:w-48 sm:pl-6">
+                <Select
+                  aria-label={tr('Tab 缩进方式', 'Tab indentation mode')}
+                  value={editorTabMode}
+                  onChange={(e) => handleTabModeChange(e.target.value as EditorTabMode)}
+                >
+                  <option value="spaces-2">{tr('2 个空格（默认）', '2 spaces (default)')}</option>
+                  <option value="tab">{tr('Tab 字符 (\\t)', 'Tab character (\\t)')}</option>
+                </Select>
+              </div>
+            </div>
+          </div>
+          <div className="mt-2 border-t border-slate-100 pt-3 text-xs text-slate-400 dark:border-slate-800">
+            {tr('更改已自动保存在当前浏览器本地，无需提交保存，刷新或跨标签页均保持同步。', 'Changes are saved locally in this browser automatically and synced immediately across tabs.')}
+          </div>
+        </Card>
+      ) : loading ? (
         <LoadingState label={tr('正在加载系统设置...', 'Loading settings...')} />
       ) : (
         <>

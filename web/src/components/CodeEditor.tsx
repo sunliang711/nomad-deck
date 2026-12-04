@@ -18,12 +18,11 @@ import { Vim, getCM, vim } from '@replit/codemirror-vim';
 import { HelpCircle, Keyboard } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
-import { editorIndentation, indentTextarea, insertEditorTab, loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type EditorTabMode } from '../lib/editorIndentation';
+import { editorIndentation, indentTextarea, insertEditorTab, loadEditorTabMode, subscribeEditorTabMode, type EditorTabMode } from '../lib/editorIndentation';
 import {
   loadVimPreference,
   resolvePhysicalKeyForVim,
   resolveVimMode,
-  saveVimPreference,
   subscribeVimPreference,
   VIM_CHEATSHEET,
   vimModeBadgeMeta,
@@ -272,7 +271,6 @@ export function CodeEditor({
 
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const focusOnVimToggle = useRef(false);
   const vimCompartmentRef = useRef(new Compartment());
   const indentationCompartmentRef = useRef(new Compartment());
   const tabModeRef = useRef(tabMode);
@@ -430,10 +428,6 @@ export function CodeEditor({
       });
       appliedVimRef.current = effectiveVimMode;
     }
-    if (effectiveVimMode && focusOnVimToggle.current) {
-      focusOnVimToggle.current = false;
-      view.focus();
-    }
     const notify = (mode: VimModeState) => {
       setInternalVimState(mode);
       onVimModeChangeRef.current?.(mode);
@@ -483,48 +477,24 @@ export function CodeEditor({
     <div ref={hostRef} className="w-full" data-vim-editor={effectiveVimMode ? '' : undefined} />
   );
 
-  if (!allowVim) return editor;
+  if (!effectiveVimMode) return editor;
 
   const modeMeta = vimModeBadgeMeta(internalVimState);
 
   return (
     <div className="w-full space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/60">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-pressed={effectiveVimMode}
-            onClick={() => {
-              const next = !effectiveVimMode;
-              focusOnVimToggle.current = next;
-              setInternalVimEnabled(next);
-              saveVimPreference(next);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-              effectiveVimMode
-                ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-700 dark:border-indigo-400/50 dark:bg-indigo-500/20 dark:text-indigo-200'
-                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-slate-600'
-            }`}
-          >
+        <div
+          className="flex flex-wrap items-center gap-2"
+          title={tr('Vim 模式与 Tab 缩进可在「系统设置 → 编辑器偏好」中统一设置（仅保存在当前浏览器）', 'Vim mode and Tab indentation are configured in Settings → Editor Preferences (browser-local)')}
+        >
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-200">
             <Keyboard className="h-3.5 w-3.5" />
             <span>{tr('Vim 模式', 'Vim Mode')}</span>
-            <span className="font-mono text-[10px] opacity-80">{effectiveVimMode ? 'ON' : 'OFF'}</span>
-          </button>
-          {effectiveVimMode && <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>}
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300" title={tr('所有多行编辑框共享此设置', 'Shared by all multiline editors')}>
-            <span>{tr('Tab 缩进', 'Tab indentation')}</span>
-            <select
-              aria-label={tr('Tab 缩进方式', 'Tab indentation mode')}
-              value={tabMode}
-              onChange={(event) => saveEditorTabMode(event.target.value as EditorTabMode)}
-              className="rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="tab">{tr('Tab 字符', 'Tab character')}</option>
-              <option value="spaces-2">{tr('2 个空格', '2 spaces')}</option>
-            </select>
-          </label>
+          </span>
+          <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
         </div>
-        {effectiveVimMode && <VimShortcutHelp />}
+        <VimShortcutHelp />
       </div>
       {editor}
     </div>

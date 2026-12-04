@@ -350,9 +350,9 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 				}
 				for _, mnt := range mounts {
 					if mnt.Percent >= float64(diskThreshold) {
-						msg := fmt.Sprintf("主机 %s（%s）分区 %s 使用率 %.1f%%（可用 %.1f GiB / 总 %.1f GiB，阈值 %d%%）",
+						msg := fmt.Sprintf("主机 %s（%s）分区 %s 使用率 %.1f%%（已用 %.1f GiB / 总 %.1f GiB，可用 %.1f GiB，阈值 %d%%）",
 							fn.Name, fn.Host, mnt.MountPoint, mnt.Percent,
-							float64(mnt.AvailBytes)/(1<<30), float64(mnt.TotalBytes)/(1<<30), diskThreshold)
+							float64(mnt.UsedBytes)/(1<<30), float64(mnt.TotalBytes)/(1<<30), float64(mnt.AvailBytes)/(1<<30), diskThreshold)
 						r.Logf("%s", msg)
 						diskAlerts = append(diskAlerts, msg)
 					}

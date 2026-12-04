@@ -41,6 +41,6 @@ describe('diskMetrics helpers', () => {
       [{ device: '/dev/sda1', mount_point: '/', total_bytes: 100 * 1024 ** 3, used_bytes: 30 * 1024 ** 3, avail_bytes: 70 * 1024 ** 3, percent: 30 }],
       false,
     );
-    assert.match(tip, /空闲 70\.0G \/ 100\.0G/);
+    assert.match(tip, /已用 30\.0G\/100\.0G/);
   });
 });

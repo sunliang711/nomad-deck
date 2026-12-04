@@ -945,7 +945,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                               <span className="truncate">
                                 {tr('磁盘', 'Disk')}
                                 <span className="ml-1 font-mono text-[11px] text-slate-400">({detailDisk.mount})</span>
-                                {detailDisk.totalBytes > 0 ? tr(` 剩 ${fmtBytes(detailDisk.availBytes)} / ${fmtBytes(detailDisk.totalBytes)}`, ` ${fmtBytes(detailDisk.availBytes)} free / ${fmtBytes(detailDisk.totalBytes)}`) : ''}
+                                {detailDisk.totalBytes > 0 ? ` (${fmtBytes(detailDisk.usedBytes)}/${fmtBytes(detailDisk.totalBytes)})` : ''}
                               </span>
                               <span className="shrink-0 font-mono text-slate-800 dark:text-slate-200">
                                 {detailDisk.percent !== null ? `${detailDisk.percent.toFixed(1)}%` : '-'}
@@ -1368,9 +1368,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                               <span className="text-slate-500 tabular-nums">
                                 {tr('磁盘', 'Disk')}
                                 {disk.mount !== '/' && <span className="ml-1 font-mono text-[10px] text-slate-400">({disk.mount})</span>}
-                                {disk.totalBytes > 0
-                                  ? tr(` 剩 ${formatDiskCompactBytes(disk.availBytes)}/${formatDiskCompactBytes(disk.totalBytes)}`, ` ${formatDiskCompactBytes(disk.availBytes)} free/${formatDiskCompactBytes(disk.totalBytes)}`)
-                                  : ''}
+                                {disk.totalBytes > 0 ? ` ${formatDiskCompactBytes(disk.usedBytes)}/${formatDiskCompactBytes(disk.totalBytes)}` : ''}
                               </span>
                               <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                 {disk.percent !== null ? `${disk.percent.toFixed(1)}%` : '-'}

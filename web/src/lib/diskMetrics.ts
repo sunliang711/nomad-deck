@@ -47,12 +47,13 @@ export function formatDiskMountsTooltip(mounts: DiskMountMetric[], isEn: boolean
   if (!Array.isArray(mounts) || mounts.length === 0) return '';
   return mounts
     .map((m) => {
-      const free = formatDiskCompactBytes(m.avail_bytes);
+      const used = formatDiskCompactBytes(m.used_bytes);
       const total = formatDiskCompactBytes(m.total_bytes);
+      const avail = formatDiskCompactBytes(m.avail_bytes);
       const pct = typeof m.percent === 'number' ? m.percent.toFixed(1) : '-';
       return isEn
-        ? `${m.mount_point}: ${free} free / ${total} (${pct}% used)`
-        : `${m.mount_point}：空闲 ${free} / ${total}（已用 ${pct}%）`;
+        ? `${m.mount_point}: ${used}/${total} (${pct}%, ${avail} free)`
+        : `${m.mount_point}：已用 ${used}/${total}（${pct}%，可用 ${avail}）`;
     })
     .join('\n');
 }

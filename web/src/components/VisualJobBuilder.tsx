@@ -76,6 +76,7 @@ import {
   findJobPath,
   getAttrExpr,
   getAttrNode,
+  inspectTaskImage,
   listChildBlocks,
   listGroupPorts,
   listTaskEnvRows,
@@ -531,6 +532,159 @@ function DockerNetworkModeField({
         />
       )}
     </>
+  );
+}
+
+function DockerImageField({
+  doc,
+  expression,
+  readOnly,
+  onChange,
+  onOpenVariable,
+}: {
+  doc: HCLDocument;
+  expression: string | undefined;
+  readOnly: boolean;
+  onChange: (nextExpression: string) => void;
+  onOpenVariable: (path: NodePath) => void;
+}) {
+  const { tr } = useI18n();
+  const info = inspectTaskImage(doc, expression);
+  const isForcedExpression = expression !== undefined && info.literal === undefined;
+  const [expressionMode, setExpressionMode] = useState(isForcedExpression);
+
+  useEffect(() => {
+    if (isForcedExpression) setExpressionMode(true);
+  }, [isForcedExpression]);
+
+  const stringVariables = listTopLevelVariables(doc).filter((item) => {
+    if (!item.label) return false;
+    const typeExpr = (getAttrExpr(doc, item.path, 'type') || '').trim();
+    return !typeExpr || typeExpr === 'string' || typeExpr === 'any';
+  });
+
+  const activeMode = expressionMode || isForcedExpression;
+  const fieldId = useId();
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={fieldId} className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+          {tr('Docker 镜像 (image)', 'Docker Image (image)')}
+        </label>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => {
+              if (activeMode) {
+                setExpressionMode(false);
+                if (info.literal === undefined) {
+                  onChange(JSON.stringify(info.variableDefault ?? ''));
+                }
+              } else {
+                setExpressionMode(true);
+              }
+            }}
+            className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+          >
+            {activeMode ? tr('切换为文本输入', 'Switch to literal input') : tr('使用 HCL 表达式', 'Use HCL expression')}
+          </button>
+        )}
+      </div>
+
+      {activeMode ? (
+        <Input
+          id={fieldId}
+          data-builder-field="image"
+          className="font-mono"
+          disabled={readOnly}
+          value={expression ?? ''}
+          placeholder="var.image"
+          onChange={(e) => onChange(e.target.value)}
+        />
+      ) : (
+        <Input
+          id={fieldId}
+          data-builder-field="image"
+          disabled={readOnly}
+          value={info.literal ?? ''}
+          placeholder={tr('例如 nginx:alpine 或 postgres:17-bookworm', 'e.g. nginx:alpine or postgres:17-bookworm')}
+          onChange={(e) => onChange(JSON.stringify(e.target.value))}
+        />
+      )}
+
+      {activeMode && info.variableName && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          {info.variable ? (
+            <>
+              <span className="text-slate-500 dark:text-slate-400">
+                {info.variableDefault !== undefined
+                  ? tr(`引用变量 var.${info.variableName}（默认值：${info.variableDefault}）`, `References var.${info.variableName} (default: ${info.variableDefault})`)
+                  : tr(`引用变量 var.${info.variableName}（无默认值，部署时需传入）`, `References var.${info.variableName} (no default; must be supplied at deploy time)`)}
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenVariable(info.variable!.path)}
+                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                {tr('查看变量', 'Open variable')}
+              </button>
+            </>
+          ) : (
+            <span className="text-amber-600 dark:text-amber-400">
+              {tr(`当前引用 var.${info.variableName}，但文档中尚未声明该 variable`, `References var.${info.variableName}, which is not declared in this document yet`)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {!readOnly && (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-slate-400">{tr('常用镜像：', 'Popular images:')}</span>
+            {QUICK_DOCKER_IMAGES.map((img) => (
+              <button
+                key={img}
+                type="button"
+                onClick={() => {
+                  setExpressionMode(false);
+                  onChange(JSON.stringify(img));
+                }}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                {img}
+              </button>
+            ))}
+          </div>
+          {stringVariables.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-400">{tr('引用变量：', 'Variables:')}</span>
+              {stringVariables.map((v) => {
+                const refExpr = `var.${v.label}`;
+                const active = activeMode && expression?.trim() === refExpr;
+                return (
+                  <button
+                    key={v.path.join('.')}
+                    type="button"
+                    onClick={() => {
+                      setExpressionMode(true);
+                      onChange(refExpr);
+                    }}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
+                      active
+                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-200'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {refExpr}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2018,7 +2172,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
             {tasks.map((tk) => {
               const drv = parseLiteralString(getAttrExpr(document, tk.path, 'driver')) || 'docker';
               const cfgBlk = findChildBlock(document, tk.path, 'config');
-              const img = cfgBlk ? parseLiteralString(getAttrExpr(document, cfgBlk.path, 'image')) : undefined;
+              const img = cfgBlk ? inspectTaskImage(document, getAttrExpr(document, cfgBlk.path, 'image')).summary : '';
               const resBlk = findChildBlock(document, tk.path, 'resources');
               const cpu = resBlk ? parseLiteralNumber(getAttrExpr(document, resBlk.path, 'cpu')) : undefined;
               const mem = resBlk ? parseLiteralNumber(getAttrExpr(document, resBlk.path, 'memory')) : undefined;
@@ -2675,7 +2829,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
 
     const cfgBlk = findChildBlock(document, tPath, 'config');
     const cfgBody = cfgBlk?.node.body;
-    const dockerImage = parseLiteralString(getAttrNode(cfgBody, 'image')?.expression) || '';
+    const dockerImageExpression = getAttrNode(cfgBody, 'image')?.expression;
     const rawDockerConfig = !cfgBlk && getAttrNode(taskNode.body, 'config');
     const dockerNetworkModeExpression = getAttrNode(cfgBody, 'network_mode')?.expression;
     const dockerNetworkMode = parseLiteralString(dockerNetworkModeExpression);
@@ -2829,34 +2983,14 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
           {/* Driver-specific configuration */}
           {driver === 'docker' ? (
             <div className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-              <div className="space-y-1.5">
-                <Input
-                  label={tr('Docker 镜像 (image)', 'Docker Image (image)')}
-                  data-builder-field="image"
-                  disabled={readOnly}
-                  value={dockerImage}
-                  placeholder={tr('例如 nginx:alpine 或 postgres:17-bookworm', 'e.g. nginx:alpine or postgres:17-bookworm')}
-                  onChange={(e) =>
-                    commit(setTaskConfigAttr(document, tPath, 'image', JSON.stringify(e.target.value)))
-                  }
-                />
-                {!readOnly && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-slate-400">{tr('常用镜像：', 'Popular images:')}</span>
-                    {QUICK_DOCKER_IMAGES.map((img) => (
-                      <button
-                        key={img}
-                        type="button"
-                        onClick={() => commit(setTaskConfigAttr(document, tPath, 'image', JSON.stringify(img)))}
-                        className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                      >
-                        {img}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
+              <DockerImageField
+                key={tPath.join('.')}
+                doc={document}
+                expression={dockerImageExpression}
+                readOnly={readOnly}
+                onChange={(nextExpr) => commit(setTaskConfigAttr(document, tPath, 'image', nextExpr))}
+                onOpenVariable={(varPath) => selectInForm(varPath)}
+              />
             </div>
           ) : driver === 'exec' || driver === 'raw_exec' ? (
             <div className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">

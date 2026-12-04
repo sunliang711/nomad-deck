@@ -1022,6 +1022,44 @@ export const VARIABLE_TYPE_PRESETS = [
   'map(string)',
 ] as const;
 
+export interface TaskImageInfo {
+  summary: string;
+  isExpression: boolean;
+  literal?: string;
+  variableName?: string;
+  variable?: IndexedBlock;
+  variableDefault?: string;
+}
+
+/**
+ * Resolves a task `config.image` expression into either a literal string or an
+ * HCL expression summary (including matching top-level `variable` metadata).
+ */
+export function inspectTaskImage(doc: HCLDocument, expression?: string): TaskImageInfo {
+  const literal = parseLiteralString(expression);
+  if (literal !== undefined) {
+    return { summary: literal, isExpression: false, literal };
+  }
+  const trimmed = expression?.trim() || '';
+  if (!trimmed) {
+    return { summary: '', isExpression: false };
+  }
+  const match = trimmed.match(/^var\.([A-Za-z_][A-Za-z0-9_-]*)$/);
+  if (!match) {
+    return { summary: trimmed, isExpression: true };
+  }
+  const variableName = match[1];
+  const variable = listTopLevelVariables(doc).find((item) => item.label === variableName);
+  const variableDefault = variable ? parseLiteralString(getAttrExpr(doc, variable.path, 'default')) : undefined;
+  return {
+    summary: variableDefault ? `${trimmed} (${variableDefault})` : trimmed,
+    isExpression: true,
+    variableName,
+    variable,
+    variableDefault,
+  };
+}
+
 export function listTopLevelVariables(doc: HCLDocument): IndexedBlock[] {
   return listChildBlocks(doc, [], 'variable');
 }

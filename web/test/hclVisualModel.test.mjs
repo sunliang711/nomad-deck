@@ -18,6 +18,7 @@ import {
   findJobPath,
   findChildBlock,
   getAttrExpr,
+  inspectTaskImage,
   listChildBlocks,
   listGroupPorts,
   listTaskEnvRows,
@@ -334,4 +335,51 @@ test('addTopLevelVariable scaffolds variables before job, ensures unique names, 
   assert.equal(defaultExprForVariableType('bool'), 'false');
   assert.equal(defaultExprForVariableType('list(string)'), '[]');
   assert.equal(defaultExprForVariableType('map(string)'), '{}');
+});
+
+test('inspectTaskImage parses literal images, var references, and arbitrary HCL expressions', () => {
+  const { document: withDefaultVar } = addTopLevelVariable(baseDoc(), {
+    name: 'image',
+    type: 'string',
+    defaultExpr: '"nginx:1.27"',
+  });
+  const { document: withNoDefaultVar } = addTopLevelVariable(withDefaultVar, {
+    name: 'custom_image',
+    type: 'string',
+  });
+
+  const literal = inspectTaskImage(withNoDefaultVar, '"redis:7-alpine"');
+  assert.equal(literal.isExpression, false);
+  assert.equal(literal.literal, 'redis:7-alpine');
+  assert.equal(literal.summary, 'redis:7-alpine');
+
+  const varWithDefault = inspectTaskImage(withNoDefaultVar, 'var.image');
+  assert.equal(varWithDefault.isExpression, true);
+  assert.equal(varWithDefault.literal, undefined);
+  assert.equal(varWithDefault.variableName, 'image');
+  assert.equal(varWithDefault.variableDefault, 'nginx:1.27');
+  assert.equal(varWithDefault.summary, 'var.image (nginx:1.27)');
+  assert.ok(varWithDefault.variable);
+
+  const varWithoutDefault = inspectTaskImage(withNoDefaultVar, 'var.custom_image');
+  assert.equal(varWithoutDefault.isExpression, true);
+  assert.equal(varWithoutDefault.variableName, 'custom_image');
+  assert.equal(varWithoutDefault.variableDefault, undefined);
+  assert.equal(varWithoutDefault.summary, 'var.custom_image');
+  assert.ok(varWithoutDefault.variable);
+
+  const undeclaredVar = inspectTaskImage(withNoDefaultVar, 'var.missing_image');
+  assert.equal(undeclaredVar.isExpression, true);
+  assert.equal(undeclaredVar.variableName, 'missing_image');
+  assert.equal(undeclaredVar.variable, undefined);
+  assert.equal(undeclaredVar.summary, 'var.missing_image');
+
+  const localExpr = inspectTaskImage(withNoDefaultVar, 'local.app_image');
+  assert.equal(localExpr.isExpression, true);
+  assert.equal(localExpr.variableName, undefined);
+  assert.equal(localExpr.summary, 'local.app_image');
+
+  const empty = inspectTaskImage(withNoDefaultVar, undefined);
+  assert.equal(empty.isExpression, false);
+  assert.equal(empty.summary, '');
 });

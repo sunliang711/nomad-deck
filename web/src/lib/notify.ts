@@ -7,6 +7,7 @@ export interface NotifyRules {
   migration_ops: boolean;
   cron_health_alert: boolean;
   cert_expiry_alert: boolean;
+  disk_space_alert: boolean;
   cron_firewall_sync: NotifyMode;
   cron_vault_ops: NotifyMode;
   system_proxy_check: NotifyMode;
@@ -40,6 +41,7 @@ export function defaultNotifyRules(): NotifyRules {
     migration_ops: true,
     cron_health_alert: true,
     cert_expiry_alert: true,
+    disk_space_alert: true,
     cron_firewall_sync: 'failure',
     cron_vault_ops: 'failure',
     system_proxy_check: 'failure',
@@ -244,6 +246,14 @@ export const SMTP_RULE_GROUPS: RuleGroupMeta[] = [
         labelEn: 'Certificate Expiry Alerts',
         descZh: '证书临期巡检发现 CA、客户端或节点证书剩余有效期低于告警阈值时发送预警',
         descEn: 'Alert when CA, client, or node certificates approach the expiry threshold',
+      },
+      {
+        key: 'disk_space_alert',
+        kind: 'bool',
+        labelZh: '主机磁盘空间不足预警',
+        labelEn: 'Host Disk Space Alerts',
+        descZh: '定时巡检发现任意物理磁盘挂载分区使用率达到告警阈值（系统设置中可调）时发送告警（内置冷却防刷屏）',
+        descEn: 'Alert when any physical host mount reaches the configured disk usage threshold (with cooldown)',
       },
       {
         key: 'cron_firewall_sync',

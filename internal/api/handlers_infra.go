@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -128,7 +130,14 @@ type nodeView struct {
 	MemTotalBytes      int64             `json:"mem_total_bytes"`
 	MemUsedBytes       int64             `json:"mem_used_bytes"`
 	MemPercent         float64           `json:"mem_percent"`
-	IsControlPlaneHost   bool              `json:"is_control_plane_host"`
+	DiskMount          string            `json:"disk_mount"`
+	DiskDefaultPath    string            `json:"disk_default_path"`
+	DiskTotalBytes     int64             `json:"disk_total_bytes"`
+	DiskUsedBytes      int64             `json:"disk_used_bytes"`
+	DiskAvailBytes     int64             `json:"disk_avail_bytes"`
+	DiskPercent        float64           `json:"disk_percent"`
+	DiskMounts         []sshx.DiskMount  `json:"disk_mounts"`
+	IsControlPlaneHost bool              `json:"is_control_plane_host"`
 	ControlPlaneInDocker bool              `json:"control_plane_in_docker"`
 	Status               string            `json:"status"`
 	LastCheckedAt      any               `json:"last_checked_at"`
@@ -138,13 +147,51 @@ type nodeView struct {
 	UpdatedAt          any               `json:"updated_at"`
 }
 
-func (a *API) nodeOf(n *db.Node) nodeView {
+func (a *API) defaultDiskPath(ctx context.Context) string {
+	if a == nil || a.DB == nil || a.DB.Reader == nil {
+		return "/"
+	}
+	var p string
+	if err := db.GetSettingJSON(ctx, a.DB.Reader, "node.disk_default_path", &p); err == nil && strings.TrimSpace(p) != "" {
+		return strings.TrimSpace(p)
+	}
+	return "/"
+}
+
+func (a *API) nodeOf(ctx context.Context, n *db.Node) nodeView {
+	return a.nodeOfWithDiskPath(n, a.defaultDiskPath(ctx))
+}
+
+func (a *API) nodeOfWithDiskPath(n *db.Node, defaultDiskPath string) nodeView {
+	if strings.TrimSpace(defaultDiskPath) == "" {
+		defaultDiskPath = "/"
+	}
+	var mounts []sshx.DiskMount
+	if n.DiskMountsJSON != "" {
+		_ = json.Unmarshal([]byte(n.DiskMountsJSON), &mounts)
+	}
+	if mounts == nil {
+		mounts = []sshx.DiskMount{}
+	}
+	diskMount, diskTotal, diskUsed, diskAvail, diskPct := n.DiskMount, n.DiskTotalBytes, n.DiskUsedBytes, n.DiskAvailBytes, n.DiskPercent
+	if diskMount == "" {
+		diskMount = "/"
+	}
+	if sel, ok := sshx.SelectDiskMount(mounts, defaultDiskPath); ok {
+		diskMount = sel.MountPoint
+		diskTotal = sel.TotalBytes
+		diskUsed = sel.UsedBytes
+		diskAvail = sel.AvailBytes
+		diskPct = sel.Percent
+	}
 	v := nodeView{ID: n.ID, Name: n.Name, Host: n.Host, SSHPort: n.SSHPort, SSHUser: n.SSHUser, SSHKeyID: n.SSHKeyID,
 		UseSudo: n.UseSudo, SudoReady: n.SudoReady, SELinuxMode: n.SELinuxMode, SwapEnabled: n.SwapEnabled,
 		OSFamily: n.OSFamily, OSCodename: n.OSCodename, PackageManager: n.PackageManager, DockerMode: n.DockerMode,
 		DockerStatus: n.DockerStatus, DockerVersion: n.DockerVersion, MachineID: n.MachineID, TimeSync: n.TimeSync,
 		ClockSkewMS: n.ClockSkewMS, HostKeyFingerprint: n.HostKeyFingerprint, OSInfo: n.OSInfo, Arch: n.Arch,
 		CPUCores: n.CPUCores, CPUPercent: n.CPUPercent, MemTotalBytes: n.MemTotalBytes, MemUsedBytes: n.MemUsedBytes, MemPercent: n.MemPercent,
+		DiskMount: diskMount, DiskDefaultPath: defaultDiskPath, DiskTotalBytes: diskTotal, DiskUsedBytes: diskUsed,
+		DiskAvailBytes: diskAvail, DiskPercent: diskPct, DiskMounts: mounts,
 		IsControlPlaneHost:   a.Hosts.IsControlPlaneHost(n),
 		ControlPlaneInDocker: a.Hosts.IsControlPlaneInDocker(),
 		Status:               n.Status, LastCheckedAt: fmtTime(n.LastCheckedAt), Notes: n.Notes,
@@ -163,9 +210,10 @@ func (a *API) listNodes(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
+	defaultPath := a.defaultDiskPath(r.Context())
 	out := make([]nodeView, 0, len(nodes))
 	for _, n := range nodes {
-		out = append(out, a.nodeOf(n))
+		out = append(out, a.nodeOfWithDiskPath(n, defaultPath))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"nodes": out})
 }
@@ -190,7 +238,7 @@ func (a *API) getNode(w http.ResponseWriter, r *http.Request) {
 	if n.ProbeJSON != "" && n.ProbeJSON != "{}" && json.Unmarshal([]byte(n.ProbeJSON), &parsed) == nil && (parsed.Arch != "" || parsed.MachineID != "") {
 		warnings, clonePeers = a.Hosts.WarningsForNodeWithClones(r.Context(), n, &parsed)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(n), "probe": probe, "warnings": warnings, "clone_peers": clonePeers})
+	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(r.Context(), n), "probe": probe, "warnings": warnings, "clone_peers": clonePeers})
 }
 
 func (a *API) createNode(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +251,7 @@ func (a *API) createNode(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"node": a.nodeOf(n)})
+	writeJSON(w, http.StatusCreated, map[string]any{"node": a.nodeOf(r.Context(), n)})
 }
 
 func (a *API) updateNode(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +264,7 @@ func (a *API) updateNode(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(n)})
+	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(r.Context(), n)})
 }
 
 func (a *API) deleteNode(w http.ResponseWriter, r *http.Request) {
@@ -263,7 +311,7 @@ func (a *API) testNode(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(res.Node), "probe": res.Probe, "warnings": res.Warnings, "clone_peers": res.ClonePeers})
+	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(r.Context(), res.Node), "probe": res.Probe, "warnings": res.Warnings, "clone_peers": res.ClonePeers})
 }
 
 func (a *API) resetNodeMachineID(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +320,7 @@ func (a *API) resetNodeMachineID(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(res.Node), "probe": res.Probe, "warnings": res.Warnings, "clone_peers": res.ClonePeers})
+	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(r.Context(), res.Node), "probe": res.Probe, "warnings": res.Warnings, "clone_peers": res.ClonePeers})
 }
 
 func (a *API) refreshNodeMetrics(w http.ResponseWriter, r *http.Request) {
@@ -281,7 +329,7 @@ func (a *API) refreshNodeMetrics(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(n)})
+	writeJSON(w, http.StatusOK, map[string]any{"node": a.nodeOf(r.Context(), n)})
 }
 
 func (a *API) refreshAllNodeMetrics(w http.ResponseWriter, r *http.Request) {
@@ -295,9 +343,10 @@ func (a *API) refreshAllNodeMetrics(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
+	defaultPath := a.defaultDiskPath(r.Context())
 	out := make([]nodeView, 0, len(nodes))
 	for _, n := range nodes {
-		out = append(out, a.nodeOf(n))
+		out = append(out, a.nodeOfWithDiskPath(n, defaultPath))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"nodes": out, "ok": okCount, "failed": failCount})
 }

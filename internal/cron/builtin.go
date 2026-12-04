@@ -22,6 +22,7 @@ import (
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/notify"
 	"nomad-deck/internal/ops"
+	"nomad-deck/internal/sshx"
 	"nomad-deck/internal/vault"
 )
 
@@ -334,6 +335,44 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 				})
 			} else {
 				s.Notify.ClearCooldown("cron:health_alert")
+			}
+		}
+		diskThreshold := db.IntSetting(ctx, s.DB.Reader, "node.disk_alert_threshold", 85)
+		var diskAlerts []string
+		if freshNodes, err := db.ListNodes(ctx, s.DB.Reader); err == nil {
+			for _, fn := range freshNodes {
+				if fn.Status != "online" {
+					continue
+				}
+				var mounts []sshx.DiskMount
+				if fn.DiskMountsJSON != "" {
+					_ = json.Unmarshal([]byte(fn.DiskMountsJSON), &mounts)
+				}
+				for _, mnt := range mounts {
+					if mnt.Percent >= float64(diskThreshold) {
+						msg := fmt.Sprintf("主机 %s（%s）分区 %s 使用率 %.1f%%（可用 %.1f GiB / 总 %.1f GiB，阈值 %d%%）",
+							fn.Name, fn.Host, mnt.MountPoint, mnt.Percent,
+							float64(mnt.AvailBytes)/(1<<30), float64(mnt.TotalBytes)/(1<<30), diskThreshold)
+						r.Logf("%s", msg)
+						diskAlerts = append(diskAlerts, msg)
+					}
+				}
+			}
+		}
+		if s.Notify != nil {
+			if len(diskAlerts) > 0 {
+				s.Notify.Dispatch(notify.Event{
+					Key:          notify.EventDiskSpaceAlert,
+					Succeeded:    false,
+					Subject:      fmt.Sprintf("主机磁盘空间预警（%d 处分区超过 %d%%）", len(diskAlerts), diskThreshold),
+					Body:         strings.Join(diskAlerts, "\n"),
+					ResourceType: "node",
+					ResourceName: "disk_space_alert",
+					DedupKey:     "cron:disk_space",
+					Cooldown:     2 * time.Hour,
+				})
+			} else {
+				s.Notify.ClearCooldown("cron:disk_space")
 			}
 		}
 		parts := []string{fmt.Sprintf("主机在线 %d/%d", online, len(nodes))}

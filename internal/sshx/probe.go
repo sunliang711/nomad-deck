@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,7 +79,9 @@ else
 fi
 if [ -d /opt/nomad-deck ]; then d=/opt/nomad-deck; else d=/opt; fi
 if [ "$SUDO" != "false" ] && $SUDO test -w "$d" 2>/dev/null; then emit opt_writable 1; else emit opt_writable 0; fi
-if [ -r /proc/cpuinfo ]; then
+` + commonMetricsSnippet
+
+const commonMetricsSnippet = `if [ -r /proc/cpuinfo ]; then
   emit cpu_cores "$( (nproc || grep -c '^processor' /proc/cpuinfo) 2>/dev/null )"
 fi
 if [ -r /proc/meminfo ]; then
@@ -95,38 +98,58 @@ if [ -r /proc/stat ]; then
   s2="$(head -n1 /proc/stat 2>/dev/null)"
   emit cpu_stat_1 "$s1"
   emit cpu_stat_2 "$s2"
+fi
+if command -v df >/dev/null 2>&1; then
+  has_mounts=0
+  [ -r /proc/mounts ] && has_mounts=1
+  disk_mounts_raw="$(df -kP 2>/dev/null | awk -v hm="$has_mounts" '
+    BEGIN {
+      if (hm == 1) {
+        while ((getline < "/proc/mounts") > 0) {
+          mp=$2; gsub(/\\040/, " ", mp)
+          if (!(mp in fs)) fs[mp]=$3
+        }
+        close("/proc/mounts")
+      }
+    }
+    NR>1 && NF>=6 {
+      dev=$1; tot=$2+0; used=$3+0; avail=$4+0;
+      mp=$6; for(i=7;i<=NF;i++) mp=mp" "$i;
+      t=""; if (mp in fs) t=fs[mp];
+      printf "%s|%s|%s|%s|%s|%s;", dev, t, tot, used, avail, mp
+    }')"
+  emit disk_mounts "$disk_mounts_raw"
 fi
 `
 
 const metricsScript = `set +e
 emit() { printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ')"; }
-if [ -r /proc/cpuinfo ]; then
-  emit cpu_cores "$( (nproc || grep -c '^processor' /proc/cpuinfo) 2>/dev/null )"
-fi
-if [ -r /proc/meminfo ]; then
-  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Buffers:/{b=$2} /^Cached:/{c=$2} END{
-    if (t>0) {
-      if (a=="" || a==0) a=f+b+c;
-      printf "mem_total_kb=%s\nmem_avail_kb=%s\n", t, a
-    }
-  }' /proc/meminfo
-fi
-if [ -r /proc/stat ]; then
-  s1="$(head -n1 /proc/stat 2>/dev/null)"
-  (sleep 0.25 2>/dev/null || sleep 1)
-  s2="$(head -n1 /proc/stat 2>/dev/null)"
-  emit cpu_stat_1 "$s1"
-  emit cpu_stat_2 "$s2"
-fi
-`
+` + commonMetricsSnippet
 
-// NodeMetrics holds CPU and memory utilization collected from a host.
+// DiskMount holds capacity and free space for one filesystem mount point.
+type DiskMount struct {
+	Device     string  `json:"device"`
+	FSType     string  `json:"fs_type,omitempty"`
+	MountPoint string  `json:"mount_point"`
+	TotalBytes int64   `json:"total_bytes"`
+	UsedBytes  int64   `json:"used_bytes"`
+	AvailBytes int64   `json:"avail_bytes"`
+	Percent    float64 `json:"percent"`
+}
+
+// NodeMetrics holds CPU, memory, and disk utilization collected from a host.
 type NodeMetrics struct {
-	CPUCores      int     `json:"cpu_cores"`
-	CPUPercent    float64 `json:"cpu_percent"`
-	MemTotalBytes int64   `json:"mem_total_bytes"`
-	MemUsedBytes  int64   `json:"mem_used_bytes"`
-	MemPercent    float64 `json:"mem_percent"`
+	CPUCores       int         `json:"cpu_cores"`
+	CPUPercent     float64     `json:"cpu_percent"`
+	MemTotalBytes  int64       `json:"mem_total_bytes"`
+	MemUsedBytes   int64       `json:"mem_used_bytes"`
+	MemPercent     float64     `json:"mem_percent"`
+	DiskMount      string      `json:"disk_mount"`
+	DiskTotalBytes int64       `json:"disk_total_bytes"`
+	DiskUsedBytes  int64       `json:"disk_used_bytes"`
+	DiskAvailBytes int64       `json:"disk_avail_bytes"`
+	DiskPercent    float64     `json:"disk_percent"`
+	DiskMounts     []DiskMount `json:"disk_mounts,omitempty"`
 }
 
 // ProbeResult holds parsed host facts.
@@ -157,6 +180,12 @@ type ProbeResult struct {
 	MemTotalBytes  int64             `json:"mem_total_bytes"`
 	MemUsedBytes   int64             `json:"mem_used_bytes"`
 	MemPercent     float64           `json:"mem_percent"`
+	DiskMount      string            `json:"disk_mount"`
+	DiskTotalBytes int64             `json:"disk_total_bytes"`
+	DiskUsedBytes  int64             `json:"disk_used_bytes"`
+	DiskAvailBytes int64             `json:"disk_avail_bytes"`
+	DiskPercent    float64           `json:"disk_percent"`
+	DiskMounts     []DiskMount       `json:"disk_mounts,omitempty"`
 	Tools          map[string]bool   `json:"tools"`
 	Missing        []string          `json:"missing_tools"`
 }
@@ -185,7 +214,7 @@ func parseKV(out string) map[string]string {
 }
 
 func parseMetrics(raw map[string]string) NodeMetrics {
-	m := NodeMetrics{CPUPercent: -1, MemPercent: -1}
+	m := NodeMetrics{CPUPercent: -1, MemPercent: -1, DiskMount: "/", DiskPercent: -1}
 	if c, err := strconv.Atoi(raw["cpu_cores"]); err == nil && c > 0 {
 		m.CPUCores = c
 	}
@@ -204,7 +233,159 @@ func parseMetrics(raw map[string]string) NodeMetrics {
 	if pct, ok := cpuPercentFromProcStat(raw["cpu_stat_1"], raw["cpu_stat_2"]); ok {
 		m.CPUPercent = pct
 	}
+	m.DiskMounts = parseDiskMounts(raw["disk_mounts"])
+	if sel, ok := SelectDiskMount(m.DiskMounts, "/"); ok {
+		m.DiskMount = sel.MountPoint
+		m.DiskTotalBytes = sel.TotalBytes
+		m.DiskUsedBytes = sel.UsedBytes
+		m.DiskAvailBytes = sel.AvailBytes
+		m.DiskPercent = sel.Percent
+	}
 	return m
+}
+
+func ignoredDiskFS(device, fsType, mountPoint string) bool {
+	fsType = strings.ToLower(strings.TrimSpace(fsType))
+	device = strings.ToLower(strings.TrimSpace(device))
+	switch fsType {
+	case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts",
+		"securityfs", "debugfs", "tracefs", "configfs", "fusectl", "pstore",
+		"efivarfs", "autofs", "mqueue", "hugetlbfs", "binfmt_misc", "rpc_pipefs",
+		"nfsd", "overlay", "squashfs", "nsfs", "ramfs", "bpf", "fuse.lxcfs",
+		"fuse.gvfsd-fuse", "iso9660", "udf":
+		return true
+	}
+	switch device {
+	case "tmpfs", "devtmpfs", "udev", "none", "overlay", "shm":
+		return true
+	}
+	for _, prefix := range []string{"/snap/", "/run/", "/sys/", "/proc/", "/dev/", "/var/lib/docker/overlay2/", "/var/lib/docker/containers/", "/var/lib/nomad/alloc/"} {
+		if mountPoint == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(mountPoint, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseDiskMounts(raw string) []DiskMount {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	byMount := map[string]DiskMount{}
+	byDev := map[string]DiskMount{}
+	var order []DiskMount
+	for _, rec := range strings.Split(raw, ";") {
+		rec = strings.TrimSpace(rec)
+		if rec == "" {
+			continue
+		}
+		parts := strings.SplitN(rec, "|", 6)
+		if len(parts) != 6 {
+			continue
+		}
+		dev := strings.TrimSpace(parts[0])
+		fsType := strings.TrimSpace(parts[1])
+		totKB, err1 := strconv.ParseInt(strings.TrimSpace(parts[2]), 10, 64)
+		usedKB, err2 := strconv.ParseInt(strings.TrimSpace(parts[3]), 10, 64)
+		availKB, err3 := strconv.ParseInt(strings.TrimSpace(parts[4]), 10, 64)
+		mp := strings.TrimSpace(parts[5])
+		if err1 != nil || err2 != nil || err3 != nil || totKB <= 0 || mp == "" || !strings.HasPrefix(mp, "/") {
+			continue
+		}
+		mp = path.Clean(mp)
+		if ignoredDiskFS(dev, fsType, mp) {
+			continue
+		}
+		if usedKB < 0 {
+			usedKB = 0
+		}
+		if availKB < 0 {
+			availKB = 0
+		}
+		pct := 0.0
+		if denom := usedKB + availKB; denom > 0 {
+			pct = float64(usedKB) * 100.0 / float64(denom)
+		} else if totKB > 0 {
+			pct = float64(usedKB) * 100.0 / float64(totKB)
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		item := DiskMount{
+			Device:     dev,
+			FSType:     fsType,
+			MountPoint: mp,
+			TotalBytes: totKB * 1024,
+			UsedBytes:  usedKB * 1024,
+			AvailBytes: availKB * 1024,
+			Percent:    pct,
+		}
+		if _, exists := byMount[mp]; exists {
+			continue
+		}
+		byMount[mp] = item
+		if strings.HasPrefix(dev, "/dev/") {
+			if prev, exists := byDev[dev]; exists {
+				// Prefer "/" or the shorter mount path for the same underlying block device.
+				if mp == "/" || (prev.MountPoint != "/" && len(mp) < len(prev.MountPoint)) {
+					byDev[dev] = item
+				}
+				continue
+			}
+			byDev[dev] = item
+		} else {
+			order = append(order, item)
+		}
+	}
+	for _, item := range byDev {
+		order = append(order, item)
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].MountPoint == "/" {
+			return true
+		}
+		if order[j].MountPoint == "/" {
+			return false
+		}
+		return order[i].MountPoint < order[j].MountPoint
+	})
+	return order
+}
+
+// SelectDiskMount picks the mount containing targetPath using longest-prefix matching,
+// falling back to "/" or the first mount when no prefix matches.
+func SelectDiskMount(mounts []DiskMount, targetPath string) (DiskMount, bool) {
+	if len(mounts) == 0 {
+		return DiskMount{}, false
+	}
+	cleanTarget := strings.TrimSpace(targetPath)
+	if cleanTarget == "" {
+		cleanTarget = "/"
+	} else {
+		cleanTarget = path.Clean(cleanTarget)
+	}
+	var best DiskMount
+	bestLen := -1
+	var rootMount *DiskMount
+	for i := range mounts {
+		mp := path.Clean(mounts[i].MountPoint)
+		if mp == "/" {
+			m := mounts[i]
+			rootMount = &m
+		}
+		match := cleanTarget == mp || mp == "/" || strings.HasPrefix(cleanTarget, mp+"/")
+		if match && len(mp) > bestLen {
+			bestLen = len(mp)
+			best = mounts[i]
+		}
+	}
+	if bestLen >= 0 {
+		return best, true
+	}
+	if rootMount != nil {
+		return *rootMount, true
+	}
+	return mounts[0], true
 }
 
 func cpuPercentFromProcStat(s1, s2 string) (float64, bool) {
@@ -298,6 +479,8 @@ func ParseProbe(out string, localMid time.Time) *ProbeResult {
 		Raw: raw, Tools: map[string]bool{},
 		CPUCores: m.CPUCores, CPUPercent: m.CPUPercent,
 		MemTotalBytes: m.MemTotalBytes, MemUsedBytes: m.MemUsedBytes, MemPercent: m.MemPercent,
+		DiskMount: m.DiskMount, DiskTotalBytes: m.DiskTotalBytes, DiskUsedBytes: m.DiskUsedBytes,
+		DiskAvailBytes: m.DiskAvailBytes, DiskPercent: m.DiskPercent, DiskMounts: m.DiskMounts,
 	}
 	p.Arch = normalizeArch(raw["arch"])
 	p.Kernel = raw["kernel"]

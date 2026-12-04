@@ -730,6 +730,13 @@ func (s *Service) probe(ctx context.Context, n *db.Node) (*TestResult, error) {
 		return nil, conflict("duplicate_host", "该主机已以“%s”登记。请为已有主机添加地址别名，而不是重复登记", dupPeer)
 	}
 	applyProbe(n, p)
+	if sel, ok := sshx.SelectDiskMount(p.DiskMounts, s.defaultDiskPath(ctx)); ok {
+		n.DiskMount = sel.MountPoint
+		n.DiskTotalBytes = sel.TotalBytes
+		n.DiskUsedBytes = sel.UsedBytes
+		n.DiskAvailBytes = sel.AvailBytes
+		n.DiskPercent = sel.Percent
+	}
 	if err := db.UpdateNodeProbe(ctx, s.DB.Writer, n, s.DB.Now()); err != nil {
 		return nil, err
 	}
@@ -809,8 +816,33 @@ func applyProbe(n *db.Node, p *sshx.ProbeResult) {
 	n.OSInfo, n.Arch, n.Status = p.OSInfo, p.Arch, "online"
 	n.CPUCores, n.CPUPercent = p.CPUCores, p.CPUPercent
 	n.MemTotalBytes, n.MemUsedBytes, n.MemPercent = p.MemTotalBytes, p.MemUsedBytes, p.MemPercent
+	n.DiskMount, n.DiskTotalBytes, n.DiskUsedBytes = p.DiskMount, p.DiskTotalBytes, p.DiskUsedBytes
+	n.DiskAvailBytes, n.DiskPercent = p.DiskAvailBytes, p.DiskPercent
+	n.DiskMountsJSON = encodeDiskMounts(p.DiskMounts)
 	b, _ := json.Marshal(p)
 	n.ProbeJSON = string(b)
+}
+
+func encodeDiskMounts(mounts []sshx.DiskMount) string {
+	if len(mounts) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(mounts)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func (s *Service) defaultDiskPath(ctx context.Context) string {
+	if s == nil || s.DB == nil || s.DB.Reader == nil {
+		return "/"
+	}
+	var p string
+	if err := db.GetSettingJSON(ctx, s.DB.Reader, "node.disk_default_path", &p); err == nil && strings.TrimSpace(p) != "" {
+		return strings.TrimSpace(p)
+	}
+	return "/"
 }
 
 // MaxClockSkew is the tolerated clock difference with the control plane.
@@ -932,8 +964,27 @@ func (s *Service) Ping(ctx context.Context, n *db.Node) error {
 		_ = db.UpdateNodeStatus(ctx, s.DB.Writer, n.ID, "offline", s.DB.Now())
 		return err
 	}
-	_ = db.UpdateNodeMetrics(ctx, s.DB.Writer, n.ID, "online",
-		metrics.CPUCores, metrics.CPUPercent, metrics.MemTotalBytes, metrics.MemUsedBytes, metrics.MemPercent, s.DB.Now())
+	upd := db.NodeMetricsUpdate{
+		CPUCores:       metrics.CPUCores,
+		CPUPercent:     metrics.CPUPercent,
+		MemTotalBytes:  metrics.MemTotalBytes,
+		MemUsedBytes:   metrics.MemUsedBytes,
+		MemPercent:     metrics.MemPercent,
+		DiskMount:      metrics.DiskMount,
+		DiskTotalBytes: metrics.DiskTotalBytes,
+		DiskUsedBytes:  metrics.DiskUsedBytes,
+		DiskAvailBytes: metrics.DiskAvailBytes,
+		DiskPercent:    metrics.DiskPercent,
+		DiskMountsJSON: encodeDiskMounts(metrics.DiskMounts),
+	}
+	if sel, ok := sshx.SelectDiskMount(metrics.DiskMounts, s.defaultDiskPath(ctx)); ok {
+		upd.DiskMount = sel.MountPoint
+		upd.DiskTotalBytes = sel.TotalBytes
+		upd.DiskUsedBytes = sel.UsedBytes
+		upd.DiskAvailBytes = sel.AvailBytes
+		upd.DiskPercent = sel.Percent
+	}
+	_ = db.UpdateNodeMetrics(ctx, s.DB.Writer, n.ID, "online", upd, s.DB.Now())
 	return nil
 }
 

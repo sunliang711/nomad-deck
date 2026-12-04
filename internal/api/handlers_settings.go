@@ -94,6 +94,21 @@ var settingDefs = map[string]settingDef{
 	"ops.retention_days":          {Default: 60, Validate: intRange(7, 3650)},
 	"snapshot.retention_count":    {Default: 7, Validate: intRange(1, 365)},
 	"cert.alert_days":             {Default: 30, Validate: intRange(1, 365)},
+	"node.disk_alert_threshold":   {Default: 85, Validate: intRange(50, 99)},
+	"node.disk_default_path": {Default: "/", Validate: func(raw json.RawMessage) (any, error) {
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("需为字符串")
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return "/", nil
+		}
+		if err := sshx.ValidPath(v); err != nil {
+			return nil, errors.New("磁盘路径需为不含 .. 的 POSIX 绝对路径（例如 / 或 /data）")
+		}
+		return v, nil
+	}},
 	"upgrade.max_minor_skip":      {Default: 2, Validate: intRange(0, 10)},
 	"defaults.nomad_version":      {Default: "", Validate: optProductVersion},
 	"defaults.vault_version":      {Default: "", Validate: optProductVersion},

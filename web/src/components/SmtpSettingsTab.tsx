@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Bell, CheckCircle2, ChevronDown, ChevronRight, Mail, Send, X, XCircle } from 'lucide-react';
+import { Bell, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Mail, Send, X, XCircle } from 'lucide-react';
 import { apiPost } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useToast } from './Toast';
 import { Badge, Button, Card, Input, SecretInput, Switch } from './UI';
@@ -35,9 +36,36 @@ export function SmtpSettingsTab({
   const toast = useToast();
   const [serverOpen, setServerOpen] = useState(true);
   const [testing, setTesting] = useState(false);
+  const [copyingPw, setCopyingPw] = useState(false);
+  const [copiedPw, setCopiedPw] = useState(false);
   const [testBanner, setTestBanner] = useState<{ ok: boolean; message: string } | null>(null);
 
   const portHint = tlsPortHint(smtp.tls_mode, Number(smtp.port));
+  const canCopyPassword = Boolean(isAdmin && !smtp.clear_password && (smtp.password || smtp.password_set));
+
+  const handleCopyPassword = async () => {
+    if (!canCopyPassword) return;
+    setCopyingPw(true);
+    try {
+      let secret = smtp.password;
+      if (!secret && smtp.password_set) {
+        const res = await apiPost('/api/v1/settings/smtp/reveal', {});
+        secret = res?.password || '';
+      }
+      if (!secret) {
+        toast.info(tr('当前未设置 SMTP 密码', 'No SMTP password configured'));
+        return;
+      }
+      await copyText(secret);
+      setCopiedPw(true);
+      toast.success(tr('SMTP 密码 / 授权码已复制到剪贴板', 'SMTP password / token copied to clipboard'), { recordHistory: false });
+      window.setTimeout(() => setCopiedPw(false), 1500);
+    } catch (ex: any) {
+      toast.error(ex?.message || tr('复制 SMTP 密码失败', 'Failed to copy SMTP password'));
+    } finally {
+      setCopyingPw(false);
+    }
+  };
 
   const handleModeSelect = (tlsMode: TLSMode) => {
     onChange((prev) => {
@@ -206,22 +234,38 @@ export function SmtpSettingsTab({
                   onChange={(e) => onChange((prev) => ({ ...prev, username: e.target.value }))}
                 />
                 <div className="space-y-1.5">
-                  <SecretInput
-                    label={tr('SMTP 密码 / 授权码', 'SMTP Password / App Token')}
-                    disabled={!isAdmin || smtp.clear_password}
-                    value={smtp.password}
-                    hasStoredValue={smtp.password_set && !smtp.clear_password}
-                    resetKey={`${smtp.password_set}-${smtp.clear_password}`}
-                    onChangeValue={(v) => onChange((prev) => ({ ...prev, password: v, clear_password: false }))}
-                    onRevealStored={
-                      isAdmin && !smtp.clear_password
-                        ? async () => {
-                            const r = await apiPost('/api/v1/settings/smtp/reveal', {});
-                            return r.password || '';
-                          }
-                        : undefined
-                    }
-                  />
+                  <div className="flex items-end gap-2">
+                    <div className="min-w-0 flex-1">
+                      <SecretInput
+                        label={tr('SMTP 密码 / 授权码', 'SMTP Password / App Token')}
+                        disabled={!isAdmin || smtp.clear_password}
+                        value={smtp.password}
+                        hasStoredValue={smtp.password_set && !smtp.clear_password}
+                        resetKey={`${smtp.password_set}-${smtp.clear_password}`}
+                        onChangeValue={(v) => onChange((prev) => ({ ...prev, password: v, clear_password: false }))}
+                        onRevealStored={
+                          isAdmin && !smtp.clear_password
+                            ? async () => {
+                                const r = await apiPost('/api/v1/settings/smtp/reveal', {});
+                                return r.password || '';
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                    {isAdmin && (
+                      <Button
+                        type="button"
+                        loading={copyingPw}
+                        disabled={!canCopyPassword}
+                        onClick={() => void handleCopyPassword()}
+                        title={tr('复制 SMTP 密码 / 授权码', 'Copy SMTP password / token')}
+                      >
+                        {!copyingPw && (copiedPw ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />)}
+                        <span>{copiedPw ? tr('已复制', 'Copied') : tr('复制', 'Copy')}</span>
+                      </Button>
+                    )}
+                  </div>
                   {isAdmin && smtp.password_set && (
                     <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                       <input

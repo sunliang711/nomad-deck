@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth';
 import { copyText as copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { dockerHostPath } from '../lib/dockerNavigation';
+import { formatDiskCompactBytes, formatDiskMountsTooltip, normalizeDiskSummary } from '../lib/diskMetrics';
 import { infraHostPath, infraListPath, type InfraHostTab, type InfraTab } from '../lib/infraNavigation';
 import { resolveTabParam } from '../lib/selectionMemory';
 import type { Locale } from '../lib/locale';
@@ -702,6 +703,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
             const sshKeyObj = keys.find((k) => k.id === dn.ssh_key_id);
             const cpuPct = typeof dn.cpu_percent === 'number' && dn.cpu_percent >= 0 ? dn.cpu_percent : null;
             const memPct = typeof dn.mem_percent === 'number' && dn.mem_percent >= 0 ? dn.mem_percent : null;
+            const detailDisk = normalizeDiskSummary(dn);
             const missingTools: string[] = Array.isArray(dp?.missing_tools) ? dp.missing_tools : [];
             const aliases: string[] = Array.isArray(dn.address_aliases) ? dn.address_aliases : [];
             const optWritable = typeof dp?.opt_writable === 'boolean' ? dp.opt_writable : null;
@@ -913,7 +915,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                     {preflightResultBanner}
                     <Card title={tr('实时资源与系统', 'Live Resources & OS')}>
                       <div className="space-y-4 text-xs">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                           <div className="space-y-1.5">
                             <div className="flex justify-between text-slate-500">
                               <span>CPU{dn.cpu_cores > 0 ? tr(` (${dn.cpu_cores} 核)`, ` (${dn.cpu_cores} cores)`) : ''}</span>
@@ -935,6 +937,24 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                               <div
                                 className={`h-full rounded-full ${memPct !== null && memPct >= 85 ? 'bg-rose-500' : memPct !== null && memPct >= 65 ? 'bg-amber-500' : 'bg-sky-500'}`}
                                 style={{ width: `${Math.min(100, Math.max(0, memPct ?? 0))}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div className="space-y-1.5" title={formatDiskMountsTooltip(detailDisk.mounts, isEn)}>
+                            <div className="flex justify-between gap-2 text-slate-500">
+                              <span className="truncate">
+                                {tr('磁盘', 'Disk')}
+                                <span className="ml-1 font-mono text-[11px] text-slate-400">({detailDisk.mount})</span>
+                                {detailDisk.totalBytes > 0 ? tr(` 剩 ${fmtBytes(detailDisk.availBytes)} / ${fmtBytes(detailDisk.totalBytes)}`, ` ${fmtBytes(detailDisk.availBytes)} free / ${fmtBytes(detailDisk.totalBytes)}`) : ''}
+                              </span>
+                              <span className="shrink-0 font-mono text-slate-800 dark:text-slate-200">
+                                {detailDisk.percent !== null ? `${detailDisk.percent.toFixed(1)}%` : '-'}
+                              </span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${detailDisk.percent !== null && detailDisk.percent >= 85 ? 'bg-rose-500' : detailDisk.percent !== null && detailDisk.percent >= 65 ? 'bg-amber-500' : 'bg-indigo-500'}`}
+                                style={{ width: `${Math.min(100, Math.max(0, detailDisk.percent ?? 0))}%` }}
                               />
                             </div>
                           </div>
@@ -976,6 +996,54 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                             </dd>
                           </div>
                         </dl>
+
+                        {detailDisk.mounts.length > 0 && (
+                          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                            <div className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
+                              <span>{tr('磁盘挂载分区明细', 'Disk Mounts')}</span>
+                              <span className="text-[11px] font-normal text-slate-400">
+                                {tr(`默认展示路径：${detailDisk.defaultPath} → ${detailDisk.mount}`, `Default path: ${detailDisk.defaultPath} → ${detailDisk.mount}`)}
+                              </span>
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-[11px]">
+                                <thead>
+                                  <tr className="border-b border-slate-100 text-slate-500 dark:border-slate-800">
+                                    <th className="py-1.5 pr-3">{tr('挂载点', 'Mount')}</th>
+                                    <th className="py-1.5 pr-3">{tr('设备 / 类型', 'Device / FS')}</th>
+                                    <th className="py-1.5 pr-3">{tr('总容量', 'Total')}</th>
+                                    <th className="py-1.5 pr-3">{tr('已用', 'Used')}</th>
+                                    <th className="py-1.5 pr-3">{tr('可用空闲', 'Available')}</th>
+                                    <th className="py-1.5 text-right">{tr('使用率', 'Usage')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                                  {detailDisk.mounts.map((m) => (
+                                    <tr key={m.mount_point}>
+                                      <td className="py-1.5 pr-3 font-mono text-slate-900 dark:text-slate-100">
+                                        {m.mount_point}
+                                        {m.mount_point === detailDisk.mount && (
+                                          <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-sans font-medium text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                            {tr('默认', 'Default')}
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="py-1.5 pr-3 font-mono text-slate-500 dark:text-slate-400">
+                                        {m.device}{m.fs_type ? ` (${m.fs_type})` : ''}
+                                      </td>
+                                      <td className="py-1.5 pr-3 font-mono text-slate-700 dark:text-slate-300">{fmtBytes(m.total_bytes)}</td>
+                                      <td className="py-1.5 pr-3 font-mono text-slate-700 dark:text-slate-300">{fmtBytes(m.used_bytes)}</td>
+                                      <td className="py-1.5 pr-3 font-mono font-medium text-emerald-700 dark:text-emerald-400">{fmtBytes(m.avail_bytes)}</td>
+                                      <td className={`py-1.5 text-right font-mono ${m.percent >= 85 ? 'font-semibold text-rose-600 dark:text-rose-400' : m.percent >= 65 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'}`}>
+                                        {m.percent.toFixed(1)}%
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </Card>
                   </div>
@@ -1219,7 +1287,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                   <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                     <th className="py-2.5 pl-2 pr-4">{tr('主机 / SSH 地址', 'Host / SSH')}</th>
                     <th className="py-2.5 pr-4">{tr('状态', 'Status')}</th>
-                    <th className="py-2.5 pr-4 min-w-[190px]">{tr('CPU / 内存利用率', 'CPU / Memory')}</th>
+                    <th className="py-2.5 pr-4 min-w-[210px]">{tr('CPU / 内存 / 磁盘', 'CPU / Mem / Disk')}</th>
                     <th className="py-2.5 pr-4">{tr('系统 / 内核', 'OS / Kernel')}</th>
                     <th className="py-2.5 pr-4">Docker</th>
                     <th className="py-2.5 text-right">{tr('操作', 'Actions')}</th>
@@ -1229,6 +1297,8 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                   {nodes.map((n) => {
                     const cpuPct = typeof n.cpu_percent === 'number' && n.cpu_percent >= 0 ? n.cpu_percent : null;
                     const memPct = typeof n.mem_percent === 'number' && n.mem_percent >= 0 ? n.mem_percent : null;
+                    const disk = normalizeDiskSummary(n);
+                    const diskTooltip = formatDiskMountsTooltip(disk.mounts, isEn);
                     const dockerModeLabel = dockerModeLabelOf(n.docker_mode, locale);
                     const dockerRunning = n.docker_status === 'running' || n.docker_status === 'active';
                     const dockerStatusLabel = dockerRunning ? dockerStatusLabelOf(n.docker_status, locale) : tr('未运行', 'Not Running');
@@ -1265,7 +1335,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                           <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">{tr('待校时', 'Clock Skew')}</div>
                         )}
                       </td>
-                      <td className="py-3.5 pr-4 min-w-[190px]">
+                      <td className="py-3.5 pr-4 min-w-[210px]">
                         <div className="space-y-1.5 text-[11px]">
                           <div>
                             <div className="flex items-center justify-between gap-2 whitespace-nowrap">
@@ -1290,6 +1360,26 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                               <div
                                 className={`h-full rounded-full ${memPct !== null && memPct >= 85 ? 'bg-rose-500' : memPct !== null && memPct >= 65 ? 'bg-amber-500' : 'bg-sky-500'}`}
                                 style={{ width: `${Math.min(100, Math.max(0, memPct ?? 0))}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div title={diskTooltip}>
+                            <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+                              <span className="text-slate-500 tabular-nums">
+                                {tr('磁盘', 'Disk')}
+                                {disk.mount !== '/' && <span className="ml-1 font-mono text-[10px] text-slate-400">({disk.mount})</span>}
+                                {disk.totalBytes > 0
+                                  ? tr(` 剩 ${formatDiskCompactBytes(disk.availBytes)}/${formatDiskCompactBytes(disk.totalBytes)}`, ` ${formatDiskCompactBytes(disk.availBytes)} free/${formatDiskCompactBytes(disk.totalBytes)}`)
+                                  : ''}
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                {disk.percent !== null ? `${disk.percent.toFixed(1)}%` : '-'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${disk.percent !== null && disk.percent >= 85 ? 'bg-rose-500' : disk.percent !== null && disk.percent >= 65 ? 'bg-amber-500' : 'bg-indigo-500'}`}
+                                style={{ width: `${Math.min(100, Math.max(0, disk.percent ?? 0))}%` }}
                               />
                             </div>
                           </div>

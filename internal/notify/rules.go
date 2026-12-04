@@ -23,6 +23,7 @@ const (
 	EventMigrationOps       = "migration_ops"
 	EventCronHealthAlert    = "cron_health_alert"
 	EventCertExpiryAlert    = "cert_expiry_alert"
+	EventDiskSpaceAlert     = "disk_space_alert"
 	EventCronFirewallSync   = "cron_firewall_sync"
 	EventCronVaultOps       = "cron_vault_ops"
 	EventSystemProxyCheck   = "system_proxy_check"
@@ -60,6 +61,7 @@ type NotifyRules struct {
 	// Scheduled Checks & Maintenance
 	CronHealthAlert  bool       `json:"cron_health_alert"`
 	CertExpiryAlert  bool       `json:"cert_expiry_alert"`
+	DiskSpaceAlert   bool       `json:"disk_space_alert"`
 	CronFirewallSync NotifyMode `json:"cron_firewall_sync"`
 	CronVaultOps     NotifyMode `json:"cron_vault_ops"`
 	SystemProxyCheck NotifyMode `json:"system_proxy_check"`
@@ -82,6 +84,7 @@ func DefaultNotifyRules() NotifyRules {
 		MigrationOps:       true,
 		CronHealthAlert:    true,
 		CertExpiryAlert:    true,
+		DiskSpaceAlert:     true,
 		CronFirewallSync:   NotifyFailure,
 		CronVaultOps:       NotifyFailure,
 		SystemProxyCheck:   NotifyFailure,
@@ -156,6 +159,8 @@ func (r NotifyRules) Allows(eventKey string, succeeded bool) bool {
 		return r.CronHealthAlert
 	case EventCertExpiryAlert:
 		return r.CertExpiryAlert
+	case EventDiskSpaceAlert:
+		return r.DiskSpaceAlert
 	case EventCronFirewallSync:
 		return r.CronFirewallSync.ShouldNotify(succeeded)
 	case EventCronVaultOps:

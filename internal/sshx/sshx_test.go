@@ -108,3 +108,25 @@ func TestResetMachineIDScriptSyntax(t *testing.T) {
 		t.Fatalf("resetMachineIDScript syntax error: %v (%s)", err, out)
 	}
 }
+
+func TestParseMetricsDiskMountsAndSelectDiskMount(t *testing.T) {
+	raw := "cpu_cores=4\nmem_total_kb=8000000\nmem_avail_kb=4000000\n" +
+		"disk_mounts=/dev/sda1|ext4|104857600|40000000|60000000|/;" +
+		"/dev/sda1|ext4|104857600|40000000|60000000|/var/lib/kubelet/pods;" +
+		"tmpfs|tmpfs|4000000|1000|3999000|/run;" +
+		"/dev/nvme0n1|xfs|209715200|180000000|29715200|/data;" +
+		"overlay|overlay|104857600|40000000|60000000|/var/lib/docker/overlay2/abc;\n"
+	m := parseMetrics(parseKV(raw))
+	if len(m.DiskMounts) != 2 {
+		t.Fatalf("expected 2 real deduplicated mounts, got %+v", m.DiskMounts)
+	}
+	if m.DiskMount != "/" || m.DiskAvailBytes != 60000000*1024 {
+		t.Fatalf("expected default root mount summary, got %+v", m)
+	}
+	if dataMount, ok := SelectDiskMount(m.DiskMounts, "/data/nomad/alloc"); !ok || dataMount.MountPoint != "/data" {
+		t.Fatalf("expected /data longest-prefix match, got %+v ok=%v", dataMount, ok)
+	}
+	if varMount, ok := SelectDiskMount(m.DiskMounts, "/var/lib/docker"); !ok || varMount.MountPoint != "/" {
+		t.Fatalf("expected / fallback match for /var/lib/docker, got %+v ok=%v", varMount, ok)
+	}
+}

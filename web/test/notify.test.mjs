@@ -37,6 +37,7 @@ describe('notify helpers', () => {
     assert.equal(state.rules.backup_control_plane, 'always');
     assert.equal(state.rules.secret_access, true);
     assert.equal(state.rules.cron_health_alert, true);
+    assert.equal(state.rules.disk_space_alert, true);
   });
 
   it('builds SMTP update payload respecting clear_password and untouched secrets', () => {

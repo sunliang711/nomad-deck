@@ -55,6 +55,7 @@ import {
   emptyDockerConfigDraft,
   type DockerConfigDraft,
 } from '../components/DockerManageModal';
+import { HostIdentityLink } from '../components/HostIdentityLink';
 import { useToast } from '../components/Toast';
 import {
   Badge,
@@ -870,7 +871,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                   <table className="w-full min-w-[780px] text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                        <th className="py-2.5 pr-4">{tr('主机 / 地址', 'Host / Address')}</th>
+                        <th className="py-2.5 pl-2 pr-4">{tr('主机 / 地址', 'Host / Address')}</th>
                         <th className="py-2.5 pr-4">{tr('主机连通性', 'Host Status')}</th>
                         <th className="py-2.5 pr-4">{tr('Docker 模式', 'Docker Mode')}</th>
                         <th className="py-2.5 pr-4">{tr('引擎版本与状态', 'Version & Status')}</th>
@@ -881,20 +882,17 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {filteredNodes.map((n) => (
                         <tr key={n.id}>
-                          <td className="py-3 pr-4">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Link to={dockerHostPath(n.id, 'overview', searchParams)} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
-                                <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                                {n.name}
-                              </Link>
-                              {n.is_control_plane_host && (
-                                <span className="inline-flex items-center gap-0.5">
-                                  <Badge tone={n.control_plane_in_docker ? 'amber' : 'neutral'}>
-                                    {tr('控制面同机', 'Control Plane Host')}
-                                  </Badge>
-                                  <InfoTip
-                                    text={
-                                      n.control_plane_in_docker
+                          <td className="py-1.5 pr-3">
+                            <HostIdentityLink
+                              to={dockerHostPath(n.id, 'overview', searchParams)}
+                              name={n.name}
+                              address={`${n.ssh_user}@${n.host}:${n.ssh_port}`}
+                              controlPlaneBadge={
+                                n.is_control_plane_host
+                                  ? {
+                                      label: tr('控制面同机', 'Control Plane Host'),
+                                      tone: n.control_plane_in_docker ? 'amber' : 'neutral',
+                                      tip: n.control_plane_in_docker
                                         ? tr(
                                             '该主机与 NomadDeck 控制面同机，且当前控制面运行在 Docker 容器中：请勿在此重装或重启该主机 Docker，否则会中断控制面服务。',
                                             'Co-located with NomadDeck control plane running inside a Docker container: do not reinstall or restart Docker here, as it will interrupt the control plane.',
@@ -902,15 +900,11 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                         : tr(
                                             '该主机与 NomadDeck 控制面同机；当前控制面以宿主机进程运行，未运行在 Docker 容器中，操作该主机 Docker 不会中断控制面。',
                                             'Co-located with NomadDeck control plane running natively on the host (not in Docker); Docker operations here will not interrupt the control plane.',
-                                          )
+                                          ),
                                     }
-                                  />
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                              {n.ssh_user}@{n.host}:{n.ssh_port}
-                            </div>
+                                  : null
+                              }
+                            />
                           </td>
                           <td className="py-3 pr-4 whitespace-nowrap">
                             <StatusBadge value={n.status || 'unknown'} />

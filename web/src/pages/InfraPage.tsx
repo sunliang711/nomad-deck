@@ -13,6 +13,7 @@ import type { Locale } from '../lib/locale';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { CodeEditor } from '../components/CodeEditor';
+import { HostIdentityLink } from '../components/HostIdentityLink';
 import { HostFirewallTab } from '../components/HostFirewallTab';
 import { TerminalModal } from '../components/TerminalModal';
 import {
@@ -1216,7 +1217,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
               <table className="w-full min-w-[760px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                    <th className="py-2.5 pr-4">{tr('主机 / SSH 地址', 'Host / SSH')}</th>
+                    <th className="py-2.5 pl-2 pr-4">{tr('主机 / SSH 地址', 'Host / SSH')}</th>
                     <th className="py-2.5 pr-4">{tr('状态', 'Status')}</th>
                     <th className="py-2.5 pr-4 min-w-[190px]">{tr('CPU / 内存利用率', 'CPU / Memory')}</th>
                     <th className="py-2.5 pr-4">{tr('系统 / 内核', 'OS / Kernel')}</th>
@@ -1234,21 +1235,17 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                     const osDisplay = formatHostOS(n.os_info, n.arch);
                     return (
                     <tr key={n.id}>
-                      <td className="py-3.5 pr-4">
-                        <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                          <Link
-                            to={infraHostPath(n.id)}
-                            className="inline-flex items-center gap-1.5 text-left text-[13px] font-semibold text-indigo-600 hover:underline underline-offset-2 dark:text-indigo-400"
-                          >
-                            <ServerIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                            {n.name}
-                          </Link>
-                          {n.is_control_plane_host && (
-                            <span className="inline-flex items-center gap-0.5">
-                              <Badge tone="amber">{tr('控制面同机', 'Control Plane Host')}</Badge>
-                              <InfoTip
-                                text={
-                                  n.control_plane_in_docker
+                      <td className="py-2 pr-3">
+                        <HostIdentityLink
+                          to={infraHostPath(n.id)}
+                          name={n.name}
+                          address={`${n.ssh_user}@${n.host}:${n.ssh_port}`}
+                          controlPlaneBadge={
+                            n.is_control_plane_host
+                              ? {
+                                  label: tr('控制面同机', 'Control Plane Host'),
+                                  tone: 'amber',
+                                  tip: n.control_plane_in_docker
                                     ? tr(
                                         '该主机与 NomadDeck 控制面同机，且当前控制面运行在 Docker 容器中：请勿在本页重装或重启该主机 Docker，否则会中断控制面服务；组成多节点集群时，请在集群配置中将集群通信地址（advertise_addr）设为真实内网 IP 而非 127.0.0.1。',
                                         'Co-located with NomadDeck control plane running inside a Docker container: do not reinstall or restart Docker here, as it will interrupt the control plane; use a real private IP (not 127.0.0.1) for advertise_addr in multi-node clusters.',
@@ -1256,15 +1253,11 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                                     : tr(
                                         '该主机与 NomadDeck 控制面同机：组成多节点集群时，请在集群配置中将集群通信地址（advertise_addr）设为真实内网 IP 而非 127.0.0.1。',
                                         'Co-located with NomadDeck control plane: use a real private IP (not 127.0.0.1) for advertise_addr in multi-node clusters.',
-                                      )
+                                      ),
                                 }
-                              />
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500 mt-0.5 whitespace-nowrap">
-                          {n.ssh_user}@{n.host}:{n.ssh_port}
-                        </div>
+                              : null
+                          }
+                        />
                       </td>
                       <td className="py-3.5 pr-4 whitespace-nowrap">
                         <StatusBadge value={n.status || 'unknown'} />

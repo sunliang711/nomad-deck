@@ -540,6 +540,7 @@ export function MaskedSecret({ value, label }: { value: string; label?: React.Re
 interface ParsedSelectOption {
   value: string;
   label: string;
+  suffix?: string;
   tip?: string;
   disabled?: boolean;
   group?: string;
@@ -572,6 +573,7 @@ function parseSelectChildren(nodes: React.ReactNode, group?: string): ParsedSele
       out.push({
         value: val,
         label: label || val,
+        suffix: props['data-suffix'] ? String(props['data-suffix']) : undefined,
         tip: props.title ? String(props.title) : undefined,
         disabled: Boolean(props.disabled),
         group,
@@ -953,6 +955,9 @@ export function Select({
                         {opt.tip && <InfoTip text={opt.tip} />}
                         {isSelected && (
                           <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" aria-hidden="true" />
+                        )}
+                        {opt.suffix && (
+                          <span className="shrink-0 whitespace-nowrap text-right font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">{opt.suffix}</span>
                         )}
                       </button>
                     </React.Fragment>

@@ -599,3 +599,18 @@ export const TIME_ZONE_OPTIONS: string[] = [
   'WET',
   'Zulu',
 ];
+
+export function formatTimeZoneOffset(timeZone: string, date: Date = new Date()): string {
+  try {
+    // Factory 是零偏移的占位时区；其余时区按指定日期计算，保留夏令时与分钟偏移。
+    const offset = new Intl.DateTimeFormat('en', {
+      timeZone: timeZone === 'Factory' ? 'UTC' : timeZone,
+      timeZoneName: 'shortOffset',
+    }).formatToParts(date).find((part) => part.type === 'timeZoneName')?.value;
+    if (offset === 'GMT') return 'UTC +0';
+    return offset?.startsWith('GMT') ? `UTC ${offset.slice(3)}` : '';
+  } catch {
+    // 浏览器时区数据库较旧时保留名称，避免整个设置页因不支持的时区而无法加载。
+    return '';
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, RefreshCw, RotateCw, X, XCircle } from 'lucide-react';
 import { apiGet, apiPost, apiPut } from '../lib/api';
@@ -8,7 +8,7 @@ import { useI18n } from '../lib/i18n';
 import { loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type EditorTabMode } from '../lib/editorIndentation';
 import { loadVimPreference, saveVimPreference, subscribeVimPreference } from '../lib/vimMode';
 import { useOpsDrawer } from '../lib/opsDrawer';
-import { TIME_ZONE_OPTIONS } from '../lib/timezones';
+import { formatTimeZoneOffset, TIME_ZONE_OPTIONS } from '../lib/timezones';
 import { CodeEditor } from '../components/CodeEditor';
 import { SmtpSettingsTab } from '../components/SmtpSettingsTab';
 import { useToast } from '../components/Toast';
@@ -115,6 +115,10 @@ export function SettingsPage() {
   const [savingSMTP, setSavingSMTP] = useState(false);
 
   const [settings, setSettings] = useState<Record<string, any>>({});
+  const timeZoneOffsets = useMemo(() => {
+    const now = new Date();
+    return Object.fromEntries(TIME_ZONE_OPTIONS.map((zone) => [zone, formatTimeZoneOffset(zone, now)]));
+  }, []);
   const [savedSettingsSnap, setSavedSettingsSnap] = useState('');
   const [smtp, setSmtp] = useState<SMTPConfigState>(defaultSMTPConfigState);
   const [savedSMTPSnap, setSavedSMTPSnap] = useState('');
@@ -771,7 +775,7 @@ export function SettingsPage() {
                           onChange={(e) => setSettings({ ...settings, [m.key]: e.target.value })}
                         >
                           {m.options?.map((o) => (
-                            <option key={o} value={o}>{o}</option>
+                            <option key={o} value={o} data-suffix={m.key === 'cron.timezone' ? timeZoneOffsets[o] : undefined}>{o}</option>
                           ))}
                         </Select>
                       );

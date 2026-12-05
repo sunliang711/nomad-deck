@@ -8,6 +8,7 @@ import { useI18n } from '../lib/i18n';
 import { loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type EditorTabMode } from '../lib/editorIndentation';
 import { loadVimPreference, saveVimPreference, subscribeVimPreference } from '../lib/vimMode';
 import { useOpsDrawer } from '../lib/opsDrawer';
+import { TIME_ZONE_OPTIONS } from '../lib/timezones';
 import { CodeEditor } from '../components/CodeEditor';
 import { SmtpSettingsTab } from '../components/SmtpSettingsTab';
 import { useToast } from '../components/Toast';
@@ -51,7 +52,7 @@ interface SettingItemMeta {
 }
 
 const settingMeta: SettingItemMeta[] = [
-  { key: 'cron.timezone', group: 'general', label: '定时任务时区', labelEn: 'Cron Timezone', tip: '内置和自定义 Cron 任务的触发时区，例如 Asia/Shanghai 或 UTC。', tipEn: 'Timezone for built-in and custom cron jobs, e.g. Asia/Shanghai or UTC.', type: 'text' },
+  { key: 'cron.timezone', group: 'general', label: '定时任务时区', labelEn: 'Cron Timezone', tip: '内置和自定义 Cron 任务的触发时区，支持搜索完整时区列表，例如 Asia/Shanghai 或 UTC。', tipEn: 'Timezone for built-in and custom cron jobs. Search the full timezone list, e.g. Asia/Shanghai or UTC.', type: 'select', options: TIME_ZONE_OPTIONS },
   { key: 'node.disk_default_path', group: 'general', label: '主机默认展示磁盘路径', labelEn: 'Default Host Disk Path', tip: '在主机列表与概览默认展示哪一个目录所在的挂载分区（默认 /，例如 /data 或 /var/lib/docker；按最长挂载前缀自动匹配）。', tipEn: 'Default host path whose backing disk mount is shown in host list & overview (default /, e.g. /data or /var/lib/docker; matched by longest mount prefix).', type: 'text' },
   { key: 'node.disk_alert_threshold', group: 'general', label: '主机磁盘告警阈值（%）', labelEn: 'Host Disk Alert Threshold (%)', tip: '定时健康巡检检测到物理分区使用率达到该百分比时触发警告与 SMTP 通知（范围 50～99，默认 85%）。', tipEn: 'Trigger warning & SMTP alert when a host disk mount exceeds this usage percentage (50–99, default 85%).', type: 'number' },
   { key: 'ssh.timeout_sec', group: 'general', label: 'SSH 连接超时（秒）', labelEn: 'SSH Connect Timeout (sec)', type: 'number' },

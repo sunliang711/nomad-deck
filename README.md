@@ -1,98 +1,99 @@
 # NomadDeck
 
-NomadDeck 是一个独立部署的 HashiCorp 基础设施管理平台，采用 Go 单二进制架构并内嵌 React Web 管理台，覆盖宿主机纳管、Vault PKI / Secrets 运维、Nomad 集群与工作台管控，以及控制面高可用备份、迁移与自更新。
+NomadDeck is a self-hosted management platform for HashiCorp infrastructure. It ships as a single Go binary with an embedded React web console for managing hosts, operating Vault PKI and secrets, administering Nomad clusters and workloads, and handling control plane availability, backups, migration, and self-updates.
 
-## 核心能力
+## Key Features
 
-- **基础设施纳管（Hosts / SSH Keys）**：通过系统原生 Ed25519 SSH 密钥接入 Linux 宿主机，支持节点巡检、系统服务状态检查与容器运行时（Docker / Containerd / CNI）安装管理。
-- **Vault 集群管理**：支持在线下载、SHA256 校验与初始化 Vault 集群，提供自动解封（Auto-Unseal）与受控 Seal/Unseal/Step-Down、Raft 快照管理、PKI 引擎向导，以及 AppRole / KV v2 / Token 运维。
-- **Nomad 集群与工作台**：支持 Server/Client 全生命周期部署与动态扩缩容、Gossip 加密、mTLS 自动续期与 Vault Workload Identity 集成，并内置 Job 中心、Allocation 日志流、WebSocket 交互式终端、Volume 与 ACL 治理。
-- **安全与高可用治理**：支持控制面出口代理配置（含脱敏与连通性测试）、Cron 定时巡检与证书/备份调度、全量加密导出与迁移导入、Local / SFTP / S3 自动灾备快照、审计日志，以及基于 GitHub Release + Ed25519 签名的控制面自更新与双保险回滚。
-- **单二进制部署**：前端 React 18 + Vite 构建产物通过 `go:embed` 直接打包进单个静态 Go 可执行文件，零外部运行时依赖。
+- **Infrastructure Management (Hosts / SSH Keys)**: Connect Linux hosts using native Ed25519 SSH keys, inspect nodes and system service status, and install and manage container runtimes and networking components (Docker / Containerd / CNI).
+- **Vault Cluster Management**: Download Vault binaries, verify SHA-256 checksums, and initialize clusters. Manage Auto-Unseal, controlled seal/unseal and leader step-down operations, Raft snapshots, PKI engine setup, AppRole, KV v2, and tokens.
+- **Nomad Clusters and Workbench**: Deploy and manage the full Server/Client lifecycle, scale clusters, configure gossip encryption, renew mTLS certificates automatically, and integrate Vault Workload Identity. Built-in tools cover jobs, allocation log streaming, interactive WebSocket terminals, volumes, and ACLs.
+- **Security and High Availability**: Configure control plane outbound proxies with sensitive value masking and connectivity tests; schedule health checks, certificate maintenance, and backups with cron; export encrypted data and import migration bundles; automate disaster recovery snapshots to Local / SFTP / S3 storage; review audit logs; and self-update through GitHub Releases with Ed25519 signature verification and two layers of rollback protection.
+- **Single-Binary Deployment**: React 18 + Vite build assets are bundled directly into a single static Go executable using `go:embed`, with no external runtime dependencies.
 
-## 快速安装（Linux systemd，推荐）
+## Quick Install (Linux with systemd, Recommended)
 
-控制面以低权限系统用户 `nomad-deck` 运行在 `/opt/nomad-deck-control`，从 GitHub Release 下载对应架构二进制并自动校验 SHA-256、安装配置 `nomad-deck.service` 与自动回滚服务 `nomad-deck-rollback.service`：
+The control plane runs under the unprivileged system user `nomad-deck` in `/opt/nomad-deck-control`. The installer downloads the binary for your architecture from GitHub Releases, verifies its SHA-256 checksum, and installs and configures `nomad-deck.service` and the automatic rollback service, `nomad-deck-rollback.service`:
 
 ```bash
-# 安装最新版本
+# Install the latest version
 curl -fsSL https://raw.githubusercontent.com/sunliang711/nomad-deck/main/scripts/install.sh | sudo bash
 ```
 
 ```bash
-# 安装指定版本
+# Install a specific version
 curl -fsSL https://raw.githubusercontent.com/sunliang711/nomad-deck/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
 ```
 
 ```bash
-# 卸载服务（保留 /opt/nomad-deck-control/etc 与 data 数据目录）
+# Uninstall the service (preserves the etc and data directories under /opt/nomad-deck-control)
 curl -fsSL https://raw.githubusercontent.com/sunliang711/nomad-deck/main/scripts/install.sh | sudo bash -s -- --uninstall
 
-# 彻底卸载服务并删除所有配置、数据与系统用户 nomad-deck（不可恢复；不影响已纳管主机上运行的 Nomad/Vault 集群）
+# Completely uninstall the service and remove all configuration, data, and the nomad-deck system user (irreversible; Nomad/Vault clusters running on managed hosts are unaffected)
 curl -fsSL https://raw.githubusercontent.com/sunliang711/nomad-deck/main/scripts/install.sh | sudo bash -s -- --uninstall --purge
 ```
 
-安装完成后常用管理命令：
+Common management commands after installation:
 
 ```bash
-# 查看首次启动生成的管理员初始化 setup_token
+# View the setup_token generated on first startup for administrator initialization
 sudo journalctl -u nomad-deck -n 50 --no-pager
 
-# 查看服务状态与重启
+# Check service status and restart the service
 sudo systemctl status nomad-deck
 sudo systemctl restart nomad-deck
 ```
 
-旧安装若因连续正常重启出现 `start-limit-hit`，可使用更新后的项目脚本修复标准 systemd 单元并重启，保留现有程序、配置与数据：
+If an older installation encounters `start-limit-hit` after repeated normal restarts, use the current project installer to repair the standard systemd unit and restart the service while preserving the existing binary, configuration, and data:
 
 ```bash
 sudo bash scripts/install.sh --repair-service
 ```
 
-服务就绪后会清除启动限流计数；退出码 `75` 作为正常版本交接重启，不触发失败回退。真正就绪前失败仍保留限流与自动回退保护。
+Once the service is ready, its startup rate-limit counter is cleared. Exit code `75` indicates a normal restart to hand over to another version and does not trigger failure rollback. Failures before readiness remain protected by startup rate limiting and automatic rollback.
 
-默认目录结构：
-- 二进制与版本软链：`/opt/nomad-deck-control/bin/nomad-deck`（指向 `bin/versions/nomad-deck-<version>`）
-- 配置文件：`/opt/nomad-deck-control/etc/nomad-deck.toml`（覆盖升级时自动保留）
-- 数据目录：`/opt/nomad-deck-control/data`
+Default directory layout:
 
-## 快速构建
+- Binary symlink: `/opt/nomad-deck-control/bin/nomad-deck` (points to `bin/versions/nomad-deck-<version>`)
+- Configuration file: `/opt/nomad-deck-control/etc/nomad-deck.toml` (automatically preserved during upgrades)
+- Data directory: `/opt/nomad-deck-control/data`
 
-环境要求：Go 1.26+、Node.js 22+。
+## Build from Source
+
+Requirements: Go 1.26+ and Node.js 22+.
 
 ```bash
-# 构建前端与 Go 单二进制（产物位于 bin/nomad-deck）
+# Build the frontend and the Go binary (output: bin/nomad-deck)
 make build
 
-# 分别构建
+# Build each component separately
 make web
 make build-go
 ```
 
-## GitHub Release 发布签名配置
+## GitHub Release Signing Setup
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) 在推送 `v*` 标签构建 Release 时会使用 Ed25519 对 `SHA256SUMS` 签名，并将公钥内嵌进二进制用于控制面在线自更新验签。
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds a release when a `v*` tag is pushed. It signs `SHA256SUMS` with Ed25519 and embeds the public key in the binary to verify signatures during control plane self-updates.
 
-首次发布前需在本地生成密钥对并配置到 GitHub 仓库的 **Settings → Secrets and variables → Actions**：
+Before your first release, generate a key pair locally and configure it in your GitHub repository under **Settings → Secrets and variables → Actions**:
 
 ```bash
 go run ./scripts/sign-release -keygen
 ```
 
-- 在 **Variables** 添加 `RELEASE_PUBLIC_KEY`
-- 在 **Secrets** 添加 `RELEASE_SIGNING_PRIVATE_KEY`
+- Add `RELEASE_PUBLIC_KEY` under **Variables**.
+- Add `RELEASE_SIGNING_PRIVATE_KEY` under **Secrets**.
 
-## 运行与配置
+## Running and Configuration
 
 ```bash
-# 启动控制面（默认监听 0.0.0.0:8555，首次启动自动生成自签名 TLS 证书）
+# Start the control plane (listens on 0.0.0.0:8555 by default; generates a self-signed TLS certificate on first startup)
 ./bin/nomad-deck serve
 
-# 指定配置文件或覆盖参数
+# Specify a configuration file or override settings with command-line flags
 ./bin/nomad-deck serve --config /opt/nomad-deck-control/etc/nomad-deck.toml
 ```
 
-常用运维子命令：
+Common operational subcommands:
 
 ```bash
 ./bin/nomad-deck version
@@ -102,23 +103,23 @@ go run ./scripts/sign-release -keygen
 ./bin/nomad-deck rollback --auto
 ```
 
-配置文件示例见 [deploy/nomad-deck.toml.example](deploy/nomad-deck.toml.example)，systemd 服务单元见 [deploy/nomad-deck.service](deploy/nomad-deck.service) 与 [deploy/nomad-deck-rollback.service](deploy/nomad-deck-rollback.service)。
+See [deploy/nomad-deck.toml.example](deploy/nomad-deck.toml.example) for a sample configuration, and [deploy/nomad-deck.service](deploy/nomad-deck.service) and [deploy/nomad-deck-rollback.service](deploy/nomad-deck-rollback.service) for the systemd service units.
 
-## Docker 部署
+## Docker Deployment
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-容器模式会自动将 `NOMAD_DECK_CONTAINER=1` 注入环境变量，数据默认持久化在 `/data`。
+Container mode automatically sets the `NOMAD_DECK_CONTAINER=1` environment variable and persists data in `/data` by default.
 
-## 开发与测试
+## Development and Testing
 
 ```bash
-# 前端开发服务器（代理 API 与 WebSocket 至 https://127.0.0.1:8555）
+# Start the frontend development server (proxies API and WebSocket requests to https://127.0.0.1:8555)
 cd web && npm run dev
 
-# 后端单元测试与静态检查
+# Run backend unit tests and static checks
 make vet
 make test
 ```

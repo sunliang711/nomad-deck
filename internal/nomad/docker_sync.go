@@ -111,6 +111,10 @@ func (s *Service) ClusterDockerStatus(ctx context.Context, clusterID string) ([]
 type ApplyClusterDockerInput struct {
 	// All re-applies every Docker host; otherwise only pending and unknown hosts.
 	All bool `json:"all"`
+	// Drain moves the workloads of each Nomad client away before Docker
+	// restarts (the Nomad Docker driver restarts tasks when the daemon
+	// connection drops) and restores scheduling afterwards.
+	Drain bool `json:"drain"`
 }
 
 // ApplyClusterDockerConfig rewrites the Docker configuration of a cluster's
@@ -141,7 +145,7 @@ func (s *Service) ApplyClusterDockerConfig(ctx context.Context, actor audit.Acto
 		return nil, conflict("nothing_to_apply", "所有 Docker 主机的配置均已是最新")
 	}
 	task, err := s.Ops.Submit(ctx, ops.Spec{Action: "docker.cluster_config", TargetType: "cluster", TargetID: clusterID, Locks: locks,
-		TriggeredBy: actor.Name, Params: map[string]any{"nodes": len(targets), "all": in.All},
+		TriggeredBy: actor.Name, Params: map[string]any{"nodes": len(targets), "all": in.All, "drain": in.Drain},
 		Run: func(ctx context.Context, t *ops.Task) error {
 			for _, id := range targets {
 				d, err := s.loadDockerHost(ctx, id)
@@ -154,10 +158,32 @@ func (s *Service) ApplyClusterDockerConfig(ctx context.Context, actor audit.Acto
 						return err
 					}
 					defer func() { nc.Done(ctx, err) }()
+					canDrain := d.member != nil && IsClient(d.member.Role) && d.cl != nil && d.cl.InitState == db.InitInitialized
+					var allocs []string
+					if in.Drain && canDrain {
+						if allocs, err = s.clientAllocs(ctx, d); err != nil {
+							return err
+						}
+						if err = s.drainClient(ctx, d.cl, d.member, nc.Step.Logf); err != nil {
+							return err
+						}
+					} else {
+						nc.Step.Logf("未疏散：Docker 重启时 Nomad 会原地重启该主机上的容器任务")
+					}
 					if _, err = s.writeDaemonConfig(ctx, nc, d, d.node.DockerMode, false); err != nil {
 						return err
 					}
-					return s.waitDockerDriver(ctx, d, nc.Step.Logf)
+					if err = s.waitDockerDriver(ctx, d, nc.Step.Logf); err != nil {
+						return err
+					}
+					if in.Drain && canDrain {
+						if err = s.undrain(ctx, d.cl, d.member); err != nil {
+							return err
+						}
+						nc.Step.Logf("已恢复调度")
+						return s.waitAllocsHealthy(ctx, d, allocs, true, nc.Step.Logf)
+					}
+					return nil
 				}(); err != nil {
 					return fmt.Errorf("%s：%w", d.node.Name, err)
 				}
@@ -168,7 +194,7 @@ func (s *Service) ApplyClusterDockerConfig(ctx context.Context, actor audit.Acto
 		return nil, err
 	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "docker.cluster_config", ResourceType: "cluster", ResourceID: clusterID,
-		ResourceName: cl.Name, OperationTaskID: task.ID, Summary: map[string]any{"nodes": len(targets), "all": in.All}})
+		ResourceName: cl.Name, OperationTaskID: task.ID, Summary: map[string]any{"nodes": len(targets), "all": in.All, "drain": in.Drain}})
 	return task, nil
 }
 

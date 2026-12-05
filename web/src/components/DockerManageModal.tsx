@@ -711,6 +711,14 @@ export function DockerManagePanel({
                 {proxyTestRes.error && <div className="mt-1">{proxyTestRes.error}</div>}
               </div>
             )}
+            {dockerInfo.mode !== 'absent' && dockerInfo.cluster_id && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tr(
+                  '应用会重启本机 Docker，Nomad 会原地重启该主机上的容器任务；需要先疏散工作负载时，请在「集群策略与滚动升级」的节点同步状态中下发。',
+                  'Applying restarts Docker here and Nomad restarts this host\'s container tasks in place; to drain first, apply from the cluster template page.',
+                )}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" loading={dockerBusy} onClick={() => void saveDockerCfg()}>
                 {dockerInfo.mode === 'absent' ? tr('保存预配置', 'Save Pre-Config') : tr('应用守护进程配置', 'Apply Daemon Config')}

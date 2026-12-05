@@ -689,7 +689,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
                       onClick={async () => {
                         const ok = await askConfirm(
                           tr('确认取消该任务？已完成的步骤不会回滚，可调整设置（例如下载代理）后重新发起。', 'Cancel this task? Finished steps are not rolled back; adjust settings (such as the download proxy) and start it again.'),
-                          { title: tr('取消任务', 'Cancel Task'), confirmText: tr('确认取消', 'Cancel Task') },
+                          { title: tr('取消任务', 'Cancel Task'), confirmText: tr('确认取消任务', 'Cancel Task') },
                         );
                         if (!ok) return;
                         setCancelling(true);

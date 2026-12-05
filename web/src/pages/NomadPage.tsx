@@ -398,7 +398,8 @@ export function NomadPage() {
   };
 
   const clusterNodes = status?.nodes || [];
-  const nodeConfigs = Object.fromEntries(memberRecords.map((m) => [m.node_id, m.config]));
+  // 节点标签展示“生效配置”（集群默认 + 节点覆盖），并保留节点自有字段（覆盖项、自定义 HCL）。
+  const nodeConfigs = Object.fromEntries(memberRecords.map((m) => [m.node_id, { ...(m.config || {}), ...(m.effective_client || {}) }]));
 
 
   if (loadingList) return <LoadingState label={tr('正在加载 Nomad 集群…', 'Loading Nomad clusters...')} />;
@@ -568,7 +569,7 @@ export function NomadPage() {
                   clusterSettingsPanel={
                     <NomadClusterSettingsPanel
                       cluster={cluster}
-                      members={clusterNodes}
+                      members={memberRecords}
                       isNotDeployed={isNotDeployed}
                       onSaved={async (taskId) => {
                         if (taskId) openTask(taskId, tr(`更新集群配置: ${cluster?.name || ''}`, `Update Cluster Config: ${cluster?.name || ''}`));

@@ -673,6 +673,11 @@ export function ClusterOpsSection({
                               {Array.isArray(nodeConfigs?.[n.node_id]?.host_networks) && nodeConfigs[n.node_id].host_networks.length > 0 && (
                                 <Badge tone="blue">HN×{nodeConfigs[n.node_id].host_networks.length}</Badge>
                               )}
+                              {Array.isArray(nodeConfigs?.[n.node_id]?.overrides) && nodeConfigs[n.node_id].overrides.length > 0 && (
+                                <span title={tr('该节点覆盖了集群 Client 默认配置中的部分配置组', 'This node overrides some cluster client defaults')}>
+                                  <Badge tone="amber">{tr(`覆盖 ${nodeConfigs[n.node_id].overrides.length} 组`, `${nodeConfigs[n.node_id].overrides.length} overrides`)}</Badge>
+                                </span>
+                              )}
                               {Boolean(nodeConfigs?.[n.node_id]?.custom_hcl) && (
                                 <Badge tone="blue">{tr('自定义 HCL', 'Custom HCL')}</Badge>
                               )}

@@ -825,9 +825,11 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                       )}
                       <details>
                         <summary className="cursor-pointer py-1 font-medium text-indigo-700 dark:text-indigo-300">
-                          {flat.rows.length > 0
-                            ? tr(`查看调度变更详情（${flat.rows.length} 处字段变化）`, `View plan diff (${flat.rows.length} field changes)`)
-                            : tr('查看调度变更详情', 'View plan diff details')}
+                          {flat.jobType === 'Added'
+                            ? tr(`查看新建 Job 的完整定义（${flat.rows.length} 个字段）`, `View the new job definition (${flat.rows.length} fields)`)
+                            : flat.rows.length > 0
+                              ? tr(`查看调度变更详情（${flat.rows.length} 处字段变化）`, `View plan diff (${flat.rows.length} field changes)`)
+                              : tr('查看调度变更详情', 'View plan diff details')}
                         </summary>
                         {flat.rows.length > 0 && (
                           <div className="mt-2 max-h-64 overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">

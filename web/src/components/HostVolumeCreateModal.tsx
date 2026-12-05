@@ -16,6 +16,8 @@ interface ClusterMemberItem {
   api_addr?: string;
   install_state?: string;
   service_status?: string;
+  // 生效配置（集群默认 + 节点自有），用于判断节点上是否已有同名卷。
+  effective_client?: { host_volumes?: Array<{ name: string; path: string; read_only?: boolean; create?: boolean }> };
   config?: {
     host_volumes?: Array<{
       name: string;
@@ -95,7 +97,7 @@ export function HostVolumeCreateModal({
         setMembers(allNodes);
         const available = allNodes
           .filter((n) => n.role !== 'server')
-          .filter((n) => !(n.config?.host_volumes || []).some((hv) => hv.name === volumeName))
+          .filter((n) => !(n.effective_client?.host_volumes || n.config?.host_volumes || []).some((hv) => hv.name === volumeName))
           .map((n) => n.node_id);
         setSelectedIds(available);
       })
@@ -311,7 +313,7 @@ export function HostVolumeCreateModal({
           ) : (
             <div className="space-y-1.5 rounded-xl border border-slate-200 p-2 dark:border-slate-800">
               {clientNodes.map((n) => {
-                const existing = (n.config?.host_volumes || []).find((hv) => hv.name === volumeName);
+                const existing = (n.effective_client?.host_volumes || n.config?.host_volumes || []).find((hv) => hv.name === volumeName);
                 const checked = selectedIds.includes(n.node_id);
                 return (
                   <label

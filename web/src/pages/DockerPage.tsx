@@ -244,6 +244,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     Array<{ node_id: string; node: string; mode: string; version: string; config_state: string }>
   >([]);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [syncDrain, setSyncDrain] = useState(true);
   const loadClusterDockerHosts = useCallback(async () => {
     if (!selectedCluster?.id) {
       setClusterDockerHosts([]);
@@ -296,8 +297,12 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     if (!selectedCluster || syncBusy) return;
     const ok = await askConfirm(
       tr(
-        `将按集群模板重新生成并下发 ${pendingDockerHosts.length} 台主机的 daemon.json（逐台重启 Docker，等待 Nomad Docker 驱动恢复健康后再处理下一台）。确认继续？`,
-        `Re-apply daemon.json on ${pendingDockerHosts.length} host(s) one at a time (Docker restarts; waits for the Nomad Docker driver before the next host). Continue?`,
+        syncDrain
+          ? `将按集群模板逐台下发 ${pendingDockerHosts.length} 台主机的 daemon.json：每台先疏散工作负载、重启 Docker、等待 Nomad Docker 驱动恢复健康后恢复调度，再处理下一台。确认继续？`
+          : `将按集群模板逐台下发 ${pendingDockerHosts.length} 台主机的 daemon.json。未勾选疏散：Docker 重启时 Nomad 会原地重启这些主机上的容器任务，单副本服务会短暂中断。确认继续？`,
+        syncDrain
+          ? `Apply daemon.json on ${pendingDockerHosts.length} host(s) one at a time, draining each first. Continue?`
+          : `Apply daemon.json on ${pendingDockerHosts.length} host(s) without draining; containers on each host restart. Continue?`,
       ),
       { title: tr('下发 Docker 配置', 'Apply Docker Config'), confirmText: tr('开始下发', 'Apply') },
     );
@@ -305,7 +310,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     setSyncBusy(true);
     setErr('');
     try {
-      const res = await apiPost(`/api/v1/clusters/${selectedCluster.id}/docker/apply`, {});
+      const res = await apiPost(`/api/v1/clusters/${selectedCluster.id}/docker/apply`, { drain: syncDrain });
       if (res?.task?.id) openTask(res.task.id, tr(`下发 Docker 配置：${selectedCluster.name}`, `Apply Docker Config: ${selectedCluster.name}`));
     } catch (ex: any) {
       setErr(ex?.message || tr('下发 Docker 配置失败', 'Failed to apply Docker config'));
@@ -1870,6 +1875,12 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                 </li>
                               ))}
                             </ul>
+                          )}
+                          {isAdmin && pendingDockerHosts.length > 0 && (
+                            <label className="flex items-center gap-2 pt-1 text-slate-700 dark:text-slate-200">
+                              <input type="checkbox" checked={syncDrain} onChange={(e) => setSyncDrain(e.target.checked)} />
+                              <span>{tr('下发前先疏散该节点上的工作负载（推荐，需要有其他可调度节点）', 'Drain workloads before restarting Docker (recommended; needs other schedulable nodes)')}</span>
+                            </label>
                           )}
                           {isAdmin && (pendingDockerHosts.length > 0 || absentDockerHosts.length > 0) && (
                             <div className="flex flex-wrap gap-2 pt-1">

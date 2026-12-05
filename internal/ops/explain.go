@@ -14,7 +14,7 @@ var errorHints = []struct{ match, hint string }{
 	{"connection reset by peer", "连接被对端重置：可能是网络中断或代理拒绝"},
 	{"x509: certificate", "TLS 证书校验失败：请检查证书或代理是否劫持了 HTTPS"},
 	{"Proxy Authentication Required", "代理认证失败：请检查下载代理的用户名与密码"},
-	{"context canceled", "任务已被取消"},
+	{"context canceled", "=任务已被取消"},
 }
 
 // Explain appends a plain-language hint to a raw error message when it
@@ -27,6 +27,9 @@ func Explain(msg string) string {
 		if strings.Contains(msg, h.match) {
 			if h.hint == "" || strings.Contains(msg, h.hint) {
 				return msg
+			}
+			if strings.HasPrefix(h.hint, "=") {
+				return strings.TrimPrefix(h.hint, "=") // the raw text adds nothing
 			}
 			return h.hint + "（原始错误：" + msg + "）"
 		}

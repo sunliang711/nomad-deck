@@ -418,6 +418,7 @@ func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.H
 	}
 	a := &artifacts{nomad: map[string]*release.Artifact{}, cni: map[string]*release.Artifact{}, docker: map[string][]*release.Artifact{},
 		dockerVersion: autoDocker(cl)}
+	resolved := map[string]string{} // Docker "latest" resolved once per repository
 	err = func() error {
 		for _, m := range members {
 			n, err := db.GetNode(ctx, s.DB.Reader, m.NodeID)
@@ -446,9 +447,13 @@ func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.H
 					step.Logf("%s：%v，跳过自动安装 Docker", n.Name, err)
 					continue
 				}
-				ver, err := s.resolveDockerVersion(ctx, step, hc, n, a.dockerVersion)
-				if err != nil {
-					return err
+				tgt, _ := dockerTarget(n)
+				ver, ok := resolved[tgt.String()]
+				if !ok {
+					if ver, err = s.resolveDockerVersion(ctx, step, hc, n, a.dockerVersion); err != nil {
+						return err
+					}
+					resolved[tgt.String()] = ver
 				}
 				arts, err := s.fetchDocker(ctx, step, hc, n, ver)
 				if err != nil {

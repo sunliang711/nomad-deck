@@ -456,6 +456,21 @@ func TestPreflightAndPlanDiagnostics(t *testing.T) {
 	if !strings.Contains(berrs, "CNI") {
 		t.Fatalf("expected CNI preflight error, got:\n%s", berrs)
 	}
+
+	// CNI inherited from the cluster client defaults counts as enabled.
+	if _, err := s.DB.Writer.ExecContext(ctx, `UPDATE clusters SET config_json = json_set(config_json, '$.client_defaults', json('{"cni":true,"docker":{"volumes":true}}')) WHERE id = ?`, e.cl.ID); err != nil {
+		t.Fatal(err)
+	}
+	if berrs := strings.Join(s.PreflightJob(ctx, e.cl.ID, bj), "\n"); strings.Contains(berrs, "CNI") {
+		t.Fatalf("inherited CNI reported missing:\n%s", berrs)
+	}
+	// A node that overrides CNI off is judged by its own value.
+	if _, err := s.DB.Writer.ExecContext(ctx, `UPDATE cluster_nodes SET node_config_json = json_set(node_config_json, '$.overrides', json('["cni"]'), '$.cni', json('false')) WHERE cluster_id = ?`, e.cl.ID); err != nil {
+		t.Fatal(err)
+	}
+	if berrs := strings.Join(s.PreflightJob(ctx, e.cl.ID, bj), "\n"); !strings.Contains(berrs, "CNI") {
+		t.Fatalf("node override of CNI ignored:\n%s", berrs)
+	}
 }
 
 func TestPreflightDriversAndCrossNodeMismatch(t *testing.T) {

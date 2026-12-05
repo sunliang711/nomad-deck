@@ -1227,7 +1227,7 @@ export function IntegrationsPage() {
                   onChange={(e) => setDoctorDriver(e.target.value as 'raw_exec' | 'docker')}
                 >
                   <option value="docker">{tr('docker（推荐，默认开箱可用）', 'docker (recommended, out-of-the-box)')}</option>
-                  <option value="raw_exec">{tr('raw_exec（需在节点启用 raw_exec）', 'raw_exec (requires raw_exec enabled)')}</option>
+                  <option value="raw_exec">{tr('raw_exec（需在集群 Client 默认配置或节点上启用 raw_exec）', 'raw_exec (requires raw_exec in Client Defaults or on the node)')}</option>
                 </Select>
               </div>
             )}

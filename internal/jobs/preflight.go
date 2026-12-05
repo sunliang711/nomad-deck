@@ -420,6 +420,13 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 			hasManagedMembers = true
 			cniByNodeID = map[string]bool{}
 			cniByNodeName = map[string]bool{}
+			// Client settings are inherited from the cluster client defaults
+			// unless a node overrides them: judge each node by its effective
+			// configuration, the same one that is rendered on the node.
+			var settings nomad.Settings
+			if c, cerr := db.GetCluster(ctx, s.DB.Reader, clusterID); cerr == nil {
+				_ = json.Unmarshal([]byte(c.ConfigJSON), &settings)
+			}
 			for _, m := range members {
 				if !nomad.IsClient(m.Role) {
 					continue
@@ -428,17 +435,18 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 				if m.NodeConfigJSON != "" {
 					_ = json.Unmarshal([]byte(m.NodeConfigJSON), &mc)
 				}
+				eff := nomad.EffectiveClient(settings, mc)
 				if mc.ClientNodeID != "" {
-					cniByNodeID[mc.ClientNodeID] = mc.CNI
-					dockerVolsByNodeID[mc.ClientNodeID] = mc.Docker.Volumes
+					cniByNodeID[mc.ClientNodeID] = eff.CNI
+					dockerVolsByNodeID[mc.ClientNodeID] = eff.Docker.Volumes
 				}
 				if mc.NodeName != "" {
-					cniByNodeName[mc.NodeName] = mc.CNI
-					dockerVolsByNodeName[mc.NodeName] = mc.Docker.Volumes
+					cniByNodeName[mc.NodeName] = eff.CNI
+					dockerVolsByNodeName[mc.NodeName] = eff.Docker.Volumes
 				}
 				if m.NodeName != "" {
-					cniByNodeName[m.NodeName] = mc.CNI
-					dockerVolsByNodeName[m.NodeName] = mc.Docker.Volumes
+					cniByNodeName[m.NodeName] = eff.CNI
+					dockerVolsByNodeName[m.NodeName] = eff.Docker.Volumes
 				}
 			}
 		}
@@ -626,7 +634,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 				msg := add("%s", driverMissingMessage(dr.task, dr.driver, detectedUnhealthy))
 				fix := &PreflightFixAction{
 					Type:    "link",
-					Path:    nomadClusterLink,
+					Path:    nomadConfigLink,
 					Label:   "前往集群配置",
 					LabelEn: "Cluster Config",
 				}
@@ -640,7 +648,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 				} else if dr.driver == "raw_exec" {
 					fix = &PreflightFixAction{
 						Type:    "link",
-						Path:    nomadClusterLink,
+						Path:    nomadConfigLink,
 						Label:   "前往启用 raw_exec",
 						LabelEn: "Enable raw_exec",
 					}
@@ -677,7 +685,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 			}
 			if cniCount == 0 {
 				groupMissingSingle = true
-				msg := add("任务组 %q 使用了 bridge 网络模式，但目标范围内的 Client 节点尚未启用 CNI 插件（请先在「Nomad 集群 → 集群运维 → 集群配置」选择 CNI 版本并在「集群状态详情 → 节点插件/配置」启用 CNI）", g.name)
+				msg := add("任务组 %q 使用了 bridge 网络模式，但目标范围内的 Client 节点尚未启用 CNI 插件（请在「Nomad 集群 → 集群运维 → 集群配置」选择 CNI 版本，并在「Client 默认配置」中启用 CNI；个别节点可在「节点插件/配置」中单独覆盖）", g.name)
 				addCheck(PreflightCheck{
 					ID:       "cni",
 					Kind:     "cni",
@@ -688,7 +696,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 					DetailEn: fmt.Sprintf("Group %q uses bridge networking, but no eligible Client node has CNI enabled.", g.name),
 					FixAction: &PreflightFixAction{
 						Type:    "link",
-						Path:    nomadClusterLink,
+						Path:    nomadConfigLink,
 						Label:   "前往启用 CNI",
 						LabelEn: "Configure CNI",
 					},
@@ -715,7 +723,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 			}
 			if allowCount == 0 {
 				groupMissingSingle = true
-				msg := add("Task %q 在 docker volumes 使用了宿主机路径挂载（%s），但可用 Client 节点均未开启「Docker 允许卷挂载」（请先在「Nomad 集群 → 节点插件/配置」开启 volumes）", g.dockerHostBinds[0].task, g.dockerHostBinds[0].src)
+				msg := add("Task %q 在 docker volumes 使用了宿主机路径挂载（%s），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）", g.dockerHostBinds[0].task, g.dockerHostBinds[0].src)
 				addCheck(PreflightCheck{
 					ID:       "docker_volumes",
 					Kind:     "docker_volumes",
@@ -726,7 +734,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 					DetailEn: fmt.Sprintf("Task %q bind-mounts host path %s, but docker.volumes.enabled is false on eligible nodes.", g.dockerHostBinds[0].task, g.dockerHostBinds[0].src),
 					FixAction: &PreflightFixAction{
 						Type:    "link",
-						Path:    nomadClusterLink,
+						Path:    nomadConfigLink,
 						Label:   "前往开启卷挂载",
 						LabelEn: "Enable Docker Volumes",
 					},
@@ -826,7 +834,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 			}
 			if volCount == 0 {
 				groupMissingSingle = true
-				msg := add("任务组 %q 引用了 Host Volume %q，但目标范围的可用 Client 节点均未配置该挂载卷（请先在「Nomad 集群 → 节点插件/配置」添加同名 Host Volume）", g.name, vol)
+				msg := add("任务组 %q 引用了 Host Volume %q，但目标范围的可用 Client 节点均未配置该挂载卷（所有节点都需要时，在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」添加；只给部分节点时，在这些节点的「节点插件/配置」中添加同名 Host Volume）", g.name, vol)
 				addCheck(PreflightCheck{
 					ID:       "host_volume:" + vol,
 					Kind:     "host_volume",
@@ -837,7 +845,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 					DetailEn: fmt.Sprintf("Group %q requires Host Volume %q, which is not configured on eligible Client nodes.", g.name, vol),
 					FixAction: &PreflightFixAction{
 						Type:    "link",
-						Path:    nomadClusterLink,
+						Path:    nomadConfigLink,
 						Label:   "前往配置挂载卷",
 						LabelEn: "Configure Host Volume",
 					},
@@ -1022,7 +1030,7 @@ func driverMissingMessage(taskName, driver string, detectedUnhealthy bool) strin
 		}
 		return fmt.Sprintf("Task %q 使用了 docker 驱动，但当前可用 Client 节点均未安装或未识别到 Docker（请先前往「基础设施 → Docker 管理」为节点安装 Docker）", taskName)
 	case "raw_exec":
-		return fmt.Sprintf("Task %q 使用了 raw_exec 驱动，但当前可用 Client 节点均未启用该插件（请前往「Nomad 集群 → 节点插件/配置」勾选启用 raw_exec）", taskName)
+		return fmt.Sprintf("Task %q 使用了 raw_exec 驱动，但当前可用 Client 节点均未启用该插件（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」启用 raw_exec；只给部分节点时，在这些节点的「节点插件/配置」中覆盖启用）", taskName)
 	default:
 		if detectedUnhealthy {
 			return fmt.Sprintf("Task %q 使用了 %q 驱动，但目标节点上该驱动当前不健康，无法调度", taskName, driver)

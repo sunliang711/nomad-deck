@@ -1698,7 +1698,7 @@ export function NomadNodeConfigModal({
     }
     if (isClient && draft.cni && !clusterCNI) {
       setTab('plugins');
-      setErr(tr('集群尚未选择 CNI 插件版本：请先在「集群运维 → 集群配置」中选择 CNI 版本，再在节点上启用 CNI', 'The cluster has no CNI plugin version: select one in Cluster Settings before enabling CNI on a node'));
+      setErr(tr('集群尚未选择 CNI 插件版本：请先在「集群运维 → 集群配置」中选择 CNI 版本，再启用 CNI（建议在「Client 默认配置」中统一启用）', 'The cluster has no CNI plugin version: select one in Cluster Settings first (enable CNI in Client Defaults for all nodes)'));
       return false;
     }
     return true;

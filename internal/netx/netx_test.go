@@ -1,6 +1,7 @@
 package netx
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -74,5 +75,23 @@ func TestValidate(t *testing.T) {
 		if c.Validate() == nil {
 			t.Errorf("%+v should be invalid", c)
 		}
+	}
+}
+
+func TestSiteConnectivityDoesNotClaimAssetDownload(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			io.WriteString(w, "127.0.0.1")
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer origin.Close()
+	old := ExitIPURL
+	ExitIPURL = origin.URL
+	t.Cleanup(func() { ExitIPURL = old })
+	report := TestProxy(context.Background(), &ProxyConfig{Type: "http", Host: "127.0.0.1", Port: 1, NoProxy: []string{"127.0.0.1"}}, "", []TestTarget{{Name: "Asset site", URL: origin.URL}})
+	if report.Scope != "site_connectivity" || report.AssetDownloadVerified || len(report.Results) != 1 || !report.Results[0].OK || report.Results[0].StatusCode != http.StatusNotFound {
+		t.Fatalf("connectivity must not imply asset download: %+v", report)
 	}
 }

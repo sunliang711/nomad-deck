@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ type taskView struct {
 	Action       string          `json:"action"`
 	TargetType   string          `json:"target_type"`
 	TargetID     string          `json:"target_id"`
+	TargetName   string          `json:"target_name,omitempty"`
 	LockMode     string          `json:"lock_mode"`
 	Status       string          `json:"status"`
 	Params       json.RawMessage `json:"params"`
@@ -73,6 +75,27 @@ func taskOf(t *db.OperationTask) taskView {
 		ErrorMessage: t.ErrorMessage}
 }
 
+// operationTargetNames 批量查询资源名称；已删除的资源回退显示 ID。
+func (a *API) operationTargetNames(ctx context.Context) map[string]string {
+	names := map[string]string{}
+	if nodes, err := db.ListNodes(ctx, a.DB.Reader); err == nil {
+		for _, node := range nodes {
+			names["node:"+node.ID] = node.Name
+		}
+	}
+	if clusters, err := db.ListClusters(ctx, a.DB.Reader, ""); err == nil {
+		for _, cluster := range clusters {
+			names["cluster:"+cluster.ID] = cluster.Name
+		}
+	}
+	if integrations, err := db.ListIntegrations(ctx, a.DB.Reader, ""); err == nil {
+		for _, integration := range integrations {
+			names["integration:"+integration.ID] = integration.Name
+		}
+	}
+	return names
+}
+
 type stepView struct {
 	ID           string `json:"id"`
 	Order        int    `json:"order"`
@@ -103,9 +126,12 @@ func (a *API) listOperations(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
+	names := a.operationTargetNames(r.Context())
 	out := make([]taskView, 0, len(tasks))
 	for _, t := range tasks {
-		out = append(out, taskOf(t))
+		view := taskOf(t)
+		view.TargetName = names[t.TargetType+":"+t.TargetID]
+		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"operations": out})
 }
@@ -140,7 +166,9 @@ func (a *API) getOperation(w http.ResponseWriter, r *http.Request) {
 	if a.Ops != nil {
 		rt = a.Ops.Runtime(id)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"operation": taskOf(t), "steps": sv, "progress": prog, "runtime": rt})
+	view := taskOf(t)
+	view.TargetName = a.operationTargetNames(r.Context())[t.TargetType+":"+t.TargetID]
+	writeJSON(w, http.StatusOK, map[string]any{"operation": view, "steps": sv, "progress": prog, "runtime": rt})
 }
 
 // streamOperation replays the task's step logs and then streams live events
@@ -182,9 +210,10 @@ func (a *API) streamOperation(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	sent := map[string]int64{}
+	names := a.operationTargetNames(r.Context())
 	steps, _ := db.ListSteps(r.Context(), a.DB.Reader, id)
 	for _, s := range steps {
-		send(ops.Event{Type: "step", StepID: s.ID, Name: s.Name, Status: s.Status, Error: s.ErrorMessage})
+		send(ops.Event{Type: "step", StepID: s.ID, NodeID: s.NodeID, NodeName: names["node:"+s.NodeID], Name: s.Name, Status: s.Status, Error: s.ErrorMessage})
 		if s.LogPath == "" {
 			continue
 		}
@@ -197,7 +226,7 @@ func (a *API) streamOperation(w http.ResponseWriter, r *http.Request) {
 		for {
 			n, err := f.Read(buf)
 			if n > 0 {
-				if !send(ops.Event{Type: "log", StepID: s.ID, Offset: off, Data: string(buf[:n])}) {
+				if !send(ops.Event{Type: "log", StepID: s.ID, NodeID: s.NodeID, NodeName: names["node:"+s.NodeID], Name: s.Name, Offset: off, Data: string(buf[:n])}) {
 					f.Close()
 					return
 				}

@@ -583,7 +583,7 @@ export function SettingsPage() {
         results.length === 0
           ? tr('代理测试完成', 'Proxy test complete')
           : okCount === results.length
-          ? tr(`代理测试通过 (${okCount}/${results.length})`, `Proxy test passed (${okCount}/${results.length})`)
+          ? tr(`代理站点连通 (${okCount}/${results.length})`, `Proxy sites reachable (${okCount}/${results.length})`)
           : okCount > 0
           ? tr(`代理部分连通 (${okCount}/${results.length})`, `Proxy partially reachable (${okCount}/${results.length})`)
           : tr(`代理测试失败 (0/${results.length})`, `Proxy test failed (0/${results.length})`);
@@ -1088,6 +1088,7 @@ export function SettingsPage() {
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
+                    <p className="text-xs">{tr('本测试仅使用 HEAD 检查站点连通性。HTTP 403/404 表示已收到站点响应；未验证具体安装包、Release 资产或持续下载。', 'HEAD checks site connectivity only. HTTP 403/404 means the site responded; package assets and sustained downloads have not been verified.')}</p>
                     {proxyTestReport.results.length > 0 && (
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                         {proxyTestReport.results.map((r) => (
@@ -1105,7 +1106,7 @@ export function SettingsPage() {
                             </div>
                             <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                               {r.ok
-                                ? `HTTP ${r.status_code ?? 200}${typeof r.latency_ms === 'number' ? ` · ${r.latency_ms}ms` : ''}`
+                                ? `${tr('站点可达', 'Site reachable')} · HTTP ${r.status_code ?? 200}${typeof r.latency_ms === 'number' ? ` · ${r.latency_ms}ms` : ''}`
                                 : r.error || tr('失败', 'Failed')}
                             </span>
                           </div>

@@ -1,3 +1,5 @@
+import { lazy } from 'react';
+import { DeferredContent } from './components/DeferredContent';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth';
 import { useI18n } from './lib/i18n';
@@ -6,19 +8,19 @@ import { JobComposerProvider } from './lib/jobComposer';
 import { Layout } from './components/Layout';
 import { LoadingState } from './components/UI';
 import { LoginPage, SessionExpiredModal } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DockerPage } from './pages/DockerPage';
-import { InfraPage } from './pages/InfraPage';
-import { NomadPage } from './pages/NomadPage';
-import { VaultPage } from './pages/VaultPage';
-import { IntegrationsPage } from './pages/IntegrationsPage';
-import { JobCenterPage } from './pages/JobCenterPage';
-import { CronPage } from './pages/CronPage';
-import { AuditPage } from './pages/AuditPage';
-import { MigrationBackupPage } from './pages/MigrationBackupPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AccountsPage } from './pages/AccountsPage';
-import { VersionPage } from './pages/VersionPage';
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const DockerPage = lazy(() => import('./pages/DockerPage').then((module) => ({ default: module.DockerPage })));
+const InfraPage = lazy(() => import('./pages/InfraPage').then((module) => ({ default: module.InfraPage })));
+const NomadPage = lazy(() => import('./pages/NomadPage').then((module) => ({ default: module.NomadPage })));
+const VaultPage = lazy(() => import('./pages/VaultPage').then((module) => ({ default: module.VaultPage })));
+const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })));
+const JobCenterPage = lazy(() => import('./pages/JobCenterPage').then((module) => ({ default: module.JobCenterPage })));
+const CronPage = lazy(() => import('./pages/CronPage').then((module) => ({ default: module.CronPage })));
+const AuditPage = lazy(() => import('./pages/AuditPage').then((module) => ({ default: module.AuditPage })));
+const MigrationBackupPage = lazy(() => import('./pages/MigrationBackupPage').then((module) => ({ default: module.MigrationBackupPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
+const AccountsPage = lazy(() => import('./pages/AccountsPage').then((module) => ({ default: module.AccountsPage })));
+const VersionPage = lazy(() => import('./pages/VersionPage').then((module) => ({ default: module.VersionPage })));
 
 function AppRoutes() {
   const { loading, authenticated, sessionExpired } = useAuth();
@@ -37,6 +39,7 @@ function AppRoutes() {
     <OpsDrawerProvider>
       <JobComposerProvider>
       <Layout>
+        <DeferredContent>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/infra" element={<InfraPage />} />
@@ -56,6 +59,7 @@ function AppRoutes() {
           <Route path="/version" element={<VersionPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </DeferredContent>
       </Layout>
       {sessionExpired && <SessionExpiredModal />}
       </JobComposerProvider>

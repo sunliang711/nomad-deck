@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import { lazy, createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Minus, X } from 'lucide-react';
 import { useAuth } from './auth';
 import { useI18n } from './i18n';
 import { useToast } from '../components/Toast';
 import { Modal } from '../components/UI';
-import { JobComposerPanel } from '../components/JobComposerPanel';
+import { DeferredContent } from '../components/DeferredContent';
+const JobComposerPanel = lazy(() => import('../components/JobComposerPanel').then((module) => ({ default: module.JobComposerPanel })));
 import {
   composerDraftColor,
   composerJobName,
@@ -122,6 +123,7 @@ function ComposerWorkspaceProvider({ children, userId }: { children: ReactNode; 
               </button>
             }
           >
+            <DeferredContent>
             <JobComposerPanel
               draft={draft}
               active={workspace.activeId === draft.id}
@@ -142,6 +144,7 @@ function ComposerWorkspaceProvider({ children, userId }: { children: ReactNode; 
                 navigate(`/jobs?cluster_id=${encodeURIComponent(draft.clusterId)}&namespace=${encodeURIComponent(draft.namespace)}&job=${encodeURIComponent(draft.selectedJobId)}&tab=runtime`);
               }}
             />
+            </DeferredContent>
           </Modal>
         );
       })}

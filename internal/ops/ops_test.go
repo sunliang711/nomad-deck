@@ -105,7 +105,17 @@ func TestEngineRunsTaskWithRedactedStepLogs(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			events, unsubscribe := e.Hub.Subscribe(tk.ID)
+			defer unsubscribe()
 			s.Logf("hello token=hvs.SECRETSECRETSECRETSECRET123")
+			select {
+			case event := <-events:
+				if event.Type != "log" || event.NodeID != "n1" || event.Name != "prepare" || strings.Contains(event.Data, "SECRETSECRET") {
+					t.Errorf("log attribution or redaction invalid: %+v", event)
+				}
+			case <-time.After(time.Second):
+				t.Error("missing attributed log event")
+			}
 			s.Finish(nil, nil)
 			return tk.Checkpoint(map[string]any{"phase": "done"})
 		}})

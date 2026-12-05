@@ -1,3 +1,5 @@
+import { jobMaintenanceRisks } from '../lib/jobMaintenance';
+import { DockerBatchProgress, type DockerBatch } from '../components/DockerBatchProgress';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -120,7 +122,22 @@ export function DockerPage() {
 }
 
 function DockerRuntimePage({ nodeId }: { nodeId: string }) {
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
+  const batchKey = `nd_docker_batch:${user?.id || "anonymous"}`;
+  const [installBatch, setInstallBatch] = useState<DockerBatch | null>(() => {
+    try {
+      const batch = JSON.parse(sessionStorage.getItem(batchKey) || "null");
+      return batch && Array.isArray(batch.items) && batch.items.length > 0 && batch.items.every((item: any) =>
+        item && typeof item.node_id === 'string' && typeof item.node_name === 'string' &&
+        (item.task_id === undefined || typeof item.task_id === 'string') &&
+        (item.error === undefined || typeof item.error === 'string')) &&
+        (batch.version === undefined || typeof batch.version === 'string') ? batch : null;
+    } catch { return null; }
+  });
+  const saveInstallBatch = (batch: DockerBatch | null) => {
+    setInstallBatch(batch);
+    try { batch ? sessionStorage.setItem(batchKey, JSON.stringify(batch)) : sessionStorage.removeItem(batchKey); } catch { /* 浏览器可能禁用存储。 */ }
+  };
   const { locale, tr } = useI18n();
   const { openTask, tasks, refreshTasks } = useOpsDrawer();
   const askConfirm = useConfirm();
@@ -260,6 +277,10 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   useEffect(() => {
     void loadClusterDockerHosts();
   }, [loadClusterDockerHosts, selectedCluster?.settings]);
+  const refreshCompletedBatch = useCallback(() => {
+    void load();
+    void loadClusterDockerHosts();
+  }, [load, loadClusterDockerHosts]);
   const [batchSelected, setBatchSelected] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const handleBatchInstall = async () => {
@@ -279,7 +300,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
       const results: Array<{ node_id: string; task_id?: string; error?: string }> = res?.results || [];
       const started = results.filter((r) => r.task_id);
       const failed = results.filter((r) => r.error);
-      if (started[0]?.task_id) openTask(started[0].task_id, tr('批量安装 Docker', 'Batch Docker Install'));
+      saveInstallBatch({ items: results.map((item) => ({ ...item, node_name: nodes.find((node: any) => node.id === item.node_id)?.name || item.node_id })) });
       if (started.length) toast.success(tr(`已提交 ${started.length} 台主机的 Docker 安装任务，可在「后台任务」中查看全部进度`, `Started ${started.length} install task(s); see Background Tasks`));
       if (failed.length) setErr(failed.map((f) => `${nodes.find((n: any) => n.id === f.node_id)?.name || f.node_id}：${f.error}`).join('；'));
       setBatchSelected([]);
@@ -293,8 +314,32 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const pendingDockerHosts = clusterDockerHosts.filter((h) => h.config_state === 'pending' || h.config_state === 'unknown');
   const absentDockerHosts = clusterDockerHosts.filter((h) => h.mode === 'absent');
 
+  const confirmMaintenanceRisks = async () => {
+    if (!selectedCluster) return false;
+    try {
+      const response = await apiGet(`/api/v1/nomad/${selectedCluster.id}/jobs?namespace=*`);
+      const activeJobs = (response.jobs || []).filter((job: any) => !job.stop && job.status !== 'dead');
+      const risks: string[] = [];
+      // 限制并发请求，完整读取每个 Job 后再允许进入维护确认。
+      for (let offset = 0; offset < activeJobs.length; offset += 6) {
+        const details = await Promise.all(activeJobs.slice(offset, offset + 6).map((job: any) => apiGet(`/api/v1/nomad/${selectedCluster.id}/namespaces/${encodeURIComponent(job.namespace || 'default')}/jobs/${encodeURIComponent(job.id)}`)));
+        for (const detail of details) risks.push(...jobMaintenanceRisks(detail, locale === 'en'));
+      }
+      if (!risks.length) return true;
+      return await askConfirm(tr('以下为集群内运行 Job 的维护风险。任务重新运行不能证明数据和连接恢复；请核对备份及目标节点存储后继续。\n\n', 'Running Jobs have the following maintenance risks. A running allocation does not prove data or connection recovery. Verify backups and destination storage before continuing.\n\n') + risks.join('\n\n'), {
+        title: tr('维护前工作负载风险', 'Workload maintenance risks'),
+        confirmText: tr('已核对，继续选择维护方案', 'Reviewed; continue'),
+        danger: true,
+      });
+    } catch (ex: any) {
+      setErr(tr('维护风险检查失败，请重试：', 'Maintenance risk check failed; retry: ') + ex.message);
+      return false;
+    }
+  };
+
   const handleApplyClusterDocker = async () => {
     if (!selectedCluster || syncBusy) return;
+    if (!(await confirmMaintenanceRisks())) return;
     const ok = await askConfirm(
       tr(
         syncDrain
@@ -331,7 +376,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
       const results: Array<{ node_id: string; task_id?: string; error?: string }> = res?.results || [];
       const failed = results.filter((r) => r.error);
       const started = results.filter((r) => r.task_id);
-      if (started[0]?.task_id) openTask(started[0].task_id, tr('批量安装 Docker', 'Batch Docker Install'));
+      saveInstallBatch({ version: clusterDefaultVer.trim(), items: results.map((item) => ({ ...item, node_name: clusterDockerHosts.find((host) => host.node_id === item.node_id)?.node || item.node_id })) });
       if (started.length) toast.success(tr(`已提交 ${started.length} 台主机的 Docker 安装任务`, `Started Docker install on ${started.length} host(s)`));
       if (failed.length) setErr(failed.map((f) => `${clusterDockerHosts.find((h) => h.node_id === f.node_id)?.node || f.node_id}：${f.error}`).join('；'));
     } catch (ex: any) {
@@ -648,6 +693,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
 
   const handleStartClusterUpgrade = async () => {
     if (!selectedCluster || !upgradeTargetVer.trim() || upgradeBusy) return;
+    if (!(await confirmMaintenanceRisks())) return;
     const upgradeTargets = upgradePlan?.items?.filter((i) => i.action === 'upgrade').length;
     const confirmed = await askConfirm(
       tr(
@@ -770,6 +816,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
         }
       />
 
+      {installBatch && <DockerBatchProgress batch={installBatch} onChange={saveInstallBatch} onClose={() => saveInstallBatch(null)} onCompleted={refreshCompletedBatch} />}
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
       {loading ? (

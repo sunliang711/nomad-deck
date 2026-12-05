@@ -1466,6 +1466,17 @@ EOT
       { kind: 'vault', label: 'Role: redis', labelEn: 'Role: redis' },
       { kind: 'vault', label: 'KV: secret/apps/redis', labelEn: 'KV: secret/apps/redis' },
     ],
+    notes: [
+      {
+        title: '示例存储与维护边界',
+        titleEn: 'Example storage and maintenance limits',
+        detail: 'AOF 写入当前 Allocation 临时盘 /alloc/data，不保证跨节点持久化。单副本和静态端口可能造成维护中断。长期保存数据时，先在节点插件与配置创建 Host Volume，再在编排器声明卷并挂载到 /alloc/data；跨节点存储使用 CSI，维护前核对访问模式、备份和恢复。',
+        detailEn: 'AOF uses the allocation ephemeral disk at /alloc/data; cross-node persistence is not guaranteed. A single replica and static port may interrupt maintenance. Configure a Host Volume in node settings, declare and mount it at /alloc/data in the composer; use CSI for cross-node storage and verify access modes, backups and recovery.',
+        linkTo: '/nomad?tab=ops&sub=config',
+        linkLabel: '配置持久存储',
+        linkLabelEn: 'Configure persistent storage',
+      },
+    ],
     secretHints: {
       password: { secret: true, placeholder: 'Redis 访问密码', placeholderEn: 'Redis requirepass password' },
     },
@@ -1483,6 +1494,10 @@ EOT
       }
     }
 
+    # 示例临时盘不保证跨节点持久化；AOF 仅写入当前 Allocation 的 /alloc/data。
+    # 长期存储：在「Nomad 集群 → 节点插件与配置」创建 Host Volume，
+    # 在编排器「声明卷」引用该卷并通过 volume_mount 挂载至 /alloc/data；
+    # 跨节点共享存储请使用 CSI，并验证访问模式、备份和恢复。
     ephemeral_disk {
       size   = 512
       sticky = true
@@ -1505,6 +1520,7 @@ EOT
           "--bind", "0.0.0.0",
           "--port", "6379",
           "--appendonly", "yes",
+          "--dir", "/alloc/data",
           "--include", "/secrets/redis-auth.conf"
         ]
       }

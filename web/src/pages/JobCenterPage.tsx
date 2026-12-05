@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -48,7 +48,9 @@ import { CodeEditor } from '../components/CodeEditor';
 import { ItemSwitcher } from '../components/ItemSwitcher';
 import { useJobComposer } from '../lib/jobComposer';
 import { JobExportModal, type JobExportScope } from '../components/JobExportModal';
-import { JobRuntimePanel, type JobRuntimeRef } from '../components/JobRuntimePanel';
+import type { JobRuntimeRef } from '../components/JobRuntimePanel';
+import { DeferredContent } from '../components/DeferredContent';
+const JobRuntimePanel = lazy(() => import('../components/JobRuntimePanel').then((module) => ({ default: module.JobRuntimePanel })));
 import { JobPreflightPanel } from '../components/JobPreflightPanel';
 import { JobUsagePanel } from '../components/JobUsagePanel';
 import {
@@ -93,7 +95,7 @@ export function JobCenterPage() {
   const pageTab = requestedTab === 'builder' ? 'list' : requestedTab;
   const updatePageTab = useCallback(
     (nextTab: JobCenterTab, opts?: { replace?: boolean }) => {
-      const next = buildTabSearchParams(searchParams, nextTab, 'list', { deleteKeys: ['from', 'job'] });
+      const next = buildTabSearchParams(searchParams, nextTab, 'list', { deleteKeys: ['from', 'job', 'allocation', 'task', 'alloc_tab', 'log_type'] });
       if (next.toString() !== searchParams.toString()) {
         setSearchParams(next, opts?.replace ? { replace: true } : undefined);
       }
@@ -102,11 +104,21 @@ export function JobCenterPage() {
   );
 
   // Currently inspected Job in Runtime Detail view (inside 'list' tab)
-  const [inspectingJob, setInspectingJob] = useState<JobRuntimeRef | null>(() =>
+  const inspectingJob: JobRuntimeRef | null =
     queryJobId && queryTab === 'runtime'
       ? { id: queryJobId, namespace: queryNamespace || 'default' }
-      : null,
-  );
+      : null;
+  const setInspectingJob = (target: JobRuntimeRef | null, context?: { clusterId?: string; namespace?: string }) => {
+    const next = new URLSearchParams(searchParams);
+    for (const key of ['from', 'job', 'allocation', 'task', 'alloc_tab', 'log_type', 'tab']) next.delete(key);
+    next.set('cluster_id', context?.clusterId || clusterId);
+    next.set('namespace', context?.namespace || target?.namespace || namespace);
+    if (target) {
+      next.set('job', target.id);
+      next.set('tab', 'runtime');
+    }
+    setSearchParams(next);
+  };
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'pending' | 'stopped'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [blueprintQuery, setBlueprintQuery] = useState('');
@@ -305,9 +317,10 @@ export function JobCenterPage() {
     } else if (queryJobId) {
       handledLinkRef.current = key;
       const target = { id: queryJobId, namespace: queryNamespace || effectiveBuilderNamespace };
-      if (queryTab === 'runtime') setInspectingJob(target);
-      else loadJobForEdit(target);
-      updatePageTab('list', { replace: true });
+      if (queryTab !== 'runtime') {
+        loadJobForEdit(target);
+        updatePageTab('list', { replace: true });
+      }
     } else if (requestedTab === 'builder') {
       handledLinkRef.current = key;
       openComposer({ clusterId, clusterName: selectedCluster.name, namespace: effectiveBuilderNamespace, source: sampleHCL, mode: isAdmin ? 'visual' : 'hcl', blueprintId: STARTER_SAMPLES[0].id });
@@ -453,7 +466,7 @@ export function JobCenterPage() {
             selectedId={clusterId}
             onSelect={(id) => {
               setClusterId(id);
-              setInspectingJob(null);
+              setInspectingJob(null, { clusterId: id });
             }}
             items={clusters.map((c) => ({
               id: c.id,
@@ -470,7 +483,7 @@ export function JobCenterPage() {
                 value={namespace}
                 onChange={(e) => {
                   setNamespace(e.target.value);
-                  setInspectingJob(null);
+                  setInspectingJob(null, { namespace: e.target.value });
                 }}
               >
                 {pageTab === 'list' && <option value="*">{tr('全部 Namespace (*)', 'All Namespaces (*)')}</option>}
@@ -515,7 +528,9 @@ export function JobCenterPage() {
       {/* TAB 1: RUNTIME JOBS LIST OR INLINE RUNTIME PANEL */}
       {pageTab === 'list' &&
         (inspectingJob ? (
+          <DeferredContent>
           <JobRuntimePanel
+            key={`${clusterId}:${inspectingJob.namespace}:${inspectingJob.id}`}
             clusterId={clusterId}
             job={inspectingJob}
             onBack={() => {
@@ -529,6 +544,7 @@ export function JobCenterPage() {
               void loadJobs();
             }}
           />
+          </DeferredContent>
         ) : (
           <div className="space-y-4">
             {/* Compact Status Filter + Search Bar */}

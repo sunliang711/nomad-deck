@@ -26,7 +26,7 @@ func DefaultTestTargets(releaseBase string) []TestTarget {
 		{Name: "HashiCorp Releases", URL: releaseBase},
 		{Name: "Docker 软件仓库", URL: "https://download.docker.com/linux/"},
 		{Name: "GitHub API", URL: "https://api.github.com/"},
-		{Name: "GitHub Release 下载", URL: "https://objects.githubusercontent.com/"},
+		{Name: "GitHub Release 资产站点", URL: "https://objects.githubusercontent.com/"},
 	}
 }
 
@@ -42,9 +42,11 @@ type TestResult struct {
 
 // TestReport is the full connectivity report.
 type TestReport struct {
-	Proxy   string       `json:"proxy"`
-	Results []TestResult `json:"results"`
-	ExitIP  string       `json:"exit_ip,omitempty"`
+	Scope                 string       `json:"scope"`
+	AssetDownloadVerified bool         `json:"asset_download_verified"`
+	Proxy                 string       `json:"proxy"`
+	Results               []TestResult `json:"results"`
+	ExitIP                string       `json:"exit_ip,omitempty"`
 }
 
 // ExitIPURL returns the caller's public IP as plain text.
@@ -53,7 +55,7 @@ var ExitIPURL = "https://checkip.amazonaws.com/"
 // TestProxy checks every target through cfg and reports the exit IP.
 func TestProxy(ctx context.Context, cfg *ProxyConfig, password string, targets []TestTarget) TestReport {
 	client := BuildClient(cfg, password, 15*time.Second)
-	rep := TestReport{Proxy: cfg.Address()}
+	rep := TestReport{Proxy: cfg.Address(), Scope: "site_connectivity"}
 	for _, t := range targets {
 		rep.Results = append(rep.Results, probeURL(ctx, client, t))
 	}

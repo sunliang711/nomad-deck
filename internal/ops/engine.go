@@ -445,7 +445,13 @@ func (t *Task) Step(name, nodeID string) (*Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Step{ID: db.NewID(), Name: name, task: t, file: f}
+	nodeName := ""
+	if nodeID != "" {
+		if node, err := db.GetNode(context.Background(), t.engine.DB.Reader, nodeID); err == nil {
+			nodeName = node.Name
+		}
+	}
+	s := &Step{NodeName: nodeName, ID: db.NewID(), Name: name, NodeID: nodeID, task: t, file: f}
 	s.redactor = audit.NewWriter(&stepSink{s: s})
 	rec := &db.OperationStep{ID: s.ID, TaskID: t.ID, StepOrder: order, NodeID: nodeID, Name: name, Status: "running",
 		LogPath: rel, StartedAt: t.engine.DB.Now()}
@@ -456,7 +462,7 @@ func (t *Task) Step(name, nodeID string) (*Step, error) {
 	t.mu.Lock()
 	t.open = append(t.open, s)
 	t.mu.Unlock()
-	t.engine.Hub.Publish(t.ID, Event{Type: "step", StepID: s.ID, Name: name, Status: "running"})
+	t.engine.Hub.Publish(t.ID, Event{Type: "step", StepID: s.ID, NodeID: s.NodeID, NodeName: s.NodeName, Name: name, Status: "running"})
 	return s, nil
 }
 
@@ -475,6 +481,8 @@ func (t *Task) closeSteps(err error) {
 
 // Step is one step of a running task.
 type Step struct {
+	NodeName string
+	NodeID   string
 	ID       string
 	Name     string
 	task     *Task
@@ -500,7 +508,7 @@ func (w *stepSink) Write(p []byte) (int, error) {
 	s.offset += int64(n)
 	s.mu.Unlock()
 	if n > 0 {
-		s.task.engine.Hub.Publish(s.task.ID, Event{Type: "log", StepID: s.ID, Offset: off, Data: string(p[:n])})
+		s.task.engine.Hub.Publish(s.task.ID, Event{Type: "log", StepID: s.ID, NodeID: s.NodeID, NodeName: s.NodeName, Name: s.Name, Offset: off, Data: string(p[:n])})
 	}
 	return n, err
 }
@@ -534,7 +542,7 @@ func (s *Step) Finish(err error, exitCode *int) {
 		status, msg = "failed", Explain(audit.RedactString(err.Error()))
 	}
 	_ = db.FinishStep(context.Background(), s.task.engine.DB.Writer, s.ID, status, exitCode, msg, s.task.engine.DB.Now())
-	s.task.engine.Hub.Publish(s.task.ID, Event{Type: "step", StepID: s.ID, Name: s.Name, Status: status, Error: msg})
+	s.task.engine.Hub.Publish(s.task.ID, Event{Type: "step", StepID: s.ID, NodeID: s.NodeID, NodeName: s.NodeName, Name: s.Name, Status: status, Error: msg})
 	s.task.mu.Lock()
 	for i, o := range s.task.open {
 		if o == s {

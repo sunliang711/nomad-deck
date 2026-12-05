@@ -144,6 +144,10 @@ func TestPlanApplyLifecycle(t *testing.T) {
 
 	// Scaling: confirmed, literal count rewritten, not a drift.
 	e.waitDeployment("web")
+	staleCount := 2
+	if _, err := s.Scale(ctx, e.caller.Actor, e.cl.ID, "default", "web", ScaleInput{Group: "g", Count: 0, ExpectedCount: &staleCount}); code(err) != "count_conflict" {
+		t.Fatalf("stale replica confirmation must conflict: %v", err)
+	}
 	sr, err := s.Scale(ctx, e.caller.Actor, e.cl.ID, "default", "web", ScaleInput{Group: "g", Count: 2, Reason: "load"})
 	if err != nil || sr.Status != db.RevConfirmed || sr.Overridden {
 		t.Fatalf("scale: %+v %v", sr, err)

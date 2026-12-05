@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { deploymentDescription, deploymentNeedsPromotion } from '../lib/deployment';
+import { desiredGroupCounts } from '../lib/jobRuntimeCounts';
 import {
   ArrowLeft,
   ChevronRight,
@@ -37,7 +39,8 @@ import {
   statusLabelOf,
 } from './UI';
 import { Drawer } from './Drawer';
-import { TerminalModal } from './TerminalModal';
+import { DeferredContent } from './DeferredContent';
+const TerminalModal = lazy(() => import('./TerminalModal').then((module) => ({ default: module.TerminalModal })));
 import { ResourceUtilizationPanel } from './ResourceUtilizationPanel';
 import {
   AllocCapacity,
@@ -84,6 +87,18 @@ export function JobRuntimePanel({
   const { locale, tr } = useI18n();
   const toast = useToast();
   const askConfirm = useConfirm();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const routeAlloc = searchParams.get('allocation') || '';
+  const routeTask = searchParams.get('task') || '';
+  const routeAllocTab = searchParams.get('alloc_tab') || 'logs';
+  const routeLogType = searchParams.get('log_type') || 'stdout';
+  const updateRuntimeRoute = (values: Record<string, string>) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      for (const [key, value] of Object.entries(values)) value ? next.set(key, value) : next.delete(key);
+      return next;
+    });
+  };
 
   const [selectedJob, setSelectedJob] = useState<JobRuntimeRef>(job);
   const [jobSummary, setJobSummary] = useState<any>(null);
@@ -92,6 +107,8 @@ export function JobRuntimePanel({
   const [jobEvals, setJobEvals] = useState<any[]>([]);
   const [revisions, setRevisions] = useState<any[]>([]);
   const [groupCounts, setGroupCounts] = useState<Record<string, number>>({});
+  const [serverCounts, setServerCounts] = useState<Record<string, number>>({});
+  const [draftBases, setDraftBases] = useState<Record<string, number>>({});
   const [scalingGroup, setScalingGroup] = useState('');
   const [busyAction, setBusyAction] = useState('');
   const [err, setErr] = useState('');
@@ -192,25 +209,17 @@ export function JobRuntimePanel({
         };
         setSelectedJob(enriched);
         setJobSummary(s);
-        setJobAllocs(sortAllocationsByTimeDesc(allocs.data || allocs.allocations || []));
+        const nextAllocs = sortAllocationsByTimeDesc(allocs.data || allocs.allocations || []);
+        setJobAllocs(nextAllocs);
+        setSelectedAlloc((current: any) => {
+          const live = current && nextAllocs.find((alloc: any) => alloc.ID === current.ID);
+          return live ? { ...current, ClientStatus: live.ClientStatus, DesiredStatus: live.DesiredStatus, TaskStates: live.TaskStates } : current;
+        });
         setJobDeps(deps.data || deps.deployments || []);
         setJobEvals(evals.data || evals.evaluations || []);
         setRevisions(rev?.revisions || []);
 
-        // Seed per-group desired count from spec or live summary (Running + Starting + Queued)
-        const nextCounts: Record<string, number> = {};
-        const specTaskGroups: any[] = Array.isArray(detail?.job?.TaskGroups) ? detail.job.TaskGroups : [];
-        for (const gName of finalGroupNames) {
-          const specGrp = specTaskGroups.find((tg: any) => (tg?.Name || tg?.name) === gName);
-          if (specGrp && typeof (specGrp.Count ?? specGrp.count) === 'number') {
-            nextCounts[gName] = specGrp.Count ?? specGrp.count;
-          } else {
-            const st = summaryMap[gName];
-            const active = (st?.Running || 0) + (st?.Starting || 0) + (st?.Queued || 0);
-            nextCounts[gName] = active > 0 ? active : 1;
-          }
-        }
-        setGroupCounts((prev) => (silent && Object.keys(prev).length > 0 ? prev : nextCounts));
+        setServerCounts(desiredGroupCounts(detail));
       } catch (ex: any) {
         if (request === jobRequestRef.current) setErr(ex?.message || tr('加载 Job 运行态失败', 'Failed to load Job runtime'));
       }
@@ -221,22 +230,33 @@ export function JobRuntimePanel({
   useEffect(() => {
     closeAllocDrawer();
     setSelectedJob(job);
+    setGroupCounts({});
+    setDraftBases({});
+    setServerCounts({});
     void loadJobRuntime(false);
   }, [clusterId, jobId, jobNs, loadJobRuntime, closeAllocDrawer]);
 
   // Live SSE auto-refresh for job runtime
   useEffect(() => {
-    const stop = openSSE(`/api/v1/nomad/${clusterId}/watch?topics=jobs,evaluations`, {
+    const ref = `${jobNs}/${encodeURIComponent(jobId)}`;
+    const topics = encodeURIComponent(['jobs', `allocs/${ref}`, `deployments/${ref}`, `evals/${ref}`].join(','));
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const stop = openSSE(`/api/v1/nomad/${clusterId}/watch?topics=${topics}`, {
       onEvent: (ev) => {
         if (ev === 'change' || ev === 'watch' || ev === 'update') {
-          void loadJobRuntime(true);
+          // 合并多个主题同时到达的变更，避免重复读取整组运行态数据。
+          clearTimeout(refreshTimer);
+          refreshTimer = setTimeout(() => void loadJobRuntime(true), 150);
         }
       },
     });
-    return stop;
-  }, [clusterId, loadJobRuntime]);
+    return () => {
+      clearTimeout(refreshTimer);
+      stop();
+    };
+  }, [clusterId, jobId, jobNs, loadJobRuntime]);
 
-  const inspectAlloc = async (alloc: any, initialTab: 'logs' | 'events' | 'files' = 'logs') => {
+  const inspectAlloc = async (alloc: any, initialTab: 'logs' | 'events' | 'files' = 'logs', navigate = true) => {
     const request = ++allocRequestRef.current;
     ++fsRequestRef.current;
     const sameAlloc = selectedAlloc?.ID === alloc.ID;
@@ -257,7 +277,8 @@ export function JobRuntimePanel({
     setFsLoading(false);
     setFilePreview(null);
     const firstTask = Object.keys(alloc.TaskStates || {})[0] || '';
-    setLogTask((current) => (sameAlloc && alloc.TaskStates?.[current] ? current : firstTask));
+    if (navigate) updateRuntimeRoute({ allocation: alloc.ID, alloc_tab: initialTab, task: sameAlloc ? logTask : firstTask });
+    setLogTask((current) => (routeTask || (sameAlloc && alloc.TaskStates?.[current] ? current : firstTask)));
     try {
       const [det, st, ls] = await Promise.all([
         apiGet(`/api/v1/nomad/${clusterId}/allocs/${alloc.ID}`),
@@ -271,7 +292,7 @@ export function JobRuntimePanel({
       setSelectedAlloc(detail);
       setAllocCapacity(cap);
       setLogTask((current) =>
-        current && detail.TaskStates?.[current] ? current : Object.keys(detail.TaskStates || {})[0] || '',
+        (routeTask || current) && detail.TaskStates?.[routeTask || current] ? routeTask || current : Object.keys(detail.TaskStates || {})[0] || '',
       );
       const stats = st.stats || st;
       const ts = Date.now();
@@ -282,8 +303,30 @@ export function JobRuntimePanel({
       setMemHist((p) => (sameAlloc ? appendResourceSample(p, samples.mem) : [samples.mem]));
       setFsFiles(ls.files || ls || []);
     } catch (ex: any) {
-      if (request === allocRequestRef.current) setErr(ex?.message || tr('加载 Allocation 详情失败', 'Failed to load Allocation details'));
+      if (request === allocRequestRef.current) {
+        setErr(tr('该实例可能已清理或暂不可访问，可关闭详情后选择其他实例：', 'This allocation may have been removed or is temporarily unavailable. Close details and select another allocation: ') + (ex?.message || ''));
+      }
     }
+  };
+
+  useEffect(() => {
+    if (!routeAlloc) {
+      if (selectedAlloc) closeAllocDrawer();
+      return;
+    }
+    const tab = routeAllocTab === 'events' || routeAllocTab === 'files' ? routeAllocTab : 'logs';
+    setAllocTab(tab);
+    setLogType(routeLogType === 'stderr' || routeLogType === 'all' ? routeLogType : 'stdout');
+    if (selectedAlloc?.ID !== routeAlloc) {
+      void inspectAlloc(jobAllocs.find((alloc) => alloc.ID === routeAlloc) || { ID: routeAlloc }, tab, false);
+    } else if (routeTask && selectedAlloc.TaskStates?.[routeTask]) {
+      setLogTask(routeTask);
+    }
+  }, [routeAlloc, routeAllocTab, routeTask, routeLogType]);
+
+  const closeInspection = () => {
+    closeAllocDrawer();
+    updateRuntimeRoute({ allocation: '', alloc_tab: '', task: '', log_type: '' });
   };
 
   const browseAllocDir = useCallback(
@@ -426,10 +469,25 @@ export function JobRuntimePanel({
     setScalingGroup(groupName);
     setErr('');
     try {
+      const latest = await apiGet(`/api/v1/nomad/${clusterId}/namespaces/${encodeURIComponent(selectedJob.namespace)}/jobs/${encodeURIComponent(selectedJob.id)}`);
+      const current = desiredGroupCounts(latest)[groupName];
+      if (current === undefined) throw new Error(tr('无法读取当前期望副本数，请刷新后重试', 'Cannot read the desired count. Refresh and retry.'));
+      setServerCounts(desiredGroupCounts(latest));
+      if (count === current) return;
+      if (count < current || current !== serverCounts[groupName]) {
+        const ok = await askConfirm(tr(`任务组「${groupName}」当前期望 ${current} → 目标 ${count}。${count < current ? '缩容会停止部分实例。' : '服务端数量已变化，请确认。'}`, `Task group "${groupName}": desired ${current} → target ${count}. ${count < current ? 'Scaling down stops allocations.' : 'The server count changed. Confirm the new target.'}`), {
+          title: tr('确认副本数量变更', 'Confirm replica change'),
+          confirmText: tr('确认变更', 'Confirm'),
+          danger: count < current,
+        });
+        if (!ok) return;
+      }
       await apiPost(
         `/api/v1/nomad/${clusterId}/namespaces/${encodeURIComponent(selectedJob.namespace)}/jobs/${encodeURIComponent(selectedJob.id)}/scale`,
-        { group: groupName, count },
+        { group: groupName, count, expected_count: current },
       );
+      setGroupCounts((prev) => { const next = { ...prev }; delete next[groupName]; return next; });
+      setDraftBases((prev) => { const next = { ...prev }; delete next[groupName]; return next; });
       toast.success(tr(`已提交任务组「${groupName}」扩缩容至 ${count}`, `Scaled task group "${groupName}" to ${count}`));
       onChanged?.();
       await loadJobRuntime(true);
@@ -441,6 +499,10 @@ export function JobRuntimePanel({
   };
 
   const summaryEntries = Object.entries<any>(jobSummary?.Summary || {});
+  const editCount = (name: string, count: number) => {
+    setDraftBases((prev) => name in prev ? prev : { ...prev, [name]: serverCounts[name] });
+    setGroupCounts((prev) => ({ ...prev, [name]: count }));
+  };
 
   return (
     <div className="space-y-4">
@@ -548,7 +610,8 @@ export function JobRuntimePanel({
           {summaryEntries.length > 0 && (
             <div className={`grid grid-cols-1 gap-3 ${summaryEntries.length > 1 ? 'md:grid-cols-2' : ''}`}>
               {summaryEntries.map(([groupName, stats]) => {
-                const desired = groupCounts[groupName] ?? ((stats.Running || 0) + (stats.Starting || 0) + (stats.Queued || 0));
+                const desired = groupCounts[groupName] ?? serverCounts[groupName] ?? 0;
+                const countUnknown = serverCounts[groupName] === undefined;
                 return (
                   <Card
                     key={groupName}
@@ -566,9 +629,9 @@ export function JobRuntimePanel({
                             <button
                               type="button"
                               aria-label={tr(`减少 ${groupName} 副本数`, `Decrease ${groupName} count`)}
-                              disabled={desired <= 0 || scalingGroup === groupName}
+                              disabled={countUnknown || desired <= 0 || scalingGroup === groupName}
                               onClick={() =>
-                                setGroupCounts((prev) => ({ ...prev, [groupName]: Math.max(0, desired - 1) }))
+                                editCount(groupName, Math.max(0, desired - 1))
                               }
                               className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 rounded-l-lg"
                             >
@@ -578,21 +641,19 @@ export function JobRuntimePanel({
                               aria-label={tr(`${groupName} 目标副本数`, `${groupName} target count`)}
                               type="number"
                               min={0}
+                              disabled={countUnknown || scalingGroup === groupName}
                               value={desired}
                               onChange={(e) =>
-                                setGroupCounts((prev) => ({
-                                  ...prev,
-                                  [groupName]: Math.max(0, Math.round(Number(e.target.value) || 0)),
-                                }))
+                                editCount(groupName, Math.max(0, Math.round(Number(e.target.value) || 0)))
                               }
                               className="w-12 border-x border-[#dce3ee] bg-transparent py-1 text-center font-mono text-xs font-semibold text-slate-900 focus:outline-none dark:border-slate-700 dark:text-slate-100"
                             />
                             <button
                               type="button"
                               aria-label={tr(`增加 ${groupName} 副本数`, `Increase ${groupName} count`)}
-                              disabled={scalingGroup === groupName}
+                              disabled={countUnknown || scalingGroup === groupName}
                               onClick={() =>
-                                setGroupCounts((prev) => ({ ...prev, [groupName]: desired + 1 }))
+                                editCount(groupName, desired + 1)
                               }
                               className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 rounded-r-lg"
                             >
@@ -602,14 +663,23 @@ export function JobRuntimePanel({
                           <Button
                             size="sm"
                             loading={scalingGroup === groupName}
+                            disabled={countUnknown || desired === serverCounts[groupName]}
                             onClick={() => void handleScaleGroup(groupName, desired)}
                           >
                             {tr('扩缩容', 'Scale')}
                           </Button>
+                          {groupName in groupCounts && <Button size="sm" onClick={() => {
+                            setGroupCounts((prev) => { const next = { ...prev }; delete next[groupName]; return next; });
+                            setDraftBases((prev) => { const next = { ...prev }; delete next[groupName]; return next; });
+                          }}>{tr('重置草稿', 'Reset draft')}</Button>}
                         </div>
                       )
                     }
                   >
+                    <p className="mb-2 text-xs text-slate-500">
+                      {countUnknown ? tr('期望副本数暂不可用，扩缩容已禁用', 'Desired count unavailable; scaling disabled') : tr(`服务端期望 ${serverCounts[groupName]} · 目标 ${desired}`, `Server desired ${serverCounts[groupName]} · Target ${desired}`)}
+                      {groupName in draftBases && draftBases[groupName] !== serverCounts[groupName] && tr(' · 服务端数量已变化，已保留你的草稿', ' · Server count changed; your draft is preserved')}
+                    </p>
                     <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 text-center text-xs">
                       {[
                         { label: tr('运行中', 'Running'), val: stats.Running || 0, cls: 'text-emerald-600 dark:text-emerald-400' },
@@ -991,7 +1061,7 @@ export function JobRuntimePanel({
           }
           subtitle={`Job ${selectedJob.id} · ${selectedAlloc.TaskGroup || ''} · ${tr('节点', 'Node')} ${selectedAlloc.NodeName || '-'} · ID: ${selectedAlloc.ID}`}
           width="2xl"
-          onClose={closeAllocDrawer}
+          onClose={closeInspection}
           headerExtra={
             <Button size="sm" onClick={() => void inspectAlloc(selectedAlloc, allocTab)}>
               <RefreshCw className="h-3.5 w-3.5" />
@@ -1061,7 +1131,7 @@ export function JobRuntimePanel({
                   </>
                 )}
               </div>
-              <Button size="sm" variant="secondary" onClick={closeAllocDrawer}>
+              <Button size="sm" variant="secondary" onClick={closeInspection}>
                 {tr('关闭', 'Close')}
               </Button>
             </div>
@@ -1077,7 +1147,7 @@ export function JobRuntimePanel({
                   { id: 'files', label: tr('文件浏览', 'Files') },
                 ]}
                 active={allocTab}
-                onChange={(t) => setAllocTab(t as 'logs' | 'events' | 'files')}
+                onChange={(t) => updateRuntimeRoute({ alloc_tab: t })}
               />
               {Object.keys(selectedAlloc.TaskStates || {}).length > 0 && (
                 <div className="flex items-center gap-1.5 text-slate-500">
@@ -1087,7 +1157,7 @@ export function JobRuntimePanel({
                       aria-label={tr('选择 Task', 'Select Task')}
                       size="sm"
                       value={logTask}
-                      onChange={(e) => setLogTask(e.target.value)}
+                      onChange={(e) => updateRuntimeRoute({ task: e.target.value })}
                     >
                       {Object.keys(selectedAlloc.TaskStates || {}).map((t) => (
                         <option key={t} value={t}>
@@ -1143,7 +1213,7 @@ export function JobRuntimePanel({
                           variant={logType === mode ? 'primary' : 'secondary'}
                           className={logType === mode ? 'border border-transparent' : undefined}
                           aria-pressed={logType === mode}
-                          onClick={() => setLogType(mode)}
+                          onClick={() => updateRuntimeRoute({ log_type: mode })}
                         >
                           {mode}
                         </Button>
@@ -1423,14 +1493,14 @@ export function JobRuntimePanel({
         </pre>
       </Modal>
 
-      <TerminalModal
+      {terminal && <DeferredContent><TerminalModal
         open={Boolean(terminal)}
         onClose={() => setTerminal(null)}
         clusterId={clusterId}
         allocId={terminal?.allocId || ''}
         task={terminal?.task || ''}
         action={terminal?.action}
-      />
+      /></DeferredContent>}
     </div>
   );
 }

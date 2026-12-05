@@ -10,12 +10,14 @@ import { Drawer } from '../components/Drawer';
 import { Button, EmptyState, StatusBadge } from '../components/UI';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useToast } from '../components/Toast';
+import { formatOperationLogs, type OperationLogChunk } from './operationLogs';
 
 export interface OperationSummary {
   id: string;
   action: string;
   target_type: string;
   target_id: string;
+  target_name?: string;
   lock_mode: string;
   status: string;
   triggered_by: string;
@@ -92,6 +94,8 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
   const [steps, setSteps] = useState<Array<{ id?: string; name: string; status: string; error?: string }>>([]);
   const [completionStatus, setCompletionStatus] = useState('');
   const [logs, setLogs] = useState('');
+  const [logChunks, setLogChunks] = useState<OperationLogChunk[]>([]);
+  const [logNodeFilter, setLogNodeFilter] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -236,6 +240,8 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
     setSteps([]);
     setCompletionStatus('');
     setLogs('');
+    setLogChunks([]);
+    setLogNodeFilter('');
     setAutoScroll(true);
     let stop: (() => void) | undefined;
     let request = 0;
@@ -290,7 +296,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
               return [...prev, next];
             });
           } else if (ev === 'log' && data?.data) {
-            setLogs((prev) => prev + data.data);
+            setLogChunks((prev) => [...prev, data as OperationLogChunk]);
           } else if (ev === 'done' && data?.status && !isTaskActiveStatus(data.status)) {
             const doneStatus = data.status;
             deliveredRef.current.add(target.taskId);
@@ -340,11 +346,14 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [markRead, refreshTasks, target, tr]);
 
+  const visibleLogs = (target?.kind === 'task' ? formatOperationLogs(logChunks, logNodeFilter) : '') + logs;
+  const logSources = new Map(logChunks.map((chunk) => [chunk.node_id || 'control', chunk.node_name || chunk.node_id || tr('控制面', 'Control plane')]));
+
   useEffect(() => {
     if (autoScroll && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-  }, [logs, autoScroll]);
+  }, [visibleLogs, autoScroll]);
 
   const openTask = useCallback(
     (taskId: string, title?: string) => {
@@ -385,9 +394,9 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const handleCopyLogs = async () => {
-    if (!logs) return;
+    if (!visibleLogs) return;
     try {
-      await copyText(logs);
+      await copyText(visibleLogs);
       setCopied(true);
       toast.success(tr('日志已复制到剪贴板', 'Logs copied to clipboard'));
       window.setTimeout(() => setCopied(false), 1500);
@@ -432,7 +441,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
         ? tr(`${runningCount} 个任务正在后台执行，切走页面不会中断`, `${runningCount} task(s) running in the background; navigating away will not interrupt them`)
         : tr('当前没有运行中的后台任务，展示最近任务记录', 'No active background tasks; showing recent task records')
       : target?.kind === 'task'
-      ? `${tr('任务 ID', 'Task ID')}: ${target.taskId}${detailTask ? ` · ${tr('耗时', 'Duration')} ${formatTaskDuration({ ...detailTask, status: detailStatus || detailTask.status }, nowMs, locale)}` : ''}`
+      ? `${detailTask?.target_name || detailTask?.target_id || ''} · ${tr('任务 ID', 'Task ID')}: ${target.taskId}${detailTask ? ` · ${tr('耗时', 'Duration')} ${formatTaskDuration({ ...detailTask, status: detailStatus || detailTask.status }, nowMs, locale)}` : ''}`
       : tr('实时流式输出（SSH journalctl）', 'Live streaming output (SSH journalctl)');
 
   return (
@@ -477,7 +486,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
                 </label>
                 <button
                   type="button"
-                  disabled={!logs}
+                  disabled={!visibleLogs}
                   onClick={() => void handleCopyLogs()}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
                 >
@@ -622,7 +631,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
                                     ))}
                                 </div>
                                 <div className="font-mono text-[11px] text-slate-400 truncate">
-                                  {t.action} · {t.target_type}:{t.target_id}
+                                  {t.target_name || `${t.target_type}:${t.target_id}`} · {t.action}
                                 </div>
                               </div>
                               <StatusBadge value={t.status} />
@@ -727,11 +736,21 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
                   </div>
                 </div>
               )}
+              {target.kind === 'task' && logSources.size > 0 && (
+                <label className="flex items-center gap-2 bg-white px-6 py-2 text-xs dark:bg-slate-900">
+                  {tr('日志来源', 'Log source')}
+                  <select aria-label={tr('筛选日志主机', 'Filter log host')} value={logNodeFilter} onChange={(event) => setLogNodeFilter(event.target.value)} className="rounded border p-1 dark:bg-slate-900">
+                    <option value="">{tr('全部主机', 'All hosts')}</option>
+                    {[...logSources].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                  </select>
+                  <span>{tr('复制日志包含当前筛选的主机与步骤来源', 'Copied logs include host and step attribution for the current filter')}</span>
+                </label>
+              )}
               <pre
                 ref={logRef}
                 className="flex-1 overflow-auto bg-slate-950 p-5 font-mono text-xs leading-relaxed text-slate-100 whitespace-pre-wrap break-all"
               >
-                {logs || tr('任务正在后台执行，等待实时日志输出...', 'Task is running in the background, waiting for live logs...')}
+                {visibleLogs || tr('任务正在后台执行，等待实时日志输出...', 'Task is running in the background, waiting for live logs...')}
               </pre>
             </>
           )}

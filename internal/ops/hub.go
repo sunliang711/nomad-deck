@@ -13,6 +13,8 @@ type Progress struct {
 type Event struct {
 	Type     string    `json:"type"` // log | step | progress | done
 	StepID   string    `json:"step_id,omitempty"`
+	NodeID   string    `json:"node_id,omitempty"`
+	NodeName string    `json:"node_name,omitempty"`
 	Offset   int64     `json:"offset,omitempty"` // byte offset of Data within the step log
 	Data     string    `json:"data,omitempty"`
 	Status   string    `json:"status,omitempty"`

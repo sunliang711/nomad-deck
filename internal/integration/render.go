@@ -328,7 +328,7 @@ func JobExampleWithOptions(r RoleSpec, opt JobExampleOptions) string {
       config {
         image   = "alpine:3.20"
         command = "/bin/sh"
-        args    = ["-c", "echo 'Vault env keys loaded'; env | grep -i -E '^(username|password|database|app_|db_)' || true; sleep 3600"]
+        args    = ["-c", "test -s /secrets/app.env || exit 1; echo 'Vault environment loaded successfully'; sleep 3600"]
       }
 
       vault {

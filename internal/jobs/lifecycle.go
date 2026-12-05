@@ -381,9 +381,10 @@ func (s *Service) restartAlloc(ctx context.Context, c *nomad.Client, allocID str
 
 // ScaleInput changes a group's count.
 type ScaleInput struct {
-	Group  string `json:"group"`
-	Count  int    `json:"count"`
-	Reason string `json:"reason"`
+	Group         string `json:"group"`
+	Count         int    `json:"count"`
+	Reason        string `json:"reason"`
+	ExpectedCount *int   `json:"expected_count,omitempty"`
 }
 
 // ScaleResult is the outcome of a scale request.
@@ -476,6 +477,9 @@ func (s *Service) Scale(ctx context.Context, actor audit.Actor, clusterID, ns, j
 		return nil, conflict("deployment_in_progress", "Job 有进行中的 Deployment（%s），Nomad 会拒绝扩缩", dep.Status)
 	}
 	from := int(u64(tg["Count"]))
+	if in.ExpectedCount != nil && *in.ExpectedCount != from {
+		return nil, conflict("count_conflict", "期望副本数已由 %d 变为 %d，请刷新后重新确认", *in.ExpectedCount, from)
+	}
 	base := u64(j["JobModifyIndex"])
 	tg["Count"] = in.Count
 	opID := randomID()

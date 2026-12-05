@@ -129,6 +129,9 @@ func TestJobExampleWithOptions(t *testing.T) {
 	if !strings.Contains(envJob, `env         = true`) || !strings.Contains(envJob, `USERNAME={{ .Data.data.username | toJSON }}`) {
 		t.Fatalf("docker_env HCL unexpected:\n%s", envJob)
 	}
+	if strings.Contains(envJob, "env | grep") || strings.Contains(envJob, "cat /secrets") || !strings.Contains(envJob, "Vault environment loaded successfully") {
+		t.Fatal("docker_env example must confirm loading without printing secrets")
+	}
 
 	fileJob := JobExampleWithOptions(role, JobExampleOptions{
 		SecretPath:   "secret/apps/postgres",

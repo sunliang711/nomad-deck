@@ -68,6 +68,14 @@ export function DockerDaemonConfigFields({
   const { tr } = useI18n();
   const toast = useToast();
   const [snippetErr, setSnippetErr] = useState('');
+  const inheritedMirrors = Array.isArray(clusterDefaults?.registry_mirrors) ? clusterDefaults.registry_mirrors.join(', ') : '';
+  // 占位符说明留空时实际取哪一层的值，避免与预览、主机实际值混淆。
+  const inheritPlaceholder = (clusterValue: string | undefined, systemDefault: string) =>
+    clusterDefaults
+      ? clusterValue
+        ? tr(`留空继承集群模板：${clusterValue}`, `Blank inherits cluster: ${clusterValue}`)
+        : tr(`留空使用默认值：${systemDefault}`, `Blank uses default: ${systemDefault}`)
+      : tr(`留空使用默认值：${systemDefault}`, `Blank uses default: ${systemDefault}`);
 
   const preview = useMemo(
     () =>
@@ -115,11 +123,22 @@ export function DockerDaemonConfigFields({
         <>
           <Input
             label={tr('镜像加速源 Registry Mirrors（逗号分隔）', 'Registry Mirrors (comma-separated)')}
-            placeholder="https://mirror.example.com"
-            disabled={disabled}
+            placeholder={inheritedMirrors ? tr(`留空继承集群模板：${inheritedMirrors}`, `Blank inherits cluster: ${inheritedMirrors}`) : 'https://mirror.example.com'}
+            disabled={disabled || value.clear_registry_mirrors}
             value={value.registry_mirrors}
             onChange={(e) => onChange({ ...value, registry_mirrors: e.target.value })}
           />
+          {inheritedMirrors && (
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={value.clear_registry_mirrors}
+                onChange={(e) => onChange({ ...value, clear_registry_mirrors: e.target.checked, registry_mirrors: e.target.checked ? '' : value.registry_mirrors })}
+              />
+              <span>{tr('本主机不使用集群模板的镜像加速源', 'Do not use the cluster registry mirrors on this host')}</span>
+            </label>
+          )}
           <div className="grid gap-3 sm:grid-cols-3">
             <Input
               label={
@@ -138,14 +157,14 @@ export function DockerDaemonConfigFields({
             />
             <Input
               label={tr('日志单文件上限 (max-size)', 'Log Max Size (max-size)')}
-              placeholder="50m"
+              placeholder={inheritPlaceholder(clusterDefaults?.log_max_size, '50m')}
               disabled={disabled}
               value={value.log_max_size}
               onChange={(e) => onChange({ ...value, log_max_size: e.target.value })}
             />
             <Input
               label={tr('日志保留份数 (max-file)', 'Log Max Files (max-file)')}
-              placeholder="3"
+              placeholder={inheritPlaceholder(clusterDefaults?.log_max_file ? String(clusterDefaults.log_max_file) : '', '3')}
               type="number"
               min={1}
               max={100}
@@ -376,7 +395,12 @@ export function DockerManagePanel({
           apiGet('/api/v1/settings'),
         ]);
         if (isActive && !isActive()) return;
-        setDockerVer(res.docker?.host_config?.version || defaults.settings?.['defaults.docker_version'] || '');
+        // 未安装时留空表示沿用有效版本（主机覆盖 → 集群模板 → 仓库最新版），不预填系统值以免误导。
+        setDockerVer(
+          res.docker?.mode === 'absent'
+            ? res.docker?.host_config?.version || ''
+            : res.docker?.host_config?.version || defaults.settings?.['defaults.docker_version'] || '',
+        );
         setDockerInstallProxyEnabled(
           Boolean(defaults.settings?.['proxy.use_for_docker_install'] ?? defaults.settings?.['proxy.use_for_releases']),
         );
@@ -442,7 +466,7 @@ export function DockerManagePanel({
     if (!node || dockerBusy) return;
     setDockerErr('');
     if (dockerInfo?.mode !== 'external') {
-      const parsedExtra = parseExtraDaemonJSON(dockerCfg.extra_daemon_json);
+      const parsedExtra = parseExtraDaemonJSON(dockerCfg.extra_daemon_json, { allowNull: true });
       if (!parsedExtra.ok) {
         setDockerErr(formatExtraDaemonJSONError(parsedExtra.error, tr));
         return;
@@ -453,6 +477,7 @@ export function DockerManagePanel({
       const payload = buildDockerConfigPayload(dockerCfg, {
         includeDataRoot: dockerInfo?.mode === 'absent',
         externalOnly: dockerInfo?.mode === 'external',
+        host: true,
       });
       const res = await apiPut(`/api/v1/nodes/${node.id}/docker/config`, payload);
       if (res?.task?.id) {
@@ -479,6 +504,7 @@ export function DockerManagePanel({
       const payload = buildDockerConfigPayload(dockerCfg, {
         includeDataRoot: dockerInfo?.mode === 'absent',
         externalOnly: dockerInfo?.mode === 'external',
+        host: true,
       });
       const res = await apiPost(`/api/v1/nodes/${node.id}/docker/proxy-test`, payload);
       const r = res.result as DockerProxyTestResult;
@@ -531,6 +557,22 @@ export function DockerManagePanel({
             <div>
               {tr('状态：', 'Status: ')}{dockerInfo.mode === 'absent' ? <Badge tone="neutral">{tr('未安装', 'Not Installed')}</Badge> : <StatusBadge value={dockerInfo.status} />}
             </div>
+            {dockerInfo.config_state && (
+              <div className="sm:col-span-3 flex flex-wrap items-center gap-2">
+                {dockerInfo.config_state === 'synced' && <Badge tone="green">{tr('守护进程配置已同步', 'Daemon config in sync')}</Badge>}
+                {dockerInfo.config_state === 'pending' && (
+                  <>
+                    <Badge tone="amber">{tr('有未下发的配置变更', 'Config changes not applied')}</Badge>
+                    <span className="text-amber-700 dark:text-amber-300">
+                      {tr('集群模板、系统代理或集群成员变化后，主机上的 daemon.json 还是旧的；点击下方「应用守护进程配置」下发。', 'The cluster template, system proxy or cluster members changed since the last apply; click Apply Daemon Config below.')}
+                    </span>
+                  </>
+                )}
+                {dockerInfo.config_state === 'unknown' && (
+                  <Badge tone="neutral">{tr('未记录下发状态（下发一次后开始跟踪）', 'Apply state unknown (tracked after the next apply)')}</Badge>
+                )}
+              </div>
+            )}
             {dockerInfo.repository && (
               <div className="sm:col-span-3 text-slate-500 dark:text-slate-400">
                 {tr('软件源：', 'Repository: ')}<span className="font-mono">{dockerInfo.repository}</span>
@@ -555,7 +597,13 @@ export function DockerManagePanel({
               <div className="w-48">
                 <Input
                   label={dockerInfo.mode === 'absent' ? tr('安装版本（可选）', 'Version (optional)') : tr('目标版本', 'Target Version')}
-                  placeholder={dockerInfo.mode === 'absent' ? tr('留空安装仓库最新版', 'Leave blank for latest') : tr('请输入完整版本号', 'Enter full version')}
+                  placeholder={
+                    dockerInfo.mode === 'absent'
+                      ? dockerInfo.cluster_defaults?.version
+                        ? tr(`留空使用集群默认版本 ${dockerInfo.cluster_defaults.version}`, `Blank uses cluster default ${dockerInfo.cluster_defaults.version}`)
+                        : tr('留空安装仓库最新版', 'Leave blank for latest')
+                      : tr('请输入完整版本号', 'Enter full version')
+                  }
                   value={dockerVer}
                   onChange={(e) => setDockerVer(e.target.value)}
                 />

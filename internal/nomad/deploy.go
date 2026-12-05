@@ -14,7 +14,6 @@ import (
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/db"
-	"nomad-deck/internal/netx"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/pki"
 	"nomad-deck/internal/release"
@@ -154,6 +153,7 @@ type genInput struct {
 func (s *Service) nodeConfig(gi *genInput, m *db.ClusterNode, gen int) NodeConfig {
 	cl := gi.cl
 	mc := memberConfig(m)
+	eff := cl.client(m)
 	netIface := mc.NetworkInterface
 	if netIface == "" {
 		netIface = cl.Settings.ClientNetworkInterface
@@ -173,10 +173,10 @@ func (s *Service) nodeConfig(gi *genInput, m *db.ClusterNode, gen int) NodeConfi
 		HTTPPort: cl.Settings.HTTPPort, RPCPort: cl.Settings.RPCPort, SerfPort: cl.Settings.SerfPort, Generation: gen,
 		Servers: addrs, BootstrapN: len(addrs), GossipKey: gi.gossip, TLS: cl.TLSEnabled, VerifyHTTPS: cl.Settings.VerifyHTTPSClient,
 		UI: cl.Settings.UI, Telemetry: !cl.Settings.DisableTelemetry, TelemetryOptions: cl.Settings.Telemetry,
-		JobGC: cl.Settings.JobGCThreshold, NodePool: mc.NodePool, Meta: mc.Meta, HostVolumes: mc.HostVolumes,
-		HostNetworks: mc.HostNetworks, NetworkInterface: netIface, PreferredAddressFamily: prefFamily,
-		Docker: mc.Docker, RawExec: mc.RawExec, Denylist: mc.Denylist, CNI: mc.CNI,
-		CPUTotal: mc.CPUTotalCompute, ClusterCustomHCL: cl.Settings.CustomHCL, NodeCustomHCL: mc.CustomHCL}
+		JobGC: cl.Settings.JobGCThreshold, NodePool: eff.NodePool, Meta: eff.Meta, HostVolumes: eff.HostVolumes,
+		HostNetworks: eff.HostNetworks, NetworkInterface: netIface, PreferredAddressFamily: prefFamily,
+		Docker: eff.Docker, RawExec: eff.RawExec, Denylist: eff.Denylist, CNI: eff.CNI,
+		CPUTotal: eff.CPUTotalCompute, ClusterCustomHCL: cl.Settings.CustomHCL, NodeCustomHCL: mc.CustomHCL}
 }
 
 // buildGeneration renders a complete config generation for a node: the HCL
@@ -352,6 +352,9 @@ func autoDocker(cl *nomadCluster) string {
 	var dc DockerConfig
 	_ = json.Unmarshal(cl.Settings.DockerDefaults, &dc)
 	if dc.AutoInstall {
+		if dc.Version == "" {
+			return "latest"
+		}
 		return dc.Version
 	}
 	return ""
@@ -372,9 +375,9 @@ func (s *Service) dockerLocksFor(ctx context.Context, cl *nomadCluster, ms []*db
 	return out
 }
 
-func needsCNI(ms []*db.ClusterNode) bool {
+func needsCNI(cl *nomadCluster, ms []*db.ClusterNode) bool {
 	for _, m := range ms {
-		if IsClient(m.Role) && memberConfig(m).CNI {
+		if IsClient(m.Role) && cl.client(m).CNI {
 			return true
 		}
 	}
@@ -385,16 +388,33 @@ func needsCNI(ms []*db.ClusterNode) bool {
 // every architecture in use.
 func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.HTTPClient, cl *nomadCluster, version string,
 	members []*db.ClusterNode) (*artifacts, error) {
-	stepTitle := "下载并校验 Nomad " + version
-	if version == "" {
-		stepTitle = "下载并校验 CNI 插件"
+	var parts []string
+	if version != "" {
+		parts = append(parts, "Nomad "+version)
 	}
-	step, err := t.Step(stepTitle, "")
+	if needsCNI(cl, members) {
+		parts = append(parts, "CNI 插件 "+cl.Settings.CNIVersion)
+	}
+	if version != "" && autoDocker(cl) != "" {
+		for _, m := range clients(members) {
+			if n, err := db.GetNode(ctx, s.DB.Reader, m.NodeID); err == nil && (n.DockerMode == "absent" || n.DockerMode == "") {
+				parts = append(parts, "Docker（自动安装）")
+				break
+			}
+		}
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "程序包")
+	}
+	step, err := t.Step("下载并校验 "+strings.Join(parts, "、"), "")
 	if err != nil {
 		return nil, err
 	}
+	defer t.Interruptible()()
 	if hc.UseProxy {
-		step.Logf("经系统代理 %s 下载", hc.ProxyAddr)
+		step.Logf("下载网络：经系统代理 %s", hc.ProxyAddr)
+	} else {
+		step.Logf("下载网络：直连（如访问 GitHub 等外网缓慢，可在「系统设置 → 下载代理」中配置代理；本任务开始后修改代理设置不影响本任务）")
 	}
 	a := &artifacts{nomad: map[string]*release.Artifact{}, cni: map[string]*release.Artifact{}, docker: map[string][]*release.Artifact{},
 		dockerVersion: autoDocker(cl)}
@@ -411,7 +431,7 @@ func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.H
 				}
 				a.nomad[n.Arch] = art
 			}
-			if IsClient(m.Role) && memberConfig(m).CNI && a.cni[n.Arch] == nil {
+			if IsClient(m.Role) && cl.client(m).CNI && a.cni[n.Arch] == nil {
 				if cl.Settings.CNIVersion == "" {
 					return conflict("no_cni_version", "节点启用了 CNI，但集群未选择 CNI 版本")
 				}
@@ -426,7 +446,11 @@ func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.H
 					step.Logf("%s：%v，跳过自动安装 Docker", n.Name, err)
 					continue
 				}
-				arts, err := s.fetchDocker(ctx, step, hc, n, a.dockerVersion)
+				ver, err := s.resolveDockerVersion(ctx, step, hc, n, a.dockerVersion)
+				if err != nil {
+					return err
+				}
+				arts, err := s.fetchDocker(ctx, step, hc, n, ver)
 				if err != nil {
 					return err
 				}
@@ -698,7 +722,7 @@ func (s *Service) installNode(ctx context.Context, t *ops.Task, gi *genInput, m 
 	if err := s.installBinary(ctx, t, nc, art); err != nil {
 		return err
 	}
-	mc := memberConfig(m)
+	mc := gi.cl.client(m)
 	if IsClient(m.Role) && mc.CNI {
 		if err := s.installCNI(ctx, t, nc, arts.cni[nc.Node.Arch]); err != nil {
 			return err
@@ -710,7 +734,7 @@ func (s *Service) installNode(ctx context.Context, t *ops.Task, gi *genInput, m 
 		if err != nil {
 			return err
 		}
-		if err := s.installDockerOn(ctx, t, nc, d, arts, artsVersion(arts), s.Proxy.UseByDefault(ctx, netx.SettingUseForDockerInstall)); err != nil {
+		if err := s.installDockerOn(ctx, t, nc, d, arts, artsVersion(arts), s.dockerInstallUsesProxy(ctx)); err != nil {
 			return fmt.Errorf("自动安装 Docker 失败：%w", err)
 		}
 	}

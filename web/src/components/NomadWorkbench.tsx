@@ -8,6 +8,7 @@ import { Badge, Button, Card, EmptyState, ErrorAlert, Input, Modal, SectionTabs,
 import { useToast } from './Toast';
 import { useConfirm } from './ConfirmDialog';
 import { CodeEditor } from './CodeEditor';
+import { NomadClientDetailDrawer } from './NomadClientDetailDrawer';
 
 const VALID_SUB_TABS = new Set(['clients', 'servers', 'topology', 'storage', 'variables', 'evaluations']);
 const NAMESPACE_SCOPED_TABS = new Set(['storage', 'variables', 'evaluations']);
@@ -36,6 +37,7 @@ export function NomadWorkbench({
   const [searchRes, setSearchRes] = useState<any>(null);
 
   const [clients, setClients] = useState<any[]>([]);
+  const [clientDetailId, setClientDetailId] = useState('');
   const [servers, setServers] = useState<any[]>([]);
   const [topology, setTopology] = useState<any>(null);
   const [volumes, setVolumes] = useState<any[]>([]);
@@ -220,7 +222,14 @@ export function NomadWorkbench({
                 >
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">{c.name}</span>
+                      <button
+                        type="button"
+                        className="font-semibold text-sm text-indigo-700 hover:underline dark:text-indigo-300"
+                        title={tr('查看节点详情（Meta、驱动、资源）', 'View node details (meta, drivers, resources)')}
+                        onClick={() => setClientDetailId(c.id)}
+                      >
+                        {c.name}
+                      </button>
                       <span className="font-mono text-slate-500">({(c.id || '').slice(0, 8)})</span>
                     </div>
                     <div className="text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-2">
@@ -285,6 +294,10 @@ export function NomadWorkbench({
             </div>
           )}
         </Card>
+      )}
+
+      {clientDetailId && (
+        <NomadClientDetailDrawer clusterId={clusterId} nodeId={clientDetailId} onClose={() => setClientDetailId('')} />
       )}
 
       {subTab === 'servers' && (() => {

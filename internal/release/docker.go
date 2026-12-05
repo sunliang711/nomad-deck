@@ -562,7 +562,7 @@ func (d *Docker) fetchPackage(ctx context.Context, client *http.Client, ix *Dock
 	}
 	logf(log, "下载 %s\n", file)
 	dst := filepath.Join(dir, file)
-	if err := download(ctx, client, ix.repoURL+"/"+p.Filename, dst, p.SHA256); err != nil {
+	if err := download(ctx, client, ix.repoURL+"/"+p.Filename, dst, p.SHA256, log); err != nil {
 		return nil, err
 	}
 	logf(log, "%s 的 SHA256 与签名索引一致\n", file)

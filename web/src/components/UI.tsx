@@ -110,6 +110,7 @@ const statusLabelsZh: Record<string, string> = {
   timeout: '已超时', failed: '失败', failure: '失败', offline: '离线', unreachable: '无法连接',
   fail: '异常', rolled_back: '已回退', anomaly: '异常', timed_out: '已超时', cancelled: '已取消', idle: '空闲', disabled: '已停用',
   inactive: '未运行', interrupted: '已中断', sync: '同步', async: '异步', applied: '已应用', draft: '草稿', drifted: '已漂移', skipped: '已跳过',
+  dead: '已结束', paused: '已暂停', blocked: '受阻', lost: '失联', evicted: '已驱逐', canceled: '已取消', synced: '已同步',
 };
 
 const statusLabelsEn: Record<string, string> = {
@@ -122,6 +123,7 @@ const statusLabelsEn: Record<string, string> = {
   timeout: 'Timed Out', failed: 'Failed', failure: 'Failure', offline: 'Offline', unreachable: 'Unreachable',
   fail: 'Error', rolled_back: 'Rolled Back', anomaly: 'Anomaly', timed_out: 'Timed Out', cancelled: 'Cancelled', idle: 'Idle', disabled: 'Disabled',
   inactive: 'Inactive', interrupted: 'Interrupted', sync: 'Sync', async: 'Async', applied: 'Applied', draft: 'Draft', drifted: 'Drifted', skipped: 'Skipped',
+  dead: 'Finished', paused: 'Paused', blocked: 'Blocked', lost: 'Lost', evicted: 'Evicted', canceled: 'Cancelled', synced: 'Synced',
 };
 
 const toneMap: Record<Tone, string> = {
@@ -140,6 +142,12 @@ export function Badge({ tone = 'neutral', children }: { tone?: Tone; children: R
       {children}
     </span>
   );
+}
+
+// statusLabelOf 返回状态值的本地化文字（未知状态原样返回）。
+export function statusLabelOf(value: string, locale: string): string {
+  const labels = locale === 'en' ? statusLabelsEn : statusLabelsZh;
+  return labels[(value || '').toLowerCase()] || value;
 }
 
 export function StatusBadge({ value, label }: { value?: string; label?: string }) {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { deploymentDescription, deploymentNeedsPromotion } from '../lib/deployment';
 import {
   ArrowLeft,
   ChevronRight,
@@ -33,6 +34,7 @@ import {
   Select,
   StatusBadge,
   TermLabel,
+  statusLabelOf,
 } from './UI';
 import { Drawer } from './Drawer';
 import { TerminalModal } from './TerminalModal';
@@ -649,10 +651,11 @@ export function JobRuntimePanel({
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">{d.ID.slice(0, 8)}</span>
                       <StatusBadge value={d.Status} />
-                      <span className="text-slate-600 dark:text-slate-300">{d.StatusDescription || '-'}</span>
+                      <span className="text-slate-600 dark:text-slate-300">{deploymentDescription(d.StatusDescription, tr) || '-'}</span>
                     </div>
-                    {isAdmin && d.Status === 'running' && (
+                    {isAdmin && (d.Status === 'running' || d.Status === 'paused') && (
                       <div className="flex flex-wrap gap-1.5">
+                        {d.Status === 'running' && deploymentNeedsPromotion(d) && (
                         <Button
                           size="sm"
                           variant="primary"
@@ -667,6 +670,8 @@ export function JobRuntimePanel({
                         >
                           Promote
                         </Button>
+                        )}
+                        {d.Status === 'running' && (
                         <Button
                           size="sm"
                           onClick={() =>
@@ -680,6 +685,8 @@ export function JobRuntimePanel({
                         >
                           Pause
                         </Button>
+                        )}
+                        {d.Status === 'paused' && (
                         <Button
                           size="sm"
                           onClick={() =>
@@ -693,6 +700,7 @@ export function JobRuntimePanel({
                         >
                           Resume
                         </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="danger-outline"
@@ -854,7 +862,7 @@ export function JobRuntimePanel({
                                 <StatusBadge value={a.ClientStatus} />
                                 {taskEntries.map(([tName, st]) => (
                                   <Badge key={tName} tone={st?.State === 'running' ? 'green' : st?.Failed ? 'red' : 'neutral'}>
-                                    {tName}: {st?.State || '-'}
+                                    {tName}: {st?.State ? statusLabelOf(st.State, locale) : '-'}
                                   </Badge>
                                 ))}
                               </div>

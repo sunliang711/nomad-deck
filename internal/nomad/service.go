@@ -60,15 +60,15 @@ type Service struct {
 
 // Settings stored in clusters.config_json for Nomad clusters.
 type Settings struct {
-	HTTPPort          int        `json:"http_port"`
-	RPCPort           int        `json:"rpc_port"`
-	SerfPort          int        `json:"serf_port"`
+	HTTPPort          int               `json:"http_port"`
+	RPCPort           int               `json:"rpc_port"`
+	SerfPort          int               `json:"serf_port"`
 	AllowInsecureHTTP bool              `json:"allow_insecure_http"`
 	VerifyHTTPSClient bool              `json:"verify_https_client"`
 	DisableTelemetry  bool              `json:"disable_telemetry"`
 	Telemetry         TelemetrySettings `json:"telemetry,omitempty"`
 	UI                UISettings        `json:"ui"`
-	JobGCThreshold    string     `json:"job_gc_threshold,omitempty"`
+	JobGCThreshold    string            `json:"job_gc_threshold,omitempty"`
 	// ExecEnabled allows interactive terminals and job actions (default on).
 	ExecEnabled *bool  `json:"exec_enabled,omitempty"`
 	CNIVersion  string `json:"cni_version,omitempty"`
@@ -86,6 +86,10 @@ type Settings struct {
 	// for Client nodes (overridable per node). PreferredAddressFamily defaults to "ipv4".
 	ClientNetworkInterface       string `json:"client_network_interface,omitempty"`
 	ClientPreferredAddressFamily string `json:"client_preferred_address_family,omitempty"`
+	// ClientDefaults are the client settings every client member inherits
+	// unless it overrides a group (MemberConfig.Overrides). Meta keys, Host
+	// Volumes and Host Networks of a member are merged over these.
+	ClientDefaults *ClientSettings `json:"client_defaults,omitempty"`
 }
 
 func (s *Settings) defaults() {
@@ -113,10 +117,10 @@ type ClientSettings struct {
 	NetworkInterface       string            `json:"network_interface,omitempty"`
 	PreferredAddressFamily string            `json:"preferred_address_family,omitempty"`
 	Docker                 DockerDriver      `json:"docker"`
-	RawExec      bool              `json:"raw_exec"`
-	Denylist     []string          `json:"driver_denylist,omitempty"`
-	CNI          bool              `json:"cni"`
-	ArtifactProxy *PullProxy       `json:"artifact_proxy,omitempty"`
+	RawExec                bool              `json:"raw_exec"`
+	Denylist               []string          `json:"driver_denylist,omitempty"`
+	CNI                    bool              `json:"cni"`
+	ArtifactProxy          *PullProxy        `json:"artifact_proxy,omitempty"`
 	// CPUTotalCompute overrides the fingerprinted CPU capacity (MHz) on
 	// hosts where Nomad cannot detect the CPU frequency.
 	CPUTotalCompute int `json:"cpu_total_compute,omitempty"`
@@ -131,6 +135,9 @@ type MemberConfig struct {
 	ClientNodeID string `json:"client_node_id,omitempty"`
 	// CustomHCL holds optional node-scoped custom Nomad HCL (95-node-custom.hcl).
 	CustomHCL string `json:"custom_hcl,omitempty"`
+	// Overrides lists the client setting groups this member sets itself;
+	// every other group takes the cluster default.
+	Overrides []string `json:"overrides,omitempty"`
 	ClientSettings
 }
 
@@ -231,25 +238,25 @@ func setMemberConfig(m *db.ClusterNode, mc MemberConfig) {
 
 // CreateInput creates a Nomad cluster.
 type CreateInput struct {
-	Name              string                `json:"name"`
-	Mode              string                `json:"mode"`
-	Region            string                `json:"region"`
-	Datacenter        string                `json:"datacenter"`
-	PublicAPIURL      string                `json:"public_api_url"`
-	AllowInsecureHTTP bool                  `json:"allow_insecure_http"`
-	VerifyHTTPSClient bool                  `json:"verify_https_client"`
-	DisableTelemetry  bool                  `json:"disable_telemetry"`
-	Telemetry         *TelemetrySettings    `json:"telemetry"`
-	JobGCThreshold    string                `json:"job_gc_threshold"`
-	HTTPPort          int                   `json:"http_port"`
-	RPCPort           int                   `json:"rpc_port"`
-	SerfPort          int                   `json:"serf_port"`
+	Name                         string                `json:"name"`
+	Mode                         string                `json:"mode"`
+	Region                       string                `json:"region"`
+	Datacenter                   string                `json:"datacenter"`
+	PublicAPIURL                 string                `json:"public_api_url"`
+	AllowInsecureHTTP            bool                  `json:"allow_insecure_http"`
+	VerifyHTTPSClient            bool                  `json:"verify_https_client"`
+	DisableTelemetry             bool                  `json:"disable_telemetry"`
+	Telemetry                    *TelemetrySettings    `json:"telemetry"`
+	JobGCThreshold               string                `json:"job_gc_threshold"`
+	HTTPPort                     int                   `json:"http_port"`
+	RPCPort                      int                   `json:"rpc_port"`
+	SerfPort                     int                   `json:"serf_port"`
 	CNIVersion                   string                `json:"cni_version"`
 	CustomHCL                    string                `json:"custom_hcl"`
 	ClientNetworkInterface       string                `json:"client_network_interface"`
 	ClientPreferredAddressFamily string                `json:"client_preferred_address_family"`
 	ClientDefaults               ClientSettings        `json:"client_defaults"`
-	Nodes             []cluster.MemberInput `json:"nodes"`
+	Nodes                        []cluster.MemberInput `json:"nodes"`
 }
 
 func validPort(p int) bool { return p == 0 || (p > 0 && p < 65536) }
@@ -534,7 +541,7 @@ func (s *Service) CreateCluster(ctx context.Context, actor audit.Actor, in Creat
 		return nil, err
 	}
 	in.CustomHCL = strings.TrimSpace(in.CustomHCL)
-	if err := ValidateCustomHCL("90-cluster-custom.hcl", in.CustomHCL); err != nil {
+	if err := ValidateClusterCustomHCL(in.CustomHCL); err != nil {
 		return nil, err
 	}
 	if in.ClientDefaults.CNI && in.CNIVersion == "" {
@@ -544,6 +551,8 @@ func (s *Service) CreateCluster(ctx context.Context, actor audit.Actor, in Creat
 		VerifyHTTPSClient: in.VerifyHTTPSClient, DisableTelemetry: in.DisableTelemetry, JobGCThreshold: in.JobGCThreshold,
 		CNIVersion: in.CNIVersion, CustomHCL: in.CustomHCL,
 		ClientNetworkInterface: in.ClientNetworkInterface, ClientPreferredAddressFamily: in.ClientPreferredAddressFamily}
+	defaults := stripClientDefaults(in.ClientDefaults)
+	st.ClientDefaults = &defaults
 	if in.Telemetry != nil {
 		st.Telemetry = *in.Telemetry
 		if in.Telemetry.PrometheusMetrics != nil && in.Telemetry.PublishAllocationMetrics != nil && in.Telemetry.PublishNodeMetrics != nil {
@@ -601,7 +610,7 @@ func (s *Service) CreateCluster(ctx context.Context, actor audit.Actor, in Creat
 				return badRequest("主机重复")
 			}
 			seen[mi.NodeID] = true
-			if _, err := s.insertMember(ctx, tx, c, st, mi, in.ClientDefaults, now); err != nil {
+			if _, err := s.insertMember(ctx, tx, c, st, mi, now); err != nil {
 				return err
 			}
 		}
@@ -627,8 +636,10 @@ func contains(xs []string, x string) bool {
 
 func nodeName(hostName string) string { return reNodeName.ReplaceAllString(hostName, "-") }
 
+// insertMember adds a host to a cluster. A new member owns no client
+// settings: it inherits the cluster client defaults.
 func (s *Service) insertMember(ctx context.Context, tx *sql.Tx, c *db.Cluster, st Settings, mi cluster.MemberInput,
-	defaults ClientSettings, now time.Time) (*db.ClusterNode, error) {
+	now time.Time) (*db.ClusterNode, error) {
 	n, err := db.GetNode(ctx, tx, mi.NodeID)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, badRequest("主机 %s 不存在", mi.NodeID)
@@ -649,9 +660,6 @@ func (s *Service) insertMember(ctx context.Context, tx *sql.Tx, c *db.Cluster, s
 	m := &db.ClusterNode{ID: db.NewID(), ClusterID: c.ID, ClusterType: "nomad", NodeID: n.ID, Role: mi.Role,
 		AdvertiseAddr: adv, APIAddr: APIAddr(adv, st.HTTPPort, c.TLSEnabled), CreatedAt: now, UpdatedAt: now}
 	mc := MemberConfig{NodeName: nodeName(n.Name)}
-	if IsClient(mi.Role) {
-		mc.ClientSettings = defaults
-	}
 	setMemberConfig(m, mc)
 	if err := db.InsertClusterNode(ctx, tx, m); err != nil {
 		if errors.Is(err, db.ErrUnique) {
@@ -677,7 +685,7 @@ func (s *Service) AddMembers(ctx context.Context, actor audit.Actor, clusterID s
 			if cl.Mode == "single" {
 				return conflict("single_mode", "单机模式集群只能有一台主机")
 			}
-			if _, err := s.insertMember(ctx, tx, cl.Cluster, cl.Settings, mi, ClientSettings{}, now); err != nil {
+			if _, err := s.insertMember(ctx, tx, cl.Cluster, cl.Settings, mi, now); err != nil {
 				return err
 			}
 		}

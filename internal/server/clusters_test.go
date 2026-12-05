@@ -135,8 +135,12 @@ func TestNomadClusterAPI(t *testing.T) {
 		if m["api_addr"] != "https://"+m["host"].(string)+":4646" {
 			t.Fatalf("api addr: %v", m)
 		}
-		if (m["role"] == "server") == (cfg["raw_exec"] == true) {
+		eff, _ := m["effective_client"].(map[string]any)
+		if (m["role"] == "server") == (eff["raw_exec"] == true) {
 			t.Fatalf("client defaults apply to clients only: %v", m)
+		}
+		if ov, ok := cfg["overrides"].([]any); ok && len(ov) != 0 {
+			t.Fatalf("new members inherit every group: %v", m)
 		}
 	}
 	// A host can be in one Nomad and one Vault cluster, but not two Nomad clusters.
@@ -208,8 +212,9 @@ func TestNomadGovernanceDockerIntegrationAPI(t *testing.T) {
 		errCode(b) != "node_not_probed" {
 		t.Fatalf("docker install on an unprobed host: %d %v", code, b)
 	}
-	if code, b := root.do("PUT", "/api/v1/clusters/"+nid+"/docker/defaults", map[string]any{"auto_install": true}, nil); code != 400 {
-		t.Fatalf("auto install without a version: %d %v", code, b)
+	// Auto install without a version installs the newest version.
+	if code, b := root.do("PUT", "/api/v1/clusters/"+nid+"/docker/defaults", map[string]any{"auto_install": true, "version": "latest"}, nil); code != 204 {
+		t.Fatalf("auto install with latest: %d %v", code, b)
 	}
 	if code, b := root.do("PUT", "/api/v1/clusters/"+nid+"/docker/defaults", map[string]any{"version": "27.3.1", "auto_install": true,
 		"pull_proxy": map[string]any{"mode": "custom", "url": "http://proxy:3128", "username": "u"}, "pull_proxy_password": "p"}, nil); code != 204 {

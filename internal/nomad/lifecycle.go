@@ -294,17 +294,10 @@ func (s *Service) NodeJoin(ctx context.Context, actor audit.Actor, clusterID, no
 		cl.Settings.UseProxy = &v
 		_ = s.saveSettings(ctx, cl)
 	}
-	defaults := ClientSettings{}
-	for _, m := range clients(mustMembers(ctx, s, clusterID)) {
-		defaults = memberConfig(m).ClientSettings // new clients inherit the settings of an existing client
-		defaults.HostVolumes = nil
-		defaults.ArtifactProxy = nil
-		break
-	}
 	var m *db.ClusterNode
 	if err := s.DB.WithTx(ctx, func(tx *sql.Tx) error {
 		m, err = s.insertMember(ctx, tx, cl.Cluster, cl.Settings, cluster.MemberInput{NodeID: nodeID, AdvertiseAddr: in.AdvertiseAddr,
-			Role: in.Role}, defaults, s.DB.Now())
+			Role: in.Role}, s.DB.Now())
 		return err
 	}); err != nil {
 		return nil, err
@@ -766,12 +759,15 @@ func (s *Service) NodeService(ctx context.Context, actor audit.Actor, clusterID,
 // NodeConfigInput updates the managed client configuration of a member.
 type NodeConfigInput struct {
 	ClientSettings
-	ArtifactProxyPassword *string  `json:"artifact_proxy_password"`
-	ExtraSANs             []string `json:"extra_sans"`
-	CustomHCL             *string  `json:"custom_hcl"`
-	ReinstallCNI          bool     `json:"reinstall_cni"`
-	UseProxy              *bool    `json:"use_proxy"`
-	ConfirmSingle         bool     `json:"confirm_single_node"`
+	// Overrides lists the client setting groups the node sets itself (nil
+	// keeps the current list). Fields of other groups are ignored.
+	Overrides             *[]string `json:"overrides"`
+	ArtifactProxyPassword *string   `json:"artifact_proxy_password"`
+	ExtraSANs             []string  `json:"extra_sans"`
+	CustomHCL             *string   `json:"custom_hcl"`
+	ReinstallCNI          bool      `json:"reinstall_cni"`
+	UseProxy              *bool     `json:"use_proxy"`
+	ConfirmSingle         bool      `json:"confirm_single_node"`
 }
 
 // UpdateNodeConfig stores a member's managed configuration and, when the
@@ -807,9 +803,6 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 			return nil, err
 		}
 	}
-	if in.CNI && cl.Settings.CNIVersion == "" {
-		return nil, badRequest("集群未选择 CNI 版本，不能启用 CNI")
-	}
 	if in.UseProxy != nil && *in.UseProxy {
 		configured, err := s.Proxy.Configured(ctx)
 		if err != nil {
@@ -821,7 +814,26 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 	}
 	old := memberConfig(m)
 	next := old
-	next.ClientSettings, next.ExtraSANs = in.ClientSettings, in.ExtraSANs
+	next.ExtraSANs = in.ExtraSANs
+	if cl.Settings.ClientDefaults != nil && IsClient(m.Role) {
+		ov := old.Overrides
+		if in.Overrides != nil {
+			if ov, err = normalizeOverrides(*in.Overrides); err != nil {
+				return nil, err
+			}
+		}
+		next.Overrides = ov
+		next.ClientSettings = ownClientSettings(*cl.Settings.ClientDefaults, in.ClientSettings, ov)
+	} else {
+		next.ClientSettings = in.ClientSettings
+		if !IsClient(m.Role) {
+			next.Overrides = nil
+		}
+	}
+	oldEff, newEff := EffectiveClient(cl.Settings, old), EffectiveClient(cl.Settings, next)
+	if IsClient(m.Role) && newEff.CNI && cl.Settings.CNIVersion == "" {
+		return nil, badRequest("集群未选择 CNI 版本，不能启用 CNI")
+	}
 	if IsClient(m.Role) {
 		p, err := s.prepareArtifactProxyInput(ctx, in.ClientSettings.ArtifactProxy, old.ArtifactProxy, in.ArtifactProxyPassword, db.NodeArtifactProxyAAD(m.ID))
 		if err != nil {
@@ -854,7 +866,7 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 		setMemberConfig(m, old)
 	}
 	var hc *cluster.HTTPClient
-	if in.CNI && (!old.CNI || in.ReinstallCNI) {
+	if IsClient(m.Role) && newEff.CNI && (!oldEff.CNI || in.ReinstallCNI) {
 		if hc, err = cluster.NewHTTPClient(ctx, s.Proxy, in.UseProxy); err != nil {
 			return nil, err
 		}
@@ -905,8 +917,8 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 					return err
 				}
 			}
-			if len(next.HostVolumes) > 0 {
-				if _, err := nc.Run(ctx, HostVolumeScript(next.HostVolumes)); err != nil {
+			if vols := EffectiveClient(cl.Settings, next).HostVolumes; len(vols) > 0 {
+				if _, err := nc.Run(ctx, HostVolumeScript(vols)); err != nil {
 					return err
 				}
 			}
@@ -978,7 +990,7 @@ func (s *Service) AddHostVolume(ctx context.Context, actor audit.Actor, clusterI
 		if !IsClient(m.Role) {
 			return nil, badRequest("节点 %s 为纯 Server 节点，不支持配置 Host Volume", m.NodeName)
 		}
-		if hasHostVolume(memberConfig(m).HostVolumes, in.Volume.Name) {
+		if hasHostVolume(cl.client(m).HostVolumes, in.Volume.Name) {
 			return nil, conflict("host_volume_exists", "节点 %s 已配置同名 Host Volume %q", m.NodeName, in.Volume.Name)
 		}
 		if m.InstallState == "installed" {
@@ -1070,7 +1082,7 @@ func (s *Service) AddHostVolume(ctx context.Context, actor audit.Actor, clusterI
 
 func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *nomadCluster, members []*db.ClusterNode, m *db.ClusterNode, vol HostVolume, confirmSingle bool) (err error) {
 	old := memberConfig(m)
-	if hasHostVolume(old.HostVolumes, vol.Name) {
+	if hasHostVolume(cl.client(m).HostVolumes, vol.Name) {
 		return conflict("host_volume_exists", "节点 %s 已配置同名 Host Volume %q", m.NodeName, vol.Name)
 	}
 	next := old
@@ -1106,20 +1118,21 @@ func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *no
 
 // SettingsInput updates cluster-level settings.
 type SettingsInput struct {
-	PublicAPIURL          *string            `json:"public_api_url"`
-	UI                    *UISettings        `json:"ui"`
-	DisableTelemetry      *bool              `json:"disable_telemetry"`
-	Telemetry             *TelemetrySettings `json:"telemetry"`
-	JobGCThreshold        *string            `json:"job_gc_threshold"`
-	ExecEnabled           *bool              `json:"exec_enabled"`
-	CNIVersion            *string            `json:"cni_version"`
-	ArtifactProxy         *PullProxy         `json:"artifact_proxy"`
-	ArtifactProxyPassword *string            `json:"artifact_proxy_password"`
+	PublicAPIURL                 *string            `json:"public_api_url"`
+	UI                           *UISettings        `json:"ui"`
+	DisableTelemetry             *bool              `json:"disable_telemetry"`
+	Telemetry                    *TelemetrySettings `json:"telemetry"`
+	JobGCThreshold               *string            `json:"job_gc_threshold"`
+	ExecEnabled                  *bool              `json:"exec_enabled"`
+	CNIVersion                   *string            `json:"cni_version"`
+	ArtifactProxy                *PullProxy         `json:"artifact_proxy"`
+	ArtifactProxyPassword        *string            `json:"artifact_proxy_password"`
 	CustomHCL                    *string            `json:"custom_hcl"`
 	ClientNetworkInterface       *string            `json:"client_network_interface"`
 	ClientPreferredAddressFamily *string            `json:"client_preferred_address_family"`
 	UseProxy                     *bool              `json:"use_proxy"`
-	ConfirmSingle         bool               `json:"confirm_single_node"`
+	ConfirmSingle                bool               `json:"confirm_single_node"`
+	ClientDefaults               *ClientSettings    `json:"client_defaults"`
 }
 
 // UpdateSettings stores cluster settings. Settings rendered into node
@@ -1189,7 +1202,7 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 	if in.CustomHCL != nil {
 		trimmed := strings.TrimSpace(*in.CustomHCL)
 		if trimmed != cl.Settings.CustomHCL {
-			if err := ValidateCustomHCL("90-cluster-custom.hcl", trimmed); err != nil {
+			if err := ValidateClusterCustomHCL(trimmed); err != nil {
 				return nil, err
 			}
 			cl.Settings.CustomHCL, rollout = trimmed, true
@@ -1215,15 +1228,40 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 	}
 	if in.CNIVersion != nil && *in.CNIVersion != cl.Settings.CNIVersion {
 		if *in.CNIVersion == "" {
-			if needsCNI(members) {
+			if needsCNI(cl, members) {
 				return nil, badRequest("仍有 Client 节点启用了 CNI，请先关闭节点 CNI 后再清空集群 CNI 版本")
 			}
 		} else if !contains(s.Releases.CNI(ctx).Versions(), *in.CNIVersion) {
 			return nil, badRequest("CNI 版本 %s 没有登记的 SHA256", *in.CNIVersion)
 		}
 		cl.Settings.CNIVersion = *in.CNIVersion
-		if *in.CNIVersion != "" && needsCNI(members) {
+		if *in.CNIVersion != "" && needsCNI(cl, members) {
 			cniChanged, rollout = true, true
+		}
+	}
+	if in.ClientDefaults != nil {
+		d := stripClientDefaults(*in.ClientDefaults)
+		if err := validateClient(&d); err != nil {
+			return nil, err
+		}
+		if d.CNI && cl.Settings.CNIVersion == "" {
+			return nil, badRequest("集群未选择 CNI 版本，不能在 Client 默认配置中启用 CNI")
+		}
+		var prev ClientSettings
+		if cl.Settings.ClientDefaults != nil {
+			prev = *cl.Settings.ClientDefaults
+		}
+		if !reflect.DeepEqual(prev, d) {
+			before := map[string]bool{}
+			for _, m := range clients(members) {
+				before[m.ID] = cl.client(m).CNI
+			}
+			cl.Settings.ClientDefaults, rollout = &d, true
+			for _, m := range clients(members) {
+				if cl.client(m).CNI && !before[m.ID] {
+					cniChanged = true
+				}
+			}
 		}
 	}
 	if in.ArtifactProxy != nil {
@@ -1294,9 +1332,16 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 				return err
 			}
 			return s.rolling(ctx, t, cl, "下发集群配置", in.ConfirmSingle, func(nc *cluster.NodeCtx, m *db.ClusterNode, _ []*db.ClusterNode) error {
-				if arts != nil && IsClient(m.Role) && memberConfig(m).CNI && arts.cni[nc.Node.Arch] != nil {
+				if arts != nil && IsClient(m.Role) && cl.client(m).CNI && arts.cni[nc.Node.Arch] != nil {
 					if err := s.installCNI(ctx, t, nc, arts.cni[nc.Node.Arch]); err != nil {
 						return err
+					}
+				}
+				if IsClient(m.Role) {
+					if vols := cl.client(m).HostVolumes; len(vols) > 0 {
+						if _, err := nc.Run(ctx, HostVolumeScript(vols)); err != nil {
+							return err
+						}
 					}
 				}
 				return s.applyAndVerify(ctx, cl, nc, gi, m)

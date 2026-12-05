@@ -173,6 +173,14 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		DataDir: cfg.DataDir, Log: log}
 	nomadSvc := &nomad.Service{DB: d, Keys: keys, Audit: rec, Hosts: hostSvc, Ops: engine, Releases: releases, Proxy: proxy,
 		DataDir: cfg.DataDir, Log: log}
+	if err := nomadSvc.MigrateClientDefaults(ctx); err != nil {
+		log.Error("migrate nomad client defaults", "err", err)
+	}
+	migrateClientDefaults := func() {
+		if err := nomadSvc.MigrateClientDefaults(context.Background()); err != nil {
+			log.Error("migrate nomad client defaults", "err", err)
+		}
+	}
 	integrations := &integration.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Vault: vaultSvc, Log: log}
 	integrations.Wire()
 	jobSvc := &jobs.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Log: log,
@@ -187,7 +195,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	workloads := &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations}
 	mig := &migration.Service{Workloads: workloads, DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log,
 		Idle: sched.Idle, ExtraBusy: rotSvc.IsRunning,
-		AfterImport:   []func(){authSvc.Revocations.RevokeAll, pool.Close, resched},
+		AfterImport:   []func(){authSvc.Revocations.RevokeAll, pool.Close, resched, migrateClientDefaults},
 		AfterActivate: []func(){resched}}
 	mig.CleanupTempImports()
 	backupSvc := &backup.Service{DB: d, Keys: keys, Audit: rec, Migration: mig, Drivers: drivers, Notify: notifyDisp, DataDir: cfg.DataDir, Log: log}

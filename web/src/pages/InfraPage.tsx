@@ -17,6 +17,7 @@ import { CodeEditor } from '../components/CodeEditor';
 import { HostIdentityLink } from '../components/HostIdentityLink';
 import { HostFirewallTab } from '../components/HostFirewallTab';
 import { TerminalModal } from '../components/TerminalModal';
+import { HostBatchAddModal } from '../components/HostBatchAddModal';
 import {
   dockerModeLabelOf,
   dockerStatusLabelOf,
@@ -125,6 +126,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     notes: '',
   });
   const [oneTimePassword, setOneTimePassword] = useState('');
+  const [showBatchAdd, setShowBatchAdd] = useState(false);
   const [pushNode, setPushNode] = useState<any>(null);
   const [pushPassword, setPushPassword] = useState('');
   const [pushAndTest, setPushAndTest] = useState(true);
@@ -646,6 +648,18 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                 <Button disabled={metricsBusy || nodes.length === 0} onClick={() => void refreshAllMetrics()}>
                   <Activity className="h-4 w-4" />
                   <span>{metricsBusy ? tr('采集中...', 'Collecting...') : tr('采集实时负载', 'Refresh Metrics')}</span>
+                </Button>
+                <Button
+                  onClick={() => {
+                    if (keys.length === 0) {
+                      openAddNode();
+                      return;
+                    }
+                    setShowBatchAdd(true);
+                  }}
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{tr('批量添加', 'Add in Bulk')}</span>
                 </Button>
                 <Button variant="primary" onClick={openAddNode}>
                   <Plus className="h-4 w-4" />
@@ -1617,6 +1631,9 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       )}
 
       {/* Generate SSH key modal */}
+      {isAdmin && (
+        <HostBatchAddModal open={showBatchAdd} keys={keys} onClose={() => setShowBatchAdd(false)} onDone={() => load()} />
+      )}
       {isAdmin && terminalHost && (
         <TerminalModal
           open

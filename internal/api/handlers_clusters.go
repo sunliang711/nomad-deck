@@ -107,8 +107,11 @@ type memberView struct {
 	IsVoter          bool            `json:"is_voter"`
 	IsSealed         *bool           `json:"is_sealed"`
 	Config           json.RawMessage `json:"config"`
-	CertExpiresAt    any             `json:"cert_expires_at"`
-	LastSyncedAt     any             `json:"last_synced_at"`
+	// EffectiveClient is the client configuration a Nomad client member
+	// runs with (cluster defaults plus the member's overrides).
+	EffectiveClient json.RawMessage `json:"effective_client,omitempty"`
+	CertExpiresAt   any             `json:"cert_expires_at"`
+	LastSyncedAt    any             `json:"last_synced_at"`
 }
 
 func memberOf(m *db.ClusterNode) memberView {
@@ -215,8 +218,21 @@ func (a *API) getCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	members := []memberView{}
+	var nst nomad.Settings
+	if c.Type == "nomad" {
+		_ = json.Unmarshal([]byte(c.ConfigJSON), &nst)
+	}
 	for _, m := range ms {
-		members = append(members, memberOf(m))
+		v := memberOf(m)
+		if c.Type == "nomad" && nomad.IsClient(m.Role) {
+			var mc nomad.MemberConfig
+			_ = json.Unmarshal([]byte(m.NodeConfigJSON), &mc)
+			eff := nomad.EffectiveClient(nst, mc)
+			if b, err := json.Marshal(eff); err == nil {
+				v.EffectiveClient = sanitizeMemberConfig(string(b))
+			}
+		}
+		members = append(members, v)
 	}
 	resp := map[string]any{"cluster": clusterOf(c), "nodes": members}
 	if c.Type == "vault" {

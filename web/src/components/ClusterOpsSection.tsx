@@ -5,7 +5,7 @@ import { apiGet, fmtTime } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
-import { isTaskActiveStatus } from '../lib/actionLabels';
+import { formatActionLabel, isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
 import { Badge, Button, Card, ExternalUrlLink, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
@@ -114,6 +114,9 @@ export function ClusterOpsSection({
   const busyRef = useRef(false);
   const { tasks, openTask } = useOpsDrawer();
   const activeTask = tasks.find((task) => task.target_id === cluster.id && isTaskActiveStatus(task.status));
+  // 最近一次针对该集群的任务若失败，在页面上直接说明原因，避免用户误以为没发生过。
+  const lastTask = tasks.find((task) => task.target_id === cluster.id);
+  const lastFailed = !activeTask && lastTask && isTaskFailureStatus(lastTask.status) ? lastTask : null;
 
   const runBusy = async (key: string, fn: () => Promise<unknown> | void) => {
     if (busyRef.current || activeTask) return;
@@ -283,6 +286,23 @@ export function ClusterOpsSection({
           </span>
           <Button size="sm" onClick={() => openTask(activeTask.id)}>
             {tr('查看任务进度', 'View Progress')} <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
+      {lastFailed && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="font-semibold">
+              {tr(`上次操作「${formatActionLabel(lastFailed.action, locale)}」未成功`, `Last operation "${formatActionLabel(lastFailed.action, locale)}" did not succeed`)}
+            </div>
+            {lastFailed.error_message && <div className="break-words text-xs">{lastFailed.error_message}</div>}
+          </div>
+          <Button size="sm" onClick={() => openTask(lastFailed.id)}>
+            {tr('查看任务日志', 'View Task Log')} <ArrowRight className="h-3.5 w-3.5" />
           </Button>
         </div>
       )}

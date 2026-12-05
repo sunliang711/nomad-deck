@@ -119,7 +119,7 @@ func (c *CNI) Fetch(ctx context.Context, client *http.Client, version, arch stri
 	}
 	path := filepath.Join(dir, name)
 	logf(log, "下载 %s\n", name)
-	if err := download(ctx, client, strings.TrimRight(base, "/")+"/"+version+"/"+name, path, want); err != nil {
+	if err := download(ctx, client, strings.TrimRight(base, "/")+"/"+version+"/"+name, path, want, log); err != nil {
 		return nil, err
 	}
 	logf(log, "%s 的 SHA256 与固定摘要一致\n", name)

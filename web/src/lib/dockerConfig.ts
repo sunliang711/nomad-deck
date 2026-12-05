@@ -31,6 +31,8 @@ export interface DockerConfigDraft {
   pull_proxy_password_set: boolean;
   pull_proxy_no_proxy: string;
   extra_daemon_json: string;
+  // 仅单台主机：不使用集群模板的镜像加速源。
+  clear_registry_mirrors: boolean;
 }
 
 export interface ExtraDaemonJSONError {
@@ -57,8 +59,10 @@ function splitCSV(raw: string): string[] {
     .filter(Boolean);
 }
 
+// allowNull 用于单台主机：值为 null 表示移除从集群模板继承的同名字段。
 export function parseExtraDaemonJSON(
   raw: string,
+  opts?: { allowNull?: boolean },
 ): { ok: true; value: Record<string, unknown> } | { ok: false; error: ExtraDaemonJSONError } {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -81,7 +85,7 @@ export function parseExtraDaemonJSON(
     if (reserved.has(k)) {
       return { ok: false, error: { code: 'reserved_key', key: k } };
     }
-    if (v === null) {
+    if (v === null && !opts?.allowNull) {
       return { ok: false, error: { code: 'null_value', key: k } };
     }
   }
@@ -100,7 +104,7 @@ export function formatExtraDaemonJSONError(
     case 'empty_key':
       return tr('自定义 daemon.json 存在空键名或首尾空白键名。', 'Custom daemon.json contains an empty or whitespace-padded key.');
     case 'null_value':
-      return tr(`字段 "${error.key || ''}" 的值不能为 null。`, `Field "${error.key || ''}" cannot be null.`);
+      return tr(`字段 "${error.key || ''}" 的值不能为 null（只有单台主机可以用 null 移除继承自集群模板的字段）。`, `Field "${error.key || ''}" cannot be null (only a host can use null to remove an inherited field).`);
     case 'reserved_key':
       return tr(
         `字段 "${error.key || ''}" 由上方表单或平台统一托管，请勿在自定义 JSON 中重复设置。`,
@@ -137,6 +141,7 @@ export function emptyDockerConfigDraft(): DockerConfigDraft {
     pull_proxy_password_set: false,
     pull_proxy_no_proxy: '',
     extra_daemon_json: '',
+    clear_registry_mirrors: false,
   };
 }
 
@@ -158,12 +163,13 @@ export function dockerConfigDraftFrom(cfg: any, passwordSet = false): DockerConf
     pull_proxy_password_set: Boolean(passwordSet || pp?.password_set),
     pull_proxy_no_proxy: Array.isArray(pp?.no_proxy) ? pp.no_proxy.join(', ') : '',
     extra_daemon_json: extra,
+    clear_registry_mirrors: Boolean(c.clear_registry_mirrors),
   };
 }
 
 export function buildDockerConfigPayload(
   draft: DockerConfigDraft,
-  opts?: { includeDataRoot?: boolean; externalOnly?: boolean; clearPassword?: boolean },
+  opts?: { includeDataRoot?: boolean; externalOnly?: boolean; clearPassword?: boolean; host?: boolean },
 ) {
   const noProxy = splitCSV(draft.pull_proxy_no_proxy);
   let pull_proxy: any = null;
@@ -193,7 +199,8 @@ export function buildDockerConfigPayload(
   }
   if (!opts?.externalOnly) {
     const mirrors = splitCSV(draft.registry_mirrors);
-    if (mirrors.length > 0) payload.registry_mirrors = mirrors;
+    if (opts?.host && draft.clear_registry_mirrors) payload.clear_registry_mirrors = true;
+    else if (mirrors.length > 0) payload.registry_mirrors = mirrors;
     if (opts?.includeDataRoot && draft.data_root.trim()) {
       payload.data_root = draft.data_root.trim();
     }
@@ -204,7 +211,7 @@ export function buildDockerConfigPayload(
     if (draft.log_max_file.trim() && Number.isFinite(maxFile) && maxFile > 0) {
       payload.log_max_file = Math.floor(maxFile);
     }
-    const extraParsed = parseExtraDaemonJSON(draft.extra_daemon_json);
+    const extraParsed = parseExtraDaemonJSON(draft.extra_daemon_json, { allowNull: opts?.host });
     if (!extraParsed.ok) {
       throw new Error(formatExtraDaemonJSONError(extraParsed.error, (_zh, en) => en));
     }
@@ -253,10 +260,11 @@ export function buildDaemonJSONPreview(
     }
   }
 
-  const parsedExtra = parseExtraDaemonJSON(draft.extra_daemon_json);
+  const parsedExtra = parseExtraDaemonJSON(draft.extra_daemon_json, { allowNull: Boolean(opts?.clusterDefaults) });
   if (parsedExtra.ok) {
     for (const [k, v] of Object.entries(parsedExtra.value)) {
-      merged[k] = v;
+      if (v === null) delete merged[k];
+      else merged[k] = v;
     }
   }
 
@@ -276,7 +284,9 @@ export function buildDaemonJSONPreview(
   };
 
   const draftMirrors = splitCSV(draft.registry_mirrors);
-  const mirrors = draftMirrors.length > 0
+  const mirrors = draft.clear_registry_mirrors
+    ? []
+    : draftMirrors.length > 0
     ? draftMirrors
     : Array.isArray(defaults.registry_mirrors) && defaults.registry_mirrors.length > 0
       ? defaults.registry_mirrors

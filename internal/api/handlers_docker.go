@@ -123,6 +123,49 @@ func (a *API) putDockerDefaults(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *API) clusterDockerStatus(w http.ResponseWriter, r *http.Request) {
+	c, ok := a.nomadCluster(w, r)
+	if !ok {
+		return
+	}
+	hosts, err := a.Nomad.ClusterDockerStatus(r.Context(), c.ID)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hosts": hosts})
+}
+
+func (a *API) clusterDockerApply(w http.ResponseWriter, r *http.Request) {
+	var in nomad.ApplyClusterDockerInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	c, ok := a.nomadCluster(w, r)
+	if !ok {
+		return
+	}
+	t, err := a.Nomad.ApplyClusterDockerConfig(r.Context(), a.actor(r), c.ID, in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	taskResponse(w, t)
+}
+
+func (a *API) dockerInstallBatch(w http.ResponseWriter, r *http.Request) {
+	var in nomad.BatchInstallInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	res, err := a.Nomad.InstallDockerBatch(r.Context(), a.actor(r), in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": res})
+}
+
 func (a *API) inspectDocker(w http.ResponseWriter, r *http.Request) {
 	v, err := a.Nomad.InspectDocker(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {

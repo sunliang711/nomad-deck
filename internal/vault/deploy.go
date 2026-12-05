@@ -385,6 +385,7 @@ func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *httpClien
 	if hc.useProxy {
 		step.Logf("经系统代理 %s 下载", hc.proxyAddr)
 	}
+	defer step.Interruptible()()
 	arts := map[string]*release.Artifact{}
 	for _, m := range members {
 		n, err := db.GetNode(ctx, s.DB.Reader, m.NodeID)

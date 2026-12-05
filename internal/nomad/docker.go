@@ -52,14 +52,16 @@ type PullProxy struct {
 // (clusters.config_json.docker_defaults) or a host's overrides
 // (nodes.docker_config_json). Zero fields inherit.
 type DockerConfig struct {
-	Version         string         `json:"version,omitempty"`
-	AutoInstall     bool           `json:"auto_install,omitempty"`
-	RegistryMirrors []string       `json:"registry_mirrors,omitempty"`
-	DataRoot        string         `json:"data_root,omitempty"`
-	LogMaxSize      string         `json:"log_max_size,omitempty"`
-	LogMaxFile      int            `json:"log_max_file,omitempty"`
-	PullProxy       *PullProxy     `json:"pull_proxy,omitempty"`
-	ExtraDaemonJSON map[string]any `json:"extra_daemon_json,omitempty"`
+	Version         string   `json:"version,omitempty"`
+	AutoInstall     bool     `json:"auto_install,omitempty"`
+	RegistryMirrors []string `json:"registry_mirrors,omitempty"`
+	// ClearRegistryMirrors (host only) removes the cluster registry mirrors.
+	ClearRegistryMirrors bool           `json:"clear_registry_mirrors,omitempty"`
+	DataRoot             string         `json:"data_root,omitempty"`
+	LogMaxSize           string         `json:"log_max_size,omitempty"`
+	LogMaxFile           int            `json:"log_max_file,omitempty"`
+	PullProxy            *PullProxy     `json:"pull_proxy,omitempty"`
+	ExtraDaemonJSON      map[string]any `json:"extra_daemon_json,omitempty"`
 }
 
 var reservedDaemonJSONKeys = map[string]bool{
@@ -98,8 +100,19 @@ func validDockerVersion(v string) error {
 	return nil
 }
 
-// validate checks a configuration (custom proxy password excluded).
-func (c *DockerConfig) validate() error {
+// validate checks a cluster default configuration (custom proxy password
+// excluded).
+func (c *DockerConfig) validate() error { return c.validateFor(false) }
+
+// validateFor checks a configuration; host overrides may remove inherited
+// daemon.json keys (null values) and inherited registry mirrors.
+func (c *DockerConfig) validateFor(host bool) error {
+	if strings.EqualFold(strings.TrimSpace(c.Version), "latest") {
+		c.Version = ""
+	}
+	if !host && c.ClearRegistryMirrors {
+		return badRequest("集群默认配置不支持清空镜像加速源")
+	}
 	if c.Version != "" {
 		if err := validDockerVersion(c.Version); err != nil {
 			return err
@@ -143,8 +156,8 @@ func (c *DockerConfig) validate() error {
 			if reservedDaemonJSONKeys[k] {
 				return badRequest("daemon.json 字段 %q 由表单或平台托管，请在对应表单项中配置", k)
 			}
-			if c.ExtraDaemonJSON[k] == nil {
-				return badRequest("daemon.json 字段 %q 的值不能为 null", k)
+			if c.ExtraDaemonJSON[k] == nil && !host {
+				return badRequest("daemon.json 字段 %q 的值不能为 null（只有单台主机可以用 null 移除继承的字段）", k)
 			}
 		}
 	}
@@ -157,7 +170,9 @@ func mergeDocker(defaults, host DockerConfig) DockerConfig {
 	if host.Version != "" {
 		out.Version = host.Version
 	}
-	if len(host.RegistryMirrors) > 0 {
+	if host.ClearRegistryMirrors {
+		out.RegistryMirrors = nil
+	} else if len(host.RegistryMirrors) > 0 {
 		out.RegistryMirrors = host.RegistryMirrors
 	}
 	if host.DataRoot != "" {
@@ -178,7 +193,14 @@ func mergeDocker(defaults, host DockerConfig) DockerConfig {
 			merged[k] = v
 		}
 		for k, v := range host.ExtraDaemonJSON {
+			if v == nil {
+				delete(merged, k) // the host removes an inherited key
+				continue
+			}
 			merged[k] = v
+		}
+		if len(merged) == 0 {
+			merged = nil
 		}
 		out.ExtraDaemonJSON = merged
 	}
@@ -520,6 +542,9 @@ type DockerView struct {
 	HostConfig  DockerConfigView  `json:"host_config"`
 	Effective   DockerConfigView  `json:"effective"`
 	Defaults    *DockerConfigView `json:"cluster_defaults,omitempty"`
+	// ConfigState tells whether the effective configuration is applied:
+	// synced, pending, unknown ("" without Docker).
+	ConfigState string `json:"config_state,omitempty"`
 }
 
 // DockerConfigView is a configuration without the encrypted password.
@@ -546,7 +571,7 @@ func (s *Service) GetDocker(ctx context.Context, nodeID string) (*DockerView, er
 		return nil, err
 	}
 	v := &DockerView{NodeID: d.node.ID, Mode: d.node.DockerMode, Status: d.node.DockerStatus, Version: d.node.DockerVersion,
-		ClusterID: d.clusterID, HostConfig: viewOf(d.host), Effective: viewOf(d.effective())}
+		ClusterID: d.clusterID, HostConfig: viewOf(d.host), Effective: viewOf(d.effective()), ConfigState: s.dockerConfigState(ctx, d)}
 	if d.clusterID != "" {
 		dv := viewOf(d.defaults)
 		v.Defaults = &dv
@@ -596,6 +621,7 @@ func (s *Service) fetchDocker(ctx context.Context, step *ops.Step, hc *cluster.H
 		step.Logf("经系统代理 %s 下载", hc.ProxyAddr)
 	}
 	step.Logf("Docker 仓库 %s，目标版本 %s", t, version)
+	defer step.Interruptible()()
 	return s.Releases.Docker(ctx).Fetch(ctx, hc.Client, t, version, step.Log())
 }
 
@@ -681,6 +707,9 @@ func (s *Service) writeDaemonConfig(ctx context.Context, nc *cluster.NodeCtx, d 
 		}
 		out, err := nc.Run(ctx, "systemctl daemon-reload && systemctl restart docker && timeout 60 docker info >/dev/null && docker version --format '{{.Server.Version}}'")
 		nc.Step.Logf("镜像拉取代理已写入 docker.service drop-in")
+		if err == nil {
+			s.recordDockerApplied(ctx, d, mode)
+		}
 		return strings.TrimSpace(out), err
 	}
 	body, err := RenderDaemonJSON(eff, proxyURL, noProxy, firstInstall)
@@ -714,6 +743,7 @@ func (s *Service) writeDaemonConfig(ctx context.Context, nc *cluster.NodeCtx, d 
 	if err != nil {
 		return "", fmt.Errorf("daemon.json 校验或生效失败：%w", err)
 	}
+	s.recordDockerApplied(ctx, d, mode)
 	nc.Step.Logf("托管的 daemon.json 已校验并生效（live-restore、日志轮转%s%s）",
 		map[bool]string{true: "、镜像拉取代理", false: ""}[proxyURL != ""],
 		map[bool]string{true: "、自定义扩展配置", false: ""}[len(eff.ExtraDaemonJSON) > 0])
@@ -826,25 +856,9 @@ func (s *Service) InstallDocker(ctx context.Context, actor audit.Actor, nodeID s
 				return err
 			}
 			// 留空时从已验签的官方仓库索引选择最新版，实际安装与记录使用解析后的版本。
-			if version == "latest" {
-				target, targetErr := dockerTarget(d.node)
-				if targetErr != nil {
-					step.Finish(targetErr, nil)
-					return targetErr
-				}
-				index, indexErr := s.Releases.Docker(ctx).Index(ctx, hc.Client, target, step.Log())
-				if indexErr != nil {
-					step.Finish(indexErr, nil)
-					return indexErr
-				}
-				versions := index.EngineVersions()
-				if len(versions) == 0 {
-					err := badRequest("Docker 官方仓库中没有适用于该主机的版本")
-					step.Finish(err, nil)
-					return err
-				}
-				version = versions[0]
-				step.Logf("Resolved Docker version: %s", version)
+			if version, err = s.resolveDockerVersion(ctx, step, hc, d.node, version); err != nil {
+				step.Finish(err, nil)
+				return err
 			}
 			arts, err := s.fetchDocker(ctx, step, hc, d.node, version)
 			step.Finish(err, nil)
@@ -1242,7 +1256,7 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 	if err != nil {
 		return nil, err
 	}
-	if err := in.validate(); err != nil {
+	if err := in.validateFor(true); err != nil {
 		return nil, err
 	}
 	if in.DataRoot != "" && in.DataRoot != d.host.DataRoot && d.node.DockerMode != "absent" {
@@ -1335,9 +1349,6 @@ func (s *Service) PutDockerDefaults(ctx context.Context, actor audit.Actor, clus
 	if err := in.validate(); err != nil {
 		return err
 	}
-	if in.AutoInstall && in.Version == "" {
-		return badRequest("开启自动安装时需指定默认 Docker 版本")
-	}
 	var old DockerConfig
 	_ = json.Unmarshal(cl.Settings.DockerDefaults, &old)
 	cfg := in.DockerConfig
@@ -1375,7 +1386,7 @@ func (s *Service) TestPullProxy(ctx context.Context, actor audit.Actor, nodeID s
 	if err != nil {
 		return nil, err
 	}
-	if err := in.validate(); err != nil {
+	if err := in.validateFor(true); err != nil {
 		return nil, err
 	}
 	cfg := in.DockerConfig

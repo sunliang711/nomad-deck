@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { flattenPlanDiff, planUpdateLabel } from '../lib/planDiff';
 import { Activity, Copy, KeyRound, Play, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiGet, apiPost, fmtTime } from '../lib/api';
@@ -805,18 +806,65 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                     </label>
                   </div>
                 )}
-                <details>
-                  <summary className="cursor-pointer py-1 font-medium text-indigo-700 dark:text-indigo-300">
-                    {tr('查看调度变更详情', 'View plan diff details')}
-                  </summary>
-                  <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100">
-                    {JSON.stringify(
-                      { plan_id: plan.plan_id, diff: plan.diff, failed_tg_allocs: plan.failed_tg_allocs },
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </details>
+                {(() => {
+                  const flat = flattenPlanDiff(plan.diff);
+                  return (
+                    <>
+                      {flat.groups.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {flat.groups.map((g) =>
+                            Object.entries(g.updates)
+                              .filter(([, n]) => Number(n) > 0)
+                              .map(([kind, n]) => (
+                                <Badge key={`${g.group}:${kind}`} tone={kind === 'destroy' || kind === 'stop' ? 'red' : kind === 'ignore' ? 'neutral' : 'blue'}>
+                                  {g.group} · {planUpdateLabel(kind, tr)} × {n}
+                                </Badge>
+                              )),
+                          )}
+                        </div>
+                      )}
+                      <details>
+                        <summary className="cursor-pointer py-1 font-medium text-indigo-700 dark:text-indigo-300">
+                          {flat.rows.length > 0
+                            ? tr(`查看调度变更详情（${flat.rows.length} 处字段变化）`, `View plan diff (${flat.rows.length} field changes)`)
+                            : tr('查看调度变更详情', 'View plan diff details')}
+                        </summary>
+                        {flat.rows.length > 0 && (
+                          <div className="mt-2 max-h-64 overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                            <table className="w-full text-left text-[11px]">
+                              <thead className="sticky top-0 bg-slate-50 text-slate-500 dark:bg-slate-900">
+                                <tr>
+                                  <th className="px-2 py-1.5">{tr('字段', 'Field')}</th>
+                                  <th className="px-2 py-1.5">{tr('变化', 'Change')}</th>
+                                  <th className="px-2 py-1.5">{tr('原值', 'Old')}</th>
+                                  <th className="px-2 py-1.5">{tr('新值', 'New')}</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                {flat.rows.map((r, i) => (
+                                  <tr key={`${r.path}:${i}`}>
+                                    <td className="px-2 py-1 font-mono">{r.path}</td>
+                                    <td className="px-2 py-1">
+                                      {r.type === 'Added' ? tr('新增', 'Added') : r.type === 'Deleted' ? tr('删除', 'Deleted') : tr('修改', 'Edited')}
+                                    </td>
+                                    <td className="max-w-[180px] break-all px-2 py-1 font-mono text-slate-500">{r.old}</td>
+                                    <td className="max-w-[180px] break-all px-2 py-1 font-mono text-slate-800 dark:text-slate-100">{r.new}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        <details className="mt-1.5">
+                          <summary className="cursor-pointer text-[11px] text-slate-500">{tr('原始 JSON', 'Raw JSON')}</summary>
+                          <pre className="mt-1 max-h-56 overflow-auto rounded-lg bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100">
+                            {JSON.stringify({ plan_id: plan.plan_id, diff: plan.diff, failed_tg_allocs: plan.failed_tg_allocs }, null, 2)}
+                          </pre>
+                        </details>
+                      </details>
+                    </>
+                  );
+                })()}
               </div>
             )}
 

@@ -568,6 +568,7 @@ export function NomadPage() {
                   clusterSettingsPanel={
                     <NomadClusterSettingsPanel
                       cluster={cluster}
+                      members={clusterNodes}
                       isNotDeployed={isNotDeployed}
                       onSaved={async (taskId) => {
                         if (taskId) openTask(taskId, tr(`更新集群配置: ${cluster?.name || ''}`, `Update Cluster Config: ${cluster?.name || ''}`));

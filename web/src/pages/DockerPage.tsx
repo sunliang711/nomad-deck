@@ -239,6 +239,103 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     void load();
   }, [load]);
 
+  // 集群内各 Client 的 Docker 安装与配置同步状态（模板保存后据此提示下发或补装）。
+  const [clusterDockerHosts, setClusterDockerHosts] = useState<
+    Array<{ node_id: string; node: string; mode: string; version: string; config_state: string }>
+  >([]);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const loadClusterDockerHosts = useCallback(async () => {
+    if (!selectedCluster?.id) {
+      setClusterDockerHosts([]);
+      return;
+    }
+    try {
+      const r = await apiGet(`/api/v1/clusters/${selectedCluster.id}/docker/status`);
+      setClusterDockerHosts(r.hosts || []);
+    } catch {
+      setClusterDockerHosts([]);
+    }
+  }, [selectedCluster?.id]);
+  useEffect(() => {
+    void loadClusterDockerHosts();
+  }, [loadClusterDockerHosts, selectedCluster?.settings]);
+  const [batchSelected, setBatchSelected] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const handleBatchInstall = async () => {
+    if (batchSelected.length === 0 || batchBusy) return;
+    const ok = await askConfirm(
+      tr(
+        `将为选中的 ${batchSelected.length} 台主机安装 Docker（版本按各主机所属集群的默认版本，未设置时安装仓库最新版），各主机并行执行。确认继续？`,
+        `Install Docker on ${batchSelected.length} selected host(s) in parallel (cluster default version, or the newest). Continue?`,
+      ),
+      { title: tr('批量安装 Docker', 'Batch Install Docker'), confirmText: tr('开始安装', 'Install') },
+    );
+    if (!ok) return;
+    setBatchBusy(true);
+    setErr('');
+    try {
+      const res = await apiPost('/api/v1/docker/install-batch', { node_ids: batchSelected });
+      const results: Array<{ node_id: string; task_id?: string; error?: string }> = res?.results || [];
+      const started = results.filter((r) => r.task_id);
+      const failed = results.filter((r) => r.error);
+      if (started[0]?.task_id) openTask(started[0].task_id, tr('批量安装 Docker', 'Batch Docker Install'));
+      if (started.length) toast.success(tr(`已提交 ${started.length} 台主机的 Docker 安装任务，可在「后台任务」中查看全部进度`, `Started ${started.length} install task(s); see Background Tasks`));
+      if (failed.length) setErr(failed.map((f) => `${nodes.find((n: any) => n.id === f.node_id)?.name || f.node_id}：${f.error}`).join('；'));
+      setBatchSelected([]);
+      void load();
+    } catch (ex: any) {
+      setErr(ex?.message || tr('批量安装 Docker 失败', 'Batch install failed'));
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+  const pendingDockerHosts = clusterDockerHosts.filter((h) => h.config_state === 'pending' || h.config_state === 'unknown');
+  const absentDockerHosts = clusterDockerHosts.filter((h) => h.mode === 'absent');
+
+  const handleApplyClusterDocker = async () => {
+    if (!selectedCluster || syncBusy) return;
+    const ok = await askConfirm(
+      tr(
+        `将按集群模板重新生成并下发 ${pendingDockerHosts.length} 台主机的 daemon.json（逐台重启 Docker，等待 Nomad Docker 驱动恢复健康后再处理下一台）。确认继续？`,
+        `Re-apply daemon.json on ${pendingDockerHosts.length} host(s) one at a time (Docker restarts; waits for the Nomad Docker driver before the next host). Continue?`,
+      ),
+      { title: tr('下发 Docker 配置', 'Apply Docker Config'), confirmText: tr('开始下发', 'Apply') },
+    );
+    if (!ok) return;
+    setSyncBusy(true);
+    setErr('');
+    try {
+      const res = await apiPost(`/api/v1/clusters/${selectedCluster.id}/docker/apply`, {});
+      if (res?.task?.id) openTask(res.task.id, tr(`下发 Docker 配置：${selectedCluster.name}`, `Apply Docker Config: ${selectedCluster.name}`));
+    } catch (ex: any) {
+      setErr(ex?.message || tr('下发 Docker 配置失败', 'Failed to apply Docker config'));
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleInstallMissingDocker = async () => {
+    if (!selectedCluster || syncBusy || absentDockerHosts.length === 0) return;
+    setSyncBusy(true);
+    setErr('');
+    try {
+      const res = await apiPost('/api/v1/docker/install-batch', {
+        node_ids: absentDockerHosts.map((h) => h.node_id),
+        version: clusterDefaultVer.trim(),
+      });
+      const results: Array<{ node_id: string; task_id?: string; error?: string }> = res?.results || [];
+      const failed = results.filter((r) => r.error);
+      const started = results.filter((r) => r.task_id);
+      if (started[0]?.task_id) openTask(started[0].task_id, tr('批量安装 Docker', 'Batch Docker Install'));
+      if (started.length) toast.success(tr(`已提交 ${started.length} 台主机的 Docker 安装任务`, `Started Docker install on ${started.length} host(s)`));
+      if (failed.length) setErr(failed.map((f) => `${clusterDockerHosts.find((h) => h.node_id === f.node_id)?.node || f.node_id}：${f.error}`).join('；'));
+    } catch (ex: any) {
+      setErr(ex?.message || tr('批量安装 Docker 失败', 'Failed to install Docker'));
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   // Sync cluster defaults form when selected cluster changes
   useEffect(() => {
     if (!selectedCluster) return;
@@ -596,6 +693,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
       });
       toast.success(tr(`已保存集群「${selectedCluster.name}」的 Docker 默认模板`, `Saved Docker defaults for "${selectedCluster.name}"`));
       await load();
+      await loadClusterDockerHosts();
     } catch (ex: any) {
       setErr(ex?.message || tr('保存集群 Docker 默认配置失败', 'Failed to save cluster Docker defaults'));
     } finally {
@@ -821,6 +919,11 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
               description={tr('查看并管理所有纳管 Linux 主机上的容器引擎；业务容器请前往 Nomad Job 中心部署和观测。', 'View and manage Docker Engines across all managed Linux hosts; manage business containers in Nomad Job Center.')}
               actions={
                 <div className="flex flex-wrap items-center gap-2">
+                  {isAdmin && batchSelected.length > 0 && (
+                    <Button size="sm" variant="primary" loading={batchBusy} onClick={() => void handleBatchInstall()}>
+                      {tr(`为选中的 ${batchSelected.length} 台安装 Docker`, `Install Docker on ${batchSelected.length} selected`)}
+                    </Button>
+                  )}
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
                     <input
@@ -871,6 +974,25 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                   <table className="w-full min-w-[780px] text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                        {isAdmin && (
+                          <th className="w-8 py-2.5 pl-2">
+                            <input
+                              type="checkbox"
+                              aria-label={tr('选择全部未安装 Docker 的主机', 'Select all hosts without Docker')}
+                              checked={(() => {
+                                const absent = filteredNodes.filter((x: any) => !x.docker_mode || x.docker_mode === 'absent').map((x: any) => x.id);
+                                return absent.length > 0 && absent.every((id: string) => batchSelected.includes(id));
+                              })()}
+                              onChange={(e) =>
+                                setBatchSelected(
+                                  e.target.checked
+                                    ? filteredNodes.filter((x: any) => !x.docker_mode || x.docker_mode === 'absent').map((x: any) => x.id)
+                                    : [],
+                                )
+                              }
+                            />
+                          </th>
+                        )}
                         <th className="py-2.5 pl-2 pr-4">{tr('主机 / 地址', 'Host / Address')}</th>
                         <th className="py-2.5 pr-4">{tr('主机连通性', 'Host Status')}</th>
                         <th className="py-2.5 pr-4">{tr('Docker 模式', 'Docker Mode')}</th>
@@ -882,6 +1004,20 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {filteredNodes.map((n) => (
                         <tr key={n.id}>
+                          {isAdmin && (
+                            <td className="py-1.5 pl-2">
+                              {(!n.docker_mode || n.docker_mode === 'absent') && (
+                                <input
+                                  type="checkbox"
+                                  aria-label={tr(`选择 ${n.name} 批量安装 Docker`, `Select ${n.name} for batch install`)}
+                                  checked={batchSelected.includes(n.id)}
+                                  onChange={(e) =>
+                                    setBatchSelected((cur) => (e.target.checked ? [...cur, n.id] : cur.filter((id) => id !== n.id)))
+                                  }
+                                />
+                              )}
+                            </td>
+                          )}
                           <td className="py-1.5 pr-3">
                             <HostIdentityLink
                               to={dockerHostPath(n.id, 'overview', searchParams)}
@@ -1663,7 +1799,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                         <div className="grid gap-3 sm:grid-cols-2 items-end">
                           <Input
                             label={tr('集群默认 Docker 版本（可选）', 'Cluster Default Docker Version (optional)')}
-                            placeholder={settings['defaults.docker_version'] || '27.5.1'}
+                            placeholder={tr('留空表示安装仓库最新版', 'Blank installs the newest version')}
                             disabled={!isAdmin || defaultsBusy}
                             value={clusterDefaultVer}
                             onChange={(e) => setClusterDefaultVer(e.target.value)}
@@ -1674,7 +1810,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                 {tr('缺失时自动安装 Docker', 'Auto-install when missing')}
                               </div>
                               <div className="text-[11px] text-slate-500">
-                                {tr('开启时需填写上方默认版本', 'Requires default version above')}
+                                {tr('部署或扩容 Nomad 时为缺少 Docker 的 Client 自动安装；版本留空则装最新版', 'Installs Docker on clients that lack it during Nomad deploys and joins; blank version installs the newest')}
                               </div>
                             </div>
                             <Switch
@@ -1702,6 +1838,54 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                             </Button>
                           </div>
                         )}
+
+                        <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-medium text-slate-800 dark:text-slate-100">{tr('节点同步状态', 'Host Sync Status')}</div>
+                            <Button size="sm" variant="ghost" onClick={() => void loadClusterDockerHosts()}>
+                              {tr('刷新', 'Refresh')}
+                            </Button>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {tr('保存模板只更新配置，不会自动改动主机。下面列出与模板不一致或缺少 Docker 的主机，可在此一次性处理。', 'Saving the template does not touch hosts. Hosts out of sync or without Docker are listed below.')}
+                          </p>
+                          {clusterDockerHosts.length === 0 ? (
+                            <div className="text-slate-500">{tr('该集群暂无 Client 节点。', 'No Client nodes in this cluster.')}</div>
+                          ) : (
+                            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {clusterDockerHosts.map((h) => (
+                                <li key={h.node_id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                                  <span className="font-medium text-slate-800 dark:text-slate-100">
+                                    {h.node} <span className="font-mono text-slate-500">{h.version || ''}</span>
+                                  </span>
+                                  {h.mode === 'absent' ? (
+                                    <Badge tone="amber">{tr('未安装 Docker', 'Docker missing')}</Badge>
+                                  ) : h.config_state === 'synced' ? (
+                                    <Badge tone="green">{tr('与模板一致', 'In sync')}</Badge>
+                                  ) : h.config_state === 'pending' ? (
+                                    <Badge tone="amber">{tr('待下发', 'Pending')}</Badge>
+                                  ) : (
+                                    <Badge tone="neutral">{tr('未记录', 'Unknown')}</Badge>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {isAdmin && (pendingDockerHosts.length > 0 || absentDockerHosts.length > 0) && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {pendingDockerHosts.length > 0 && (
+                                <Button size="sm" variant="primary" loading={syncBusy} onClick={() => void handleApplyClusterDocker()}>
+                                  {tr(`下发到 ${pendingDockerHosts.length} 台待同步主机`, `Apply to ${pendingDockerHosts.length} host(s)`)}
+                                </Button>
+                              )}
+                              {absentDockerHosts.length > 0 && (
+                                <Button size="sm" loading={syncBusy} onClick={() => void handleInstallMissingDocker()}>
+                                  {tr(`为 ${absentDockerHosts.length} 台缺少 Docker 的节点安装`, `Install Docker on ${absentDockerHosts.length} host(s)`)}
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </Card>
                   </div>

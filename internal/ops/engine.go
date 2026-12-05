@@ -50,9 +50,12 @@ type Engine struct {
 	Log     *slog.Logger
 	DataDir string
 
-	wg         sync.WaitGroup
-	mu         sync.Mutex
-	cancel     map[string]context.CancelFunc
+	wg     sync.WaitGroup
+	mu     sync.Mutex
+	cancel map[string]context.CancelFunc
+	// running describes submitted tasks (locks, whether they hold them and
+	// whether they may be cancelled now) for queue explanations.
+	running    map[string]*runState
 	submitting int
 	barrier    string
 	barrierSeq uint64
@@ -120,10 +123,64 @@ func (e *Engine) Active() int {
 	return len(e.cancel) + e.submitting
 }
 
+type runState struct {
+	action     string
+	locks      []LockReq
+	holding    bool
+	cancelable bool
+}
+
+// Blocker is a running task holding a lock a queued task waits for.
+type Blocker struct {
+	TaskID string `json:"task_id"`
+	Action string `json:"action"`
+	Lock   string `json:"lock"`
+}
+
+// TaskRuntime is the live state of a submitted task.
+type TaskRuntime struct {
+	// Cancelable is true while the task waits for locks or runs a step
+	// that can be interrupted safely (such as a download).
+	Cancelable bool      `json:"cancelable"`
+	BlockedBy  []Blocker `json:"blocked_by,omitempty"`
+}
+
+// Runtime reports the live state of a task (nil when it is not running in
+// this process).
+func (e *Engine) Runtime(taskID string) *TaskRuntime {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.running[taskID]
+	if !ok {
+		return nil
+	}
+	rt := &TaskRuntime{Cancelable: !st.holding || st.cancelable}
+	if st.holding {
+		return rt
+	}
+	for id, other := range e.running {
+		if id == taskID || !other.holding {
+			continue
+		}
+		for _, want := range st.locks {
+			for _, have := range other.locks {
+				if want.Key == have.Key && (want.Mode == Exclusive || have.Mode == Exclusive) {
+					rt.BlockedBy = append(rt.BlockedBy, Blocker{TaskID: id, Action: other.action, Lock: want.Key})
+				}
+			}
+		}
+	}
+	return rt
+}
+
+// ErrNotCancelable is returned when a running task is in a step that must
+// not be interrupted.
+var ErrNotCancelable = errors.New("任务当前步骤不可中断，请等待其完成或失败")
+
 // NewEngine creates an engine storing step logs under dataDir/ops.
 func NewEngine(d *db.DB, log *slog.Logger, dataDir string) *Engine {
 	return &Engine{DB: d, Locks: NewLockManager(), Hub: NewHub(), Log: log, DataDir: dataDir,
-		cancel: map[string]context.CancelFunc{}}
+		cancel: map[string]context.CancelFunc{}, running: map[string]*runState{}}
 }
 
 // LogDir returns the directory holding a task's step logs.
@@ -209,11 +266,29 @@ func (e *Engine) Submit(ctx context.Context, s Spec) (*db.OperationTask, error) 
 	e.mu.Lock()
 	e.submitting--
 	e.cancel[id] = cancel
+	e.running[id] = &runState{action: s.Action, locks: normalize(s.Locks)}
 	submitted = true
 	e.mu.Unlock()
 	e.wg.Add(1)
 	go e.execute(runCtx, cancel, t, s, timeout)
 	return t, nil
+}
+
+// CancelSafely cancels a task that is queued or in an interruptible step.
+// It reports false when the task is not running in this process.
+func (e *Engine) CancelSafely(taskID string) (bool, error) {
+	e.mu.Lock()
+	c, ok := e.cancel[taskID]
+	st := e.running[taskID]
+	e.mu.Unlock()
+	if !ok {
+		return false, nil
+	}
+	if st != nil && st.holding && !st.cancelable {
+		return true, ErrNotCancelable
+	}
+	c()
+	return true, nil
 }
 
 // Cancel requests cancellation of a running task.
@@ -236,12 +311,13 @@ func (e *Engine) execute(ctx context.Context, cancel context.CancelFunc, rec *db
 		cancel()
 		e.mu.Lock()
 		delete(e.cancel, rec.ID)
+		delete(e.running, rec.ID)
 		e.mu.Unlock()
 	}()
 	finish := func(status string, err error) {
 		msg := ""
 		if err != nil {
-			msg = audit.RedactString(err.Error())
+			msg = Explain(audit.RedactString(err.Error()))
 		}
 		bg := context.Background()
 		if dbErr := db.FinishTask(bg, e.DB.Writer, rec.ID, status, msg, e.DB.Now()); dbErr != nil {
@@ -253,10 +329,15 @@ func (e *Engine) execute(ctx context.Context, cancel context.CancelFunc, rec *db
 	}
 	release, err := e.Locks.Acquire(ctx, s.Locks)
 	if err != nil {
-		finish(db.TaskCancelled, fmt.Errorf("等待锁时被取消：%w", err))
+		finish(db.TaskCancelled, fmt.Errorf("排队等待时已取消：%w", err))
 		return
 	}
 	defer release()
+	e.mu.Lock()
+	if st := e.running[rec.ID]; st != nil {
+		st.holding = true
+	}
+	e.mu.Unlock()
 	if err := db.MarkTaskRunning(context.Background(), e.DB.Writer, rec.ID, e.DB.Now()); err != nil {
 		finish(db.TaskFailed, err)
 		return
@@ -301,6 +382,22 @@ type Task struct {
 	mu    sync.Mutex
 	order int
 	open  []*Step
+}
+
+// Interruptible marks the start of a step that may be cancelled safely
+// (for example downloading release files on the control plane); call the
+// returned function when the step ends.
+func (t *Task) Interruptible() func() {
+	e := t.engine
+	set := func(v bool) {
+		e.mu.Lock()
+		if st := e.running[t.ID]; st != nil {
+			st.cancelable = v
+		}
+		e.mu.Unlock()
+	}
+	set(true)
+	return func() { set(false) }
 }
 
 // EmitProgress publishes structured stage/byte progress over SSE for live UIs.
@@ -434,7 +531,7 @@ func (s *Step) Finish(err error, exitCode *int) {
 	s.mu.Unlock()
 	status, msg := "success", ""
 	if err != nil {
-		status, msg = "failed", audit.RedactString(err.Error())
+		status, msg = "failed", Explain(audit.RedactString(err.Error()))
 	}
 	_ = db.FinishStep(context.Background(), s.task.engine.DB.Writer, s.ID, status, exitCode, msg, s.task.engine.DB.Now())
 	s.task.engine.Hub.Publish(s.task.ID, Event{Type: "step", StepID: s.ID, Name: s.Name, Status: status, Error: msg})
@@ -484,3 +581,7 @@ func drain(ch <-chan Event) <-chan struct{} {
 	}()
 	return out
 }
+
+// Interruptible marks the step's task as safely cancellable until the
+// returned function is called.
+func (s *Step) Interruptible() func() { return s.task.Interruptible() }

@@ -387,6 +387,12 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                       preferredAddressFamily={clientPreferredAddressFamily}
                       onChangePreferredAddressFamily={(v) => setClientPreferredAddressFamily(normalizeClusterPreferredFamily(v))}
                     />
+                    <p className="rounded-lg bg-indigo-50/70 px-3 py-2 text-[11px] leading-5 text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
+                      {tr(
+                        '以下 Client 设置保存为集群级「Client 默认配置」：所有 Client 节点（包括以后扩容加入的节点）都继承这些值。部署后可在「集群运维 → 集群配置」中统一修改，也可在单个节点上按组覆盖。',
+                        'The client settings below are saved as cluster-level Client Defaults: every client (including nodes added later) inherits them. Change them later in Cluster Settings, or override per node.',
+                      )}
+                    </p>
                     <ClientPluginFields
                       hideClientNetwork
                       value={clientDefaults}

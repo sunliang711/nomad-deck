@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 )
@@ -175,7 +177,7 @@ func (h *HashiCorp) Fetch(ctx context.Context, client *http.Client, product, ver
 	}
 	zipPath := filepath.Join(dir, zipName)
 	logf(log, "下载 %s\n", zipName)
-	if err := download(ctx, client, prefix+"_"+goos+"_"+arch+".zip", zipPath, want); err != nil {
+	if err := download(ctx, client, prefix+"_"+goos+"_"+arch+".zip", zipPath, want, log); err != nil {
 		return nil, err
 	}
 	logf(log, "%s 的 SHA256 与签名摘要一致\n", zipName)
@@ -302,33 +304,141 @@ func get(ctx context.Context, client *http.Client, url string, max int64) ([]byt
 	return io.ReadAll(io.LimitReader(resp.Body, max))
 }
 
-// download streams url to dst and verifies its SHA-256.
-func download(ctx context.Context, client *http.Client, url, dst, wantSHA string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// Download watchdog settings (variables so tests can shorten them).
+var (
+	// DownloadStallTimeout aborts a download that receives no data (or no
+	// response headers) for this long.
+	DownloadStallTimeout = 60 * time.Second
+	// DownloadProgressEvery is the interval of progress log lines.
+	DownloadProgressEvery = 10 * time.Second
+)
+
+// ErrDownloadStalled reports a download aborted by the stall watchdog.
+var ErrDownloadStalled = errors.New("download stalled")
+
+// countingReader counts bytes read and records when data last arrived.
+type countingReader struct {
+	r    io.Reader
+	n    atomic.Int64
+	last atomic.Int64 // unix nano of the last read with data
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.n.Add(int64(n))
+		c.last.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+func fmtMiB(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
+
+func fmtRate(bps float64) string {
+	if bps >= 1<<20 {
+		return fmt.Sprintf("%.1f MiB/s", bps/(1<<20))
+	}
+	return fmt.Sprintf("%.0f KiB/s", bps/1024)
+}
+
+// download streams url to dst and verifies its SHA-256. It logs progress
+// (size, speed and estimated remaining time) and aborts when no data
+// arrives for DownloadStallTimeout, instead of waiting for the overall
+// client timeout.
+func download(ctx context.Context, client *http.Client, url, dst, wantSHA string, log io.Writer) error {
+	dctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	name := filepath.Base(dst)
+	cr := &countingReader{}
+	cr.last.Store(time.Now().UnixNano())
+	var total atomic.Int64
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	var stopOnce sync.Once
+	// stopWatch stops the watchdog and waits for it, so that it never writes
+	// to the log concurrently with (or after) this function.
+	stopWatch := func() {
+		stopOnce.Do(func() {
+			close(done)
+			wg.Wait()
+		})
+	}
+	defer stopWatch()
+	start := time.Now()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		lastLog := time.Now()
+		var lastN int64
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-tick.C:
+				if now.Sub(time.Unix(0, cr.last.Load())) > DownloadStallTimeout {
+					cancel(ErrDownloadStalled)
+					return
+				}
+				if now.Sub(lastLog) >= DownloadProgressEvery {
+					n := cr.n.Load()
+					rate := float64(n-lastN) / now.Sub(lastLog).Seconds()
+					line := fmt.Sprintf("%s：已下载 %s", name, fmtMiB(n))
+					if t := total.Load(); t > 0 {
+						line += fmt.Sprintf(" / %s（%.0f%%）", fmtMiB(t), float64(n)*100/float64(t))
+						if rate > 0 {
+							line += fmt.Sprintf("，预计剩余 %s", time.Duration(float64(t-n)/rate*float64(time.Second)).Round(time.Second))
+						}
+					}
+					line += "，当前速度 " + fmtRate(rate)
+					logf(log, "%s\n", line)
+					lastLog, lastN = now, n
+				}
+			}
+		}
+	}()
+	stalled := func(err error) error {
+		stopWatch()
+		if errors.Is(context.Cause(dctx), ErrDownloadStalled) {
+			return fmt.Errorf("下载 %s 停滞：超过 %s 没有收到任何数据（已下载 %s）。请检查控制面的出网连接，或在「系统设置 → 下载代理」中配置代理后重试：%w",
+				name, DownloadStallTimeout, fmtMiB(cr.n.Load()), ErrDownloadStalled)
+		}
+		return err
+	}
+	req, err := http.NewRequestWithContext(dctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return stalled(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
 	}
+	if resp.ContentLength > 0 {
+		total.Store(resp.ContentLength)
+	}
+	cr.r = io.LimitReader(resp.Body, 2<<30)
 	tmp := dst + ".part"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 2<<30)); err != nil {
+	if _, err := io.Copy(io.MultiWriter(f, h), cr); err != nil {
 		f.Close()
 		os.Remove(tmp)
-		return err
+		return stalled(err)
 	}
+	stopWatch()
 	if err := f.Close(); err != nil {
 		return err
+	}
+	if el := time.Since(start); el > 5*time.Second {
+		logf(log, "%s：下载完成 %s，用时 %s，平均 %s\n", name, fmtMiB(cr.n.Load()), el.Round(time.Second), fmtRate(float64(cr.n.Load())/el.Seconds()))
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA {
 		os.Remove(tmp)

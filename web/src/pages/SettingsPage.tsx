@@ -503,6 +503,22 @@ export function SettingsPage() {
         syncMsg += await syncNomadArtifactIfNeeded(useNomadArtifact !== prevNomadArtifact || proxyEndpointChanged);
         toast.success(tr(`下载代理与适用范围已保存${syncMsg}`, `Download proxy & scope saved${syncMsg}`));
       }
+      // 代理设置在任务开始时确定；提醒用户已在运行的任务不受本次修改影响。
+      try {
+        const ops = await apiGet('/api/v1/operations?status=running&limit=50');
+        const running = (ops.operations || []).length;
+        if (running > 0) {
+          toast.info(
+            tr(
+              `有 ${running} 个正在运行的任务仍按修改前的代理设置下载；如需立即使用新设置，可在「后台任务」中取消正在下载的任务后重新发起。`,
+              `${running} running task(s) still use the previous proxy setting; cancel a downloading task in Background Tasks and start it again to use the new one.`,
+            ),
+            { durationMs: 9000 },
+          );
+        }
+      } catch {
+        /* 提示失败不影响保存结果 */
+      }
       await load();
     } catch (ex: any) {
       toast.error(ex?.message || tr('保存代理失败', 'Failed to save proxy'));

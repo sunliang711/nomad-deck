@@ -1,13 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, Copy, ExternalLink, RefreshCw, Terminal as TerminalIcon } from 'lucide-react';
-import { apiGet, fmtTime, openSSE } from './api';
+import { apiGet, apiPost, fmtTime, openSSE } from './api';
 import { useAuth } from './auth';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
 import { formatActionLabel, formatTaskDuration, isTaskActiveStatus, isTaskFailureStatus } from './actionLabels';
 import { Drawer } from '../components/Drawer';
 import { Button, EmptyState, StatusBadge } from '../components/UI';
+import { useConfirm } from '../components/ConfirmDialog';
 import { useToast } from '../components/Toast';
 
 export interface OperationSummary {
@@ -84,6 +85,10 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
 
   const [loadedTask, setLoadedTask] = useState<OperationSummary | null>(null);
+  // 运行时信息：是否可安全取消、排队时被哪些任务挡住。
+  const [runtime, setRuntime] = useState<{ cancelable?: boolean; blocked_by?: Array<{ task_id: string; action: string; lock: string }> } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const askConfirm = useConfirm();
   const [steps, setSteps] = useState<Array<{ id?: string; name: string; status: string; error?: string }>>([]);
   const [completionStatus, setCompletionStatus] = useState('');
   const [logs, setLogs] = useState('');
@@ -227,6 +232,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!target || target.kind === 'list') return;
     setLoadedTask(null);
+    setRuntime(null);
     setSteps([]);
     setCompletionStatus('');
     setLogs('');
@@ -238,9 +244,10 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
       markRead([target.taskId]);
       const loadTask = () => {
         const current = ++request;
-        void apiGet<{ operation: OperationSummary; steps: any[] }>(`/api/v1/operations/${target.taskId}`)
+        void apiGet<{ operation: OperationSummary; steps: any[]; runtime?: any }>(`/api/v1/operations/${target.taskId}`)
           .then((res) => {
             if (current !== request) return;
+            setRuntime(res.runtime || null);
             const op = res.operation || null;
             const st = op?.status || '';
             if (st) {
@@ -264,8 +271,12 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
           .catch(() => {});
       };
       loadTask();
-
-      stop = openSSE(`/api/v1/operations/${target.taskId}/stream`, {
+      // 运行中定时刷新，保持“排队原因 / 可否取消”与后端一致。
+      const runtimeTimer = window.setInterval(() => {
+        const st = knownStatusRef.current.get(target.taskId);
+        if (!st || isTaskActiveStatus(st)) loadTask();
+      }, 3000);
+      const stopSSE = openSSE(`/api/v1/operations/${target.taskId}/stream`, {
         onEvent: (ev, data) => {
           if (ev === 'step' && data) {
             setSteps((prev) => {
@@ -298,6 +309,10 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
           }
         },
       });
+      stop = () => {
+        window.clearInterval(runtimeTimer);
+        stopSSE();
+      };
     } else {
       stop = openSSE(
         `/api/v1/clusters/${target.clusterId}/nodes/${target.nodeId}/logs/stream?lines=200&follow=true`,
@@ -647,6 +662,49 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
               {target.kind === 'task' && detailTask && (
                 <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-b border-slate-200 bg-white px-6 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
                   <OperationTimes task={detailTask} />
+                </div>
+              )}
+              {target.kind === 'task' && detailTask && isTaskActiveStatus(detailTask.status) && runtime && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-amber-50/60 px-6 py-2.5 text-xs text-amber-900 dark:border-slate-800 dark:bg-amber-500/10 dark:text-amber-200">
+                  <div className="min-w-0 space-y-0.5">
+                    {(runtime.blocked_by || []).length > 0 ? (
+                      (runtime.blocked_by || []).map((b) => (
+                        <div key={b.task_id + b.lock}>
+                          {tr('排队中：等待任务', 'Queued: waiting for task')}{' '}
+                          <button type="button" className="font-semibold underline" onClick={() => openTask(b.task_id, formatActionLabel(b.action, locale))}>
+                            {formatActionLabel(b.action, locale)}
+                          </button>{' '}
+                          {tr('释放', 'to release')} <span className="font-mono">{b.lock}</span>
+                        </div>
+                      ))
+                    ) : runtime.cancelable ? (
+                      <div>{tr('当前步骤可以安全中断（例如正在下载程序包）。', 'The current step can be interrupted safely (e.g. downloading).')}</div>
+                    ) : null}
+                  </div>
+                  {runtime.cancelable && (
+                    <Button
+                      size="sm"
+                      variant="danger-outline"
+                      loading={cancelling}
+                      onClick={async () => {
+                        const ok = await askConfirm(
+                          tr('确认取消该任务？已完成的步骤不会回滚，可调整设置（例如下载代理）后重新发起。', 'Cancel this task? Finished steps are not rolled back; adjust settings (such as the download proxy) and start it again.'),
+                          { title: tr('取消任务', 'Cancel Task'), confirmText: tr('确认取消', 'Cancel Task') },
+                        );
+                        if (!ok) return;
+                        setCancelling(true);
+                        try {
+                          await apiPost(`/api/v1/operations/${target.taskId}/cancel`, {});
+                        } catch (ex: any) {
+                          setLogs((prev) => prev + `\n[${tr('取消失败', 'Cancel failed')}] ${ex?.message || ''}\n`);
+                        } finally {
+                          setCancelling(false);
+                        }
+                      }}
+                    >
+                      {tr('取消任务', 'Cancel Task')}
+                    </Button>
+                  )}
                 </div>
               )}
               {target.kind === 'task' && detailTask?.error_message && (

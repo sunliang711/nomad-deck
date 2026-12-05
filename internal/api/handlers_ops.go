@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/oklog/ulid/v2"
 
+	"nomad-deck/internal/audit"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/ops"
 )
@@ -135,7 +136,11 @@ func (a *API) getOperation(w http.ResponseWriter, r *http.Request) {
 	if a.Ops != nil && a.Ops.Hub != nil {
 		prog = a.Ops.Hub.LatestProgress(id)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"operation": taskOf(t), "steps": sv, "progress": prog})
+	var rt *ops.TaskRuntime
+	if a.Ops != nil {
+		rt = a.Ops.Runtime(id)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"operation": taskOf(t), "steps": sv, "progress": prog, "runtime": rt})
 }
 
 // streamOperation replays the task's step logs and then streams live events
@@ -256,4 +261,31 @@ func (a *API) streamOperation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// cancelOperation cancels a queued task, or a running task while it is in
+// an interruptible step (such as a download).
+func (a *API) cancelOperation(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	t, err := db.GetTask(r.Context(), a.DB.Reader, id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "运维任务不存在")
+		return
+	}
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	found, err := a.Ops.CancelSafely(id)
+	if !found {
+		writeError(w, http.StatusConflict, "not_running", "任务已结束，无需取消")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusConflict, "not_cancelable", err.Error())
+		return
+	}
+	_ = a.Auth.Audit.Record(r.Context(), nil, audit.Event{Actor: a.actor(r), Action: "operation.cancel", ResourceType: "operation",
+		ResourceID: id, ResourceName: t.Action, OperationTaskID: id, Summary: map[string]any{"action": t.Action}})
+	w.WriteHeader(http.StatusAccepted)
 }

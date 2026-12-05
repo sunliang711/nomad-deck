@@ -119,7 +119,7 @@ func (s *Service) Doctor(ctx context.Context, clusterID string) (*cluster.Doctor
 			default:
 				add(name, "config_generation", "OK", fmt.Sprintf("配置代际 %d 生效且通过校验", gen), "")
 			}
-			if IsClient(m.Role) && mc.CNI && kv["cni"] != "1" {
+			if IsClient(m.Role) && cl.client(m).CNI && kv["cni"] != "1" {
 				add(name, "cni", "FAIL", "已启用 CNI 但缺少 CNI 插件", "更新节点配置以重新安装 CNI")
 			}
 			if use, err := strconv.Atoi(kv["data_use"]); err == nil && use >= 85 {

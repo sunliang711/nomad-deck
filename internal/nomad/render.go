@@ -15,18 +15,18 @@ import (
 
 // Remote layout of a Nomad node.
 const (
-	Base        = "/opt/nomad-deck/nomad"
-	BinDir      = Base + "/bin"
-	VersionsDir = BinDir + "/versions"
-	BinLink     = BinDir + "/nomad"
-	SystemLink  = "/usr/local/bin/nomad"
-	EtcDir      = Base + "/etc"
-	ReleasesDir = EtcDir + "/releases"
-	ConfigLink  = EtcDir + "/nomad.d"
-	DataDir     = Base + "/data"
-	VolumesDir  = Base + "/volumes"
-	OpLockFile  = Base + "/.op.lock"
-	UnitFile    = "/etc/systemd/system/nomad.service"
+	Base            = "/opt/nomad-deck/nomad"
+	BinDir          = Base + "/bin"
+	VersionsDir     = BinDir + "/versions"
+	BinLink         = BinDir + "/nomad"
+	SystemLink      = "/usr/local/bin/nomad"
+	EtcDir          = Base + "/etc"
+	ReleasesDir     = EtcDir + "/releases"
+	ConfigLink      = EtcDir + "/nomad.d"
+	DataDir         = Base + "/data"
+	VolumesDir      = Base + "/volumes"
+	OpLockFile      = Base + "/.op.lock"
+	UnitFile        = "/etc/systemd/system/nomad.service"
 	CNIBinDir       = "/opt/cni/bin"
 	CNIConfDir      = "/opt/cni/config"
 	SysctlFile      = "/etc/sysctl.d/90-nomad-deck-cni.conf"
@@ -124,38 +124,38 @@ type UISettings struct {
 
 // NodeConfig is everything needed to render one node's config generation.
 type NodeConfig struct {
-	Region           string
-	Datacenter       string
-	NodeName         string
-	Role             string
-	Advertise        string
-	HTTPPort         int
-	RPCPort          int
-	SerfPort         int
-	Generation       int
-	Servers          []string // advertise addresses of every server (retry_join)
-	BootstrapN       int      // bootstrap_expect for servers
-	GossipKey        string
-	TLS              bool
-	VerifyHTTPS      bool
-	UI               UISettings
-	Telemetry        bool
-	TelemetryOptions TelemetrySettings
-	JobGC            string
-	NodePool         string
-	Meta             map[string]string
-	HostVolumes      []HostVolume
+	Region                 string
+	Datacenter             string
+	NodeName               string
+	Role                   string
+	Advertise              string
+	HTTPPort               int
+	RPCPort                int
+	SerfPort               int
+	Generation             int
+	Servers                []string // advertise addresses of every server (retry_join)
+	BootstrapN             int      // bootstrap_expect for servers
+	GossipKey              string
+	TLS                    bool
+	VerifyHTTPS            bool
+	UI                     UISettings
+	Telemetry              bool
+	TelemetryOptions       TelemetrySettings
+	JobGC                  string
+	NodePool               string
+	Meta                   map[string]string
+	HostVolumes            []HostVolume
 	HostNetworks           []HostNetwork
 	NetworkInterface       string
 	PreferredAddressFamily string
 	Docker                 DockerDriver
-	RawExec          bool
-	Denylist         []string
-	CNI              bool
-	ArtifactProxy    bool
-	CPUTotal         int
-	ClusterCustomHCL string
-	NodeCustomHCL    string
+	RawExec                bool
+	Denylist               []string
+	CNI                    bool
+	ArtifactProxy          bool
+	CPUTotal               int
+	ClusterCustomHCL       string
+	NodeCustomHCL          string
 	// Extra holds integration fragments (e.g. 60-vault.hcl, tls/vault-ca.crt)
 	// keyed by file name relative to the generation directory.
 	Extra map[string]string
@@ -508,6 +508,84 @@ func ValidateCustomHCL(name, src string) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// formManagedClientKeys are client keys written from the client settings
+// forms (cluster defaults or node overrides).
+var formManagedClientKeys = map[string]string{
+	"meta":                     "Client Meta",
+	"node_pool":                "Node Pool",
+	"cpu_total_compute":        "CPU 总算力覆盖",
+	"host_volume":              "Host Volumes",
+	"host_network":             "Host Networks",
+	"network_interface":        "默认指纹网卡",
+	"preferred_address_family": "优先地址族",
+	"options":                  "驱动禁用列表",
+	"cni_path":                 "CNI 网络插件",
+	"cni_config_dir":           "CNI 网络插件",
+	"artifact":                 "Artifact 拉取代理",
+}
+
+// FormManagedKeys lists the form-managed settings a custom HCL snippet
+// sets (syntax errors yield no keys).
+func FormManagedKeys(src string) []string {
+	trimmed := strings.TrimSpace(src)
+	if trimmed == "" {
+		return nil
+	}
+	file, diags := hclsyntax.ParseConfig([]byte(trimmed), "custom.hcl", hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil
+	}
+	body, ok := file.Body.(*hclsyntax.Body)
+	if !ok {
+		return nil
+	}
+	var out []string
+	add := func(k string) {
+		for _, x := range out {
+			if x == k {
+				return
+			}
+		}
+		out = append(out, k)
+	}
+	for _, blk := range body.Blocks {
+		switch blk.Type {
+		case "plugin":
+			if len(blk.Labels) == 1 && (blk.Labels[0] == "docker" || blk.Labels[0] == "raw_exec") {
+				add(map[string]string{"docker": "Docker 驱动插件", "raw_exec": "raw_exec 驱动"}[blk.Labels[0]])
+			}
+		case "client":
+			for attr := range blk.Body.Attributes {
+				if label, ok := formManagedClientKeys[attr]; ok {
+					add(label)
+				}
+			}
+			for _, sub := range blk.Body.Blocks {
+				if label, ok := formManagedClientKeys[sub.Type]; ok {
+					add(label)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ValidateClusterCustomHCL validates the cluster custom HCL. Besides the
+// core protections it refuses settings that the client forms manage: the
+// cluster file is loaded after the per-node fragments, so such settings
+// would silently override node-level values. They belong in the cluster
+// client defaults instead.
+func ValidateClusterCustomHCL(src string) error {
+	if err := ValidateCustomHCL("90-cluster-custom.hcl", src); err != nil {
+		return err
+	}
+	if keys := FormManagedKeys(src); len(keys) > 0 {
+		return badRequest("集群自定义 HCL 不能设置由表单托管的配置（%s）：它会覆盖各节点的设置，请改在「Client 默认配置」中设置", strings.Join(keys, "、"))
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -106,6 +106,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [navTooltip, setNavTooltip] = useState<{ index: number; top: number } | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
   const navigation = useRef<HTMLElement>(null);
   const loc = useLocation();
   const navigate = useNavigate();
@@ -475,7 +476,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           }}
         />
       )}
-      <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <CommandPalette open={searchOpen} onClose={closeSearch} />
     </div>
   );
 }

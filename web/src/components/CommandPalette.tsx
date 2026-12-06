@@ -109,6 +109,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }, [open]);
 
   // 接入全局弹窗层级栈，统一处理背景滚动锁定、焦点恢复与 Esc 关闭。
+  // 只随 open 登记一次：重新登记会先注销，注销时焦点会被还给打开前的元素，输入框随之失焦。
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
     const root = dialogRef.current;
@@ -118,7 +121,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       if (!isTopDialog(root)) return;
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -126,7 +129,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       window.removeEventListener('keydown', onKeyDown);
       unregister();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   const settingEntries = useMemo(() => buildSettingSearchEntries(locale, isAdmin), [locale, isAdmin]);
   const quickSettingsEntries = useMemo(() => buildSettingsTabQuickEntries(locale, isAdmin), [locale, isAdmin]);

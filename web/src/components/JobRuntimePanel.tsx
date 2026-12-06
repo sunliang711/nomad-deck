@@ -509,14 +509,14 @@ export function JobRuntimePanel({
       {/* Top Breadcrumb & Quick Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e3e8f1] bg-white px-4 py-3 text-xs shadow-[0_2px_10px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-[#0f172a]/95">
         <nav aria-label={tr('Job 运行态路径', 'Job runtime breadcrumb')} className="flex flex-wrap items-center gap-2 min-w-0">
-          <button
+          <Button
             type="button"
+            variant="primary"
             onClick={onBack}
-            className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline dark:text-indigo-400"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-4 w-4" />
             <span>{tr('返回 Jobs 列表', 'Back to Jobs')}</span>
-          </button>
+          </Button>
           <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
           <span className="font-mono text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
             {selectedJob.id}

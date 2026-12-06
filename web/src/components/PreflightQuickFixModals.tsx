@@ -486,7 +486,6 @@ export function VaultKVQuickFixModal({
 
   const requiredKeys = useMemo(() => action?.required_keys || [], [action]);
   const optionalKeys = useMemo(() => action?.optional_keys || [], [action]);
-  const missingSet = useMemo(() => new Set(action?.missing_keys || []), [action]);
 
   const isSecretField = (key: string) => Boolean(secretHints?.[key]?.secret) || PASSWORD_KEY_RE.test(key);
 
@@ -735,8 +734,9 @@ export function VaultKVQuickFixModal({
       (locale === 'en' ? hintObj?.placeholderEn || hintObj?.placeholder : hintObj?.placeholder) ||
       (secret ? tr('输入密钥值', 'Enter secret value') : tr(`输入 ${key}`, `Enter ${key}`));
     const hintText = locale === 'en' ? hintObj?.hintEn || hintObj?.hint : hintObj?.hint;
-    const isMissing = missingSet.has(key);
-    const hasExisting = existingData[key] !== undefined;
+    // 字段状态跟随当前输入，避免沿用打开弹窗前的缺失检查结果。
+    const isFilled = hasNonEmptyKVValue(values[key]);
+    const isMissing = required && !isFilled;
 
     return (
       <div key={key} className="space-y-1">
@@ -745,7 +745,7 @@ export function VaultKVQuickFixModal({
             <span>{key}</span>
             {required && <span className="text-rose-500">*</span>}
             {isMissing && <Badge tone="red">{tr('缺失', 'Missing')}</Badge>}
-            {!isMissing && hasExisting && <Badge tone="green">{tr('已有', 'Present')}</Badge>}
+            {isFilled && <Badge tone="green">{tr('已填', 'OK')}</Badge>}
           </label>
           {hintText && <span className="text-[11px] text-slate-400 dark:text-slate-500">{hintText}</span>}
         </div>

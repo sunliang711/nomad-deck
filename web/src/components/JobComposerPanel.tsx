@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { flattenPlanDiff, planUpdateLabel } from '../lib/planDiff';
+import { applyDelayDeadline, applyDelayRemaining, applyDelaySeconds } from '../lib/jobApplyDelay';
 import { Activity, Copy, KeyRound, Play, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiGet, apiPost, fmtTime } from '../lib/api';
@@ -37,7 +38,7 @@ function useDraftField<K extends keyof ComposerDraft>(draft: ComposerDraft, key:
 }
 
 export function JobComposerPanel({ draft, active, updateDraft, onApplied, onViewRuntime, onChanged, onBusyChange }: Props) {
-  const { isAdmin } = useAuth();
+  const { isAdmin, sessionExpired } = useAuth();
   const { locale, tr } = useI18n();
   const toast = useToast();
   const vaultRoleListId = useId();
@@ -48,6 +49,14 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
   const [sourceError, setSourceError] = useState('');
   const [sourceAttempt, setSourceAttempt] = useState(0);
   const [applying, setApplying] = useState(false);
+  const applyingRef = useRef(false);
+  const [applyDelay, setApplyDelay] = useState('0');
+  const [customApplyDelay, setCustomApplyDelay] = useState('30');
+  const [applyDelayUnit, setApplyDelayUnit] = useState<'seconds' | 'minutes'>('seconds');
+  const [applyAt, setApplyAt] = useState<number | null>(null);
+  const [applyRemaining, setApplyRemaining] = useState(0);
+  const pendingApplyRef = useRef<{ deadline: number; planId: string } | null>(null);
+  const runApplyRef = useRef<(planId?: string) => Promise<void>>(async () => {});
   // Composer state
   const [editMode, setEditMode] = useDraftField(draft, 'mode', updateDraft);
   const [hcl, setHcl] = useDraftField(draft, 'source', updateDraft);
@@ -173,7 +182,41 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
     return () => { cancelled = true; };
   }, [clusterId, draft.id, selectedJobId, namespace, sourceAttempt]);
 
+  const cancelPendingApply = useCallback(() => {
+    pendingApplyRef.current = null;
+    setApplyAt(null);
+    setApplyRemaining(0);
+  }, []);
+
+  useEffect(() => {
+    // 配置、检查选项或登录状态变化后，等待中的运行必须重新确认。
+    cancelPendingApply();
+  }, [clusterId, plan?.plan_id, hcl, jobVariables, editMode, namespace, draft.visualDocument, ignorePreflight, sessionExpired, isAdmin, needsDeployment, cancelPendingApply]);
+
+  useEffect(() => {
+    if (applyAt === null) return;
+    const tick = () => {
+      const pending = pendingApplyRef.current;
+      if (!pending || pending.deadline !== applyAt) return;
+      const remaining = applyDelayRemaining(applyAt);
+      setApplyRemaining(remaining);
+      if (remaining === 0) {
+        // 先取走待执行记录，避免计时器和页面恢复可见时重复提交。
+        cancelPendingApply();
+        void runApplyRef.current(pending.planId);
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [applyAt, cancelPendingApply]);
+
   const clearPlan = () => {
+    cancelPendingApply();
     planRequestRef.current++;
     setPlan(null);
     setValidationWarnings([]);
@@ -387,6 +430,7 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
 
   const runPlan = async () => {
     if (!clusterId) return;
+    clearPlan();
     setErr('');
     setPreflightErrors([]);
     setIgnorePreflight(false);
@@ -411,8 +455,16 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
     }
   };
 
-  const runApply = async () => {
-    if (!clusterId || !plan?.plan_id || applying) return;
+  const runApply = async (expectedPlanId?: string) => {
+    if (!clusterId || !plan?.plan_id || applyingRef.current || !isAdmin || sessionExpired || needsDeployment || modeBusy) return;
+    if (expectedPlanId && expectedPlanId !== plan.plan_id) return;
+    if (planBlockingReasons.length > 0 && !ignorePreflight) return;
+    if (applyDelayDeadline(0, plan.expires_at) === null) {
+      clearPlan();
+      setErr(tr('执行计划已过期，请重新预览计划后确认运行', 'Execution plan expired; preview the plan again before applying'));
+      return;
+    }
+    applyingRef.current = true;
     setApplying(true);
     setErr('');
     const targetJobId = plan.job_id || selectedJobId;
@@ -428,8 +480,32 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
     } catch (ex: any) {
       setErr(ex?.message || tr('Apply 失败', 'Apply failed'));
     } finally {
+      applyingRef.current = false;
       setApplying(false);
     }
+  };
+  runApplyRef.current = runApply;
+
+  const confirmApply = () => {
+    if (!plan?.plan_id || applyingRef.current || pendingApplyRef.current) return;
+    const seconds = applyDelaySeconds(applyDelay, customApplyDelay, applyDelayUnit);
+    if (!Number.isFinite(seconds)) {
+      setErr(tr('请输入大于 0 的整数延迟时间', 'Enter a positive whole number for the delay'));
+      return;
+    }
+    if (seconds === 0) {
+      void runApply();
+      return;
+    }
+    const deadline = applyDelayDeadline(seconds, plan.expires_at);
+    if (deadline === null) {
+      setErr(tr('延迟时间超出执行计划剩余有效期，请缩短延迟或重新预览计划', 'Delay exceeds the remaining plan validity; shorten it or preview the plan again'));
+      return;
+    }
+    setErr('');
+    pendingApplyRef.current = { deadline, planId: plan.plan_id };
+    setApplyRemaining(seconds);
+    setApplyAt(deadline);
   };
 
   const namespaceOptions = useMemo(() => {
@@ -682,11 +758,30 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                   <Button
                     size="sm"
                     variant={plan ? 'secondary' : 'primary'}
-                    disabled={needsDeployment || modeBusy || (editMode === 'visual' && !visualReady)}
+                    disabled={applying || needsDeployment || modeBusy || (editMode === 'visual' && !visualReady)}
                     onClick={() => void runPlan()}
                   >
                     {tr('2. 预览计划', '2. Plan')}
                   </Button>
+                  <div className="w-32">
+                    <Select aria-label={tr('运行延迟', 'Apply delay')} size="sm" value={applyDelay} disabled={applying || applyAt !== null} onChange={(event) => setApplyDelay(event.target.value)}>
+                      <option value="0">{tr('立即运行', 'Immediately')}</option>
+                      <option value="10">{tr('10秒', '10 seconds')}</option>
+                      <option value="30">{tr('30秒', '30 seconds')}</option>
+                      <option value="60">{tr('1分钟', '1 minute')}</option>
+                      <option value="120">{tr('2分钟', '2 minutes')}</option>
+                      <option value="180">{tr('3分钟', '3 minutes')}</option>
+                      <option value="300">{tr('5分钟', '5 minutes')}</option>
+                      <option value="600">{tr('10分钟', '10 minutes')}</option>
+                      <option value="custom">{tr('自定义', 'Custom')}</option>
+                    </Select>
+                  </div>
+                  {applyDelay === 'custom' && (
+                    <>
+                      <div className="w-24"><Input aria-label={tr('自定义延迟时间', 'Custom delay')} type="number" min="1" step="1" value={customApplyDelay} disabled={applying || applyAt !== null} onChange={(event) => setCustomApplyDelay(event.target.value)} className="py-1.5 text-xs" /></div>
+                      <div className="w-20"><Select aria-label={tr('延迟时间单位', 'Delay unit')} size="sm" value={applyDelayUnit} disabled={applying || applyAt !== null} onChange={(event) => setApplyDelayUnit(event.target.value as 'seconds' | 'minutes')}><option value="seconds">{tr('秒', 'Seconds')}</option><option value="minutes">{tr('分钟', 'Minutes')}</option></Select></div>
+                    </>
+                  )}
                   <Button
                     size="sm"
                     variant={
@@ -694,6 +789,7 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                     }
                     disabled={
                       applying ||
+                      applyAt !== null ||
                       !plan?.plan_id ||
                       needsDeployment ||
                       modeBusy ||
@@ -707,12 +803,24 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                           : tr('确认将任务提交至 Nomad 集群运行并跳转查看运行态', 'Submit job to Nomad cluster and open runtime view')
                     }
                     loading={applying}
-                    onClick={() => void runApply()}
+                    onClick={confirmApply}
                   >
                     <Play className="h-3.5 w-3.5" />
                     <span>{tr('3. 确认运行', '3. Apply')}</span>
                   </Button>
                 </div>
+                {applyDelay !== '0' && (
+                  <div className="flex w-full flex-wrap items-center gap-2 border-t border-slate-200/80 pt-2 text-xs dark:border-slate-800">
+                    {applyAt !== null ? (
+                      <>
+                        <span role="timer" className="font-semibold text-indigo-700 dark:text-indigo-300">{tr('距离自动运行', 'Applying in')} <span className="font-mono tabular-nums">{Math.floor(applyRemaining / 60)}:{String(applyRemaining % 60).padStart(2, '0')}</span></span>
+                        <span className="text-slate-500">{tr('预计运行时间：', 'Scheduled for: ')}{fmtTime(new Date(applyAt).toISOString())}</span>
+                        <Button size="sm" onClick={cancelPendingApply}>{tr('取消延迟运行', 'Cancel delayed apply')}</Button>
+                      </>
+                    ) : <span className="text-slate-500">{tr('点击「3. 确认运行」后开始倒计时，到点自动运行。', 'Click "3. Apply" to start the countdown and apply automatically.')}</span>}
+                    <span className="text-slate-500">{tr('请保持此页面打开；最小化编排窗口可继续，刷新或关闭将取消。', 'Keep this page open; minimizing the composer continues the countdown, while refreshing or closing cancels it.')}</span>
+                  </div>
+                )}
               </div>
             )}
 

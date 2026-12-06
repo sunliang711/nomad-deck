@@ -30,6 +30,7 @@
 - Nomad/Vault 节点应急凭据的加密密码最小长度调整为 6 个字符，前后端校验与提示保持一致。
 
 ### Fixed
+- 修复主机默认出站代理、包管理器代理、集群代理、Docker 镜像拉取代理与 Artifact 代理的密码框在已保存密码时点「显示明文」无效的问题：现在会读取并显示已保存的密码（仅管理员，写入审计日志）。
 - 修复控制面开启 Docker 安装下载代理时误将其注入远端被控主机 `apt-get` / `dnf` 的问题，并为 `apt-get update` 增加 `-o APT::Update::Error-Mode=any`，确保软件源或代理不可达时立即中止并报出真实网络错误。注意：主机上任一已配置的软件源无法访问时，Docker 安装 / 升级的依赖预检都会失败，需要先修复或移除该软件源。
 - 安装托管 Docker 的依赖预检前自动刷新软件源索引（Debian/Ubuntu 执行 `apt-get update`，CentOS/RHEL 等 RPM 系执行 `dnf makecache --refresh`），避免云主机镜像本地索引为空导致误报缺少依赖；Docker「镜像拉取代理 (Pull Proxy)」补充跨子网代理可达性提示。
 - 编排工作台的前置体检按节点的生效配置（集群 Client 默认配置 + 节点覆盖）判断 CNI 与 Docker 卷挂载，修复节点继承集群 CNI 时仍误报「CNI 插件未启用（bridge 网络）」的问题；CNI、raw_exec、Docker 卷挂载与 Host Volume 的修复提示改为引导至集群「Client 默认配置」，并直达集群配置页。

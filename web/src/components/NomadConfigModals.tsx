@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Code2, Container, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { apiGet, apiPost, apiPut } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
@@ -1284,6 +1285,7 @@ export function NomadClusterSettingsPanel({
 }) {
   const { locale, tr } = useI18n();
   const askClusterConfirm = useConfirm();
+  const { isAdmin: clusterIsAdmin } = useAuth();
   const clusterToast = useToast();
   const { openTask: openClusterTask } = useOpsDrawer();
   const [cniVersions, setCniVersions] = useState<string[]>([]);
@@ -1568,6 +1570,14 @@ export function NomadClusterSettingsPanel({
           onTestTargetChange={setClusterProxyTarget}
           testTargetPlaceholder="https://github.com"
           testRows={clusterProxyRows}
+          onRevealPassword={
+            clusterIsAdmin && cluster
+              ? async () => {
+                  const r = await apiPost(`/api/v1/clusters/${cluster.id}/proxy/reveal`, {});
+                  return r.password || '';
+                }
+              : undefined
+          }
         />
         <section aria-labelledby="client-defaults-title" className="rounded-xl border border-indigo-200/70 bg-indigo-50/30 p-3.5 space-y-3 dark:border-indigo-500/20 dark:bg-indigo-500/5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2084,6 +2094,14 @@ export function NomadNodeConfigModal({
             testing={testingArtifactProxy}
             testLabel={tr('测试从节点出网', 'Test from Node')}
             testResult={artifactProxyTestResult}
+            onRevealPassword={
+              member?.node_id
+                ? async () => {
+                    const r = await apiPost(`/api/v1/nodes/${member.node_id}/proxy/reveal`, { scope: 'artifact' });
+                    return r.password || '';
+                  }
+                : undefined
+            }
           />
         )}
         </div>

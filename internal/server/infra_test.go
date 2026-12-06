@@ -195,6 +195,15 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if strings.Contains(rawPkg, "pkg-secret") || !strings.Contains(rawPkg, "nd1:") {
 		t.Fatalf("pkg proxy password must be encrypted: %s", rawPkg)
 	}
+	if code, b := root.do("POST", "/api/v1/nodes/"+hpID+"/proxy/reveal", map[string]any{"scope": "pkg_manager"}, nil); code != 200 || b["password"] != "pkg-secret" {
+		t.Fatalf("reveal pkg proxy password: %d %v", code, b)
+	}
+	if code, b := root.do("POST", "/api/v1/nodes/"+hpID+"/proxy/reveal", map[string]any{"scope": "outbound"}, nil); code != 200 || b["password"] != "" {
+		t.Fatalf("a referenced host default has no password: %d %v", code, b)
+	}
+	if code, b := root.do("POST", "/api/v1/nodes/"+hpID+"/proxy/reveal", map[string]any{"scope": "bogus"}, nil); code != 400 {
+		t.Fatalf("unknown reveal scope must fail: %d %v", code, b)
+	}
 	if code, b := root.do("PUT", "/api/v1/settings/proxy", map[string]any{"enabled": true, "type": "socks5", "host": "10.0.0.1", "port": 1080}, nil); code != 409 || errCode(b) != "proxy_referenced" {
 		t.Fatalf("switching a referenced proxy to socks5 must fail: %d %v", code, b)
 	}

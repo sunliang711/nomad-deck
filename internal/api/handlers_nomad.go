@@ -384,3 +384,17 @@ func (a *API) testNomadClusterProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
 }
+
+func (a *API) revealNomadClusterProxyPassword(w http.ResponseWriter, r *http.Request) {
+	c, ok := a.nomadCluster(w, r)
+	if !ok {
+		return
+	}
+	pass, err := a.Nomad.RevealClusterProxyPassword(r.Context(), a.actor(r), c.ID)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"password": pass})
+}

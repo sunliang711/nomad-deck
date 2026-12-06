@@ -617,3 +617,65 @@ func (s *Service) SystemProxyReferences(ctx context.Context) (int, error) {
 	}
 	return count, nil
 }
+
+// ---- Revealing stored passwords ----
+
+func (s *Service) decryptProxyPassword(p *PullProxy, aad string) (string, error) {
+	p = netx.NormalizeProxyMode(p)
+	if p == nil || p.Mode != "custom" || p.PasswordEncrypted == "" {
+		return "", nil
+	}
+	return s.Keys.DecryptString(p.PasswordEncrypted, aad)
+}
+
+// RevealHostProxyPassword returns the stored password of a host-level proxy
+// setting: scope outbound (host default), pkg_manager, docker_pull or
+// artifact (the host's Nomad client).
+func (s *Service) RevealHostProxyPassword(ctx context.Context, actor audit.Actor, nodeID, scope string) (string, error) {
+	d, err := s.loadDockerHost(ctx, nodeID)
+	if err != nil {
+		return "", err
+	}
+	n := d.node
+	var (
+		p   *PullProxy
+		aad string
+	)
+	switch scope {
+	case "outbound":
+		p, aad = netx.ParseScopedProxyJSON(n.OutboundProxyJSON), db.NodeOutboundProxyAAD(n.ID)
+	case "pkg_manager":
+		p, aad = netx.ParseScopedProxyJSON(n.PkgProxyJSON), db.NodePkgProxyAAD(n.ID)
+	case "docker_pull":
+		p, aad = d.host.PullProxy, nodeProxyAAD(n.ID)
+	case "artifact":
+		if d.member == nil {
+			return "", badRequest("主机不是 Nomad 集群成员")
+		}
+		p, aad = memberConfig(d.member).ArtifactProxy, db.NodeArtifactProxyAAD(d.member.ID)
+	default:
+		return "", badRequest("scope 需为 outbound、pkg_manager、docker_pull 或 artifact")
+	}
+	pass, err := s.decryptProxyPassword(p, aad)
+	if err != nil {
+		return "", err
+	}
+	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "node.proxy_password_reveal", ResourceType: "node",
+		ResourceID: n.ID, ResourceName: n.Name, Summary: map[string]any{"scope": scope}})
+	return pass, nil
+}
+
+// RevealClusterProxyPassword returns the stored password of a cluster proxy.
+func (s *Service) RevealClusterProxyPassword(ctx context.Context, actor audit.Actor, clusterID string) (string, error) {
+	cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
+	if err != nil {
+		return "", err
+	}
+	pass, err := s.decryptProxyPassword(cl.Settings.Proxy, db.ClusterProxyAAD(cl.ID))
+	if err != nil {
+		return "", err
+	}
+	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "cluster.proxy_password_reveal", ResourceType: "cluster",
+		ResourceID: cl.ID, ResourceName: cl.Name})
+	return pass, nil
+}

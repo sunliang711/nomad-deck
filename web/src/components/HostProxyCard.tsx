@@ -72,6 +72,11 @@ export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: 
 
   const patchValue = (d: ProxyDraft) => (d.mode ? proxyPayloadValue(d) : null);
 
+  const revealPassword = (scope: 'outbound' | 'pkg_manager') => async () => {
+    const r = await apiPost(`/api/v1/nodes/${nodeId}/proxy/reveal`, { scope });
+    return r.password || '';
+  };
+
   // Docker and the Nomad client pick up a changed host default only after a
   // re-apply, which restarts their service.
   const offerSync = async () => {
@@ -202,6 +207,7 @@ export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: 
         onTestTargetChange={setOutTarget}
         testTargetPlaceholder="https://github.com"
         testResult={outTest}
+        onRevealPassword={isAdmin ? revealPassword('outbound') : undefined}
       />
 
       <ScopedProxyFields
@@ -226,6 +232,7 @@ export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: 
         onTestTargetChange={setPkgTarget}
         testTargetPlaceholder={tr('留空测试本机发行版的官方软件源', 'Blank tests the distribution repository')}
         testResult={pkgTest}
+        onRevealPassword={isAdmin ? revealPassword('pkg_manager') : undefined}
       />
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2 text-xs">

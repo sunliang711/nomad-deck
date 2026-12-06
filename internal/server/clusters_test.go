@@ -237,6 +237,9 @@ func TestNomadGovernanceDockerIntegrationAPI(t *testing.T) {
 	if ap["password_set"] != true || ap["password_encrypted"] != nil {
 		t.Fatalf("cluster proxy password must be redacted: %v", ap)
 	}
+	if code, b := root.do("POST", "/api/v1/clusters/"+nid+"/proxy/reveal", map[string]any{}, nil); code != 200 || b["password"] != "secret" {
+		t.Fatalf("reveal cluster proxy password: %d %v", code, b)
+	}
 	// Partial cluster settings update without proxy must preserve the proxy and its encrypted password.
 	if code, b := root.do("PUT", "/api/v1/clusters/"+nid, map[string]any{"job_gc_threshold": "6h"}, nil); code != 204 {
 		t.Fatalf("partial cluster update: %d %v", code, b)

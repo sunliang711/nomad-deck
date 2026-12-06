@@ -58,6 +58,7 @@ export function DockerDaemonConfigFields({
   pullProxyEffective,
   pullProxyInherited,
   controlPlane,
+  onRevealPullProxyPassword,
 }: {
   value: DockerConfigDraft;
   onChange: (next: DockerConfigDraft) => void;
@@ -72,6 +73,8 @@ export function DockerDaemonConfigFields({
   pullProxyEffective?: EffectiveProxy | null;
   pullProxyInherited?: EffectiveProxy | null;
   controlPlane?: ControlPlaneProxy | null;
+  /** Fetches the stored pull proxy password so the eye button can show it. */
+  onRevealPullProxyPassword?: () => Promise<string>;
 }) {
   const { tr } = useI18n();
   const toast = useToast();
@@ -263,6 +266,7 @@ export function DockerDaemonConfigFields({
                     : tr('密码（可选）', 'Password (optional)')
                 }
                 hasStoredValue={value.pull_proxy_password_set}
+                onRevealStored={onRevealPullProxyPassword}
                 disabled={disabled}
                 value={value.pull_proxy_password}
                 onChangeValue={(val) => onChange({ ...value, pull_proxy_password: val })}
@@ -729,6 +733,10 @@ export function DockerManagePanel({
               pullProxyEffective={dockerInfo.pull_proxy_effective}
               pullProxyInherited={dockerInfo.pull_proxy_inherited}
               controlPlane={dockerInfo.control_plane_proxy}
+              onRevealPullProxyPassword={async () => {
+                const r = await apiPost(`/api/v1/nodes/${node.id}/proxy/reveal`, { scope: 'docker_pull' });
+                return r.password || '';
+              }}
             />
             {proxyTestRes && (
               <div

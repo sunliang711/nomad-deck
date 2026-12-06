@@ -76,6 +76,7 @@ export function ScopedProxyFields({
   testResult,
   testRows,
   note,
+  onRevealPassword,
 }: {
   title: string;
   tip: string;
@@ -102,6 +103,8 @@ export function ScopedProxyFields({
   testResult?: ProxyTestResult | null;
   testRows?: ClusterProxyTestRow[] | null;
   note?: string;
+  /** Fetches the stored password so the eye button can show it. */
+  onRevealPassword?: () => Promise<string>;
 }) {
   const { tr } = useI18n();
   const emptyLabel =
@@ -192,6 +195,7 @@ export function ScopedProxyFields({
                     : tr('密码（可选）', 'Password (optional)')
               }
               hasStoredValue={value.password_set && !value.clear_password}
+              onRevealStored={onRevealPassword}
               resetKey={resetKey}
               disabled={disabled}
               value={value.password}

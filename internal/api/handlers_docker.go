@@ -266,3 +266,19 @@ func (a *API) testHostProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": res})
 }
+
+func (a *API) revealHostProxyPassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Scope string `json:"scope"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	pass, err := a.Nomad.RevealHostProxyPassword(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.Scope)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"password": pass})
+}

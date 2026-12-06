@@ -481,6 +481,13 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     });
   }, [nodes, hostQuery, modeFilter]);
 
+  const selectableHosts = useMemo(
+    () => filteredNodes.filter((n) => !n.docker_mode || n.docker_mode === 'absent'),
+    [filteredNodes],
+  );
+  // 当前列表没有待安装主机时，隐藏批量安装勾选列。
+  const showBatchSelection = isAdmin && selectableHosts.length > 0;
+
   const handleSyncPullProxy = async () => {
     if (syncProxyBusy) return;
     const confirmed = await askConfirm(
@@ -1026,19 +1033,18 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                   <table className="w-full min-w-[780px] text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                        {isAdmin && (
-                          <th className="w-8 py-2.5 pl-2">
+                        {showBatchSelection && (
+                          <th className="w-8 py-2.5 pl-2 align-middle">
                             <input
                               type="checkbox"
+                              className="block cursor-pointer"
                               aria-label={tr('选择全部未安装 Docker 的主机', 'Select all hosts without Docker')}
-                              checked={(() => {
-                                const absent = filteredNodes.filter((x: any) => !x.docker_mode || x.docker_mode === 'absent').map((x: any) => x.id);
-                                return absent.length > 0 && absent.every((id: string) => batchSelected.includes(id));
-                              })()}
+                              title={tr('全选当前列表中未安装 Docker 的主机，用于批量安装', 'Select all hosts without Docker in the current list for batch installation')}
+                              checked={selectableHosts.every((n) => batchSelected.includes(n.id))}
                               onChange={(e) =>
                                 setBatchSelected(
                                   e.target.checked
-                                    ? filteredNodes.filter((x: any) => !x.docker_mode || x.docker_mode === 'absent').map((x: any) => x.id)
+                                    ? selectableHosts.map((n) => n.id)
                                     : [],
                                 )
                               }
@@ -1056,11 +1062,12 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {filteredNodes.map((n) => (
                         <tr key={n.id}>
-                          {isAdmin && (
-                            <td className="py-1.5 pl-2">
+                          {showBatchSelection && (
+                            <td className="py-1.5 pl-2 align-middle">
                               {(!n.docker_mode || n.docker_mode === 'absent') && (
                                 <input
                                   type="checkbox"
+                                  className="block cursor-pointer"
                                   aria-label={tr(`选择 ${n.name} 批量安装 Docker`, `Select ${n.name} for batch install`)}
                                   checked={batchSelected.includes(n.id)}
                                   onChange={(e) =>

@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CheckCircle2, RefreshCw, RotateCw, X, XCircle } from 'lucide-react';
+import { CheckCircle2, RefreshCw, RotateCw, Search, X, XCircle } from 'lucide-react';
 import { apiGet, apiPost, apiPut } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { buildTabSearchParams, resolveTabParam } from '../lib/selectionMemory';
@@ -8,6 +8,13 @@ import { useI18n } from '../lib/i18n';
 import { loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type EditorTabMode } from '../lib/editorIndentation';
 import { loadVimPreference, saveVimPreference, subscribeVimPreference } from '../lib/vimMode';
 import { useOpsDrawer } from '../lib/opsDrawer';
+import {
+  filterSettingsCatalog,
+  SETTING_ITEMS,
+  settingFocusId,
+  SETTINGS_TAB_IDS,
+  type SettingsTabId,
+} from '../lib/settingsCatalog';
 import { formatTimeZoneOffset, TIME_ZONE_OPTIONS } from '../lib/timezones';
 import { CodeEditor } from '../components/CodeEditor';
 import { SmtpSettingsTab } from '../components/SmtpSettingsTab';
@@ -39,76 +46,33 @@ import {
   TermLabel,
 } from '../components/UI';
 
-type SettingGroup = 'general' | 'releases' | 'clusters';
-
-interface SettingItemMeta {
-  key: string;
-  group: SettingGroup;
-  label: string;
-  labelEn: string;
-  tip?: string;
-  tipEn?: string;
-  type: 'number' | 'text' | 'bool' | 'textarea' | 'select';
-  options?: string[];
-}
-
-const settingMeta: SettingItemMeta[] = [
-  { key: 'cron.timezone', group: 'general', label: '定时任务时区', labelEn: 'Cron Timezone', tip: '内置和自定义 Cron 任务的触发时区，支持搜索完整时区列表，例如 Asia/Shanghai 或 UTC。', tipEn: 'Timezone for built-in and custom cron jobs. Search the full timezone list, e.g. Asia/Shanghai or UTC.', type: 'select', options: TIME_ZONE_OPTIONS },
-  { key: 'node.disk_default_path', group: 'general', label: '主机默认展示磁盘路径', labelEn: 'Default Host Disk Path', tip: '在主机列表与概览默认展示哪一个目录所在的挂载分区（默认 /，例如 /data 或 /var/lib/docker；按最长挂载前缀自动匹配）。', tipEn: 'Default host path whose backing disk mount is shown in host list & overview (default /, e.g. /data or /var/lib/docker; matched by longest mount prefix).', type: 'text' },
-  { key: 'node.disk_alert_threshold', group: 'general', label: '主机磁盘告警阈值（%）', labelEn: 'Host Disk Alert Threshold (%)', tip: '定时健康巡检检测到物理分区使用率达到该百分比时触发警告与 SMTP 通知（范围 50～99，默认 85%）。', tipEn: 'Trigger warning & SMTP alert when a host disk mount exceeds this usage percentage (50–99, default 85%).', type: 'number' },
-  { key: 'ssh.timeout_sec', group: 'general', label: 'SSH 连接超时（秒）', labelEn: 'SSH Connect Timeout (sec)', type: 'number' },
-  { key: 'ssh.max_concurrency', group: 'general', label: 'SSH 最大并发（需重启）', labelEn: 'SSH Max Concurrency (restart req.)', type: 'number' },
-  { key: 'auth.session_ttl_hours', group: 'general', label: '会话绝对有效期（小时）', labelEn: 'Session Max TTL (hours)', tip: '单次登录会话最长有效时间，到期必须重新登录。', tipEn: 'Maximum lifetime of a login session before re-authentication is required.', type: 'number' },
-  { key: 'auth.session_idle_minutes', group: 'general', label: '会话空闲超时（分钟）', labelEn: 'Session Idle Timeout (min)', tip: '连续无操作超过该分钟数后会话自动失效。', tipEn: 'Session expires after this many minutes of inactivity.', type: 'number' },
-  { key: 'auth.host_terminal_verify_minutes', group: 'general', label: '主机终端密码验证有效期（分钟）', labelEn: 'Host Terminal Password Verification (min)', tip: '同一登录会话在输入管理端密码后，有效期内可再次打开主机终端。默认 10 分钟，范围 1～1440 分钟。', tipEn: 'After entering your management password, this login session can open host terminals until verification expires. Default: 10 minutes. Range: 1–1440.', type: 'number' },
-  { key: 'audit.retention_days', group: 'general', label: '审计日志保留天数', labelEn: 'Audit Log Retention (days)', type: 'number' },
-  { key: 'ops.retention_days', group: 'general', label: '运维日志保留天数', labelEn: 'Ops Log Retention (days)', type: 'number' },
-
-  { key: 'defaults.nomad_version', group: 'releases', label: '默认 Nomad 版本', labelEn: 'Default Nomad Version', tip: '填 latest 可自动解析 HashiCorp 最新稳定版，或指定具体版本号。', tipEn: 'Use "latest" for latest stable HashiCorp release or specify an exact version.', type: 'text' },
-  { key: 'defaults.vault_version', group: 'releases', label: '默认 Vault 版本', labelEn: 'Default Vault Version', tip: '填 latest 可自动解析 HashiCorp 最新稳定版，或指定具体版本号。', tipEn: 'Use "latest" for latest stable HashiCorp release or specify an exact version.', type: 'text' },
-  { key: 'defaults.docker_version', group: 'releases', label: '默认 Docker 版本', labelEn: 'Default Docker Version', type: 'text' },
-  { key: 'release.mirror_url', group: 'releases', label: 'HashiCorp 镜像源 URL', labelEn: 'HashiCorp Mirror URL', tip: '覆盖默认 releases.hashicorp.com 地址，适合内网制品库或反代加速。', tipEn: 'Override default releases.hashicorp.com URL for internal registries or mirrors.', type: 'text' },
-  {
-    key: 'release.cni_checksums',
-    group: 'releases',
-    label: '自定义 CNI 插件校验和 (JSON)',
-    labelEn: 'Custom CNI Plugin Checksums (JSON)',
-    tip: '按 {"v1.11.0":{"amd64":"<sha256>","arm64":"<sha256>"}} 格式登记额外的 containernetworking/plugins 版本校验和，与内置版本合并展示。',
-    tipEn: 'Register extra containernetworking/plugins checksums as {"v1.11.0":{"amd64":"<sha256>","arm64":"<sha256>"}}.',
-    type: 'textarea',
-  },
-  { key: 'release.cache_retention_days', group: 'releases', label: '安装包缓存未使用保留天数', labelEn: 'Release Cache Unused Retention (days)', tip: '超过该天数未使用、且没有集群或主机在用的安装包缓存，会被「安装包缓存清理」定时任务删除（默认 90 天，范围 7～3650）。', tipEn: 'Cached packages unused for this many days and not in use by any cluster or host are deleted by the Release Cache Cleanup job (default 90, range 7–3650).', type: 'number' },
-  { key: 'release.transfer_rate_limit', group: 'releases', label: '分发限速（字节/秒，0=不限）', labelEn: 'Transfer Rate Limit (B/s, 0=unlimited)', tip: '限制控制面向节点 SFTP 分发安装包时的带宽上限。', tipEn: 'Bandwidth cap for SFTP package distribution to target hosts.', type: 'number' },
-  { key: 'upgrade.max_minor_skip', group: 'releases', label: '滚动升级允许跨小版本上限', labelEn: 'Max Minor Version Skip on Upgrade', tip: '例如设为 2 时，不允许从 1.7 直接跨 3 个次版本升到 1.10，防止 Raft 状态机不兼容。', tipEn: 'Prevents skipping too many minor versions in one rolling upgrade (e.g., 1.7 → 1.10) to protect Raft compatibility.', type: 'number' },
-  { key: 'self_update.channel', group: 'releases', label: '自更新发布通道', labelEn: 'Self-Update Channel', type: 'select', options: ['stable', 'prerelease'] },
-  { key: 'self_update.backup_retention', group: 'releases', label: '升级前数据库备份保留份数', labelEn: 'Pre-Update DB Backup Retention', type: 'number' },
-
-  { key: 'snapshot.retention_count', group: 'clusters', label: '定时快照默认保留份数', labelEn: 'Scheduled Snapshot Retention', type: 'number' },
-  { key: 'snapshot.dir', group: 'clusters', label: '快照存储目录（留空为默认）', labelEn: 'Snapshot Storage Dir (blank = default)', type: 'text' },
-  { key: 'cert.alert_days', group: 'clusters', label: '证书到期预警天数', labelEn: 'Cert Expiry Alert Threshold (days)', tip: 'mTLS 证书剩余有效期低于该天数时将在仪表盘预警。', tipEn: 'Dashboard warns when mTLS certificate remaining validity drops below this threshold.', type: 'number' },
-  { key: 'nomad.stats_interval_seconds', group: 'clusters', label: 'Nomad 资源采样间隔（秒）', labelEn: 'Nomad Stats Interval (sec)', type: 'number' },
-  { key: 'nomad.exec_idle_minutes', group: 'clusters', label: '终端空闲超时（分钟）', labelEn: 'Terminal Idle Timeout (min)', type: 'number' },
-  { key: 'nomad.exec_max_minutes', group: 'clusters', label: '终端最长运行时间（分钟）', labelEn: 'Terminal Max Duration (min)', type: 'number' },
-  { key: 'observability.grafana_url_template', group: 'clusters', label: 'Grafana 跳转链接模板', labelEn: 'Grafana URL Template', type: 'text' },
-  { key: 'docker.test_image', group: 'clusters', label: 'Docker 代理测试镜像', labelEn: 'Docker Proxy Test Image', type: 'text' },
-];
+const settingMeta = SETTING_ITEMS;
 
 export function SettingsPage() {
   const { isAdmin } = useAuth();
-  const { isEn, tr } = useI18n();
+  const { locale, isEn, tr } = useI18n();
   const toast = useToast();
   const askConfirm = useConfirm();
   const { openTask, openTaskList } = useOpsDrawer();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const validTabs = ['general', 'releases', 'cache', 'clusters', 'proxy', 'notifications', 'editor', 'security'] as const;
-  const tab = resolveTabParam(searchParams, validTabs, 'general');
-  const setTab = (next: (typeof validTabs)[number]) => {
-    const params = buildTabSearchParams(searchParams, next, 'general');
-    if (params.toString() !== searchParams.toString()) {
-      setSearchParams(params);
-    }
-  };
+  const validTabs = isAdmin
+    ? SETTINGS_TAB_IDS
+    : (['general', 'releases', 'cache', 'clusters', 'proxy', 'notifications', 'editor'] as const);
+  const tab = resolveTabParam(searchParams, validTabs, 'general') as SettingsTabId;
+  const setTab = useCallback(
+    (next: SettingsTabId) => {
+      const params = buildTabSearchParams(searchParams, next, 'general', { deleteKeys: ['focus'] });
+      if (params.toString() !== searchParams.toString()) {
+        setSearchParams(params);
+      }
+    },
+    [searchParams, setSearchParams],
+  );
+  const focusParam = searchParams.get('focus') || '';
+  const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedFocusId, setHighlightedFocusId] = useState('');
+  const highlightTimerRef = useRef<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingProxy, setSavingProxy] = useState(false);
@@ -595,13 +559,103 @@ export function SettingsPage() {
     }
   };
 
+  const settingsFilter = useMemo(
+    () => filterSettingsCatalog(searchQuery, locale, isAdmin),
+    [searchQuery, locale, isAdmin],
+  );
+
+  // 来自 Cmd+K 跳转定位时清空页内搜索词，避免旧过滤条件把标签页切回之前命中的分组。
+  useEffect(() => {
+    if (focusParam) setSearchQuery('');
+  }, [focusParam]);
+
+  // 搜索有结果且当前标签页无命中时，自动切换到第一个命中的标签页。
+  useEffect(() => {
+    if (focusParam) return;
+    if (!settingsFilter.active || settingsFilter.matchedTabs.length === 0) return;
+    if (!settingsFilter.matchedTabs.includes(tab)) {
+      setTab(settingsFilter.matchedTabs[0]);
+    }
+  }, [focusParam, settingsFilter, tab, setTab]);
+
+  // 处理来自 Cmd+K 全局搜索的 ?focus= 跳转：等待当前标签内容渲染后滚动到对应配置项并短时高亮，同时清理 URL 中的 focus 参数。
+  useEffect(() => {
+    if (!focusParam) return;
+    const requiresLoadedData = tab !== 'cache' && tab !== 'editor';
+    if (requiresLoadedData && loading) return;
+
+    const raf = window.requestAnimationFrame(() => {
+      const findTarget = (id: string) => {
+        try {
+          return document.querySelector<HTMLElement>(`[data-setting-focus="${CSS.escape(id)}"]`);
+        } catch {
+          return document.querySelector<HTMLElement>(`[data-setting-focus="${id.replace(/"/g, '\\"')}"]`);
+        }
+      };
+
+      let resolvedId = focusParam;
+      let target = findTarget(focusParam);
+      if (!target && focusParam.startsWith('proxy-')) {
+        resolvedId = 'proxy-mode';
+        target = findTarget(resolvedId);
+      }
+
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightedFocusId(resolvedId);
+        if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = window.setTimeout(() => {
+          setHighlightedFocusId('');
+        }, 2400);
+      }
+
+      const next = new URLSearchParams(searchParams);
+      if (next.has('focus')) {
+        next.delete('focus');
+        setSearchParams(next, { replace: true });
+      }
+    });
+
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusParam, tab, loading, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const isFocusHighlighted = (id: string) =>
+    highlightedFocusId === id || (settingsFilter.active && settingsFilter.matchedFocusIds.has(id));
+  const highlightClass = (id: string) =>
+    highlightedFocusId === id
+      ? 'rounded-xl ring-2 ring-indigo-500 ring-offset-2 ring-offset-white dark:ring-indigo-400 dark:ring-offset-slate-900 bg-indigo-50/50 dark:bg-indigo-500/10 transition-shadow'
+      : settingsFilter.active && settingsFilter.matchedFocusIds.has(id)
+        ? 'rounded-xl ring-1 ring-indigo-400/80 bg-indigo-50/40 dark:ring-indigo-400/70 dark:bg-indigo-500/10 transition-shadow'
+        : '';
+
   const activeGroupTitle =
     tab === 'general'
       ? tr('基础与调度参数', 'General & Scheduling')
       : tab === 'releases'
       ? tr('版本与分发源参数', 'Releases & Mirrors')
       : tr('集群与快照参数', 'Clusters & Snapshots');
-  const visibleMeta = settingMeta.filter((m) => m.group === tab);
+  const allGroupMeta = settingMeta.filter((m) => m.group === tab);
+  const filteredGroupMeta = settingsFilter.active
+    ? allGroupMeta.filter((m) => settingsFilter.matchedFocusIds.has(settingFocusId(m.key)))
+    : allGroupMeta;
+  const visibleMeta =
+    settingsFilter.active && filteredGroupMeta.length === 0 && (settingsFilter.countsByTab[tab] ?? 0) > 0
+      ? allGroupMeta
+      : filteredGroupMeta;
+
+  const tabBadge = (id: SettingsTabId, fallback?: string | number) => {
+    if (settingsFilter.active) {
+      const hits = settingsFilter.countsByTab[id];
+      return hits ? hits : undefined;
+    }
+    return fallback;
+  };
 
   return (
     <div className="space-y-5">
@@ -616,32 +670,68 @@ export function SettingsPage() {
         }
       />
 
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="relative flex-1 min-w-[240px] max-w-md">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={tr('搜索设置项，例如 SMTP、时区、代理、快照', 'Search settings, e.g. SMTP, timezone, proxy, snapshot')}
+            aria-label={tr('搜索设置项', 'Search settings')}
+            className="w-full rounded-lg border border-[#dce3ee] bg-white py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label={tr('清空搜索', 'Clear search')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+        {settingsFilter.active && (
+          <span role="status" className="text-xs text-slate-500 dark:text-slate-400">
+            {settingsFilter.totalMatches > 0
+              ? tr(
+                  `找到 ${settingsFilter.totalMatches} 项设置，标签上的数字是各页命中数；清空搜索后显示全部。`,
+                  `Found ${settingsFilter.totalMatches} matching setting(s). Tab badges show hits per tab; clear search to show all.`,
+                )
+              : tr('没有匹配的设置项。', 'No matching settings found.')}
+          </span>
+        )}
+      </div>
+
       <SectionTabs
         tabs={[
-          { id: 'general', label: tr('基础与调度', 'General') },
-          { id: 'releases', label: tr('版本与分发源', 'Releases'), title: tr('控制 Nomad / Vault / Docker 默认版本、镜像源与下载限速', 'Configure default Nomad / Vault / Docker versions, mirrors, and rate limits') },
+          { id: 'general', label: tr('基础与调度', 'General'), badge: tabBadge('general') },
+          { id: 'releases', label: tr('版本与分发源', 'Releases'), title: tr('控制 Nomad / Vault / Docker 默认版本、镜像源与下载限速', 'Configure default Nomad / Vault / Docker versions, mirrors, and rate limits'), badge: tabBadge('releases') },
           {
             id: 'cache',
             label: tr('安装包缓存', 'Release Cache'),
             title: tr('查看控制面缓存的 Nomad / Vault / CNI / Docker 安装包、占用空间与清理规则', 'View cached Nomad / Vault / CNI / Docker packages, disk usage, and cleanup rules'),
+            badge: tabBadge('cache'),
           },
-          { id: 'clusters', label: tr('集群与快照', 'Clusters & Snapshots'), title: tr('管理 Raft 快照目录与保留数、证书告警阈值及终端超时', 'Configure Raft snapshot storage, cert expiry alerts, and terminal timeouts') },
+          { id: 'clusters', label: tr('集群与快照', 'Clusters & Snapshots'), title: tr('管理 Raft 快照目录与保留数、证书告警阈值及终端超时', 'Configure Raft snapshot storage, cert expiry alerts, and terminal timeouts'), badge: tabBadge('clusters') },
           {
             id: 'proxy',
             label: tr('下载代理', 'Download Proxy'),
             title: tr('配置控制面访问 HashiCorp / GitHub / Release 下载时使用的代理与默认生效范围', 'Configure outbound proxy for HashiCorp, GitHub, and release downloads'),
-            badge: proxy.configured ? tr('已启用', 'Enabled') : tr('直连', 'Direct'),
+            badge: tabBadge('proxy', proxy.configured ? tr('已启用', 'Enabled') : tr('直连', 'Direct')),
           },
           {
             id: 'notifications',
             label: tr('消息通知', 'Notifications'),
             title: tr('配置 SMTP 邮件通知服务器并选择需要推送告警的集群、巡检与安全事件', 'Configure SMTP relay and subscribe to cluster, cron, backup, and security events'),
-            badge: smtp.enabled ? tr('已启用', 'Enabled') : tr('未启用', 'Off'),
+            badge: tabBadge('notifications', smtp.enabled ? tr('已启用', 'Enabled') : tr('未启用', 'Off')),
           },
           {
             id: 'editor',
             label: tr('编辑器偏好', 'Editor Preferences'),
             title: tr('配置多行文本框的 Vim 模式与 Tab 缩进方式（仅保存在当前浏览器）', 'Configure Vim mode and Tab indentation for multiline editors (browser-local only)'),
+            badge: tabBadge('editor'),
           },
           ...(isAdmin
             ? [
@@ -649,18 +739,21 @@ export function SettingsPage() {
                   id: 'security',
                   label: tr('主密钥与安全', 'Master Key & Security'),
                   title: tr('用于加密数据库中 SSH 私钥、Vault 解封密钥和灾备凭据的主密钥状态与轮换', 'Status and rotation for the master key encrypting SSH keys, Vault unseal keys, and backup secrets'),
+                  badge: tabBadge('security'),
                 },
               ]
             : []),
         ]}
         active={tab}
-        onChange={(id) => setTab(id as typeof tab)}
+        onChange={(id) => setTab(id as SettingsTabId)}
       />
 
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
       {tab === 'cache' ? (
-        <ReleaseCacheTab />
+        <div className={highlightClass('cache-overview')}>
+          <ReleaseCacheTab />
+        </div>
       ) : tab === 'editor' ? (
         <Card
           title={tr('编辑器偏好（仅当前浏览器）', 'Editor Preferences (Browser Local)')}
@@ -671,7 +764,10 @@ export function SettingsPage() {
           actions={<Badge tone="blue">{tr('浏览器本地', 'Browser Local')}</Badge>}
         >
           <div className="max-w-3xl divide-y divide-slate-100 dark:divide-slate-800">
-            <div className="flex flex-col gap-3 py-4 first:pt-0 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              data-setting-focus="editor-vim"
+              className={`flex flex-col gap-3 py-4 first:pt-0 sm:flex-row sm:items-center sm:justify-between ${isFocusHighlighted('editor-vim') ? `px-3 -mx-3 ${highlightClass('editor-vim')}` : ''}`}
+            >
               <div className="space-y-1">
                 <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
                   {tr('多行文本框 Vim 模式', 'Vim Mode for Multiline Editors')}
@@ -695,7 +791,10 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              data-setting-focus="editor-tab-mode"
+              className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${isFocusHighlighted('editor-tab-mode') ? `px-3 -mx-3 ${highlightClass('editor-tab-mode')}` : ''}`}
+            >
               <div className="space-y-1">
                 <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
                   {tr('Tab 键缩进方式', 'Tab Key Indentation')}
@@ -730,42 +829,52 @@ export function SettingsPage() {
           {(tab === 'general' || tab === 'releases' || tab === 'clusters') && (
             <Card title={activeGroupTitle}>
               <form onSubmit={saveSettings} className="space-y-5">
+                {visibleMeta.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    {tr('当前标签页没有匹配的设置项，请切换到带有命中数字的标签页或清空搜索。', 'No matching settings in this tab. Switch to a tab with matches or clear the search.')}
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {visibleMeta.map((m) => {
                     const mLabel = isEn ? m.labelEn : m.label;
                     const mTip = isEn ? m.tipEn : m.tip;
                     const labelNode = mTip ? <TermLabel term={mLabel} tip={mTip} /> : mLabel;
+                    const focusId = settingFocusId(m.key);
+                    const focusRing = isFocusHighlighted(focusId) ? `p-2.5 -m-2.5 ${highlightClass(focusId)}` : '';
                     if (m.type === 'bool') {
                       return (
-                        <label key={m.key} className="flex items-center gap-2.5 pt-5 text-xs font-medium text-slate-700 dark:text-slate-200">
-                          <input
-                            type="checkbox"
-                            disabled={!isAdmin}
-                            checked={Boolean(settings[m.key])}
-                            onChange={(e) => setSettings({ ...settings, [m.key]: e.target.checked })}
-                          />
-                          <span>{labelNode}</span>
-                        </label>
+                        <div key={m.key} data-setting-focus={focusId} className={focusRing}>
+                          <label className="flex items-center gap-2.5 pt-5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                            <input
+                              type="checkbox"
+                              disabled={!isAdmin}
+                              checked={Boolean(settings[m.key])}
+                              onChange={(e) => setSettings({ ...settings, [m.key]: e.target.checked })}
+                            />
+                            <span>{labelNode}</span>
+                          </label>
+                        </div>
                       );
                     }
                     if (m.type === 'select') {
                       return (
-                        <Select
-                          key={m.key}
-                          label={labelNode}
-                          disabled={!isAdmin}
-                          value={settings[m.key] ?? m.options?.[0]}
-                          onChange={(e) => setSettings({ ...settings, [m.key]: e.target.value })}
-                        >
-                          {m.options?.map((o) => (
-                            <option key={o} value={o} data-suffix={m.key === 'cron.timezone' ? timeZoneOffsets[o] : undefined}>{o}</option>
-                          ))}
-                        </Select>
+                        <div key={m.key} data-setting-focus={focusId} className={focusRing}>
+                          <Select
+                            label={labelNode}
+                            disabled={!isAdmin}
+                            value={settings[m.key] ?? m.options?.[0]}
+                            onChange={(e) => setSettings({ ...settings, [m.key]: e.target.value })}
+                          >
+                            {m.options?.map((o) => (
+                              <option key={o} value={o} data-suffix={m.key === 'cron.timezone' ? timeZoneOffsets[o] : undefined}>{o}</option>
+                            ))}
+                          </Select>
+                        </div>
                       );
                     }
                     if (m.type === 'textarea') {
                       return (
-                        <div key={m.key} className="space-y-1.5 sm:col-span-2">
+                        <div key={m.key} data-setting-focus={focusId} className={`space-y-1.5 sm:col-span-2 ${focusRing}`}>
                           <label htmlFor={`setting-${m.key}`} className="block text-xs font-medium text-slate-700 dark:text-slate-300">{labelNode}</label>
                           <CodeEditor
                             label={mLabel}
@@ -782,22 +891,24 @@ export function SettingsPage() {
                       );
                     }
                     return (
-                      <Input
-                        key={m.key}
-                        label={labelNode}
-                        disabled={!isAdmin}
-                        type={m.type === 'number' ? 'number' : 'text'}
-                        value={settings[m.key] ?? ''}
-                        onChange={(e) =>
-                          setSettings({
-                            ...settings,
-                            [m.key]: m.type === 'number' ? Number(e.target.value) : e.target.value,
-                          })
-                        }
-                      />
+                      <div key={m.key} data-setting-focus={focusId} className={focusRing}>
+                        <Input
+                          label={labelNode}
+                          disabled={!isAdmin}
+                          type={m.type === 'number' ? 'number' : 'text'}
+                          value={settings[m.key] ?? ''}
+                          onChange={(e) =>
+                            setSettings({
+                              ...settings,
+                              [m.key]: m.type === 'number' ? Number(e.target.value) : e.target.value,
+                            })
+                          }
+                        />
+                      </div>
                     );
                   })}
                 </div>
+                )}
                 {isAdmin && (
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
                     <span role="status" className={`text-xs ${settingsDirty ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
@@ -825,7 +936,10 @@ export function SettingsPage() {
                   )}
                 </p>
 
-                <div className="max-w-2xl space-y-2">
+                <div
+                  data-setting-focus="proxy-mode"
+                  className={`max-w-2xl space-y-2 ${isFocusHighlighted('proxy-mode') ? `p-2.5 -m-2.5 ${highlightClass('proxy-mode')}` : ''}`}
+                >
                   <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">{tr('出站方式', 'Outbound Mode')}</div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
@@ -866,7 +980,10 @@ export function SettingsPage() {
                 {proxy.mode === 'custom' && (
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
                     <div className="xl:col-span-6 space-y-4">
-                      <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-3.5">
+                      <div
+                        data-setting-focus="proxy-endpoint"
+                        className={`rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-3.5 ${highlightClass('proxy-endpoint')}`}
+                      >
                         <div className="space-y-0.5">
                           <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">{tr('1. 代理服务器地址', '1. Proxy Server Endpoint')}</div>
                           <div className="text-[11px] text-slate-400 dark:text-slate-500">
@@ -920,7 +1037,10 @@ export function SettingsPage() {
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-3.5">
+                      <div
+                        data-setting-focus="proxy-auth"
+                        className={`rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-3.5 ${highlightClass('proxy-auth')}`}
+                      >
                         <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">{tr('2. 身份认证与直连例外（可选）', '2. Auth & Bypass Rules (optional)')}</div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <Input
@@ -957,7 +1077,10 @@ export function SettingsPage() {
                       </div>
                     </div>
 
-                    <div className="xl:col-span-6 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-4">
+                    <div
+                      data-setting-focus="proxy-scope"
+                      className={`xl:col-span-6 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-4 ${highlightClass('proxy-scope')}`}
+                    >
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">{tr('3. 按场景启用下载代理', '3. Proxy Scope')}</div>
                       <div className="space-y-2">
                         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -1083,7 +1206,10 @@ export function SettingsPage() {
                 )}
 
                 {isAdmin && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <div
+                    data-setting-focus="proxy-actions"
+                    className={`flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800 ${isFocusHighlighted('proxy-actions') ? `px-2.5 py-2 -mx-2.5 ${highlightClass('proxy-actions')}` : ''}`}
+                  >
                     <span role="status" className={`text-xs ${proxyDirty ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
                       {proxyDirty ? tr('代理配置有未保存更改', 'Unsaved proxy changes') : tr('已与服务器配置同步', 'Synced with server')}
                     </span>
@@ -1114,12 +1240,15 @@ export function SettingsPage() {
               smtp={smtp}
               dirty={smtpDirty}
               saving={savingSMTP}
+              highlightedFocusId={highlightedFocusId}
+              matchedFocusIds={settingsFilter.active ? settingsFilter.matchedFocusIds : undefined}
               onChange={setSmtp}
               onSave={saveSMTP}
             />
           )}
 
           {tab === 'security' && isAdmin && masterKey && (
+            <div data-setting-focus="security-master-key" className={highlightClass('security-master-key')}>
             <Card
               title={
                 <TermLabel
@@ -1169,6 +1298,7 @@ export function SettingsPage() {
                 </Button>
               </div>
             </Card>
+            </div>
           )}
         </>
       )}

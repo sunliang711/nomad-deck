@@ -14,6 +14,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
+  Search,
   Server,
   Settings,
   Shield,
@@ -26,7 +27,9 @@ import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { trText, type Locale, getLocale } from '../lib/locale';
 import { useOpsDrawer } from '../lib/opsDrawer';
+import { isCommandSearchShortcut } from '../lib/commandSearch';
 import { allowNavigation } from './ConfirmDialog';
+import { CommandPalette } from './CommandPalette';
 import { useToast } from './Toast';
 import { NotificationDrawer } from './NotificationDrawer';
 import { LocaleToggleButton, ThemeToggleButton } from './UI';
@@ -94,7 +97,7 @@ function readSidebarCollapsed(): boolean {
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { user, isAdmin, version, logout } = useAuth();
+  const { user, isAdmin, version, logout, sessionExpired } = useAuth();
   const { isEn, tr } = useI18n();
   const { runningCount, unreadCount, openTaskList } = useOpsDrawer();
   const { unreadCount: notifUnreadCount, unreadErrorCount: notifUnreadErrorCount, markHistoryRead } = useToast();
@@ -102,9 +105,29 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState<boolean>(readSidebarCollapsed);
   const [navTooltip, setNavTooltip] = useState<{ index: number; top: number } | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const navigation = useRef<HTMLElement>(null);
   const loc = useLocation();
   const navigate = useNavigate();
+
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const searchShortcut = isMac ? '⌘K' : 'Ctrl K';
+
+  // 全局搜索快捷键：macOS 上用 ⌘K，其他平台用 Ctrl+K；会话失效等待重新登录时不响应。
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (!isCommandSearchShortcut(event, isMac)) return;
+      if (sessionExpired) return;
+      // 非 macOS 上在交互终端里保留 Ctrl+K（行尾删除），避免打断终端操作。
+      if (!isMac && event.target instanceof Element && event.target.closest('[data-terminal-input]') !== null) {
+        return;
+      }
+      event.preventDefault();
+      setSearchOpen((prev) => !prev);
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [isMac, sessionExpired]);
 
   const toggleCollapsed = () => {
     setNavTooltip(null);
@@ -377,6 +400,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
             )}
             <button
               type="button"
+              onClick={() => setSearchOpen(true)}
+              title={tr(`搜索设置项、页面、集群或主机（${searchShortcut}）`, `Search settings, pages, clusters, or hosts (${searchShortcut})`)}
+              aria-label={tr(`搜索设置（${searchShortcut}）`, `Search settings (${searchShortcut})`)}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+            >
+              <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <span className="hidden sm:inline">{tr('搜索', 'Search')}</span>
+              <kbd className="hidden sm:inline-block ml-1 rounded border border-slate-200 bg-slate-50 px-1.5 font-mono text-[10px] leading-4 text-slate-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-400">
+                {searchShortcut}
+              </kbd>
+            </button>
+            <button
+              type="button"
               onClick={() => setNotifOpen(true)}
               title={
                 notifUnreadCount > 0
@@ -439,6 +475,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           }}
         />
       )}
+      <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>
   );
 }

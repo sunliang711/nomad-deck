@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bell, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Mail, Send, X, XCircle } from 'lucide-react';
 import { apiPost } from '../lib/api';
 import { copyText } from '../lib/clipboard';
@@ -20,6 +20,8 @@ interface SmtpSettingsTabProps {
   smtp: SMTPConfigState;
   dirty: boolean;
   saving: boolean;
+  highlightedFocusId?: string;
+  matchedFocusIds?: Set<string>;
   onChange: React.Dispatch<React.SetStateAction<SMTPConfigState>>;
   onSave: (e: React.FormEvent) => Promise<void>;
 }
@@ -29,6 +31,8 @@ export function SmtpSettingsTab({
   smtp,
   dirty,
   saving,
+  highlightedFocusId = '',
+  matchedFocusIds,
   onChange,
   onSave,
 }: SmtpSettingsTabProps) {
@@ -39,6 +43,19 @@ export function SmtpSettingsTab({
   const [copyingPw, setCopyingPw] = useState(false);
   const [copiedPw, setCopiedPw] = useState(false);
   const [testBanner, setTestBanner] = useState<{ ok: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    if (highlightedFocusId === 'smtp-server' || matchedFocusIds?.has('smtp-server')) {
+      setServerOpen(true);
+    }
+  }, [highlightedFocusId, matchedFocusIds]);
+
+  const focusClass = (id: string) =>
+    highlightedFocusId === id
+      ? 'ring-2 ring-indigo-500 ring-offset-2 ring-offset-white dark:ring-indigo-400 dark:ring-offset-slate-900 bg-indigo-50/50 dark:bg-indigo-500/10'
+      : matchedFocusIds?.has(id)
+        ? 'ring-1 ring-indigo-400/80 bg-indigo-50/40 dark:ring-indigo-400/70 dark:bg-indigo-500/10'
+        : '';
 
   const portHint = tlsPortHint(smtp.tls_mode, Number(smtp.port));
   const canCopyPassword = Boolean(isAdmin && !smtp.clear_password && (smtp.password || smtp.password_set));
@@ -119,7 +136,10 @@ export function SmtpSettingsTab({
       }
     >
       <form onSubmit={onSave} className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/40">
+        <div
+          data-setting-focus="smtp-enabled"
+          className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/40 ${focusClass('smtp-enabled')}`}
+        >
           <div className="min-w-0">
             <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {tr('启用 SMTP 邮件通知', 'Enable SMTP Email Notifications')}
@@ -142,7 +162,10 @@ export function SmtpSettingsTab({
         </div>
 
         {/* 1. SMTP Server Configuration (Collapsible) */}
-        <section className="rounded-xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900/40">
+        <section
+          data-setting-focus="smtp-server"
+          className={`rounded-xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900/40 ${focusClass('smtp-server')}`}
+        >
           <button
             type="button"
             onClick={() => setServerOpen((v) => !v)}
@@ -338,7 +361,10 @@ export function SmtpSettingsTab({
         </section>
 
         {/* 2. Event Notification Rules */}
-        <section className="space-y-3 rounded-xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/40">
+        <section
+          data-setting-focus="smtp-rules"
+          className={`space-y-3 rounded-xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/40 ${focusClass('smtp-rules')}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
               <Bell className="h-4 w-4 text-indigo-500" />
@@ -358,8 +384,14 @@ export function SmtpSettingsTab({
                 <div className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
                   {group.items.map((item) => {
                     const currentVal = smtp.rules[item.key];
+                    const ruleFocusId = `smtp-rule-${item.key}`;
+                    const ruleHighlight = focusClass(ruleFocusId);
                     return (
-                      <div key={item.key} className="flex flex-col gap-2.5 py-2.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                      <div
+                        key={item.key}
+                        data-setting-focus={ruleFocusId}
+                        className={`flex flex-col gap-2.5 py-2.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between ${ruleHighlight ? `rounded-lg px-2.5 -mx-2.5 !py-2.5 ${ruleHighlight}` : ''}`}
+                      >
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
                             {isEn ? item.labelEn : item.labelZh}
@@ -455,7 +487,10 @@ export function SmtpSettingsTab({
         )}
 
         {isAdmin && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+          <div
+            data-setting-focus="smtp-actions"
+            className={`flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800 ${focusClass('smtp-actions') ? `rounded-xl px-2.5 py-2 -mx-2.5 ${focusClass('smtp-actions')}` : ''}`}
+          >
             <span role="status" className={`text-xs ${dirty ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
               {dirty ? tr('通知配置有未保存更改', 'Unsaved notification changes') : tr('已与服务器配置同步', 'Synced with server')}
             </span>

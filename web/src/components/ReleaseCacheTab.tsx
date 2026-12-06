@@ -122,6 +122,7 @@ export function ReleaseCacheTab() {
   return (
     <div className="space-y-4">
       <ErrorAlert message={err} onClose={() => setErr('')} />
+      <div data-setting-focus="cache-overview">
       <Card
         title={tr('安装包缓存', 'Release Cache')}
         description={tr(
@@ -176,6 +177,7 @@ export function ReleaseCacheTab() {
           </div>
         )}
       </Card>
+      </div>
 
       {report && groups.length === 0 && (
         <Card>

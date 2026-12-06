@@ -21,7 +21,7 @@ func TestNodeCredentialsExportAuthorizationAndValidation(t *testing.T) {
 	if code, _ := admin.do("POST", path, map[string]any{"current_password": adminPass, "passphrase": "short"}, nil); code != 400 {
 		t.Fatal("weak export password was accepted")
 	}
-	if code, _ := admin.do("POST", path, map[string]any{"current_password": adminPass, "passphrase": "encrypted-password-123"}, nil); code != 409 {
+	if code, _ := admin.do("POST", path, map[string]any{"current_password": adminPass, "passphrase": "123456"}, nil); code != 409 {
 		t.Fatal("undeployed cluster was accepted")
 	}
 }

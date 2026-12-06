@@ -25,7 +25,7 @@ const (
 	Filename          = "emergency-credentials.tar.gz"
 	EncryptedFilename = "credentials-v1.tar.enc"
 	Iterations        = 600000
-	MinPassphrase     = 12
+	MinPassphrase     = 6
 	// OpenSSL 交互输入使用有限缓冲区，预留末尾空字符。
 	MaxPassphraseBytes = 511
 	saltSize           = 8
@@ -56,7 +56,7 @@ type Payload struct {
 // ValidatePassphrase 保证口令可被 OpenSSL 交互式输入完整表达。
 func ValidatePassphrase(passphrase string) error {
 	if !utf8.ValidString(passphrase) || utf8.RuneCountInString(passphrase) < MinPassphrase || len(passphrase) > MaxPassphraseBytes {
-		return cluster.BadRequest("加密密码至少 12 个字符，且不超过 511 字节")
+		return cluster.BadRequest("加密密码至少 6 个字符，且不超过 511 字节")
 	}
 	if strings.ContainsAny(passphrase, "\x00\r\n") {
 		return cluster.BadRequest("加密密码不能包含换行或空字符")

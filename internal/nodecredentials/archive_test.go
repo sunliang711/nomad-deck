@@ -61,7 +61,7 @@ func TestBuildOpenSSLInteroperability(t *testing.T) {
 	bin := opensslBinary(t)
 	for _, product := range []string{"nomad", "vault"} {
 		t.Run(product, func(t *testing.T) {
-			passphrase := []byte("中文密码-with-'quotes-123")
+			passphrase := []byte("中'文123")
 			p := Payload{ClusterID: "cluster-id", ClusterName: "生产集群", Product: product, CreatedAt: time.Now().UTC(),
 				APIEndpoints: []string{"https://127.0.0.1:8200"}, Token: "secret-token-not-public", CACertPEM: "public-ca"}
 			if product == "nomad" {
@@ -156,13 +156,15 @@ func TestEncryptionUsesFreshSalt(t *testing.T) {
 }
 
 func TestValidatePassphrase(t *testing.T) {
-	for _, input := range []string{"", "short", "long-password\n", "long-password\r", "long-password\x00", strings.Repeat("x", 512), strings.Repeat("密", 171)} {
+	for _, input := range []string{"", "short", "五个中文字", "long-password\n", "long-password\r", "long-password\x00", strings.Repeat("x", 512), strings.Repeat("密", 171)} {
 		if ValidatePassphrase(input) == nil {
 			t.Fatal("invalid passphrase was accepted")
 		}
 	}
-	if err := ValidatePassphrase("十二个中文字符作为密码测试"); err != nil {
-		t.Fatal(err)
+	for _, input := range []string{"123456", "六个中文字符"} {
+		if err := ValidatePassphrase(input); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

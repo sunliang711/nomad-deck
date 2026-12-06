@@ -23,8 +23,8 @@ export function NodeCredentialsModal({ cluster, product, onClose }: {
     event.preventDefault();
     if (submitting.current) return;
     setError('');
-    if (Array.from(passphrase).length < 12 || new TextEncoder().encode(passphrase).length > 511 || /[\x00\r\n]/.test(passphrase)) {
-      setError(tr('加密密码至少 12 个字符，不超过 511 字节，且不能包含换行或空字符', 'Use at least 12 characters, at most 511 bytes, without line breaks or null characters'));
+    if (Array.from(passphrase).length < 6 || new TextEncoder().encode(passphrase).length > 511 || /[\x00\r\n]/.test(passphrase)) {
+      setError(tr('加密密码至少 6 个字符，不超过 511 字节，且不能包含换行或空字符', 'Use at least 6 characters, at most 511 bytes, without line breaks or null characters'));
       return;
     }
     if (passphrase !== confirmation) {
@@ -64,7 +64,7 @@ export function NodeCredentialsModal({ cluster, product, onClose }: {
         </div>
         <ErrorAlert message={error} />
         <SecretInput label={tr('当前管理员密码', 'Current Admin Password')} required value={currentPassword} onChangeValue={setCurrentPassword} disabled={busy} autoComplete="current-password" />
-        <SecretInput label={tr('加密密码（至少 12 个字符）', 'Encryption Password (At Least 12 Characters)')} required value={passphrase} onChangeValue={setPassphrase} disabled={busy} autoComplete="new-password" />
+        <SecretInput label={tr('加密密码（至少 6 个字符）', 'Encryption Password (At Least 6 Characters)')} required value={passphrase} onChangeValue={setPassphrase} disabled={busy} autoComplete="new-password" />
         <SecretInput label={tr('确认加密密码', 'Confirm Encryption Password')} required value={confirmation} onChangeValue={setConfirmation} disabled={busy} autoComplete="new-password" />
         <div className="flex justify-end gap-2">
           <Button type="button" disabled={busy} onClick={onClose}>{tr('取消', 'Cancel')}</Button>

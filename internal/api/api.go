@@ -270,6 +270,7 @@ func (a *API) Handler() http.Handler {
 				r.Put("/clusters/{id}/nodes/{node_id}/config", a.updateNodeConfig)
 				r.Post("/clusters/{id}/nodes/{node_id}/artifact-proxy/test", a.testNomadArtifactProxy)
 				r.Put("/clusters/{id}/credentials", a.supplyCredentials)
+				r.Post("/clusters/{id}/credentials/export", a.exportNodeCredentials)
 				r.Post("/clusters/{id}/reconcile", a.reconcileCluster)
 				r.Put("/clusters/{id}/maintenance", a.setMaintenance)
 				r.Put("/clusters/{id}/proxy", a.setClusterProxy)

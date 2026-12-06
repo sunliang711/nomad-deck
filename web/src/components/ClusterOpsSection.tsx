@@ -8,6 +8,7 @@ import { useOpsDrawer } from '../lib/opsDrawer';
 import { formatActionLabel, isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
+import { NodeCredentialsModal } from './NodeCredentialsModal';
 import { Badge, Button, Card, ExternalUrlLink, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
 
 interface ClusterOpsSectionProps {
@@ -111,6 +112,7 @@ export function ClusterOpsSection({
   const [removeTarget, setRemoveTarget] = useState<any | null>(null);
   const [forceRemove, setForceRemove] = useState(false);
   const [showCACert, setShowCACert] = useState(false);
+  const [credentialsClusterID, setCredentialsClusterID] = useState('');
   const busyRef = useRef(false);
   const { tasks, openTask } = useOpsDrawer();
   const activeTask = tasks.find((task) => task.target_id === cluster.id && isTaskActiveStatus(task.status));
@@ -886,6 +888,11 @@ export function ClusterOpsSection({
                         {isVault ? tr('签发临时 Root Token', 'Issue Temp Root Token') : tr('查看 Root Token', 'Reveal Root Token')}
                       </Button>
                     )}
+                    {initialized && (
+                      <Button size="sm" disabled={blocked} onClick={() => setCredentialsClusterID(cluster.id)}>
+                        {tr('生成节点应急凭据', 'Generate Node Emergency Credentials')}
+                      </Button>
+                    )}
                     {isVault && initialized && !onRevealRootToken && (
                       <span className="w-full text-[11px] text-slate-500 dark:text-slate-400">
                         {tr('如需签发临时 Root Token，请前往「初始化与密钥托管」页签。', 'Go to the "Init & Key Custody" tab to generate a temporary Root Token.')}
@@ -1008,6 +1015,10 @@ export function ClusterOpsSection({
           </div>
         )}
       </Modal>
+
+      {isAdmin && credentialsClusterID === cluster.id && (
+        <NodeCredentialsModal cluster={cluster} product={product} onClose={() => setCredentialsClusterID('')} />
+      )}
 
       <Modal
         open={showCACert}

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Nomad/Vault 集群支持手动生成节点应急凭据包：设置独立密码后，将最高权限 Token、连接材料及 Vault 当前解封分片加密写入 Server 节点，包内附 OpenSSL 解密与 CLI 使用说明；重复执行覆盖旧包，现有运维凭据与自动任务保持原样。
 - Nomad 集群提供「Client 默认配置」：CNI、raw_exec、Docker 驱动选项、驱动禁用列表、Node Pool、CPU 总算力、Client Meta、Host Volume 与 Host Network 作为集群级默认值保存，所有 Client 节点（含后续扩容加入的节点）继承，修改后滚动下发到未覆盖的节点。节点配置按组显示「继承集群默认 / 本节点已覆盖」并可一键恢复继承；Meta、Host Volume、Host Network 与集群条目合并，同名以节点为准。已有集群在升级时按现有节点配置自动生成默认值并转换为节点覆盖，节点实际生效的配置保持不变。
 - Docker 主机记录最近一次下发的守护进程配置，集群模板、系统代理或集群成员变化后标记为「待下发」；集群模板页列出各节点同步状态，可一次性逐台下发或为缺少 Docker 的节点批量安装。宿主机矩阵支持勾选多台主机批量安装 Docker。
 - 单台主机的 Docker 配置可选择不使用集群模板的镜像加速源，并可在自定义 daemon.json 中用 `null` 移除继承自集群模板的字段。

@@ -215,7 +215,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	}
 	selfUpdateSvc.PrepareBarrierOnOpen(ctx)
 	sched.Install(&cron.Platform{Hosts: hostSvc, Drivers: drivers, Vault: vaultSvc, Integrations: integrations, Jobs: jobSvc,
-		Proxy: proxy, DataDir: cfg.DataDir, Backup: backupSvc.CronBackup, BackupTarget: backupSvc.CronBackupTarget,
+		Proxy: proxy, Releases: releases, DataDir: cfg.DataDir, Backup: backupSvc.CronBackup, BackupTarget: backupSvc.CronBackupTarget,
 		ValidateBackupTarget: backupSvc.ValidateTarget, ValidateBackupSelection: mig.ValidateSelection, SelfUpdateCheck: selfUpdateSvc.CronCheck,
 		FirewallSync: fwSvc.SyncAllEnabled})
 	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Ops: engine, Notify: notifyDisp, Pool: pool,

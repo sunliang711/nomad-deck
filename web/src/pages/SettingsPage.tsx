@@ -11,6 +11,7 @@ import { useOpsDrawer } from '../lib/opsDrawer';
 import { formatTimeZoneOffset, TIME_ZONE_OPTIONS } from '../lib/timezones';
 import { CodeEditor } from '../components/CodeEditor';
 import { SmtpSettingsTab } from '../components/SmtpSettingsTab';
+import { ReleaseCacheTab } from '../components/ReleaseCacheTab';
 import { useToast } from '../components/Toast';
 import { useConfirm, type BeforeNavigateDetail } from '../components/ConfirmDialog';
 import {
@@ -76,6 +77,7 @@ const settingMeta: SettingItemMeta[] = [
     tipEn: 'Register extra containernetworking/plugins checksums as {"v1.11.0":{"amd64":"<sha256>","arm64":"<sha256>"}}.',
     type: 'textarea',
   },
+  { key: 'release.cache_retention_days', group: 'releases', label: '安装包缓存未使用保留天数', labelEn: 'Release Cache Unused Retention (days)', tip: '超过该天数未使用、且没有集群或主机在用的安装包缓存，会被「安装包缓存清理」定时任务删除（默认 90 天，范围 7～3650）。', tipEn: 'Cached packages unused for this many days and not in use by any cluster or host are deleted by the Release Cache Cleanup job (default 90, range 7–3650).', type: 'number' },
   { key: 'release.transfer_rate_limit', group: 'releases', label: '分发限速（字节/秒，0=不限）', labelEn: 'Transfer Rate Limit (B/s, 0=unlimited)', tip: '限制控制面向节点 SFTP 分发安装包时的带宽上限。', tipEn: 'Bandwidth cap for SFTP package distribution to target hosts.', type: 'number' },
   { key: 'upgrade.max_minor_skip', group: 'releases', label: '滚动升级允许跨小版本上限', labelEn: 'Max Minor Version Skip on Upgrade', tip: '例如设为 2 时，不允许从 1.7 直接跨 3 个次版本升到 1.10，防止 Raft 状态机不兼容。', tipEn: 'Prevents skipping too many minor versions in one rolling upgrade (e.g., 1.7 → 1.10) to protect Raft compatibility.', type: 'number' },
   { key: 'self_update.channel', group: 'releases', label: '自更新发布通道', labelEn: 'Self-Update Channel', type: 'select', options: ['stable', 'prerelease'] },
@@ -99,9 +101,9 @@ export function SettingsPage() {
   const { openTask, openTaskList } = useOpsDrawer();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const validTabs = ['general', 'releases', 'clusters', 'proxy', 'notifications', 'editor', 'security'] as const;
+  const validTabs = ['general', 'releases', 'cache', 'clusters', 'proxy', 'notifications', 'editor', 'security'] as const;
   const tab = resolveTabParam(searchParams, validTabs, 'general');
-  const setTab = (next: 'general' | 'releases' | 'clusters' | 'proxy' | 'notifications' | 'editor' | 'security') => {
+  const setTab = (next: (typeof validTabs)[number]) => {
     const params = buildTabSearchParams(searchParams, next, 'general');
     if (params.toString() !== searchParams.toString()) {
       setSearchParams(params);
@@ -618,6 +620,11 @@ export function SettingsPage() {
         tabs={[
           { id: 'general', label: tr('基础与调度', 'General') },
           { id: 'releases', label: tr('版本与分发源', 'Releases'), title: tr('控制 Nomad / Vault / Docker 默认版本、镜像源与下载限速', 'Configure default Nomad / Vault / Docker versions, mirrors, and rate limits') },
+          {
+            id: 'cache',
+            label: tr('安装包缓存', 'Release Cache'),
+            title: tr('查看控制面缓存的 Nomad / Vault / CNI / Docker 安装包、占用空间与清理规则', 'View cached Nomad / Vault / CNI / Docker packages, disk usage, and cleanup rules'),
+          },
           { id: 'clusters', label: tr('集群与快照', 'Clusters & Snapshots'), title: tr('管理 Raft 快照目录与保留数、证书告警阈值及终端超时', 'Configure Raft snapshot storage, cert expiry alerts, and terminal timeouts') },
           {
             id: 'proxy',
@@ -652,7 +659,9 @@ export function SettingsPage() {
 
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
-      {tab === 'editor' ? (
+      {tab === 'cache' ? (
+        <ReleaseCacheTab />
+      ) : tab === 'editor' ? (
         <Card
           title={tr('编辑器偏好（仅当前浏览器）', 'Editor Preferences (Browser Local)')}
           description={tr(

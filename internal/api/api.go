@@ -219,6 +219,7 @@ func (a *API) Handler() http.Handler {
 			r.Get("/nomad/{id}/acl/policies/{name}", a.nomadGetPolicy)
 			r.Get("/nomad/{id}/acl/roles", a.nomadListRoles)
 			r.Get("/nomad/{id}/acl/tokens", a.nomadListTokens)
+			r.Get("/release-cache", a.getReleaseCache)
 
 			r.Group(func(r chi.Router) {
 				r.Use(a.requireAdmin)
@@ -415,6 +416,8 @@ func (a *API) Handler() http.Handler {
 				r.Post("/settings/smtp/test", a.testSMTP)
 				r.Post("/settings/smtp/reveal", a.revealSMTPPassword)
 				r.Post("/settings/proxy/sync-docker", a.syncDockerProxy)
+				r.Post("/release-cache/delete", a.deleteReleaseCacheEntry)
+				r.Post("/release-cache/cleanup", a.cleanReleaseCache)
 				r.Get("/settings/proxy/sync-nomad-artifact/preview", a.previewSyncNomadArtifactProxy)
 				r.Post("/settings/proxy/sync-nomad-artifact", a.syncNomadArtifactProxy)
 			})

@@ -112,6 +112,7 @@ func (c *CNI) Fetch(ctx context.Context, client *http.Client, version, arch stri
 	defer unlock()
 	if a, err := loadCached(dir); err == nil && a.PayloadSHA256 == want {
 		logf(log, "使用已缓存并校验过的 CNI %s（%s）\n", version, arch)
+		markUsed(dir)
 		return a, nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -123,6 +124,10 @@ func (c *CNI) Fetch(ctx context.Context, client *http.Client, version, arch stri
 		return nil, err
 	}
 	logf(log, "%s 的 SHA256 与固定摘要一致\n", name)
-	return finalize(dir, path, &Artifact{Product: "cni", Version: version, OS: "linux", Arch: arch,
+	a, err := finalize(dir, path, &Artifact{Product: "cni", Version: version, OS: "linux", Arch: arch,
 		ArchiveSHA256: want, PayloadName: name, Gzipped: false})
+	if err == nil {
+		markUsed(dir)
+	}
+	return a, err
 }

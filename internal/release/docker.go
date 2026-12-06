@@ -555,6 +555,7 @@ func (d *Docker) fetchPackage(ctx context.Context, client *http.Client, ix *Dock
 	defer unlock()
 	if a, err := loadCached(dir); err == nil && a.PayloadSHA256 == p.SHA256 && a.PayloadName == file {
 		logf(log, "使用已缓存并校验过的 %s\n", file)
+		markUsed(dir)
 		return a, nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -566,8 +567,12 @@ func (d *Docker) fetchPackage(ctx context.Context, client *http.Client, ix *Dock
 		return nil, err
 	}
 	logf(log, "%s 的 SHA256 与签名索引一致\n", file)
-	return finalize(dir, dst, &Artifact{Product: p.Name, Version: p.Version, OS: t.Distro + "-" + t.Release, Arch: t.Arch,
+	a, err := finalize(dir, dst, &Artifact{Product: p.Name, Version: p.Version, OS: t.Distro + "-" + t.Release, Arch: t.Arch,
 		ArchiveSHA256: p.SHA256, PayloadName: file, Gzipped: false})
+	if err == nil {
+		markUsed(dir)
+	}
+	return a, err
 }
 
 // getVerified downloads a metadata file and checks its size (when known) and SHA-256.

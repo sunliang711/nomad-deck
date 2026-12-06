@@ -147,6 +147,7 @@ func (h *HashiCorp) Fetch(ctx context.Context, client *http.Client, product, ver
 	defer unlock()
 	if a, err := loadCached(dir); err == nil {
 		logf(log, "使用已缓存并校验过的 %s %s（%s/%s）\n", product, version, goos, arch)
+		markUsed(dir)
 		return a, nil
 	}
 	kr, err := h.Keyring()
@@ -191,6 +192,7 @@ func (h *HashiCorp) Fetch(ctx context.Context, client *http.Client, product, ver
 		return nil, err
 	}
 	_ = os.Remove(zipPath)
+	markUsed(dir)
 	return a, nil
 }
 

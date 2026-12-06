@@ -19,8 +19,8 @@ func TestCronRoutes(t *testing.T) {
 		t.Fatalf("list: %d %v", code, b)
 	}
 	jobs := b["cron_jobs"].([]any)
-	if len(jobs) != 11 {
-		t.Fatalf("eleven built-in jobs, got %d", len(jobs))
+	if len(jobs) != 12 {
+		t.Fatalf("twelve built-in jobs, got %d", len(jobs))
 	}
 	var cleanupID string
 	for _, j := range jobs {

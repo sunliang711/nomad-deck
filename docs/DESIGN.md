@@ -192,7 +192,7 @@ nomad-deck/
 ### 4.2 `system_settings`（系统全局设置）
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `key` | TEXT PK | 配置键（如 `release.mirror_url`、`release.pgp_public_key`、`ssh.timeout_sec`、`ssh.max_concurrency`、`proxy.config`、`proxy.password`、`proxy.use_for_releases`、`proxy.use_for_self_update`、`audit.retention_days`、`ops.retention_days`、`snapshot.dir`、`auth.session_ttl_hours`、`auth.session_idle_minutes`、`cron.timezone`、`defaults.nomad_version`、`defaults.vault_version`、`defaults.docker_version`、`release.docker_pgp_public_key`、`release.transfer_rate_limit`、`release.cni_checksums`、`upgrade.max_minor_skip`、`nomad.stats_interval_seconds`、`nomad.exec_idle_minutes`、`nomad.exec_max_minutes`、`observability.grafana_url_template`、`self_update.channel`、`self_update.schedule`、`self_update.last_result`、`self_update.backup_retention`、`backup.enabled`、`backup.passphrase`、`backup.targets`、`backup.include_history`、`control_plane.activated`） |
+| `key` | TEXT PK | 配置键（如 `release.mirror_url`、`release.pgp_public_key`、`ssh.timeout_sec`、`ssh.max_concurrency`、`proxy.config`、`proxy.password`、`proxy.use_for_releases`、`proxy.use_for_self_update`、`audit.retention_days`、`ops.retention_days`、`snapshot.dir`、`auth.session_ttl_hours`、`auth.session_idle_minutes`、`cron.timezone`、`defaults.nomad_version`、`defaults.vault_version`、`defaults.docker_version`、`release.docker_pgp_public_key`、`release.transfer_rate_limit`、`release.cni_checksums`、`release.cache_retention_days`、`upgrade.max_minor_skip`、`nomad.stats_interval_seconds`、`nomad.exec_idle_minutes`、`nomad.exec_max_minutes`、`observability.grafana_url_template`、`self_update.channel`、`self_update.schedule`、`self_update.last_result`、`self_update.backup_retention`、`backup.enabled`、`backup.passphrase`、`backup.targets`、`backup.include_history`、`control_plane.activated`） |
 | `value` | TEXT | JSON 序列化配置值（含敏感项的设置使用 `is_secret=1` 并存入加密值） |
 | `is_secret` | INTEGER | `0` 明文 / `1` AES-256-GCM 密文 |
 | `updated_at` | TEXT | 更新时间 |
@@ -472,6 +472,7 @@ nomad-deck/
      - 控制面对已校验的安装包按 `(product, version, os, arch, verified_sha256)` 缓存。Nomad、Vault、CNI 在控制面解压出目标二进制后，以 gzip 压缩形式经 SFTP 传到目标节点的受保护 staging 目录（gzip 为各发行版基础组件），传输量与原始压缩包相当；Docker 安装包（`.deb`/`.rpm`）原样传输。
      - 节点侧解压后使用 `sha256sum` 校验解压出的二进制（或安装包）与控制面给出的预期值一致，校验通过才进入安装步骤，防止传输损坏或 staging 目录被篡改。
      - 同时向多个节点分发时，并发数受系统设置 `ssh.max_concurrency` 限制，并可通过 `release.transfer_rate_limit` 限制单节点传输速率，避免占满控制面上行带宽。
+   - **缓存查看与清理**：缓存位于 `<data_dir>/cache/releases/`（`hashicorp/<product>/<version>/<os_arch>`、`cni/<version>/linux_<arch>`、`docker/<distro>/<release>/<arch>/<package>/<version>`）。每次下载完成或命中缓存时在条目目录写入 `last_used` 时间。系统设置「安装包缓存」页列出各条目的大小、下载时间、最近使用时间与保留原因。以下条目一律保留：集群成员当前安装的 Nomad / Vault 版本与回退保留版本（`cluster_nodes.installed_version`、`kept_versions_json`）、Nomad 集群选择的 CNI 版本、主机已安装的 Docker 版本（`docker-ce`、`docker-ce-cli`）及同一仓库中最新的配套包、`defaults.*_version` 中的默认版本、24 小时内用过的条目（可能仍在分发）。其余超过 `release.cache_retention_days`（默认 90 天）未使用的条目，以及中断超过一天的未完成下载，由内置任务 `release_cache_cleanup` 或页面上的「立即清理」删除；也可逐条手动删除未保留的条目。删除与下载持有同一把按条目目录的锁，并在加锁后复查最近使用时间。控制面自更新前的数据库备份（`data/backups`）由 `self_update.backup_retention` 单独管理，不在此列。
 4. **系统代理（HTTP / HTTPS / SOCKS5）**：
    - **单一代理配置**：控制面只有一个系统代理，在系统设置中配置类型（`http`、`https`、`socks5`）、主机、端口、可选用户名与密码，以及不走代理的地址列表（`no_proxy`）。SOCKS5 代理由代理端解析目标域名（等同 `socks5h` 语义），适用于本地 DNS 无法解析外网域名的环境。代理密码以 `is_secret=1` 加密存储，接口只返回“已设置”标记，编辑时留空表示保持原值。
    - **连通性测试**：代理表单提供「测试」按钮，可在保存前用表单当前值测试（密码留空时使用已保存的密码）。控制面经该代理依次请求 HashiCorp Release 站点（或系统设置中的镜像源）、Docker 软件仓库、GitHub API 与 GitHub Release 文件下载域名，逐项返回是否成功、HTTP 状态码、耗时与失败原因（代理拒绝连接、认证失败、TLS 错误、超时等），并展示经代理访问时的出口 IP。测试结果仅展示、不落库，测试操作写审计（不含密码）。
@@ -740,6 +741,7 @@ NomadDeck 在管理端内集成 Nomad 原生 Web UI 的常用查看与操作能�
 | `self_update_check` | `0 */6 * * *`（每 6 小时） | 查询 NomadDeck 自身 GitHub Release 最新正式版，有新版本时在仪表盘与「版本与升级」页提示；仅检查不安装 |
 | `cleanup_audit_logs` | `0 2 * * *`（每日 02:00） | 清理超过保留天数（默认 90 天）的审计日志 |
 | `cleanup_operation_logs` | `30 2 * * *`（每日 02:30） | 清理超过保留天数（默认 60 天）的运维任务步骤日志与 Cron 执行记录 |
+| `release_cache_cleanup` | `0 4 1 * *`（每月 1 日 04:00） | 删除超过 `release.cache_retention_days`（默认 90 天，可在任务配置中单独覆盖）未使用、且没有集群或主机在用的安装包缓存（规则见 5.2「缓存查看与清理」），执行记录列出删除与保留的条目及原因 |
 
 > **Raft 快照安全恢复协议**：快照恢复由独立异步状态机按以下固定顺序执行，每一步完成后在任务的 `intent_json` 中持久化检查点，控制面中断后从最后一个检查点继续：
 >
@@ -877,6 +879,7 @@ NomadDeck 在管理端内集成 Nomad 原生 Web UI 的常用查看与操作能�
 | **控制面灾备备份**（`admin`） | `GET/PUT /api/v1/backup/config`<br>`POST /api/v1/backup/targets/test`<br>`POST /api/v1/backup/run`<br>`GET /api/v1/backup/history` | 备份开关、备份口令、目标（本机目录/SFTP/S3 兼容存储）与保留份数配置（二次验密）、目标连通性测试、立即备份、备份历史与校验结果 |
 | **系统设置** | `GET/PUT /api/v1/settings`<br>`GET /api/v1/releases/{nomad\|vault\|cni\|docker}?use_proxy=...` | 全局系统参数管理（含 PGP 公钥、CNI 摘要登记、版本跨度、代理默认勾选与时区）、拉取官方/镜像源可用版本列表（可指定是否经代理及所用代理配置；Docker 版本列表须以 `node_id` 指定主机，或以 `distro`、`release`、`arch` 指定仓库） |
 | **Docker 管理** | `GET /api/v1/nodes/{id}/docker`<br>`POST /api/v1/nodes/{id}/docker/{install\|upgrade\|adopt}`<br>`PUT /api/v1/nodes/{id}/docker/config`<br>`POST /api/v1/nodes/{id}/docker/proxy-test`<br>`POST /api/v1/clusters/{id}/docker/upgrade/plan`<br>`POST /api/v1/clusters/{id}/docker/upgrade`<br>`PUT /api/v1/clusters/{id}/docker/defaults` | 主机 Docker 模式、版本、运行状态与生效配置；单主机安装、升级与“转为托管”；守护进程配置（镜像拉取代理、镜像加速、日志轮转）变更；从节点测试镜像拉取代理；集群级滚动升级计划与执行；集群默认 Docker 配置 |
+| **安装包缓存** | `GET /api/v1/release-cache`<br>`POST /api/v1/release-cache/delete`（`admin`）<br>`POST /api/v1/release-cache/cleanup`（`admin`） | 列出缓存条目（大小、下载与最近使用时间、保留原因、是否会被下次清理删除）及总大小、数据盘剩余空间；删除单个未保留的条目（仍保留的返回 409 `cache_entry_kept`）；立即按保留规则清理。删除与清理写入审计日志 |
 | **主密钥轮换**（`admin`） | `GET /api/v1/settings/master-key`<br>`POST /api/v1/settings/master-key/rotate`<br>`GET /api/v1/settings/master-key/rotation` | 当前已加载的主密钥 Key ID（不含密钥本身）与是否存在待轮换新密钥；发起轮换（二次验密）；轮换进度、核验结果与下一步提示 |
 | **系统代理**（`admin`） | `GET/PUT /api/v1/settings/proxy`<br>`POST /api/v1/settings/proxy/test` | 读取与保存唯一的系统代理（密码只返回是否已设置，留空保持原值）；连通性测试（可传表单当前值，逐项返回 HashiCorp、Docker 仓库、GitHub 的成功与否、状态码、耗时、失败原因与出口 IP） |
 | **被控主机代理** | `GET/PUT /api/v1/nodes/{id}/proxy`<br>`POST /api/v1/nodes/{id}/proxy/test`<br>`POST /api/v1/nodes/{id}/proxy/reveal`<br>`POST /api/v1/clusters/{id}/proxy/reveal`<br>`GET /api/v1/nodes/{id}/outbound-proxy/sync/preview`<br>`POST /api/v1/nodes/{id}/outbound-proxy/sync`<br>`POST /api/v1/clusters/{id}/proxy/test` | 主机各层代理设置与各类下载的实际代理及来源；保存主机默认出站代理与包管理器代理；从主机测试待保存的设置；列出并重新下发受主机默认出站代理影响的 Docker 与 Nomad Client；从全部成员主机测试待保存的集群代理（集群代理随集群配置保存）；管理员查看各层已保存的代理密码（写审计） |

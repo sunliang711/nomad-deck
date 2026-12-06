@@ -120,7 +120,14 @@ const BUILTIN_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
     zh: '按保留时长清理过期的异步运维任务日志与定时执行历史。',
     en: 'Prunes expired async operation task logs and cron run history based on retention duration.',
   },
+  release_cache_cleanup: {
+    zh: '删除超过保留时长未使用、且没有集群或主机在用的 Nomad / Vault / CNI / Docker 安装包缓存。',
+    en: 'Deletes cached Nomad / Vault / CNI / Docker packages unused past the retention and not in use by any cluster or host.',
+  },
 };
+
+// Built-in cleanup jobs whose retention can be overridden per job.
+const RETENTION_JOBS = new Set(['cleanup_audit_logs', 'cleanup_operation_logs', 'release_cache_cleanup']);
 
 function formatScheduleTime(value: string, timezone?: string, locale: Locale = 'zh'): string {
   if (!value || value.startsWith('0001-01-01')) return '—';
@@ -493,7 +500,7 @@ export function CronPage() {
         if (editing.payload?.type === 'safekeep_backup' && !form.cluster_id) {
           body.payload = { ...editing.payload, selection: form.backup_selection };
         }
-        if (editing.job_key === 'cleanup_audit_logs' || editing.job_key === 'cleanup_operation_logs') {
+        if (RETENTION_JOBS.has(editing.job_key)) {
           body.config = form.retention.trim() ? { retention: form.retention.trim() } : {};
         }
         await apiPut(`/api/v1/cron-jobs/${editing.id}`, body);
@@ -721,7 +728,7 @@ export function CronPage() {
     });
   };
 
-  const isCleanupEditing = editing?.job_key === 'cleanup_audit_logs' || editing?.job_key === 'cleanup_operation_logs';
+  const isCleanupEditing = RETENTION_JOBS.has(editing?.job_key);
   const isBackupEditing = editing?.job_key === 'control_plane_backup';
   const needsBackupSelection = form.payload_type === 'safekeep_backup' && !form.cluster_id;
   const totalPages = Math.max(1, Math.ceil(runsTotal / runsPageSize));
@@ -1035,7 +1042,13 @@ export function CronPage() {
             {isCleanupEditing && (
               <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
                 <Input
-                  label={editing.job_key === 'cleanup_audit_logs' ? tr('审计日志保留时长', 'Audit Log Retention') : tr('运维任务日志保留时长', 'Operation Log Retention')}
+                  label={
+                    editing.job_key === 'cleanup_audit_logs'
+                      ? tr('审计日志保留时长', 'Audit Log Retention')
+                      : editing.job_key === 'release_cache_cleanup'
+                        ? tr('安装包未使用保留时长', 'Unused Package Retention')
+                        : tr('运维任务日志保留时长', 'Operation Log Retention')
+                  }
                   placeholder={tr('例如 30d、720h（留空沿用系统设置）', 'e.g. 30d, 720h (leave blank for system default)')}
                   hint={tr('支持时长格式如 24h、7d、30d（最小 1m）；留空则沿用系统设置中的保留天数。', 'Supports durations like 24h, 7d, 30d (min 1m); leave blank to inherit System Settings.')}
                   value={form.retention}

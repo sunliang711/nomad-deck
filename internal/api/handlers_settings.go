@@ -85,16 +85,17 @@ func optProductVersion(raw json.RawMessage) (any, error) {
 var settingDefs = map[string]settingDef{
 	auth.SettingHostTerminalVerifyMinutes: {Default: auth.DefaultHostTerminalVerifyMinutes, Validate: intRange(1, auth.MaxHostTerminalVerifyMinutes)},
 
-	"ssh.timeout_sec":             {Default: 15, Validate: intRange(3, 120)},
-	"ssh.max_concurrency":         {Default: 10, Validate: intRange(1, 100), RestartToApply: true},
-	"release.transfer_rate_limit": {Default: 0, Validate: intRange(0, 1<<30)},
-	"auth.session_ttl_hours":      {Default: 12, Validate: intRange(1, 168)},
-	"auth.session_idle_minutes":   {Default: 60, Validate: intRange(5, 1440)},
-	"audit.retention_days":        {Default: 90, Validate: intRange(7, 3650)},
-	"ops.retention_days":          {Default: 60, Validate: intRange(7, 3650)},
-	"snapshot.retention_count":    {Default: 7, Validate: intRange(1, 365)},
-	"cert.alert_days":             {Default: 30, Validate: intRange(1, 365)},
-	"node.disk_alert_threshold":   {Default: 85, Validate: intRange(50, 99)},
+	"ssh.timeout_sec":              {Default: 15, Validate: intRange(3, 120)},
+	"ssh.max_concurrency":          {Default: 10, Validate: intRange(1, 100), RestartToApply: true},
+	"release.transfer_rate_limit":  {Default: 0, Validate: intRange(0, 1<<30)},
+	"auth.session_ttl_hours":       {Default: 12, Validate: intRange(1, 168)},
+	"auth.session_idle_minutes":    {Default: 60, Validate: intRange(5, 1440)},
+	"audit.retention_days":         {Default: 90, Validate: intRange(7, 3650)},
+	"ops.retention_days":           {Default: 60, Validate: intRange(7, 3650)},
+	"release.cache_retention_days": {Default: release.DefaultCacheRetentionDays, Validate: intRange(7, 3650)},
+	"snapshot.retention_count":     {Default: 7, Validate: intRange(1, 365)},
+	"cert.alert_days":              {Default: 30, Validate: intRange(1, 365)},
+	"node.disk_alert_threshold":    {Default: 85, Validate: intRange(50, 99)},
 	"node.disk_default_path": {Default: "/", Validate: func(raw json.RawMessage) (any, error) {
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {

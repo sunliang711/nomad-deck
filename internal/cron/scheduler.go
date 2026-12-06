@@ -322,7 +322,8 @@ func (s *Scheduler) tick(ctx context.Context) time.Duration {
 
 // alwaysRuns lists jobs that only touch local state and keep running while
 // the control plane awaits activation.
-var alwaysRuns = map[string]bool{"cleanup_audit_logs": true, "cleanup_operation_logs": true, "cert_expiry_check": true}
+var alwaysRuns = map[string]bool{"cleanup_audit_logs": true, "cleanup_operation_logs": true, "cert_expiry_check": true,
+	"release_cache_cleanup": true}
 
 // ErrAlreadyRunning is returned by a manual trigger when the job is running
 // and its overlap policy skips.

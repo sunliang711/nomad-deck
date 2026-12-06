@@ -22,6 +22,7 @@ import (
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/notify"
 	"nomad-deck/internal/ops"
+	"nomad-deck/internal/release"
 	"nomad-deck/internal/sshx"
 	"nomad-deck/internal/vault"
 )
@@ -64,6 +65,7 @@ var Builtins = []BuiltinDef{
 	{"system_proxy_check", "系统代理连通性检测", "定时通过已配置的系统代理探测 HashiCorp、Docker 与 GitHub 目标连通性及出口 IP。", "cron", "*/30 * * * *", 300},
 	{"cleanup_audit_logs", "审计日志清理", "按保留时长清理过期的审计日志记录。", "cron", "0 2 * * *", 600},
 	{"cleanup_operation_logs", "运维任务日志清理", "按保留时长清理过期的异步运维任务日志与定时执行历史。", "cron", "30 2 * * *", 600},
+	{"release_cache_cleanup", "安装包缓存清理", "删除超过保留时长未使用、且没有集群或主机在用的 Nomad / Vault / CNI / Docker 安装包缓存。", "cron", "0 4 1 * *", 600},
 }
 
 func builtinDescription(key string) string {
@@ -101,6 +103,7 @@ type Platform struct {
 	Integrations *integration.Service
 	Jobs         *jobs.Service
 	Proxy        *netx.Manager
+	Releases     *release.Provider
 	DataDir      string
 
 	// Backup produces the control-plane disaster-recovery bundle
@@ -198,6 +201,19 @@ func (s *Scheduler) Install(p *Platform) {
 			return "", err
 		}
 		return fmt.Sprintf("清理 %d 个运维任务及其步骤日志、%d 条定时任务执行记录（保留 %s）", len(ids), runs, label), nil
+	})
+	s.Register("release_cache_cleanup", func(ctx context.Context, r *Run) (string, error) {
+		if p.Releases == nil {
+			return "", Skip("安装包缓存不可用")
+		}
+		cutoff, label := retentionCutoff(ctx, s, r.Job, "release.cache_retention_days", release.DefaultCacheRetentionDays)
+		res, err := p.Releases.CleanCache(ctx, cutoff, r.Logf)
+		if res == nil {
+			return "", err
+		}
+		summary := fmt.Sprintf("删除 %d 个安装包缓存，释放 %s；保留 %d 个（删除条件：无集群或主机在用、未使用超过 %s）",
+			len(res.Removed), release.FormatBytes(res.FreedBytes), res.Kept, label)
+		return summary, err
 	})
 	p.installCustom(s)
 }

@@ -6,6 +6,7 @@ import { useI18n } from './i18n';
 import { useToast } from '../components/Toast';
 import { Modal } from '../components/UI';
 import { DeferredContent } from '../components/DeferredContent';
+import { DockSection, dockPanelClass } from '../components/MinimizedDock';
 const JobComposerPanel = lazy(() => import('../components/JobComposerPanel').then((module) => ({ default: module.JobComposerPanel })));
 import {
   composerDraftColor,
@@ -149,7 +150,8 @@ function ComposerWorkspaceProvider({ children, userId }: { children: ReactNode; 
         );
       })}
       {minimized.length > 0 && (
-        <aside aria-label={tr('最小化的编排窗口', 'Minimized composers')} className="fixed bottom-5 right-3 z-40 flex max-h-[calc(100dvh-100px)] w-56 max-w-[calc(100vw-24px)] flex-col gap-2 overflow-y-auto rounded-2xl border border-slate-200/90 bg-white/95 p-2 shadow-xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 sm:right-5">
+        <DockSection id="job-composer">
+        <aside aria-label={tr('最小化的编排窗口', 'Minimized composers')} className={dockPanelClass}>
           <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span>{tr('编排草稿', 'Composer drafts')}</span><span>{minimized.length}</span></div>
           {minimized.map((draft) => {
             const name = composerJobName(draft) || tr('未命名任务', 'Untitled Job');
@@ -164,6 +166,7 @@ function ComposerWorkspaceProvider({ children, userId }: { children: ReactNode; 
             );
           })}
         </aside>
+        </DockSection>
       )}
     </Context.Provider>
   );

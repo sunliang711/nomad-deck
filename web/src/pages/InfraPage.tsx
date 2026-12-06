@@ -17,7 +17,8 @@ import { CodeEditor } from '../components/CodeEditor';
 import { HostIdentityLink } from '../components/HostIdentityLink';
 import { HostFirewallTab } from '../components/HostFirewallTab';
 import { HostProxyCard } from '../components/HostProxyCard';
-import { TerminalModal } from '../components/TerminalModal';
+import { useHostTerminals } from '../lib/hostTerminals';
+import { hostTerminalAddress } from '../lib/hostTerminalState';
 import { HostBatchAddModal } from '../components/HostBatchAddModal';
 import {
   dockerModeLabelOf,
@@ -132,7 +133,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   const [pushPassword, setPushPassword] = useState('');
   const [pushAndTest, setPushAndTest] = useState(true);
   const [pwResetNode, setPwResetNode] = useState<any>(null);
-  const [terminalHost, setTerminalHost] = useState<{ id: string; name: string; address: string } | null>(null);
+  const { openHostTerminal } = useHostTerminals();
 
   // Host detail state (for /infra/hosts/:nodeId)
   const [detailNode, setDetailNode] = useState<any>(null);
@@ -582,9 +583,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   };
 
   const openTerminalFor = (n: any) => {
-    const host = String(n.host);
-    const address = host.includes(':') ? `[${host}]` : host;
-    setTerminalHost({ id: n.id, name: n.name, address: `${n.ssh_user}@${address}:${n.ssh_port}` });
+    openHostTerminal({ id: n.id, name: n.name, address: hostTerminalAddress(n) });
   };
 
   const handleDeleteNode = async (n: any, options?: { redirectToList?: boolean }) => {
@@ -1655,13 +1654,6 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       {/* Generate SSH key modal */}
       {isAdmin && (
         <HostBatchAddModal open={showBatchAdd} keys={keys} onClose={() => setShowBatchAdd(false)} onDone={() => load()} />
-      )}
-      {isAdmin && terminalHost && (
-        <TerminalModal
-          open
-          host={terminalHost}
-          onClose={() => setTerminalHost(null)}
-        />
       )}
 
       <Modal open={showGenKey} title={tr('生成 Ed25519 SSH 密钥对', 'Generate Ed25519 SSH Key Pair')} busy={formBusy} onClose={() => setShowGenKey(false)}>

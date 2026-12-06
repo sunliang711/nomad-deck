@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { Minus } from 'lucide-react';
 import { flushSync } from 'react-dom';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, apiPost, wsURL } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import type { HostTerminalStatus } from '../lib/hostTerminalState';
 import { Button, ErrorAlert, Input, Modal } from './UI';
 
 const utf8Encoder = new TextEncoder();
@@ -41,20 +43,33 @@ export function TerminalModal({
   action,
   title,
   host,
+  minimized = false,
+  onMinimize,
+  onStatusChange,
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /** 已最小化：窗口隐藏，会话保持连接。 */
+  minimized?: boolean;
+  /** 提供后标题栏显示最小化按钮，Escape 也改为最小化。 */
+  onMinimize?: () => void;
+  onStatusChange?: (status: HostTerminalStatus) => void;
 } & TerminalTarget) {
   const { tr } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const pendingPasswordRef = useRef('');
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const [err, setErr] = useState('');
-  const [statusKey, setStatusKey] = useState<'connecting' | 'ticket' | 'password' | 'ws' | 'connected' | 'closed' | 'failed'>('connecting');
+  const [statusKey, setStatusKey] = useState<HostTerminalStatus>('connecting');
   const [needsHostPassword, setNeedsHostPassword] = useState(false);
   const [closeReason, setCloseReason] = useState('');
   const [revision, setRevision] = useState(0);
   const hostId = host?.id;
+  const visible = open && !minimized;
+  const statusRef = useRef(onStatusChange);
+  statusRef.current = onStatusChange;
   const terminalTitle = title || (host ? tr(`SSH 终端 · ${host.name}`, `SSH Terminal · ${host.name}`) : tr(`交互式终端 (${task})`, `Interactive Terminal (${task})`));
 
   const statusText =
@@ -73,6 +88,21 @@ export function TerminalModal({
       : tr('连接中...', 'Connecting...');
 
   useEffect(() => {
+    statusRef.current?.(statusKey);
+  }, [statusKey]);
+
+  // 恢复窗口后按新尺寸重排并把焦点交回终端；隐藏期间不重排，避免把远端终端缩成极小尺寸。
+  useEffect(() => {
+    if (!visible) return;
+    const frame = requestAnimationFrame(() => {
+      const container = containerRef.current;
+      if (container && container.clientWidth > 0 && container.clientHeight > 0) fitRef.current?.fit();
+      termRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [visible]);
+
+  useEffect(() => {
     if (!open || (!hostId && (!clusterId || !allocId || !task))) return;
     let disposed = false;
     let ready = false;
@@ -84,6 +114,10 @@ export function TerminalModal({
     setErr('');
     setCloseReason('');
     setStatusKey('ticket');
+    const fitVisible = () => {
+      const container = containerRef.current;
+      if (container && container.clientWidth > 0 && container.clientHeight > 0) fit?.fit();
+    };
 
     (async () => {
       try {
@@ -105,7 +139,9 @@ export function TerminalModal({
         fit = new FitAddon();
         term.loadAddon(fit);
         term.open(containerRef.current);
-        fit.fit();
+        termRef.current = term;
+        fitRef.current = fit;
+        fitVisible();
 
         setStatusKey('ws');
         ws = new WebSocket(wsURL(`${endpoint}?ticket=${encodeURIComponent(res.ticket)}`));
@@ -164,7 +200,7 @@ export function TerminalModal({
             ws.send(JSON.stringify({ tty_size: { width: cols, height: rows } }));
           }
         });
-        ro = new ResizeObserver(() => fit?.fit());
+        ro = new ResizeObserver(fitVisible);
         ro.observe(containerRef.current);
       } catch (ex: any) {
         if (disposed) return;
@@ -188,12 +224,26 @@ export function TerminalModal({
       disposed = true;
       ro?.disconnect();
       ws?.close();
+      if (termRef.current === term) termRef.current = null;
+      if (fitRef.current === fit) fitRef.current = null;
       term?.dispose();
     };
   }, [open, clusterId, allocId, task, action, JSON.stringify(command), hostId, revision]);
 
   return (
-    <Modal open={open} title={terminalTitle} onClose={onClose} wide>
+    <Modal
+      open={visible}
+      keepMounted={Boolean(onMinimize) && open}
+      title={terminalTitle}
+      onClose={onClose}
+      onEscape={onMinimize}
+      wide
+      headerActions={onMinimize && (
+        <button type="button" onClick={onMinimize} aria-label={tr('最小化终端', 'Minimize terminal')} title={tr('最小化，会话保持连接', 'Minimize and keep the session connected')} className="modal-close shrink-0">
+          <Minus className="h-4 w-4" />
+        </button>
+      )}
+    >
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span className="break-all">{host ? host.address : `Allocation: ${allocId}`}</span>

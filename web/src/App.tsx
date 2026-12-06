@@ -5,6 +5,8 @@ import { AuthProvider, useAuth } from './lib/auth';
 import { useI18n } from './lib/i18n';
 import { OpsDrawerProvider } from './lib/opsDrawer';
 import { JobComposerProvider } from './lib/jobComposer';
+import { HostTerminalProvider } from './lib/hostTerminals';
+import { MinimizedDockProvider } from './components/MinimizedDock';
 import { Layout } from './components/Layout';
 import { LoadingState } from './components/UI';
 import { LoginPage, SessionExpiredModal } from './pages/LoginPage';
@@ -37,7 +39,9 @@ function AppRoutes() {
   }
   return (
     <OpsDrawerProvider>
+      <MinimizedDockProvider>
       <JobComposerProvider>
+      <HostTerminalProvider>
       <Layout>
         <DeferredContent>
         <Routes>
@@ -62,7 +66,9 @@ function AppRoutes() {
         </DeferredContent>
       </Layout>
       {sessionExpired && <SessionExpiredModal />}
+      </HostTerminalProvider>
       </JobComposerProvider>
+      </MinimizedDockProvider>
     </OpsDrawerProvider>
   );
 }

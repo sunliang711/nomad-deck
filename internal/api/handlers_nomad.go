@@ -367,3 +367,20 @@ func (a *API) nomadUILogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, link)
 }
+
+func (a *API) testNomadClusterProxy(w http.ResponseWriter, r *http.Request) {
+	var in nomad.ClusterProxyTestInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	c, ok := a.nomadCluster(w, r)
+	if !ok {
+		return
+	}
+	rows, err := a.Nomad.TestClusterProxy(r.Context(), a.actor(r), c.ID, in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+}

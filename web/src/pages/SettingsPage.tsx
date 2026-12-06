@@ -136,9 +136,6 @@ export function SettingsPage() {
     use_for_nomad: false,
     use_for_vault: false,
     use_for_docker_install: false,
-    use_for_docker_pull: false,
-    use_for_nomad_artifact: false,
-    use_for_pkg_manager: false,
     use_for_self_update: false,
   });
   const [savedProxySnap, setSavedProxySnap] = useState('');
@@ -202,9 +199,6 @@ export function SettingsPage() {
       use_for_nomad: Boolean(p.use_for_nomad),
       use_for_vault: Boolean(p.use_for_vault),
       use_for_docker_install: Boolean(p.use_for_docker_install),
-      use_for_docker_pull: Boolean(p.use_for_docker_pull),
-      use_for_nomad_artifact: Boolean(p.use_for_nomad_artifact),
-      use_for_pkg_manager: Boolean(p.use_for_pkg_manager),
       use_for_self_update: Boolean(p.use_for_self_update),
     });
 
@@ -239,9 +233,6 @@ export function SettingsPage() {
         use_for_nomad: Boolean(nextSettings['proxy.use_for_nomad'] ?? legacyReleases),
         use_for_vault: Boolean(nextSettings['proxy.use_for_vault'] ?? legacyReleases),
         use_for_docker_install: Boolean(nextSettings['proxy.use_for_docker_install'] ?? legacyReleases),
-        use_for_docker_pull: Boolean(nextSettings['proxy.use_for_docker_pull']),
-        use_for_nomad_artifact: Boolean(nextSettings['proxy.use_for_nomad_artifact']),
-        use_for_pkg_manager: Boolean(nextSettings['proxy.use_for_pkg_manager']),
         use_for_self_update: Boolean(nextSettings['proxy.use_for_self_update']),
       };
       setProxy(nextProxy);
@@ -397,9 +388,6 @@ export function SettingsPage() {
         !prev.use_for_nomad &&
         !prev.use_for_vault &&
         !prev.use_for_docker_install &&
-        !prev.use_for_docker_pull &&
-        !prev.use_for_nomad_artifact &&
-        !prev.use_for_pkg_manager &&
         !prev.use_for_self_update
       ) {
         return {
@@ -408,9 +396,6 @@ export function SettingsPage() {
           use_for_nomad: true,
           use_for_vault: true,
           use_for_docker_install: true,
-          use_for_docker_pull: false,
-          use_for_nomad_artifact: false,
-          use_for_pkg_manager: false,
           use_for_self_update: true,
         };
       }
@@ -423,9 +408,6 @@ export function SettingsPage() {
     'proxy.use_for_nomad': false,
     'proxy.use_for_vault': false,
     'proxy.use_for_docker_install': false,
-    'proxy.use_for_docker_pull': false,
-    'proxy.use_for_nomad_artifact': false,
-    'proxy.use_for_pkg_manager': false,
     'proxy.use_for_self_update': false,
   };
 
@@ -441,8 +423,8 @@ export function SettingsPage() {
         : '';
       const ok = await askConfirm(
         tr(
-          `检测到 ${count} 个跟随系统 Artifact 代理的 Nomad 集群${clusterList}${singleNote}。是否立即滚动重启这些集群的 Client 节点使其生效？`,
-          `Found ${count} Nomad cluster(s) following system Artifact proxy${clusterList}${singleNote}. Roll out and restart client nodes now?`,
+          `检测到 ${count} 个 Nomad 集群的 Artifact 下载引用了控制面代理${clusterList}${singleNote}。是否立即滚动重启这些集群的 Client 节点使新地址生效？`,
+          `Found ${count} Nomad cluster(s) whose Artifact downloads use the control-plane proxy${clusterList}${singleNote}. Roll out and restart client nodes now?`,
         ),
         {
           title: tr('同步 Nomad Artifact 代理', 'Sync Nomad Artifact Proxy'),
@@ -472,8 +454,6 @@ export function SettingsPage() {
     setSavingProxy(true);
     try {
       const prev = savedProxySnap ? JSON.parse(savedProxySnap) : {};
-      const prevDockerPull = Boolean(prev.use_for_docker_pull);
-      const prevNomadArtifact = Boolean(prev.use_for_nomad_artifact);
       const proxyEndpointChanged =
         prev.mode !== proxy.mode ||
         prev.type !== proxy.type ||
@@ -486,34 +466,26 @@ export function SettingsPage() {
       if (proxy.mode === 'direct') {
         await apiPut('/api/v1/settings/proxy', { enabled: false });
         await apiPut('/api/v1/settings', disabledProxySwitches);
-        let syncMsg = '';
-        if (prevDockerPull) {
-          const syncRes = await apiPost('/api/v1/settings/proxy/sync-docker', {});
-          if (syncRes.count > 0) syncMsg += tr(`，已同步更新 ${syncRes.count} 台主机 Docker 镜像代理`, `; synced Docker pull proxy on ${syncRes.count} host(s)`);
-        }
-        syncMsg += await syncNomadArtifactIfNeeded(true);
-        toast.success(tr(`已切换为直连模式（已关闭下载代理）${syncMsg}`, `Switched to Direct mode (download proxy disabled)${syncMsg}`));
+        toast.success(tr('已切换为直连模式（已关闭控制面代理）', 'Switched to Direct mode (control-plane proxy disabled)'));
       } else {
-        const useDockerPull = proxy.type !== 'socks5' && Boolean(proxy.use_for_docker_pull);
-        const useNomadArtifact = proxy.type !== 'socks5' && Boolean(proxy.use_for_nomad_artifact);
-        const usePkgManager = proxy.type !== 'socks5' && Boolean(proxy.use_for_pkg_manager);
         await apiPut('/api/v1/settings/proxy', proxyPayload(true));
         await apiPut('/api/v1/settings', {
           'proxy.use_for_releases': Boolean(proxy.use_for_nomad || proxy.use_for_vault || proxy.use_for_docker_install),
           'proxy.use_for_nomad': Boolean(proxy.use_for_nomad),
           'proxy.use_for_vault': Boolean(proxy.use_for_vault),
           'proxy.use_for_docker_install': Boolean(proxy.use_for_docker_install),
-          'proxy.use_for_docker_pull': useDockerPull,
-          'proxy.use_for_nomad_artifact': useNomadArtifact,
-          'proxy.use_for_pkg_manager': usePkgManager,
           'proxy.use_for_self_update': Boolean(proxy.use_for_self_update),
         });
+        // Hosts and clusters that reference the control-plane proxy pick up a
+        // new address only after their Docker / Nomad config is re-applied.
         let syncMsg = '';
-        if (useDockerPull !== prevDockerPull || (useDockerPull && proxyEndpointChanged)) {
+        if (proxyEndpointChanged) {
           const syncRes = await apiPost('/api/v1/settings/proxy/sync-docker', {});
-          if (syncRes.count > 0) syncMsg += tr(`，已向 ${syncRes.count} 台 Docker 主机下发镜像代理配置`, `; pushed pull proxy config to ${syncRes.count} Docker host(s)`);
+          if (syncRes.count > 0) {
+            syncMsg += tr(`，已向 ${syncRes.count} 台引用控制面代理的 Docker 主机下发新配置`, `; re-applied ${syncRes.count} Docker host(s) using the control-plane proxy`);
+          }
         }
-        syncMsg += await syncNomadArtifactIfNeeded(useNomadArtifact !== prevNomadArtifact || proxyEndpointChanged);
+        syncMsg += await syncNomadArtifactIfNeeded(proxyEndpointChanged);
         toast.success(tr(`下载代理与适用范围已保存${syncMsg}`, `Download proxy & scope saved${syncMsg}`));
       }
       // 代理设置在任务开始时确定；提醒用户已在运行的任务不受本次修改影响。
@@ -553,15 +525,9 @@ export function SettingsPage() {
     setErr('');
     setClearingProxy(true);
     try {
-      const prev = savedProxySnap ? JSON.parse(savedProxySnap) : {};
-      const prevDockerPull = Boolean(prev.use_for_docker_pull);
       await apiPut('/api/v1/settings/proxy', { enabled: false });
       await apiPut('/api/v1/settings', disabledProxySwitches);
-      if (prevDockerPull) {
-        await apiPost('/api/v1/settings/proxy/sync-docker', {});
-      }
-      const syncMsg = await syncNomadArtifactIfNeeded(true);
-      toast.success(tr(`已清空下载代理配置${syncMsg}`, `Download proxy config cleared${syncMsg}`));
+      toast.success(tr('已清空控制面代理配置', 'Control-plane proxy config cleared'));
       await load();
     } catch (ex: any) {
       toast.error(ex?.message || tr('清空代理失败', 'Failed to clear proxy'));
@@ -839,7 +805,7 @@ export function SettingsPage() {
 
           {tab === 'proxy' && (
             <Card
-              title={tr('下载代理（HTTP / HTTPS / SOCKS5）', 'Download Proxy (HTTP / HTTPS / SOCKS5)')}
+              title={tr('控制面代理（HTTP / HTTPS / SOCKS5）', 'Control-Plane Proxy (HTTP / HTTPS / SOCKS5)')}
               actions={<StatusBadge value={proxy.configured ? 'enabled' : 'disabled'} label={proxy.configured ? tr('已启用自定义代理', 'Custom Proxy Active') : tr('直连', 'Direct')} />}
             >
               <form onSubmit={saveProxy} className="max-w-[1040px] space-y-5">
@@ -908,9 +874,6 @@ export function SettingsPage() {
                               setProxy({
                                 ...proxy,
                                 type: nextType,
-                                use_for_docker_pull: nextType === 'socks5' ? false : proxy.use_for_docker_pull,
-                                use_for_nomad_artifact: nextType === 'socks5' ? false : proxy.use_for_nomad_artifact,
-                                use_for_pkg_manager: nextType === 'socks5' ? false : proxy.use_for_pkg_manager,
                               });
                             }}
                           >
@@ -1043,65 +1006,11 @@ export function SettingsPage() {
                         </div>
                       </div>
 
-                      <div className="border-t border-slate-200/80 pt-3 space-y-2 dark:border-slate-800">
-                        <div className="flex flex-wrap items-center justify-between gap-1">
-                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            {tr('被控主机出站（Managed Hosts · 仅 HTTP / HTTPS）', 'Managed Hosts Outbound (HTTP / HTTPS Only)')}
-                          </span>
-                          <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                            {tr('可在单台主机「默认出站代理」单独覆盖', 'Overridable per host via Host Default Proxy')}
-                          </span>
-                        </div>
-                        <div className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
-                          <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Docker 拉取容器镜像', 'Docker Image Pulls')}</div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {proxy.type === 'socks5'
-                                  ? tr('Docker 守护进程镜像拉取仅支持 HTTP / HTTPS 代理，SOCKS5 下不可用', 'Docker daemon pull proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
-                                  : tr('为主机 Docker 守护进程配置 HTTP(S) 拉取代理（保存后同步至默认主机）', 'Configure HTTP(S) pull proxy on Docker daemons (synced to hosts on save)')}
-                              </div>
-                            </div>
-                            <Switch
-                              checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_docker_pull)}
-                              disabled={!isAdmin || proxy.type === 'socks5'}
-                              onChange={(v) => setProxy({ ...proxy, use_for_docker_pull: v })}
-                              label={tr('Docker 拉取容器镜像使用系统代理', 'Use proxy for Docker pulls')}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between gap-4 py-2.5">
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Nomad 任务拉取 Artifact', 'Nomad Task Artifact Downloads')}</div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {proxy.type === 'socks5'
-                                  ? tr('Nomad Artifact 下载代理仅支持 HTTP / HTTPS 代理，SOCKS5 下不可用', 'Nomad Artifact proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
-                                  : tr('为 Nomad Client 配置 HTTP(S) Artifact 下载代理（同时影响 raw_exec 默认代理环境）', 'Configure HTTP(S) Artifact proxy on Nomad Clients (also inherited by raw_exec)')}
-                              </div>
-                            </div>
-                            <Switch
-                              checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_nomad_artifact)}
-                              disabled={!isAdmin || proxy.type === 'socks5'}
-                              onChange={(v) => setProxy({ ...proxy, use_for_nomad_artifact: v })}
-                              label={tr('Nomad 任务拉取 Artifact 使用系统代理', 'Use proxy for Nomad Artifacts')}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('主机包管理器（apt-get / dnf 刷新与装包）', 'Host Package Manager (apt-get / dnf)')}</div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {proxy.type === 'socks5'
-                                  ? tr('包管理器代理仅支持 HTTP / HTTPS，SOCKS5 下不可用', 'Package manager proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
-                                  : tr('被控主机在预检与安装系统依赖（如 iptables）时使用系统代理；跨子网主机建议保持关闭', 'Managed hosts use system proxy for apt-get/dnf dependency checks; keep off for cross-subnet hosts')}
-                              </div>
-                            </div>
-                            <Switch
-                              checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_pkg_manager)}
-                              disabled={!isAdmin || proxy.type === 'socks5'}
-                              onChange={(v) => setProxy({ ...proxy, use_for_pkg_manager: v })}
-                              label={tr('主机包管理器使用系统代理', 'Use proxy for host package manager')}
-                            />
-                          </div>
-                        </div>
+                      <div className="border-t border-slate-200/80 pt-3 text-[11px] leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        {tr(
+                          '被控主机的代理（包管理器、Docker 镜像拉取、Nomad Artifact 下载）在 Nomad 集群的「集群代理」和主机详情的「出站代理」中设置，可以引用这里的控制面代理（仅 HTTP / HTTPS）。被引用时不能改为 SOCKS5 或清空。',
+                          'Managed-host proxies (package manager, Docker image pulls, Nomad artifacts) are set in the Nomad cluster proxy and the host detail "Outbound Proxy". They can reference this control-plane proxy (HTTP / HTTPS only); while referenced it cannot become SOCKS5 or be cleared.',
+                        )}
                       </div>
                     </div>
                   </div>

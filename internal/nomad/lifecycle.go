@@ -1118,21 +1118,22 @@ func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *no
 
 // SettingsInput updates cluster-level settings.
 type SettingsInput struct {
-	PublicAPIURL                 *string            `json:"public_api_url"`
-	UI                           *UISettings        `json:"ui"`
-	DisableTelemetry             *bool              `json:"disable_telemetry"`
-	Telemetry                    *TelemetrySettings `json:"telemetry"`
-	JobGCThreshold               *string            `json:"job_gc_threshold"`
-	ExecEnabled                  *bool              `json:"exec_enabled"`
-	CNIVersion                   *string            `json:"cni_version"`
-	ArtifactProxy                *PullProxy         `json:"artifact_proxy"`
-	ArtifactProxyPassword        *string            `json:"artifact_proxy_password"`
-	CustomHCL                    *string            `json:"custom_hcl"`
-	ClientNetworkInterface       *string            `json:"client_network_interface"`
-	ClientPreferredAddressFamily *string            `json:"client_preferred_address_family"`
-	UseProxy                     *bool              `json:"use_proxy"`
-	ConfirmSingle                bool               `json:"confirm_single_node"`
-	ClientDefaults               *ClientSettings    `json:"client_defaults"`
+	PublicAPIURL     *string            `json:"public_api_url"`
+	UI               *UISettings        `json:"ui"`
+	DisableTelemetry *bool              `json:"disable_telemetry"`
+	Telemetry        *TelemetrySettings `json:"telemetry"`
+	JobGCThreshold   *string            `json:"job_gc_threshold"`
+	ExecEnabled      *bool              `json:"exec_enabled"`
+	CNIVersion       *string            `json:"cni_version"`
+	// Proxy is the cluster proxy (system, custom, or none/empty for direct).
+	Proxy                        *PullProxy      `json:"proxy"`
+	ProxyPassword                *string         `json:"proxy_password"`
+	CustomHCL                    *string         `json:"custom_hcl"`
+	ClientNetworkInterface       *string         `json:"client_network_interface"`
+	ClientPreferredAddressFamily *string         `json:"client_preferred_address_family"`
+	UseProxy                     *bool           `json:"use_proxy"`
+	ConfirmSingle                bool            `json:"confirm_single_node"`
+	ClientDefaults               *ClientSettings `json:"client_defaults"`
 }
 
 // UpdateSettings stores cluster settings. Settings rendered into node
@@ -1264,13 +1265,13 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 			}
 		}
 	}
-	if in.ArtifactProxy != nil {
-		nextProxy, err := s.prepareArtifactProxyInput(ctx, in.ArtifactProxy, cl.Settings.ArtifactProxy, in.ArtifactProxyPassword, db.ClusterArtifactProxyAAD(cl.ID))
+	if in.Proxy != nil {
+		nextProxy, err := s.prepareClusterProxy(ctx, in.Proxy, cl.Settings.Proxy, in.ProxyPassword, cl.ID)
 		if err != nil {
 			return nil, err
 		}
-		if !reflect.DeepEqual(nextProxy, cl.Settings.ArtifactProxy) {
-			cl.Settings.ArtifactProxy = nextProxy
+		if !reflect.DeepEqual(nextProxy, cl.Settings.Proxy) {
+			cl.Settings.Proxy = nextProxy
 			rollout = true
 		}
 	}

@@ -1879,8 +1879,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                           onChange={setClusterCfg}
                           disabled={!isAdmin || defaultsBusy}
                           dataRootEditable
-                          systemPullProxyEnabled={Boolean(settings['proxy.use_for_docker_pull'])}
-                          inheritLabel={tr('沿用全局系统代理开关', 'Inherit System Pull Proxy Setting')}
+                          showPullProxy={false}
                         />
 
                         {isAdmin && (

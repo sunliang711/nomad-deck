@@ -74,7 +74,12 @@ type Settings struct {
 	CNIVersion  string `json:"cni_version,omitempty"`
 	Version     string `json:"version,omitempty"`
 	UseProxy    *bool  `json:"use_proxy,omitempty"`
-	// ArtifactProxy configures Nomad client artifact download proxy defaults.
+	// Proxy is the cluster proxy every member host inherits (after its own
+	// settings and its host default outbound proxy) for package managers,
+	// Docker image pulls and Nomad task artifacts. Nil means direct.
+	Proxy *PullProxy `json:"proxy,omitempty"`
+	// ArtifactProxy is the legacy cluster Artifact proxy, folded into Proxy
+	// by MigrateProxyScopes.
 	ArtifactProxy *PullProxy `json:"artifact_proxy,omitempty"`
 	// DockerDefaults are the cluster default Docker Engine settings.
 	DockerDefaults json.RawMessage `json:"docker_defaults,omitempty"`

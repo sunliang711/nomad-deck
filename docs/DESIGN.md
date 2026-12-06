@@ -227,6 +227,8 @@ nomad-deck/
 | `docker_status` | TEXT | 探测得到的 Docker Engine 运行状态（`running` / `installed_stopped` / `absent`） |
 | `docker_version` | TEXT | 当前 Docker Engine 版本 |
 | `docker_config_json` | TEXT | 主机级 Docker 守护进程配置覆盖项（版本、镜像拉取代理、镜像加速、日志轮转、`data-root`；代理密码字段加密存储） |
+| `outbound_proxy_json` | TEXT | 主机默认出站代理（引用控制面代理、直连或自定义；空对象表示跟随集群代理；密码字段加密存储，见 5.2 第 4 项） |
+| `pkg_proxy_json` | TEXT | 主机包管理器代理（空对象表示跟随主机默认出站代理；密码字段加密存储） |
 | `machine_id` | TEXT UNIQUE | 探测得到的 `/etc/machine-id`，作为物理主机的规范身份：同一 `machine_id` 只能对应一条主机记录（以不同 IP 或域名重复登记时拒绝，并提示为已有主机添加地址别名）；也用于拒绝把控制面宿主机自身纳管为集群节点 |
 | `address_aliases_json` | TEXT | 同一主机的其他 IP 或域名别名（仅用于识别与展示，不作为独立主机） |
 | `time_sync` | TEXT | 探测得到的时间同步状态（`synced` / `unsynced` / `unknown`）及与控制面的时钟偏差，用于证书签发与 JWT 校验前置检查 |
@@ -474,7 +476,13 @@ nomad-deck/
    - **单一代理配置**：控制面只有一个系统代理，在系统设置中配置类型（`http`、`https`、`socks5`）、主机、端口、可选用户名与密码，以及不走代理的地址列表（`no_proxy`）。SOCKS5 代理由代理端解析目标域名（等同 `socks5h` 语义），适用于本地 DNS 无法解析外网域名的环境。代理密码以 `is_secret=1` 加密存储，接口只返回“已设置”标记，编辑时留空表示保持原值。
    - **连通性测试**：代理表单提供「测试」按钮，可在保存前用表单当前值测试（密码留空时使用已保存的密码）。控制面经该代理依次请求 HashiCorp Release 站点（或系统设置中的镜像源）、Docker 软件仓库、GitHub API 与 GitHub Release 文件下载域名，逐项返回是否成功、HTTP 状态码、耗时与失败原因（代理拒绝连接、认证失败、TLS 错误、超时等），并展示经代理访问时的出口 IP。测试结果仅展示、不落库，测试操作写审计（不含密码）。
    - **按任务勾选**：Nomad、Vault、CNI Plugins 与 Docker 的安装、扩容、升级任务，以及控制面立即自更新与预约自更新的发起表单中，均提供「使用系统代理」勾选项。默认勾选状态取自系统设置（`proxy.use_for_releases` 控制 Nomad/Vault/CNI/Docker 相关任务，`proxy.use_for_self_update` 控制自更新）；未配置系统代理时勾选项置灰并提示先到系统设置配置。选择结果作为任务参数记录在 `operation_tasks.params_redacted_json`（只记录是否使用及代理地址，不含凭据），预约自更新的选择保存在 `self_update.schedule` 中，执行时沿用。版本列表查询按 `proxy.use_for_releases` 的默认状态决定是否经代理，界面可临时切换。
-   - **作用范围**：系统代理只作用于控制面访问外网发布源（版本列表、签名与摘要文件、安装包、自更新）。被管节点从不访问外网发布源，因此不涉及节点侧代理；控制面与 Nomad/Vault HTTP API 之间的通信、SSH/SFTP 连接与灾备备份上传也不经过系统代理。节点上 Docker 拉取镜像使用的代理是 Docker 守护进程自身的配置，见 5.3 第 6 项。
+   - **作用范围**：系统代理（即控制面代理）作用于控制面访问外网发布源（版本列表、签名与摘要文件、安装包、自更新）。控制面与 Nomad/Vault HTTP API 之间的通信、SSH/SFTP 连接与灾备备份上传不经过系统代理。被管节点自身发起的下载按下述被控主机代理链取得代理，可以引用控制面代理。
+   - **被控主机代理链**：被管节点上有三类下载需要代理：包管理器（安装或升级托管 Docker 时 `apt-get` / `dnf` 刷新软件源与安装依赖）、Docker 守护进程拉取镜像、Nomad Client 下载任务 Artifact。每类下载按“本项设置 → 主机默认出站代理 → Nomad 集群代理 → 直连”的顺序取第一个已设置的值：
+     - 本项设置分别是主机的包管理器代理、主机的 Docker 镜像拉取代理与 Nomad 节点的 Artifact 拉取代理；主机默认出站代理是主机级设置；集群代理是 Nomad 集群级设置，作用于该集群全部成员主机。不属于 Nomad 集群的主机没有集群代理一层。
+     - 每一层可选择引用控制面代理、直连或自定义 HTTP(S) 代理（地址、可选用户名与加密存储的密码、`no_proxy` 列表）；本项设置与主机默认出站代理另可留空以跟随上一层，集群代理留空即为直连。被管节点只能使用 HTTP(S) 代理：存在引用时，控制面代理不能改为 SOCKS5，也不能清空。
+     - 每一层的设置界面都显示当前实际使用的代理及其来源层级，并提供从节点测试：经 SSH 在相关主机上用待保存的设置（留空时用它会继承的值）访问目标地址，返回是否成功、经过的代理、状态码与耗时。集群代理逐台测试全部成员主机，并标出因设置了主机默认出站代理而不使用集群代理的主机。包管理器代理默认测试主机发行版的官方软件源。
+     - 设置保存后，包管理器在下一次安装或升级 Docker 时使用新值；Docker 守护进程与 Nomad Client 需要重新下发配置才生效。修改主机默认出站代理或集群代理后，界面列出受影响的 Docker 与 Nomad Client 并提供立即下发（分别重启 Docker 与 Nomad Client）；修改控制面代理地址后，对引用控制面代理且配置已过期的 Docker 主机重新下发配置，并提示滚动重启引用控制面代理的 Nomad Client。
+     - `no_proxy` 列表对 Docker 与 Nomad Artifact 完整生效，并自动附加回环与集群节点地址；`dnf` 通过环境变量使用该列表，`apt-get` 只能对完整主机名直连，通配符、域名后缀、网段与带端口的条目仍经代理。
    - 未勾选时直接连接；勾选后代理不可用即视为下载失败，不自动回退为直连，避免在限制出网的环境中绕过代理。签名与摘要校验不受是否使用代理影响。
 5. **实时日志流**：所有 SSH 命令执行均实时捕获 `stdout`/`stderr`，经流式脱敏后写入步骤日志文件并通过绑定会话的内存 PubSub 经 **SSE** 实时推流到前端终端面板；查看节点服务日志时，通过参数校验后的固定模板执行 `journalctl -u nomad|vault -n <lines> [--since ...] [-f]` 并将流式输出经 SSE 转发到浏览器。
 
@@ -539,10 +547,10 @@ nomad-deck/
      - `live-restore: true`（Docker 守护进程重启及补丁版本升级期间容器继续运行，Nomad 任务不中断；跨小版本或主版本升级的处理见上文）；
      - 日志驱动与轮转（默认 `json-file`，`max-size`/`max-file`）；
      - 可选的镜像加速地址（`registry-mirrors`）与数据目录（`data-root`，仅允许在首次安装时设置）；
-     - **镜像拉取代理**：Docker 守护进程拉取镜像时使用的 HTTP/HTTPS 代理及 `no-proxy` 列表，写入 `daemon.json` 的 `proxies` 字段（`external` 模式下若版本过低不支持该字段，改为写入 `docker.service` 的 systemd drop-in 环境变量）。代理可选择“沿用系统代理”或单独填写节点可达的代理地址（节点访问代理的网络路径可能与控制面不同）；含认证信息时配置文件权限设为 `0600`。`no-proxy` 默认包含 `localhost`、`127.0.0.1`、集群节点网段与私有镜像仓库地址。
+     - **镜像拉取代理**：Docker 守护进程拉取镜像时使用的 HTTP/HTTPS 代理及 `no-proxy` 列表，写入 `daemon.json` 的 `proxies` 字段（`external` 模式下若版本过低不支持该字段，改为写入 `docker.service` 的 systemd drop-in 环境变量）。代理按 5.2 第 4 项的被控主机代理链取得（节点访问代理的网络路径可能与控制面不同）；含认证信息时配置文件权限设为 `0600`。`no-proxy` 默认包含 `localhost`、`127.0.0.1`、集群节点网段与私有镜像仓库地址。
      - 配置变更按“写入新文件 → `dockerd --validate` 校验 → 原子替换 → 重启 Docker → 验活，失败则恢复旧文件并重启”执行；
      - **代理测试**：配置表单提供「从节点测试」按钮，经 SSH 在所选节点上使用待保存的代理访问 Docker Hub（或配置的镜像仓库）的 Registry 接口，返回是否成功、状态码、耗时与失败原因。
-   - **默认值继承**：Nomad 集群级配置（`clusters.config_json.docker_defaults`）定义默认 Docker 版本、镜像拉取代理、镜像加速与日志轮转，主机级配置（`nodes.docker_config_json`）可逐项覆盖。
+   - **默认值继承**：Nomad 集群级配置（`clusters.config_json.docker_defaults`）定义默认 Docker 版本、镜像加速与日志轮转，主机级配置（`nodes.docker_config_json`）可逐项覆盖。集群模板不包含镜像拉取代理，集群范围的代理由集群代理提供（见 5.2 第 4 项）。
    - Docker 的安装、升级与配置变更以 `docker.install`、`docker.upgrade`、`docker.config` 异步任务执行，按独占模式加主机产品级锁 `(node_id, docker)`，并以共享模式加该主机所属 Nomad 集群的集群锁（与该集群的独占任务互斥），步骤日志与审计同其他运维任务。
 
 ### 5.4 Vault 节点与集群管理（含加密托管解封）
@@ -871,6 +879,7 @@ NomadDeck 在管理端内集成 Nomad 原生 Web UI 的常用查看与操作能�
 | **Docker 管理** | `GET /api/v1/nodes/{id}/docker`<br>`POST /api/v1/nodes/{id}/docker/{install\|upgrade\|adopt}`<br>`PUT /api/v1/nodes/{id}/docker/config`<br>`POST /api/v1/nodes/{id}/docker/proxy-test`<br>`POST /api/v1/clusters/{id}/docker/upgrade/plan`<br>`POST /api/v1/clusters/{id}/docker/upgrade`<br>`PUT /api/v1/clusters/{id}/docker/defaults` | 主机 Docker 模式、版本、运行状态与生效配置；单主机安装、升级与“转为托管”；守护进程配置（镜像拉取代理、镜像加速、日志轮转）变更；从节点测试镜像拉取代理；集群级滚动升级计划与执行；集群默认 Docker 配置 |
 | **主密钥轮换**（`admin`） | `GET /api/v1/settings/master-key`<br>`POST /api/v1/settings/master-key/rotate`<br>`GET /api/v1/settings/master-key/rotation` | 当前已加载的主密钥 Key ID（不含密钥本身）与是否存在待轮换新密钥；发起轮换（二次验密）；轮换进度、核验结果与下一步提示 |
 | **系统代理**（`admin`） | `GET/PUT /api/v1/settings/proxy`<br>`POST /api/v1/settings/proxy/test` | 读取与保存唯一的系统代理（密码只返回是否已设置，留空保持原值）；连通性测试（可传表单当前值，逐项返回 HashiCorp、Docker 仓库、GitHub 的成功与否、状态码、耗时、失败原因与出口 IP） |
+| **被控主机代理** | `GET/PUT /api/v1/nodes/{id}/proxy`<br>`POST /api/v1/nodes/{id}/proxy/test`<br>`GET /api/v1/nodes/{id}/outbound-proxy/sync/preview`<br>`POST /api/v1/nodes/{id}/outbound-proxy/sync`<br>`POST /api/v1/clusters/{id}/proxy/test` | 主机各层代理设置与各类下载的实际代理及来源；保存主机默认出站代理与包管理器代理；从主机测试待保存的设置；列出并重新下发受主机默认出站代理影响的 Docker 与 Nomad Client；从全部成员主机测试待保存的集群代理（集群代理随集群配置保存） |
 | **任务的代理参数** | Nomad/Vault/CNI/Docker 的部署、扩容、安装、升级与自更新（立即/预约）接口的请求体统一包含 `use_proxy`（布尔值，仅决定控制面下载时是否经系统代理，与 Docker 镜像拉取代理无关） | 未传时按系统设置的默认勾选状态处理；`use_proxy=true` 而未配置系统代理时返回 400 |
 | **控制面版本与自更新** | `GET /api/v1/system/version`<br>`POST /api/v1/system/self-update`<br>`GET/POST/DELETE /api/v1/system/self-update/schedule`<br>`GET /api/v1/system/self-update/result`<br>`POST /api/v1/system/self-update/rollback` | 当前版本、最新版本、更新说明与自更新可用性（容器/开发模式返回不可用原因）；立即升级到最新版或指定版本（返回运维任务 ID）；预约升级的查询、创建与取消；最近一次升级结果；同 Schema 版本下回退到上一版本 |
 

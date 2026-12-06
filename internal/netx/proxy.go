@@ -27,6 +27,8 @@ const (
 	SettingUseForNomad         = "proxy.use_for_nomad"
 	SettingUseForVault         = "proxy.use_for_vault"
 	SettingUseForDockerInstall = "proxy.use_for_docker_install"
+	// Legacy switches for managed hosts, folded into the host proxy chain by
+	// the startup migration.
 	SettingUseForDockerPull    = "proxy.use_for_docker_pull"
 	SettingUseForNomadArtifact = "proxy.use_for_nomad_artifact"
 	SettingUseForPkgManager    = "proxy.use_for_pkg_manager"

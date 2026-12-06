@@ -133,31 +133,30 @@ describe('dockerConfig helpers', () => {
     assert.equal(parsed['max-concurrent-downloads'], 6);
     assert.equal(parsed.proxies['http-proxy'], 'http://alice:***@10.0.0.5:3128');
 
-    const hostInherited = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
-      systemPullProxyEnabled: true,
-      hostOutboundProxy: { mode: 'none' },
-    });
-    assert.equal(JSON.parse(hostInherited.json).proxies, undefined);
+    // Without its own pull proxy the host uses what it inherits (host default, then cluster proxy).
+    const direct = buildDaemonJSONPreview(emptyDockerConfigDraft(), { inheritedPullProxy: { mode: 'none' } });
+    assert.equal(JSON.parse(direct.json).proxies, undefined);
 
-    const hostCustom = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
-      hostOutboundProxy: { mode: 'custom', url: 'http://10.7.0.1:3128', no_proxy: ['10.7.0.0/16'] },
+    const inheritedCustom = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
+      inheritedPullProxy: { mode: 'custom', url: 'http://10.7.0.1:3128' },
     });
-    assert.deepEqual(JSON.parse(hostCustom.json).proxies, {
+    assert.deepEqual(JSON.parse(inheritedCustom.json).proxies, {
       'http-proxy': 'http://10.7.0.1:3128',
       'https-proxy': 'http://10.7.0.1:3128',
-      'no-proxy': '10.7.0.0/16,127.0.0.1,::1,localhost',
+      'no-proxy': '127.0.0.1,::1,localhost',
     });
 
-    // The host default outbound proxy wins over the cluster Docker defaults.
-    const hostOverCluster = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
-      clusterDefaults: { pull_proxy: { mode: 'custom', url: 'http://10.9.0.1:3128', no_proxy: ['cluster.local'] } },
-      hostOutboundProxy: { mode: 'none' },
-    });
-    assert.equal(JSON.parse(hostOverCluster.json).proxies, undefined);
+    const inheritedSystem = buildDaemonJSONPreview(emptyDockerConfigDraft(), { inheritedPullProxy: { mode: 'system', url: 'http://10.0.0.2:3128' } });
+    assert.equal(JSON.parse(inheritedSystem.json).proxies['http-proxy'], '<system-proxy>');
 
-    const clusterOnly = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
-      clusterDefaults: { pull_proxy: { mode: 'custom', url: 'http://10.9.0.1:3128', no_proxy: ['cluster.local'] } },
+    // The host's own setting wins over what it inherits.
+    const ownNone = buildDaemonJSONPreview({ ...emptyDockerConfigDraft(), pull_proxy_mode: 'none' }, {
+      inheritedPullProxy: { mode: 'custom', url: 'http://10.7.0.1:3128' },
     });
-    assert.equal(JSON.parse(clusterOnly.json).proxies['http-proxy'], 'http://10.9.0.1:3128');
+    assert.equal(JSON.parse(ownNone.json).proxies, undefined);
+
+    // Cluster templates carry no pull proxy.
+    const template = buildDaemonJSONPreview({ ...emptyDockerConfigDraft(), pull_proxy_mode: 'system' }, { showPullProxy: false });
+    assert.equal(JSON.parse(template.json).proxies, undefined);
   });
 });

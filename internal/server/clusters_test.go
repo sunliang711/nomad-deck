@@ -216,36 +216,35 @@ func TestNomadGovernanceDockerIntegrationAPI(t *testing.T) {
 	if code, b := root.do("PUT", "/api/v1/clusters/"+nid+"/docker/defaults", map[string]any{"auto_install": true, "version": "latest"}, nil); code != 204 {
 		t.Fatalf("auto install with latest: %d %v", code, b)
 	}
+	// Cluster Docker templates no longer carry a pull proxy: the cluster proxy replaces it.
 	if code, b := root.do("PUT", "/api/v1/clusters/"+nid+"/docker/defaults", map[string]any{"version": "27.3.1", "auto_install": true,
-		"pull_proxy": map[string]any{"mode": "custom", "url": "http://proxy:3128", "username": "u"}, "pull_proxy_password": "p"}, nil); code != 204 {
+		"pull_proxy": map[string]any{"mode": "custom", "url": "http://proxy:3128", "username": "u"}, "pull_proxy_password": "p"}, nil); code != 400 {
+		t.Fatalf("docker defaults with a pull proxy must be rejected: %d %v", code, b)
+	}
+	if code, b := root.do("PUT", "/api/v1/clusters/"+nid+"/docker/defaults", map[string]any{"version": "27.3.1", "auto_install": true}, nil); code != 204 {
 		t.Fatalf("docker defaults: %d %v", code, b)
 	}
-	_, b = root.do("GET", "/api/v1/nodes/"+ids[0]+"/docker", nil, nil)
-	def := b["docker"].(map[string]any)["cluster_defaults"].(map[string]any)
-	if def["pull_proxy_password_set"] != true || def["pull_proxy"].(map[string]any)["password_encrypted"] != nil {
-		t.Fatalf("proxy password must be stored encrypted and never returned: %v", def)
-	}
 
-	// Artifact proxy on cluster & node: password must be stored encrypted and never returned.
+	// Cluster proxy: password must be stored encrypted and never returned.
 	if code, b := root.do("PUT", "/api/v1/clusters/"+nid, map[string]any{
-		"artifact_proxy":          map[string]any{"mode": "custom", "url": "http://proxy:3128", "username": "u", "no_proxy": []string{"10.10.0.0/16"}},
-		"artifact_proxy_password": "secret",
+		"proxy":          map[string]any{"mode": "custom", "url": "http://proxy:3128", "username": "u", "no_proxy": []string{"10.10.0.0/16"}},
+		"proxy_password": "secret",
 	}, nil); code != 204 {
-		t.Fatalf("cluster artifact proxy: %d %v", code, b)
+		t.Fatalf("cluster proxy: %d %v", code, b)
 	}
 	_, b = root.do("GET", "/api/v1/clusters/"+nid, nil, nil)
-	ap := b["cluster"].(map[string]any)["settings"].(map[string]any)["artifact_proxy"].(map[string]any)
+	ap := b["cluster"].(map[string]any)["settings"].(map[string]any)["proxy"].(map[string]any)
 	if ap["password_set"] != true || ap["password_encrypted"] != nil {
-		t.Fatalf("cluster artifact proxy password must be redacted: %v", ap)
+		t.Fatalf("cluster proxy password must be redacted: %v", ap)
 	}
-	// Partial cluster settings update without artifact_proxy must preserve artifact_proxy and its encrypted password.
+	// Partial cluster settings update without proxy must preserve the proxy and its encrypted password.
 	if code, b := root.do("PUT", "/api/v1/clusters/"+nid, map[string]any{"job_gc_threshold": "6h"}, nil); code != 204 {
 		t.Fatalf("partial cluster update: %d %v", code, b)
 	}
 	_, b = root.do("GET", "/api/v1/clusters/"+nid, nil, nil)
-	ap = b["cluster"].(map[string]any)["settings"].(map[string]any)["artifact_proxy"].(map[string]any)
+	ap = b["cluster"].(map[string]any)["settings"].(map[string]any)["proxy"].(map[string]any)
 	if ap["mode"] != "custom" || ap["password_set"] != true {
-		t.Fatalf("partial cluster update clobbered artifact_proxy: %v", ap)
+		t.Fatalf("partial cluster update clobbered proxy: %v", ap)
 	}
 	if code, b := root.do("PUT", "/api/v1/clusters/"+nid+"/nodes/"+ids[0]+"/config", map[string]any{
 		"raw_exec":                true,

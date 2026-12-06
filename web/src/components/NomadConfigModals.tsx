@@ -5,13 +5,18 @@ import { apiGet, apiPost, apiPut } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
+import { useOpsDrawer } from '../lib/opsDrawer';
 import {
-  artifactProxyDraftFrom,
-  buildArtifactProxyPayload,
-  emptyArtifactProxyDraft,
-  isArtifactProxyDraftEqual,
-  type ArtifactProxyDraft,
-} from '../lib/artifactProxy';
+  buildProxyPayload,
+  effectiveProxyText,
+  emptyProxyDraft,
+  isProxyDraftEqual,
+  proxyDraftFrom,
+  proxyPayloadPassword,
+  proxyPayloadValue,
+  type ProxyDraft,
+  type ProxyTestResult,
+} from '../lib/proxyChain';
 import {
   hasCustomHCLClientNetworkOverride,
   normalizeClusterPreferredFamily,
@@ -28,7 +33,7 @@ import {
   toggleOverride,
   type OverrideGroup,
 } from '../lib/clientInheritance';
-import { ArtifactProxyFields, type ArtifactProxyTestResult } from './ArtifactProxyFields';
+import { ScopedProxyFields, type ClusterProxyTestRow } from './ScopedProxyFields';
 import { CodeEditor } from './CodeEditor';
 import { dockerModeLabelOf, dockerStatusLabelOf } from './DockerManageModal';
 import { Badge, Button, Card, ErrorAlert, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
@@ -1278,6 +1283,9 @@ export function NomadClusterSettingsPanel({
   onSaved: (taskId?: string) => Promise<void> | void;
 }) {
   const { locale, tr } = useI18n();
+  const askClusterConfirm = useConfirm();
+  const clusterToast = useToast();
+  const { openTask: openClusterTask } = useOpsDrawer();
   const [cniVersions, setCniVersions] = useState<string[]>([]);
   const [cniVersion, setCniVersion] = useState('');
   const [publicURL, setPublicURL] = useState('');
@@ -1289,14 +1297,17 @@ export function NomadClusterSettingsPanel({
   const [vaultUIURL, setVaultUIURL] = useState('');
   const [jobGC, setJobGC] = useState('');
   const [execEnabled, setExecEnabled] = useState(true);
-  const [artifactProxy, setArtifactProxy] = useState<ArtifactProxyDraft>(emptyArtifactProxyDraft);
-  const [artifactProxyResetKey, setArtifactProxyResetKey] = useState(0);
+  const [clusterProxy, setClusterProxy] = useState<ProxyDraft>(emptyProxyDraft);
+  const [clusterProxyResetKey, setClusterProxyResetKey] = useState(0);
+  const [clusterProxyTesting, setClusterProxyTesting] = useState(false);
+  const [clusterProxyTarget, setClusterProxyTarget] = useState('');
+  const [clusterProxyRows, setClusterProxyRows] = useState<ClusterProxyTestRow[] | null>(null);
+  const [controlPlaneProxy, setControlPlaneProxy] = useState<any>(null);
   const [clientNetworkInterface, setClientNetworkInterface] = useState('');
   const [clientPreferredAddressFamily, setClientPreferredAddressFamily] = useState<ClusterPreferredAddressFamily>('ipv4');
   const [customHCL, setCustomHCL] = useState('');
   const [clientDefaults, setClientDefaults] = useState<ClientPluginDraft>(defaultClientPluginDraft);
   const [nomadProxyEnabled, setNomadProxyEnabled] = useState(false);
-  const [systemArtifactProxyEnabled, setSystemArtifactProxyEnabled] = useState(false);
   const [confirmSingle, setConfirmSingle] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -1317,8 +1328,9 @@ export function NomadClusterSettingsPanel({
     setVaultUIURL(ui.vault_ui_url || '');
     setJobGC(st.job_gc_threshold || '');
     setExecEnabled(st.exec_enabled !== false);
-    setArtifactProxy(artifactProxyDraftFrom(st.artifact_proxy));
-    setArtifactProxyResetKey((k) => k + 1);
+    setClusterProxy(proxyDraftFrom(st.proxy, 'cluster'));
+    setClusterProxyResetKey((k) => k + 1);
+    setClusterProxyRows(null);
     setClientNetworkInterface(st.client_network_interface || '');
     setClientPreferredAddressFamily(normalizeClusterPreferredFamily(st.client_preferred_address_family));
     setCustomHCL(st.custom_hcl || '');
@@ -1338,18 +1350,20 @@ export function NomadClusterSettingsPanel({
     void apiGet('/api/v1/settings')
       .then((r) => {
         setNomadProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad'] ?? r.settings?.['proxy.use_for_releases']));
-        setSystemArtifactProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad_artifact']));
       })
       .catch(() => {
         setNomadProxyEnabled(false);
-        setSystemArtifactProxyEnabled(false);
       });
+    void apiGet('/api/v1/settings/proxy')
+      .then((r) => setControlPlaneProxy(r.proxy ? { configured: Boolean(r.proxy.configured), type: r.proxy.type, address: r.proxy.host ? `${r.proxy.host}:${r.proxy.port}` : '' } : null))
+      .catch(() => setControlPlaneProxy(null));
   }, []);
 
   const st = cluster?.settings || {};
   const ui = st.ui || {};
   const initTelemetry = telemetryDraftFromSettings(st);
-  const initArtifactProxy = artifactProxyDraftFrom(st.artifact_proxy);
+  const initClusterProxy = proxyDraftFrom(st.proxy, 'cluster');
+  const clusterProxyDirty = !isProxyDraftEqual(clusterProxy, initClusterProxy);
   const clientDefaultsPayload = (d: ClientPluginDraft) => {
     const p: any = buildClientSettingsPayload(d);
     delete p.network_interface;
@@ -1370,13 +1384,53 @@ export function NomadClusterSettingsPanel({
         vaultUIURL !== (ui.vault_ui_url || '') ||
         jobGC !== (st.job_gc_threshold || '') ||
         execEnabled !== (st.exec_enabled !== false) ||
-        !isArtifactProxyDraftEqual(artifactProxy, initArtifactProxy) ||
+        clusterProxyDirty ||
         clientNetworkInterface !== (st.client_network_interface || '') ||
         clientPreferredAddressFamily !== normalizeClusterPreferredFamily(st.client_preferred_address_family) ||
         customHCL !== (st.custom_hcl || '') ||
         clientDefaultsDirty ||
         JSON.stringify(telemetryDraft) !== JSON.stringify(initTelemetry)),
   );
+
+  // A changed cluster proxy reaches Nomad clients through the settings
+  // rollout; member Docker daemons need their configuration re-applied.
+  const offerMemberDockerApply = async () => {
+    if (!cluster) return;
+    try {
+      const r = await apiGet(`/api/v1/clusters/${cluster.id}/docker/status`);
+      const pending = (r.hosts || []).filter((h: any) => h.config_state === 'pending');
+      if (pending.length === 0) return;
+      const ok = await askClusterConfirm(
+        tr(
+          `集群代理已变更，${pending.length} 台成员主机的 Docker 镜像拉取代理需要重新下发才会生效（会依次重启这些主机的 Docker，Nomad 原地重启其上的容器任务）。是否立即下发？如需先疏散，可稍后在 Docker 集群模板页操作。`,
+          `The cluster proxy changed; ${pending.length} member host(s) need their Docker pull proxy re-applied (restarts Docker one host at a time; Nomad restarts container tasks in place). Apply now? To drain first, apply later from the Docker cluster page.`,
+        ),
+        { title: tr('下发成员 Docker 配置', 'Apply Member Docker Config'), confirmText: tr('立即下发', 'Apply Now') },
+      );
+      if (!ok) return;
+      const res = await apiPost(`/api/v1/clusters/${cluster.id}/docker/apply`, { all: false, drain: false });
+      if (res?.task?.id) openClusterTask(res.task.id, tr('下发成员 Docker 配置', 'Apply Member Docker Config'));
+    } catch (ex: any) {
+      clusterToast.error(ex?.message || tr('下发成员 Docker 配置失败', 'Failed to apply member Docker config'));
+    }
+  };
+
+  const testClusterProxy = async () => {
+    if (!cluster) return;
+    setClusterProxyTesting(true);
+    setClusterProxyRows(null);
+    try {
+      const body: Record<string, any> = { proxy: proxyPayloadValue(clusterProxy), target_url: clusterProxyTarget.trim() };
+      const pw = proxyPayloadPassword(clusterProxy);
+      if (pw !== undefined) body.password = pw;
+      const res = await apiPost(`/api/v1/clusters/${cluster.id}/proxy/test`, body);
+      setClusterProxyRows(Array.isArray(res?.results) ? res.results : []);
+    } catch (ex: any) {
+      clusterToast.error(ex?.message || tr('测试集群代理失败', 'Cluster proxy test failed'));
+    } finally {
+      setClusterProxyTesting(false);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1390,7 +1444,7 @@ export function NomadClusterSettingsPanel({
         ...buildTelemetryPayload(telemetryDraft),
         job_gc_threshold: jobGC.trim(),
         exec_enabled: execEnabled,
-        ...buildArtifactProxyPayload(artifactProxy),
+        ...buildProxyPayload(clusterProxy, 'proxy'),
         client_network_interface: clientNetworkInterface.trim(),
         client_preferred_address_family: clientPreferredAddressFamily,
         custom_hcl: customHCL,
@@ -1405,6 +1459,7 @@ export function NomadClusterSettingsPanel({
         },
       });
       await onSaved(res?.task?.id);
+      if (clusterProxyDirty) await offerMemberDockerApply();
     } catch (ex: any) {
       setErr(ex?.message || tr('更新集群配置失败', 'Failed to update cluster settings'));
     } finally {
@@ -1490,13 +1545,29 @@ export function NomadClusterSettingsPanel({
           onChangePreferredAddressFamily={(v) => setClientPreferredAddressFamily(normalizeClusterPreferredFamily(v))}
           customHCL={customHCL}
         />
-        <ArtifactProxyFields
-          scope="cluster"
-          value={artifactProxy}
-          onChange={setArtifactProxy}
-          resetKey={artifactProxyResetKey}
+        <ScopedProxyFields
+          title={tr('集群代理', 'Cluster Proxy')}
+          tip={tr(
+            '集群内所有成员主机的包管理器、Docker 镜像拉取与 Nomad Artifact 下载在没有单独设置、且主机默认出站代理也未设置时使用它。保存后滚动重启 Nomad Client 生效，成员 Docker 需重新下发配置。',
+            'Used by every member host for package managers, Docker image pulls and Nomad artifacts unless the consumer or the host default outbound proxy is set. Saving rolls Nomad clients; member Docker config must be re-applied.',
+          )}
+          level="cluster"
+          value={clusterProxy}
+          onChange={(next) => {
+            setClusterProxy(next);
+            setClusterProxyRows(null);
+          }}
+          controlPlane={controlPlaneProxy}
+          noProxyHint={tr('直连例外 no_proxy（逗号分隔，Artifact 与 Docker 会自动附加回环和集群节点）', 'Bypass no_proxy (comma-separated; loopback and cluster nodes are added for Artifact and Docker)')}
+          resetKey={clusterProxyResetKey}
           disabled={busy}
-          systemEnabled={systemArtifactProxyEnabled}
+          onTest={isNotDeployed && members.length === 0 ? undefined : () => void testClusterProxy()}
+          testing={clusterProxyTesting}
+          testLabel={tr('从所有成员主机测试', 'Test from All Members')}
+          testTarget={clusterProxyTarget}
+          onTestTargetChange={setClusterProxyTarget}
+          testTargetPlaceholder="https://github.com"
+          testRows={clusterProxyRows}
         />
         <section aria-labelledby="client-defaults-title" className="rounded-xl border border-indigo-200/70 bg-indigo-50/30 p-3.5 space-y-3 dark:border-indigo-500/20 dark:bg-indigo-500/5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1576,11 +1647,11 @@ export function NomadNodeConfigModal({
   const [reinstallCNI, setReinstallCNI] = useState(false);
   const [extraSANs, setExtraSANs] = useState('');
   const [customHCL, setCustomHCL] = useState('');
-  const [artifactProxy, setArtifactProxy] = useState<ArtifactProxyDraft>(emptyArtifactProxyDraft);
+  const [artifactProxy, setArtifactProxy] = useState<ProxyDraft>(emptyProxyDraft);
+  const [hostProxy, setHostProxy] = useState<any>(null);
   const [nomadProxyEnabled, setNomadProxyEnabled] = useState(false);
-  const [systemArtifactProxyEnabled, setSystemArtifactProxyEnabled] = useState(false);
   const [testingArtifactProxy, setTestingArtifactProxy] = useState(false);
-  const [artifactProxyTestResult, setArtifactProxyTestResult] = useState<ArtifactProxyTestResult | null>(null);
+  const [artifactProxyTestResult, setArtifactProxyTestResult] = useState<ProxyTestResult | null>(null);
   const [confirmSingle, setConfirmSingle] = useState(false);
   const [dockerInfo, setDockerInfo] = useState<any>(null);
   const [dockerLoading, setDockerLoading] = useState(false);
@@ -1658,7 +1729,7 @@ export function NomadNodeConfigModal({
     addChange('node', 'Node Pool', original.node_pool, draft.node_pool);
     addChange('node', tr('CPU 总算力覆盖', 'CPU Total Compute Override'), original.cpu_total_compute, draft.cpu_total_compute);
     addChange('node', 'Client Meta', original.meta.map((m) => `${m.key}=${m.value}`), draft.meta.map((m) => `${m.key}=${m.value}`));
-    if (!isArtifactProxyDraftEqual(artifactProxy, artifactProxyDraftFrom(member?.config?.artifact_proxy))) {
+    if (!isProxyDraftEqual(artifactProxy, proxyDraftFrom(member?.config?.artifact_proxy))) {
       // 代理密码只提交给原接口，变更预览不展示凭据。
       changes.push({ section: 'proxy', label: tr('Artifact 拉取代理', 'Artifact Download Proxy'), before: tr('当前节点配置', 'Current node configuration'), after: tr('代理设置已修改', 'Proxy settings modified') });
     }
@@ -1708,8 +1779,12 @@ export function NomadNodeConfigModal({
     if (!member?.node_id || !isClient) return;
     setDockerLoading(true);
     try {
-      const r = await apiGet(`/api/v1/nodes/${member.node_id}/docker`);
+      const [r, hp] = await Promise.all([
+        apiGet(`/api/v1/nodes/${member.node_id}/docker`),
+        apiGet(`/api/v1/nodes/${member.node_id}/proxy`).catch(() => null),
+      ]);
       setDockerInfo(r.docker || null);
+      setHostProxy(hp?.proxy || null);
     } catch {
       setDockerInfo(null);
     } finally {
@@ -1737,7 +1812,7 @@ export function NomadNodeConfigModal({
     setCniVersion(cluster.settings?.cni_version || '');
     setReinstallCNI(false);
     setExtraSANs(Array.isArray(member.config?.extra_sans) ? member.config.extra_sans.join(', ') : '');
-    setArtifactProxy(artifactProxyDraftFrom(member.config?.artifact_proxy));
+    setArtifactProxy(proxyDraftFrom(member.config?.artifact_proxy));
     setArtifactProxyTestResult(null);
     setCustomHCL(member.config?.custom_hcl || '');
     setConfirmSingle(false);
@@ -1753,11 +1828,9 @@ export function NomadNodeConfigModal({
       void apiGet('/api/v1/settings')
         .then((r) => {
           setNomadProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad'] ?? r.settings?.['proxy.use_for_releases']));
-          setSystemArtifactProxyEnabled(Boolean(r.settings?.['proxy.use_for_nomad_artifact']));
         })
         .catch(() => {
           setNomadProxyEnabled(false);
-          setSystemArtifactProxyEnabled(false);
         });
       void refreshDockerInfo();
     }
@@ -1779,7 +1852,7 @@ export function NomadNodeConfigModal({
       const clientPayload = isClient
         ? {
             ...buildClientSettingsPayload(draft),
-            ...buildArtifactProxyPayload(artifactProxy),
+            ...buildProxyPayload(artifactProxy, 'artifact_proxy'),
             ...(hasDefaults ? { overrides } : {}),
           }
         : {};
@@ -1808,7 +1881,7 @@ export function NomadNodeConfigModal({
     try {
       const res = await apiPost(
         `/api/v1/clusters/${cluster.id}/nodes/${member.node_id}/artifact-proxy/test`,
-        buildArtifactProxyPayload(artifactProxy),
+        buildProxyPayload(artifactProxy, 'artifact_proxy'),
       );
       setArtifactProxyTestResult(res?.result || null);
     } catch (ex: any) {
@@ -1987,20 +2060,29 @@ export function NomadNodeConfigModal({
         )}
 
         {isClient && (
-          <ArtifactProxyFields
-            scope="node"
+          <ScopedProxyFields
+            title={tr('Artifact 拉取代理（Nomad Client）', 'Artifact Download Proxy (Nomad Client)')}
+            tip={tr(
+              '为 Nomad Client 配置 systemd HTTP(S) 代理并通过 84-artifact-proxy.hcl 放行环境变量给 artifact 下载器；自动排除回环、集群节点与关联 Vault 地址。raw_exec 任务默认也会继承这些代理变量。',
+              'Configures the systemd HTTP(S) proxy drop-in and 84-artifact-proxy.hcl for Nomad artifact downloads, auto-bypassing loopback, cluster nodes and linked Vault hosts. raw_exec tasks also inherit these variables.',
+            )}
+            level="consumer"
+            inheritLabel={tr('跟随主机默认出站代理', 'Follow host default outbound proxy')}
             value={artifactProxy}
             onChange={(next) => {
               setArtifactProxy(next);
               setArtifactProxyTestResult(null);
             }}
+            effective={hostProxy?.effective?.artifact}
+            inherited={hostProxy?.effective?.host_default}
+            clusterName={cluster?.name}
+            controlPlane={hostProxy?.control_plane}
+            noProxyHint={tr('附加直连例外 no_proxy（逗号分隔，已自动包含回环、集群节点及关联 Vault）', 'Extra no_proxy (comma-separated; loopback, cluster & Vault IPs auto-added)')}
             resetKey={`${member?.node_id || ''}:${open ? 1 : 0}`}
             disabled={busy}
-            systemEnabled={systemArtifactProxyEnabled}
-            clusterMode={cluster?.settings?.artifact_proxy?.mode || ''}
-            hostOutboundProxy={dockerInfo?.host_outbound_proxy}
             onTest={() => void handleTestArtifactProxy()}
             testing={testingArtifactProxy}
+            testLabel={tr('测试从节点出网', 'Test from Node')}
             testResult={artifactProxyTestResult}
           />
         )}

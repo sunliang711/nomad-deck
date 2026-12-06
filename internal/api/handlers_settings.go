@@ -109,9 +109,9 @@ var settingDefs = map[string]settingDef{
 		}
 		return v, nil
 	}},
-	"upgrade.max_minor_skip":      {Default: 2, Validate: intRange(0, 10)},
-	"defaults.nomad_version":      {Default: "", Validate: optProductVersion},
-	"defaults.vault_version":      {Default: "", Validate: optProductVersion},
+	"upgrade.max_minor_skip": {Default: 2, Validate: intRange(0, 10)},
+	"defaults.nomad_version": {Default: "", Validate: optProductVersion},
+	"defaults.vault_version": {Default: "", Validate: optProductVersion},
 	"defaults.docker_version": {Default: "", Validate: func(raw json.RawMessage) (any, error) {
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {
@@ -172,16 +172,13 @@ var settingDefs = map[string]settingDef{
 		}
 		return v, nil
 	}},
-	"self_update.backup_retention":   {Default: 3, Validate: intRange(1, 20)},
-	netx.SettingUseForReleases:       {Default: false, Validate: boolVal},
-	netx.SettingUseForNomad:          {Default: false, Validate: boolVal},
-	netx.SettingUseForVault:          {Default: false, Validate: boolVal},
-	netx.SettingUseForDockerInstall:  {Default: false, Validate: boolVal},
-	netx.SettingUseForDockerPull:     {Default: false, Validate: boolVal},
-	netx.SettingUseForNomadArtifact: {Default: false, Validate: boolVal},
-	netx.SettingUseForPkgManager:    {Default: false, Validate: boolVal},
-	netx.SettingUseForSelfUpdate:     {Default: false, Validate: boolVal},
-	"release.mirror_url":           {Default: "", Validate: optHTTPURL},
+	"self_update.backup_retention":  {Default: 3, Validate: intRange(1, 20)},
+	netx.SettingUseForReleases:      {Default: false, Validate: boolVal},
+	netx.SettingUseForNomad:         {Default: false, Validate: boolVal},
+	netx.SettingUseForVault:         {Default: false, Validate: boolVal},
+	netx.SettingUseForDockerInstall: {Default: false, Validate: boolVal},
+	netx.SettingUseForSelfUpdate:    {Default: false, Validate: boolVal},
+	"release.mirror_url":            {Default: "", Validate: optHTTPURL},
 	"release.pgp_public_key": {Default: "", Validate: func(raw json.RawMessage) (any, error) {
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {
@@ -282,9 +279,6 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		netx.SettingUseForNomad,
 		netx.SettingUseForVault,
 		netx.SettingUseForDockerInstall,
-		netx.SettingUseForDockerPull,
-		netx.SettingUseForNomadArtifact,
-		netx.SettingUseForPkgManager,
 		netx.SettingUseForSelfUpdate,
 	}
 	anyProxy := false
@@ -302,18 +296,6 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if cfg == nil || cfg.Host == "" {
 			writeError(w, http.StatusBadRequest, "proxy_not_configured", "尚未配置系统代理，请先配置系统代理")
-			return
-		}
-		if vals[netx.SettingUseForDockerPull] == true && cfg.Type == "socks5" {
-			writeError(w, http.StatusBadRequest, "invalid_argument", "系统代理为 SOCKS5，Docker 镜像拉取代理需要 HTTP(S) 代理")
-			return
-		}
-		if vals[netx.SettingUseForNomadArtifact] == true && cfg.Type == "socks5" {
-			writeError(w, http.StatusBadRequest, "invalid_argument", "系统代理为 SOCKS5，Nomad Artifact 下载代理需要 HTTP(S) 代理")
-			return
-		}
-		if vals[netx.SettingUseForPkgManager] == true && cfg.Type == "socks5" {
-			writeError(w, http.StatusBadRequest, "invalid_argument", "系统代理为 SOCKS5，主机包管理器代理需要 HTTP(S) 代理")
 			return
 		}
 	}
@@ -393,6 +375,23 @@ func (a *API) putProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Managed hosts can only use an HTTP(S) control-plane proxy.
+	if (cfg == nil || cfg.Type == "socks5") && a.Nomad != nil {
+		refs, err := a.Nomad.SystemProxyReferences(r.Context())
+		if err != nil {
+			a.writeErr(w, r, err)
+			return
+		}
+		if refs > 0 {
+			reason := "清空控制面代理"
+			if cfg != nil {
+				reason = "改为 SOCKS5（被控主机只能使用 HTTP/HTTPS 代理）"
+			}
+			writeError(w, http.StatusConflict, "proxy_referenced",
+				fmt.Sprintf("有 %d 处集群或主机的代理设置引用了控制面代理，无法%s；请先将这些设置改为直连或自定义代理", refs, reason))
+			return
+		}
+	}
 	err := a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
 		if err := a.Proxy.Save(r.Context(), tx, cfg, in.Password); err != nil {
 			return err
@@ -404,18 +403,8 @@ func (a *API) putProxy(w http.ResponseWriter, r *http.Request) {
 				netx.SettingUseForNomad,
 				netx.SettingUseForVault,
 				netx.SettingUseForDockerInstall,
-				netx.SettingUseForDockerPull,
-				netx.SettingUseForNomadArtifact,
-				netx.SettingUseForPkgManager,
 				netx.SettingUseForSelfUpdate,
 			} {
-				if err := db.PutSettingJSON(r.Context(), tx, k, false, now); err != nil {
-					return err
-				}
-			}
-		} else if cfg != nil && cfg.Type == "socks5" {
-			now := a.DB.NowString()
-			for _, k := range []string{netx.SettingUseForDockerPull, netx.SettingUseForNomadArtifact, netx.SettingUseForPkgManager} {
 				if err := db.PutSettingJSON(r.Context(), tx, k, false, now); err != nil {
 					return err
 				}

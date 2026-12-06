@@ -176,9 +176,15 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	if err := nomadSvc.MigrateClientDefaults(ctx); err != nil {
 		log.Error("migrate nomad client defaults", "err", err)
 	}
+	if err := nomadSvc.MigrateProxyScopes(ctx); err != nil {
+		log.Error("migrate host proxy scopes", "err", err)
+	}
 	migrateClientDefaults := func() {
 		if err := nomadSvc.MigrateClientDefaults(context.Background()); err != nil {
 			log.Error("migrate nomad client defaults", "err", err)
+		}
+		if err := nomadSvc.MigrateProxyScopes(context.Background()); err != nil {
+			log.Error("migrate host proxy scopes", "err", err)
 		}
 	}
 	integrations := &integration.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Vault: vaultSvc, Log: log}

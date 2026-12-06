@@ -270,7 +270,7 @@ func TestDockerInstallVersion(t *testing.T) {
 	}
 }
 
-func TestPullProxyURLCentralSetting(t *testing.T) {
+func TestHostProxyChain(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	d, err := db.Open(ctx, filepath.Join(dir, "t.db"))
@@ -287,35 +287,25 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 		if err := pm.Save(ctx, tx, &netx.ProxyConfig{Type: "http", Host: "10.0.0.2", Port: 3128, Username: "alice"}, &pw); err != nil {
 			return err
 		}
+		// Legacy switches no longer affect managed hosts.
 		return db.PutSettingJSON(ctx, tx, netx.SettingUseForDockerPull, true, d.NowString())
 	}); err != nil {
 		t.Fatal(err)
 	}
+	plain := &db.Node{ID: "n0", OutboundProxyJSON: "{}", PkgProxyJSON: "{}"}
 
-	got, _, err := svc.pullProxyURL(ctx, &dockerHost{})
+	// Nothing set anywhere: direct.
+	if got, _, err := svc.pullProxyURL(ctx, &dockerHost{node: plain}); err != nil || got != "" {
+		t.Fatalf("expected direct without any setting, got %q err=%v", got, err)
+	}
+	// The cluster proxy applies when the host sets nothing.
+	cl := &nomadCluster{Cluster: &db.Cluster{ID: "c1"}, Settings: Settings{Proxy: &PullProxy{Mode: "system"}}}
+	got, _, err := svc.pullProxyURL(ctx, &dockerHost{node: plain, cl: cl})
 	if err != nil || !strings.HasPrefix(got, "http://alice:") || !strings.HasSuffix(got, "@10.0.0.2:3128") {
-		t.Fatalf("expected central http proxy url, got %q err=%v", got, err)
+		t.Fatalf("expected cluster proxy referencing the control plane, got %q err=%v", got, err)
 	}
 
-	// Explicit mode "none" overrides centralized proxy setting.
-	got, _, err = svc.pullProxyURL(ctx, &dockerHost{node: &db.Node{ID: "n0"}, host: DockerConfig{PullProxy: &PullProxy{Mode: "none"}}})
-	if err != nil || got != "" {
-		t.Fatalf("mode none should disable pull proxy even if setting enabled, got %q err=%v", got, err)
-	}
-
-	// Disabling centralized switch reverts blank/nil host config to direct.
-	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
-		return db.PutSettingJSON(ctx, tx, netx.SettingUseForDockerPull, false, d.NowString())
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, _, err = svc.pullProxyURL(ctx, &dockerHost{})
-	if err != nil || got != "" {
-		t.Fatalf("expected direct when central switch false, got %q err=%v", got, err)
-	}
-
-	// Host-level default outbound proxy is inherited when Docker pull proxy is unset,
-	// and overridden by cluster or Docker-specific settings.
+	// The host default outbound proxy wins over the cluster proxy.
 	hostEnc, err := keys.EncryptString("hostpw", db.NodeOutboundProxyAAD("n-host"))
 	if err != nil {
 		t.Fatal(err)
@@ -323,54 +313,35 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 	hostNode := &db.Node{
 		ID:                "n-host",
 		OutboundProxyJSON: `{"mode":"custom","url":"http://10.8.8.8:3128","username":"hu","password_encrypted":"` + hostEnc + `"}`,
+		PkgProxyJSON:      "{}",
 	}
-	dh := &dockerHost{node: hostNode, hostOutbound: netx.ParseScopedProxyJSON(hostNode.OutboundProxyJSON)}
-	got, _, err = svc.pullProxyURL(ctx, dh)
-	if err != nil || got != "http://hu:hostpw@10.8.8.8:3128" {
-		t.Fatalf("expected pullProxyURL to inherit host outbound proxy, got %q err=%v", got, err)
-	}
-	// The host default outbound proxy wins over the cluster Docker defaults.
-	dh.clusterID = "c1"
-	dh.defaults = DockerConfig{PullProxy: &PullProxy{Mode: "system"}}
+	dh := &dockerHost{node: hostNode, cl: cl}
 	if got, _, err = svc.pullProxyURL(ctx, dh); err != nil || got != "http://hu:hostpw@10.8.8.8:3128" {
-		t.Fatalf("host outbound proxy should win over cluster defaults, got %q err=%v", got, err)
+		t.Fatalf("host outbound proxy should win over the cluster proxy, got %q err=%v", got, err)
+	}
+	if e := svc.effectiveOf(ctx, dh.pullSource(), "x"); e.Source != ProxySourceHost || e.URL != "http://10.8.8.8:3128" {
+		t.Fatalf("unexpected effective view: %+v", e)
 	}
 	// The host's own Docker pull proxy wins over the host default outbound proxy.
 	dh.host = DockerConfig{PullProxy: &PullProxy{Mode: "none"}}
 	if got, _, err = svc.pullProxyURL(ctx, dh); err != nil || got != "" {
-		t.Fatalf("host Docker override should win over host outbound proxy, got %q err=%v", got, err)
+		t.Fatalf("host Docker setting should win over host outbound proxy, got %q err=%v", got, err)
 	}
-	// Without a host-level setting the cluster defaults apply.
-	dh.host = DockerConfig{}
-	dh.hostOutbound = nil
-	if got, _, err = svc.pullProxyURL(ctx, dh); err != nil || !strings.HasPrefix(got, "http://alice:") {
-		t.Fatalf("cluster defaults should apply without host-level settings, got %q err=%v", got, err)
-	}
-	// Package manager proxy uses host outbound proxy, or falls back to SettingUseForPkgManager
-	// (decoupled from SettingUseForDockerInstall).
-	pp, err := svc.packageManagerProxy(ctx, hostNode)
+
+	// Package manager: its own setting, then host default, then cluster.
+	pp, err := svc.packageManagerProxy(ctx, &dockerHost{node: hostNode, cl: cl})
 	if err != nil || pp.URL != "http://hu:hostpw@10.8.8.8:3128" {
 		t.Fatalf("expected pkg manager proxy from host outbound proxy, got %+v err=%v", pp, err)
 	}
-	plainNode := &db.Node{ID: "n-plain", OutboundProxyJSON: "{}"}
-	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
-		if err := db.PutSettingJSON(ctx, tx, netx.SettingUseForDockerInstall, true, d.NowString()); err != nil {
-			return err
-		}
-		return db.PutSettingJSON(ctx, tx, netx.SettingUseForPkgManager, false, d.NowString())
-	}); err != nil {
-		t.Fatal(err)
+	if pp, err := svc.packageManagerProxy(ctx, &dockerHost{node: plain, cl: cl}); err != nil || !strings.HasPrefix(pp.URL, "http://alice:") {
+		t.Fatalf("expected pkg manager proxy from the cluster proxy, got %+v err=%v", pp, err)
 	}
-	if pp, err := svc.packageManagerProxy(ctx, plainNode); err != nil || pp.URL != "" {
-		t.Fatalf("SettingUseForDockerInstall must NOT enable package manager proxy, got %+v err=%v", pp, err)
+	direct := &db.Node{ID: "n-direct", OutboundProxyJSON: "{}", PkgProxyJSON: `{"mode":"none"}`}
+	if pp, err := svc.packageManagerProxy(ctx, &dockerHost{node: direct, cl: cl}); err != nil || pp.URL != "" {
+		t.Fatalf("pkg manager setting none should win, got %+v err=%v", pp, err)
 	}
-	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
-		return db.PutSettingJSON(ctx, tx, netx.SettingUseForPkgManager, true, d.NowString())
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if pp, err := svc.packageManagerProxy(ctx, plainNode); err != nil || !strings.HasPrefix(pp.URL, "http://alice:") {
-		t.Fatalf("SettingUseForPkgManager should enable package manager proxy, got %+v err=%v", pp, err)
+	if pp, err := svc.packageManagerProxy(ctx, &dockerHost{node: plain}); err != nil || pp.URL != "" {
+		t.Fatalf("pkg manager without any setting must be direct, got %+v err=%v", pp, err)
 	}
 }
 

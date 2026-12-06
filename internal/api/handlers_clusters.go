@@ -83,6 +83,7 @@ func sanitizeClusterSettings(raw string) json.RawMessage {
 			redactProxyField(dd, "pull_proxy")
 		}
 		redactProxyField(m, "artifact_proxy")
+		redactProxyField(m, "proxy")
 	})
 }
 

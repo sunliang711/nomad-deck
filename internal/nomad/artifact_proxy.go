@@ -3,9 +3,7 @@ package nomad
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +33,9 @@ const (
 
 func init() {
 	db.EncryptedFields = append(db.EncryptedFields,
+		db.EncryptedField{Name: "clusters.config_json.proxy.password_encrypted",
+			Query: `SELECT id, json_extract(config_json, '$.proxy.password_encrypted') FROM clusters
+				WHERE COALESCE(json_extract(config_json, '$.proxy.password_encrypted'), '') != ''`},
 		db.EncryptedField{Name: "clusters.config_json.artifact_proxy.password_encrypted",
 			Query: `SELECT id, json_extract(config_json, '$.artifact_proxy.password_encrypted') FROM clusters
 				WHERE COALESCE(json_extract(config_json, '$.artifact_proxy.password_encrypted'), '') != ''`},
@@ -63,69 +64,15 @@ func applyProxyPassword(p **PullProxy, old *PullProxy, pass *string, aad string,
 	return netx.ApplyProxyPassword(p, old, pass, aad, keys)
 }
 
-func resolveProxyURL(ctx context.Context, proxyMgr *netx.Manager, keys *crypto.Keyring, p *PullProxy, settingKey, aad, label string) (string, []string, error) {
-	u, noProxy, err := netx.ResolveScopedProxyURL(ctx, proxyMgr, keys, p, settingKey, aad, label)
-	if err != nil {
-		return "", nil, wrapProxyErr(err)
-	}
-	return u, noProxy, nil
-}
-
-// hostOutboundProxy loads the host default outbound proxy of nodeID and the
-// AAD of its password (nil when the host inherits).
-func (s *Service) hostOutboundProxy(ctx context.Context, nodeID string) (*PullProxy, string, error) {
-	if s.DB == nil || nodeID == "" {
-		return nil, "", nil
-	}
-	n, err := db.GetNode(ctx, s.DB.Reader, nodeID)
-	if errors.Is(err, db.ErrNotFound) {
-		return nil, "", nil
-	}
-	if err != nil {
-		return nil, "", fmt.Errorf("读取主机默认出站代理：%w", err)
-	}
-	p := netx.ParseScopedProxyJSON(n.OutboundProxyJSON)
-	if p == nil {
-		return nil, "", nil
-	}
-	return p, db.NodeOutboundProxyAAD(n.ID), nil
-}
-
-// effectiveArtifactProxySource picks the Artifact proxy that applies to a
-// client and the AAD of its password. Host-level settings win over the
-// cluster setting: the node's Artifact override, then the host default
-// outbound proxy, then the cluster Artifact proxy; nil falls back to the
-// system Artifact switch.
-func (s *Service) effectiveArtifactProxySource(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) (*PullProxy, string, error) {
-	mc := memberConfig(m)
-	if mc.ArtifactProxy != nil && mc.ArtifactProxy.Mode != "" {
-		return mc.ArtifactProxy, db.NodeArtifactProxyAAD(m.ID), nil
-	}
-	return s.inheritedArtifactProxySource(ctx, cl, m)
-}
-
-// inheritedArtifactProxySource is the Artifact proxy a client inherits when
-// it has no override of its own.
-func (s *Service) inheritedArtifactProxySource(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) (*PullProxy, string, error) {
-	p, aad, err := s.hostOutboundProxy(ctx, m.NodeID)
-	if err != nil || p != nil {
-		return p, aad, err
-	}
-	if cl.Settings.ArtifactProxy != nil && cl.Settings.ArtifactProxy.Mode != "" {
-		return cl.Settings.ArtifactProxy, db.ClusterArtifactProxyAAD(cl.ID), nil
-	}
-	return nil, "", nil
-}
-
 func (s *Service) effectiveArtifactProxy(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, m *db.ClusterNode) (string, []string, error) {
 	if !IsClient(m.Role) {
 		return "", nil, nil
 	}
-	p, aad, err := s.effectiveArtifactProxySource(ctx, cl, m)
+	l, err := s.artifactSource(ctx, cl, m)
 	if err != nil {
 		return "", nil, err
 	}
-	proxyURL, extra, err := resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForNomadArtifact, aad, "Artifact 拉取代理")
+	proxyURL, extra, err := s.resolveLayer(ctx, l, "Artifact 拉取代理")
 	if err != nil || proxyURL == "" {
 		return proxyURL, nil, err
 	}
@@ -207,7 +154,7 @@ func (s *Service) applyProxyDropIn(ctx context.Context, cl *nomadCluster, member
 }
 
 func (s *Service) probeProxyFromHost(ctx context.Context, nodeID, targetURL, proxyURL, errStatusFmt string) (*ProxyTestResult, error) {
-	res := &ProxyTestResult{Registry: targetURL}
+	res := &ProxyTestResult{Registry: targetURL, Via: netx.RedactProxyURL(proxyURL)}
 	n, c, err := s.remote().Connect(ctx, nodeID)
 	if err != nil {
 		return nil, err
@@ -286,33 +233,26 @@ func (s *Service) TestArtifactProxy(ctx context.Context, actor audit.Actor, clus
 		return nil, err
 	}
 	aad := db.NodeArtifactProxyAAD(m.ID)
-	old := memberConfig(m).ArtifactProxy
-	if p == nil {
-		if p, aad, err = s.inheritedArtifactProxySource(ctx, cl, m); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := applyProxyPassword(&p, old, in.ArtifactProxyPassword, aad, s.Keys); err != nil {
-			return nil, err
-		}
+	if err := applyProxyPassword(&p, memberConfig(m).ArtifactProxy, in.ArtifactProxyPassword, aad, s.Keys); err != nil {
+		return nil, err
 	}
-	proxyURL, _, err := resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForNomadArtifact, aad, "Artifact 拉取代理")
+	chain, err := s.artifactSourceWith(ctx, cl, m, proxyLayer{source: ProxySourceSelf, p: p, aad: aad})
 	if err != nil {
 		return nil, err
 	}
-	target := strings.TrimSpace(in.TargetURL)
-	if target == "" {
-		target = DefaultArtifactTestURL
-	} else {
-		u, err := url.Parse(target)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, badRequest("测试目标 URL 需为 http(s) 地址")
-		}
+	proxyURL, _, err := s.resolveLayer(ctx, chain, "Artifact 拉取代理")
+	if err != nil {
+		return nil, err
+	}
+	target, err := testTargetURL(in.TargetURL, DefaultArtifactTestURL)
+	if err != nil {
+		return nil, err
 	}
 	res, err := s.probeProxyFromHost(ctx, nodeID, target, proxyURL, "目标站点返回 HTTP %d")
 	if err != nil {
 		return nil, err
 	}
+	res.Source = chain.source
 	_ = s.Audit.Record(ctx, nil, audit.Event{
 		Actor: actor, Action: "cluster.artifact_proxy_test", ResourceType: "cluster",
 		ResourceID: clusterID, ResourceName: cl.Name,
@@ -322,19 +262,7 @@ func (s *Service) TestArtifactProxy(ctx context.Context, actor audit.Actor, clus
 }
 
 func (s *Service) prepareArtifactProxyInput(ctx context.Context, raw *PullProxy, old *PullProxy, pass *string, aad string) (*PullProxy, error) {
-	p := normalizeProxyMode(raw)
-	if err := validateProxySetting(p, "Artifact 拉取代理"); err != nil {
-		return nil, err
-	}
-	if err := applyProxyPassword(&p, old, pass, aad, s.Keys); err != nil {
-		return nil, err
-	}
-	if p != nil && p.Mode == "system" {
-		if _, _, err := resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForNomadArtifact, aad, "Artifact 拉取代理"); err != nil {
-			return nil, err
-		}
-	}
-	return p, nil
+	return s.prepareScopedProxy(ctx, raw, old, pass, aad, "Artifact 拉取代理")
 }
 
 // ArtifactProxySyncPreview summarizes installed Nomad clusters that follow the
@@ -370,11 +298,11 @@ func (s *Service) artifactSyncTargets(ctx context.Context) ([]*nomadCluster, [][
 			if m.InstallState != "installed" || !IsClient(m.Role) {
 				continue
 			}
-			src, _, err := s.effectiveArtifactProxySource(ctx, cl, m)
+			src, err := s.artifactSource(ctx, cl, m)
 			if err != nil {
 				return nil, nil, false, err
 			}
-			if src != nil && (src.Mode == "none" || src.Mode == "custom") {
+			if src.normalized() == nil || src.p.Mode != "system" {
 				continue
 			}
 			targets = append(targets, m)

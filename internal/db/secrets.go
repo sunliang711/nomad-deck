@@ -52,6 +52,12 @@ func NodePullProxyAAD(nodeID string) string { return "nodes.docker_config_json.p
 // NodeOutboundProxyAAD binds a host's default outbound proxy password.
 func NodeOutboundProxyAAD(nodeID string) string { return "nodes.outbound_proxy_json:" + nodeID }
 
+// NodePkgProxyAAD binds a host's package manager proxy password.
+func NodePkgProxyAAD(nodeID string) string { return "nodes.pkg_proxy_json:" + nodeID }
+
+// ClusterProxyAAD binds a Nomad cluster's proxy password.
+func ClusterProxyAAD(clusterID string) string { return "clusters.config_json.proxy:" + clusterID }
+
 // ClusterPullProxyAAD binds a cluster's default Docker pull proxy password.
 func ClusterPullProxyAAD(clusterID string) string {
 	return "clusters.config_json.docker_defaults.pull_proxy:" + clusterID
@@ -80,6 +86,8 @@ var SecretColumns = []SecretColumn{
 	{Field: "clusters.admin_token_encrypted", Table: "clusters", Column: "admin_token_encrypted", AAD: byID(ClusterAdminTokenAAD)},
 	{Field: "clusters.config_json.docker_defaults.pull_proxy.password_encrypted", Table: "clusters", Column: "config_json",
 		JSONPath: []string{"docker_defaults", "pull_proxy", "password_encrypted"}, AAD: byID(ClusterPullProxyAAD)},
+	{Field: "clusters.config_json.proxy.password_encrypted", Table: "clusters", Column: "config_json",
+		JSONPath: []string{"proxy", "password_encrypted"}, AAD: byID(ClusterProxyAAD)},
 	{Field: "clusters.config_json.artifact_proxy.password_encrypted", Table: "clusters", Column: "config_json",
 		JSONPath: []string{"artifact_proxy", "password_encrypted"}, AAD: byID(ClusterArtifactProxyAAD)},
 	{Field: "cluster_nodes.node_config_json.artifact_proxy.password_encrypted", Table: "cluster_nodes", Column: "node_config_json",
@@ -88,6 +96,8 @@ var SecretColumns = []SecretColumn{
 		JSONPath: []string{"pull_proxy", "password_encrypted"}, AAD: byID(NodePullProxyAAD)},
 	{Field: "nodes.outbound_proxy_json.password_encrypted", Table: "nodes", Column: "outbound_proxy_json",
 		JSONPath: []string{"password_encrypted"}, AAD: byID(NodeOutboundProxyAAD)},
+	{Field: "nodes.pkg_proxy_json.password_encrypted", Table: "nodes", Column: "pkg_proxy_json",
+		JSONPath: []string{"password_encrypted"}, AAD: byID(NodePkgProxyAAD)},
 	{Field: "vault_secrets_custody.bootstrap_root_token_encrypted", Table: "vault_secrets_custody", Column: "bootstrap_root_token_encrypted",
 		AAD: func(r map[string]any) string { return VaultRootTokenAAD(RowString(r, "cluster_id")) }},
 	{Field: "vault_secrets_custody.admin_token_encrypted", Table: "vault_secrets_custody", Column: "admin_token_encrypted",

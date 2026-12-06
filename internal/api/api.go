@@ -34,34 +34,34 @@ import (
 
 // API holds handler dependencies.
 type API struct {
-	DB           *db.DB
-	Auth         *auth.Service
-	Hosts        *hosts.Service
-	Firewall     *firewall.Service
-	Proxy        *netx.Manager
-	Notify       *notify.Manager
-	Ops          *ops.Engine
-	Releases     *release.Provider
-	Vault        *vault.Service
-	Nomad        *nomad.Service
-	Integrations *integration.Service
-	Jobs         *jobs.Service
-	Workbench    *workbench.Service
-	Cron         *cron.Scheduler
-	Migration    *migration.Service
+	DB                *db.DB
+	Auth              *auth.Service
+	Hosts             *hosts.Service
+	Firewall          *firewall.Service
+	Proxy             *netx.Manager
+	Notify            *notify.Manager
+	Ops               *ops.Engine
+	Releases          *release.Provider
+	Vault             *vault.Service
+	Nomad             *nomad.Service
+	Integrations      *integration.Service
+	Jobs              *jobs.Service
+	Workbench         *workbench.Service
+	Cron              *cron.Scheduler
+	Migration         *migration.Service
 	WorkloadMigration *migration.Workloads
-	Backup       *backup.Service
-	Rotation     *rotation.Service
-	SelfUpdate   *selfupdate.Service
-	UI           http.Handler
+	Backup            *backup.Service
+	Rotation          *rotation.Service
+	SelfUpdate        *selfupdate.Service
+	UI                http.Handler
 	// jobOpExtra serves job-ops added by other components (e.g. render).
-	jobOpExtra     func(w http.ResponseWriter, r *http.Request) bool
+	jobOpExtra      func(w http.ResponseWriter, r *http.Request) bool
 	Log             *slog.Logger
 	AllowedOrigins  map[string]bool
 	IsAllowedOrigin func(origin string) bool
 	TrustedProxies  []netip.Prefix
-	HTTPS          bool // cookies and HSTS assume the browser uses HTTPS
-	Ready          *atomic.Bool
+	HTTPS           bool // cookies and HSTS assume the browser uses HTTPS
+	Ready           *atomic.Bool
 
 	logStreamMu       sync.Mutex
 	logStreamsGlobal  int
@@ -182,6 +182,7 @@ func (a *API) Handler() http.Handler {
 			r.Get("/vault/{id}/kv/list", a.vaultKVList)
 			r.Get("/vault/{id}/kv/metadata", a.vaultKVMetadata)
 			r.Get("/nodes/{id}/docker", a.getDocker)
+			r.Get("/nodes/{id}/proxy", a.getHostProxy)
 			r.Get("/nodes/{id}/docker/inspect", a.inspectDocker)
 			r.Get("/clusters/{id}/docker/status", a.clusterDockerStatus)
 			r.Get("/integrations", a.listIntegrations)
@@ -269,6 +270,7 @@ func (a *API) Handler() http.Handler {
 				r.Put("/clusters/{id}", a.updateCluster)
 				r.Put("/clusters/{id}/nodes/{node_id}/config", a.updateNodeConfig)
 				r.Post("/clusters/{id}/nodes/{node_id}/artifact-proxy/test", a.testNomadArtifactProxy)
+				r.Post("/clusters/{id}/proxy/test", a.testNomadClusterProxy)
 				r.Put("/clusters/{id}/credentials", a.supplyCredentials)
 				r.Post("/clusters/{id}/credentials/export", a.exportNodeCredentials)
 				r.Post("/clusters/{id}/reconcile", a.reconcileCluster)
@@ -325,6 +327,8 @@ func (a *API) Handler() http.Handler {
 
 				r.Post("/nodes/{id}/docker/{action}", a.dockerAction)
 				r.Put("/nodes/{id}/docker/config", a.putDockerConfig)
+				r.Put("/nodes/{id}/proxy", a.putHostProxy)
+				r.Post("/nodes/{id}/proxy/test", a.testHostProxy)
 				r.Get("/nodes/{id}/outbound-proxy/sync/preview", a.previewHostProxySync)
 				r.Post("/nodes/{id}/outbound-proxy/sync", a.syncHostProxy)
 				r.Post("/nodes/{id}/docker/proxy-test", a.dockerProxyTest)

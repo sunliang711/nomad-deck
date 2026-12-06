@@ -20,6 +20,8 @@ var EncryptedFields = []EncryptedField{
 	{Name: "ssh_keys.private_key_encrypted", Query: `SELECT id, private_key_encrypted FROM ssh_keys`},
 	{Name: "nodes.outbound_proxy_json.password_encrypted", Query: `SELECT id, json_extract(outbound_proxy_json, '$.password_encrypted') FROM nodes
 		WHERE COALESCE(json_extract(outbound_proxy_json, '$.password_encrypted'), '') != ''`},
+	{Name: "nodes.pkg_proxy_json.password_encrypted", Query: `SELECT id, json_extract(pkg_proxy_json, '$.password_encrypted') FROM nodes
+		WHERE COALESCE(json_extract(pkg_proxy_json, '$.password_encrypted'), '') != ''`},
 }
 
 // KeyIDProblem is a ciphertext that cannot be decrypted with loaded keys.

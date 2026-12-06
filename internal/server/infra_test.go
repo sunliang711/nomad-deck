@@ -110,9 +110,15 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_releases": true}, nil); code != 400 || errCode(b) != "proxy_not_configured" {
 		t.Fatalf("enabling proxy.use_for_releases without proxy must fail: %d %v", code, b)
 	}
-	for _, k := range []string{"proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_pkg_manager", "proxy.use_for_self_update"} {
+	for _, k := range []string{"proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_self_update"} {
 		if code, b := root.do("PUT", "/api/v1/settings", map[string]any{k: true}, nil); code != 400 || errCode(b) != "proxy_not_configured" {
 			t.Fatalf("enabling %s without proxy must fail: %d %v", k, code, b)
+		}
+	}
+	// Managed hosts no longer have system switches: they use the host proxy chain.
+	for _, k := range []string{"proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_pkg_manager"} {
+		if code, b := root.do("PUT", "/api/v1/settings", map[string]any{k: true}, nil); code != 400 || errCode(b) != "invalid_argument" {
+			t.Fatalf("legacy switch %s must be rejected: %d %v", k, code, b)
 		}
 	}
 	code, b := root.do("PUT", "/api/v1/settings", map[string]any{"ssh.max_concurrency": 4,
@@ -138,15 +144,6 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if p["configured"] != true || p["password_set"] != true || p["type"] != "socks5" {
 		t.Fatalf("proxy view: %v", p)
 	}
-	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_docker_pull": true}, nil); code != 400 {
-		t.Fatalf("enabling proxy.use_for_docker_pull with socks5 must fail: %d %v", code, b)
-	}
-	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_nomad_artifact": true}, nil); code != 400 {
-		t.Fatalf("enabling proxy.use_for_nomad_artifact with socks5 must fail: %d %v", code, b)
-	}
-	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_pkg_manager": true}, nil); code != 400 {
-		t.Fatalf("enabling proxy.use_for_pkg_manager with socks5 must fail: %d %v", code, b)
-	}
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{
 		"proxy.use_for_releases":       true,
 		"proxy.use_for_nomad":          true,
@@ -163,10 +160,52 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if strings.Contains(raw, "proxy-secret") || !strings.HasPrefix(raw, "nd1:") {
 		t.Fatalf("proxy password must be encrypted: %s", raw)
 	}
-	// Omitting the password keeps it; HTTP proxy allows proxy.use_for_docker_pull, proxy.use_for_nomad_artifact, and proxy.use_for_pkg_manager.
+	// Omitting the password keeps it.
 	root.do("PUT", "/api/v1/settings/proxy", map[string]any{"enabled": true, "type": "http", "host": "10.0.0.1", "port": 3128, "username": "u"}, nil)
-	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_docker_pull": true, "proxy.use_for_nomad_artifact": true, "proxy.use_for_pkg_manager": true}, nil); code != 200 {
-		t.Fatalf("enable managed-host proxy scopes under http must succeed: %d %v", code, b)
+	// A host may reference the HTTP control-plane proxy; while it does, the
+	// control-plane proxy can neither become SOCKS5 nor be cleared.
+	code, b = root.do("POST", "/api/v1/nodes", map[string]any{"name": "hp-node", "host": "10.0.0.30", "ssh_user": "root", "use_sudo": true}, nil)
+	if code != 201 {
+		t.Fatalf("create node: %d %v", code, b)
+	}
+	hpID := b["node"].(map[string]any)["id"].(string)
+	if code, b = root.do("GET", "/api/v1/nodes/"+hpID+"/proxy", nil, nil); code != 200 {
+		t.Fatalf("get host proxy: %d %v", code, b)
+	}
+	if eff := b["proxy"].(map[string]any)["effective"].(map[string]any)["pkg_manager"].(map[string]any); eff["source"] != "default" || eff["mode"] != "none" {
+		t.Fatalf("a host without settings must be direct: %v", eff)
+	}
+	code, b = root.do("PUT", "/api/v1/nodes/"+hpID+"/proxy", map[string]any{
+		"outbound_proxy":     map[string]any{"mode": "system"},
+		"pkg_proxy":          map[string]any{"mode": "custom", "url": "http://10.7.0.1:3128", "username": "pu"},
+		"pkg_proxy_password": "pkg-secret",
+	}, nil)
+	if code != 200 || b["outbound_changed"] != true || b["pkg_changed"] != true {
+		t.Fatalf("put host proxy: %d %v", code, b)
+	}
+	hp := b["proxy"].(map[string]any)
+	if eff := hp["effective"].(map[string]any)["docker_pull"].(map[string]any); eff["source"] != "host" || eff["url"] != "http://10.0.0.1:3128" {
+		t.Fatalf("docker pull must inherit the host default: %v", eff)
+	}
+	if pp := hp["pkg_proxy"].(map[string]any); pp["password_set"] != true || pp["password_encrypted"] != nil {
+		t.Fatalf("pkg proxy password must be stored and redacted: %v", pp)
+	}
+	var rawPkg string
+	e.app.DB.Reader.QueryRow(`SELECT pkg_proxy_json FROM nodes WHERE id = ?`, hpID).Scan(&rawPkg)
+	if strings.Contains(rawPkg, "pkg-secret") || !strings.Contains(rawPkg, "nd1:") {
+		t.Fatalf("pkg proxy password must be encrypted: %s", rawPkg)
+	}
+	if code, b := root.do("PUT", "/api/v1/settings/proxy", map[string]any{"enabled": true, "type": "socks5", "host": "10.0.0.1", "port": 1080}, nil); code != 409 || errCode(b) != "proxy_referenced" {
+		t.Fatalf("switching a referenced proxy to socks5 must fail: %d %v", code, b)
+	}
+	if code, b := root.do("PUT", "/api/v1/settings/proxy", map[string]any{"enabled": false}, nil); code != 409 || errCode(b) != "proxy_referenced" {
+		t.Fatalf("clearing a referenced proxy must fail: %d %v", code, b)
+	}
+	if code, b := root.do("POST", "/api/v1/nodes/"+hpID+"/proxy/test", map[string]any{"scope": "bogus"}, nil); code != 400 {
+		t.Fatalf("unknown proxy test scope must fail: %d %v", code, b)
+	}
+	if code, b = root.do("PUT", "/api/v1/nodes/"+hpID+"/proxy", map[string]any{"outbound_proxy": nil}, nil); code != 200 || b["outbound_changed"] != true || b["pkg_changed"] != false {
+		t.Fatalf("reset host default: %d %v", code, b)
 	}
 	if code, b := root.do("POST", "/api/v1/settings/proxy/sync-docker", map[string]any{}, nil); code != 200 {
 		t.Fatalf("sync-docker: %d %v", code, b)
@@ -191,7 +230,7 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	}
 	_, stRes := root.do("GET", "/api/v1/settings", nil, nil)
 	st := stRes["settings"].(map[string]any)
-	for _, k := range []string{"proxy.use_for_releases", "proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_pkg_manager", "proxy.use_for_self_update"} {
+	for _, k := range []string{"proxy.use_for_releases", "proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_self_update"} {
 		if st[k] != false {
 			t.Fatalf("disabling proxy must clear %s: %v", k, st)
 		}

@@ -30,6 +30,7 @@ type Node struct {
 	// DockerAppliedHash fingerprints the daemon configuration last applied.
 	DockerAppliedHash  string
 	OutboundProxyJSON  string
+	PkgProxyJSON       string
 	MachineID          string
 	AddressAliasesJSON string
 	TimeSync           string
@@ -62,7 +63,7 @@ const nodeCols = `id, name, host, ssh_port, ssh_user, ssh_key_id, use_sudo, sudo
 	COALESCE(machine_id, ''), address_aliases_json, time_sync, clock_skew_ms, host_key_fingerprint, os_info, arch,
 	cpu_cores, cpu_percent, mem_total_bytes, mem_used_bytes, mem_percent,
 	disk_mount, disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_percent, disk_mounts_json,
-	probe_json, status, COALESCE(last_checked_at, ''), labels_json, notes, created_at, updated_at, docker_applied_hash, outbound_proxy_json`
+	probe_json, status, COALESCE(last_checked_at, ''), labels_json, notes, created_at, updated_at, docker_applied_hash, outbound_proxy_json, pkg_proxy_json`
 
 func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 	var n Node
@@ -73,7 +74,7 @@ func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 		&n.MachineID, &n.AddressAliasesJSON, &n.TimeSync, &n.ClockSkewMS, &n.HostKeyFingerprint, &n.OSInfo, &n.Arch,
 		&n.CPUCores, &n.CPUPercent, &n.MemTotalBytes, &n.MemUsedBytes, &n.MemPercent,
 		&n.DiskMount, &n.DiskTotalBytes, &n.DiskUsedBytes, &n.DiskAvailBytes, &n.DiskPercent, &n.DiskMountsJSON,
-		&n.ProbeJSON, &n.Status, &checked, &n.LabelsJSON, &n.Notes, &created, &updated, &n.DockerAppliedHash, &n.OutboundProxyJSON)
+		&n.ProbeJSON, &n.Status, &checked, &n.LabelsJSON, &n.Notes, &created, &updated, &n.DockerAppliedHash, &n.OutboundProxyJSON, &n.PkgProxyJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -248,6 +249,20 @@ func orDefault(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// UpdateNodeProxies stores a host's default outbound proxy and package
+// manager proxy.
+func UpdateNodeProxies(ctx context.Context, q Querier, id, outboundJSON, pkgJSON string, now time.Time) error {
+	res, err := q.ExecContext(ctx, `UPDATE nodes SET outbound_proxy_json = ?, pkg_proxy_json = ?, updated_at = ? WHERE id = ?`,
+		orDefault(outboundJSON, "{}"), orDefault(pkgJSON, "{}"), FormatTime(now), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // UpdateNodeDocker stores the Docker Engine state and host-level settings.

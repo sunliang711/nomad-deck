@@ -226,3 +226,43 @@ func (a *API) syncHostProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"task_ids": taskIDs, "count": len(taskIDs)})
 }
+
+func (a *API) getHostProxy(w http.ResponseWriter, r *http.Request) {
+	v, err := a.Nomad.HostProxy(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proxy": v})
+}
+
+func (a *API) putHostProxy(w http.ResponseWriter, r *http.Request) {
+	var in nomad.HostProxyInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	res, err := a.Nomad.SaveHostProxy(r.Context(), a.actor(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	v, err := a.Nomad.HostProxy(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proxy": v, "outbound_changed": res.OutboundChanged, "pkg_changed": res.PkgChanged})
+}
+
+func (a *API) testHostProxy(w http.ResponseWriter, r *http.Request) {
+	var in nomad.HostProxyTestInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	res, err := a.Nomad.TestHostProxy(r.Context(), a.actor(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": res})
+}

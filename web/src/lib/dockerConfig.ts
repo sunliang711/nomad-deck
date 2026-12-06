@@ -246,8 +246,10 @@ export function buildDaemonJSONPreview(
     clusterDefaults?: any;
     effectiveDataRoot?: string;
     includeDataRoot?: boolean;
-    systemPullProxyEnabled?: boolean;
-    hostOutboundProxy?: any;
+    /** False for cluster templates, which carry no pull proxy. */
+    showPullProxy?: boolean;
+    /** What the host uses without its own pull proxy (host default, then cluster proxy). */
+    inheritedPullProxy?: { mode: string; url?: string } | null;
   },
 ): { json: string; parseError: ExtraDaemonJSONError | null } {
   const defaults = opts?.clusterDefaults || {};
@@ -303,20 +305,12 @@ export function buildDaemonJSONPreview(
     merged['data-root'] = dataRoot;
   }
 
-  const hostOutbound = opts?.hostOutboundProxy || null;
-  // Host-level settings win over the cluster: the host's own pull proxy, the
-  // host default outbound proxy, then the cluster Docker defaults.
-  const effectiveProxyMode = draft.pull_proxy_mode || hostOutbound?.mode || defaults.pull_proxy?.mode || '';
+  // The host's own pull proxy wins; otherwise the host inherits the host
+  // default outbound proxy, then the cluster proxy (resolved by the server).
+  const inherited = opts?.inheritedPullProxy || null;
+  const effectiveProxyMode = opts?.showPullProxy === false ? 'none' : draft.pull_proxy_mode || inherited?.mode || 'none';
   const noProxyEntries = new Set<string>(['localhost', '127.0.0.1', '::1']);
-  const extraNoProxy = draft.pull_proxy_mode
-    ? splitCSV(draft.pull_proxy_no_proxy)
-    : hostOutbound?.mode
-      ? Array.isArray(hostOutbound?.no_proxy)
-        ? hostOutbound.no_proxy
-        : []
-      : Array.isArray(defaults.pull_proxy?.no_proxy)
-        ? defaults.pull_proxy.no_proxy
-        : [];
+  const extraNoProxy = draft.pull_proxy_mode ? splitCSV(draft.pull_proxy_no_proxy) : [];
   for (const item of extraNoProxy) noProxyEntries.add(item);
 
   let proxyPreview = '';
@@ -327,18 +321,10 @@ export function buildDaemonJSONPreview(
         draft.pull_proxy_username.trim(),
         Boolean(draft.pull_proxy_password || draft.pull_proxy_password_set),
       );
-    } else if (hostOutbound?.mode) {
-      if (hostOutbound.mode === 'custom' && hostOutbound.url) {
-        proxyPreview = maskCustomProxyPreview(hostOutbound.url, hostOutbound.username || '', Boolean(hostOutbound.password_set));
-      }
-    } else if (defaults.pull_proxy?.mode === 'custom' && defaults.pull_proxy?.url) {
-      proxyPreview = maskCustomProxyPreview(
-        defaults.pull_proxy.url,
-        defaults.pull_proxy.username || '',
-        Boolean(defaults.pull_proxy.password_set),
-      );
+    } else if (inherited?.url) {
+      proxyPreview = inherited.url;
     }
-  } else if (effectiveProxyMode === 'system' || (effectiveProxyMode !== 'none' && opts?.systemPullProxyEnabled)) {
+  } else if (effectiveProxyMode === 'system') {
     proxyPreview = '<system-proxy>';
   }
 

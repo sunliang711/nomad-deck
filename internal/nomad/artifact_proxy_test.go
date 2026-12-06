@@ -74,7 +74,8 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 		}, &pw); err != nil {
 			return err
 		}
-		return db.PutSettingJSON(ctx, tx, netx.SettingUseForNomadArtifact, true, now)
+		// Legacy switches no longer affect managed hosts.
+		return db.PutSettingJSON(ctx, tx, netx.SettingUseForNomadArtifact, false, now)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 		}
 		if err := db.InsertCluster(ctx, tx, &db.Cluster{
 			ID: "c1", Name: "nomad1", Type: "nomad", Mode: "single", Region: "global", Datacenter: "dc1",
-			ConfigJSON: `{"http_port":4646,"rpc_port":4647,"serf_port":4648}`, InitState: db.InitInitialized,
+			ConfigJSON: `{"http_port":4646,"rpc_port":4647,"serf_port":4648,"proxy":{"mode":"system"}}`, InitState: db.InitInitialized,
 			CreatedAt: d.Now(), UpdatedAt: d.Now(),
 		}); err != nil {
 			return err
@@ -194,8 +195,8 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 		t.Fatalf("clearing username must clear encrypted password, got %q", noUser.PasswordEncrypted)
 	}
 
-	// Cluster "none" can be overridden by node "system"; SyncNomadArtifactSystemProxy enforces quorum gate.
-	cl.Settings.ArtifactProxy = &PullProxy{Mode: "none"}
+	// A direct cluster can be overridden by node "system"; SyncNomadArtifactSystemProxy enforces quorum gate.
+	cl.Settings.Proxy = nil
 	if err := svc.saveSettings(ctx, cl); err != nil {
 		t.Fatal(err)
 	}
@@ -228,14 +229,10 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 		t.Fatalf("pure server must ignore artifact proxy, got %q err=%v", p, err)
 	}
 
-	// Host default outbound proxy is inherited when cluster & member artifact_proxy are unset.
+	// Host default outbound proxy is inherited when the member artifact_proxy is unset.
 	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
 		return pm.Save(ctx, tx, &netx.ProxyConfig{Type: "http", Host: "10.2.1.115", Port: 9605}, nil)
 	}); err != nil {
-		t.Fatal(err)
-	}
-	cl.Settings.ArtifactProxy = nil
-	if err := svc.saveSettings(ctx, cl); err != nil {
 		t.Fatal(err)
 	}
 	mc.ArtifactProxy = nil
@@ -256,16 +253,21 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 		t.Fatalf("expected artifact proxy to inherit host outbound proxy, got %q %v err=%v", proxyURL, noProxy, err)
 	}
 
-	// The host default outbound proxy wins over the cluster Artifact proxy.
-	cl.Settings.ArtifactProxy = &PullProxy{Mode: "none"}
+	// The host default outbound proxy wins over the cluster proxy.
+	cl.Settings.Proxy = &PullProxy{Mode: "system"}
 	if proxyURL, _, err = svc.effectiveArtifactProxy(ctx, cl, members, members[0]); err != nil || proxyURL != "http://hu:host-art-pw@10.7.7.7:3128" {
-		t.Fatalf("host outbound proxy should win over cluster artifact proxy, got %q err=%v", proxyURL, err)
+		t.Fatalf("host outbound proxy should win over the cluster proxy, got %q err=%v", proxyURL, err)
 	}
-	// Without a host-level setting the cluster Artifact proxy applies.
+	// Without a host-level setting the cluster proxy applies.
 	if _, err := d.Writer.Exec(`UPDATE nodes SET outbound_proxy_json = '{}' WHERE id = 'n1'`); err != nil {
 		t.Fatal(err)
 	}
+	if proxyURL, _, err = svc.effectiveArtifactProxy(ctx, cl, members, members[0]); err != nil || proxyURL != "http://10.2.1.115:9605" {
+		t.Fatalf("cluster proxy should apply without host-level settings, got %q err=%v", proxyURL, err)
+	}
+	// A direct cluster without host-level settings means direct.
+	cl.Settings.Proxy = nil
 	if proxyURL, _, err = svc.effectiveArtifactProxy(ctx, cl, members, members[0]); err != nil || proxyURL != "" {
-		t.Fatalf("cluster artifact proxy none should apply without host-level settings, got %q err=%v", proxyURL, err)
+		t.Fatalf("no setting at any level must be direct, got %q err=%v", proxyURL, err)
 	}
 }

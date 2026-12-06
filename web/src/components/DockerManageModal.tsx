@@ -19,6 +19,7 @@ import {
 import { useI18n } from '../lib/i18n';
 import { getLocale, trText, type Locale } from '../lib/locale';
 import { useOpsDrawer } from '../lib/opsDrawer';
+import { controlPlaneProxyWarning, effectiveProxyText, type ControlPlaneProxy, type EffectiveProxy } from '../lib/proxyChain';
 import { CodeEditor } from './CodeEditor';
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, SecretInput, Select, StatusBadge, TermLabel } from './UI';
@@ -52,9 +53,11 @@ export function DockerDaemonConfigFields({
   effectiveDataRoot,
   externalOnly = false,
   inheritLabel,
-  systemPullProxyEnabled,
   clusterDefaults,
-  hostOutboundProxy,
+  showPullProxy = true,
+  pullProxyEffective,
+  pullProxyInherited,
+  controlPlane,
 }: {
   value: DockerConfigDraft;
   onChange: (next: DockerConfigDraft) => void;
@@ -63,9 +66,12 @@ export function DockerDaemonConfigFields({
   effectiveDataRoot?: string;
   externalOnly?: boolean;
   inheritLabel?: string;
-  systemPullProxyEnabled?: boolean;
   clusterDefaults?: any;
-  hostOutboundProxy?: any;
+  /** Cluster templates carry no pull proxy (the cluster proxy replaces it). */
+  showPullProxy?: boolean;
+  pullProxyEffective?: EffectiveProxy | null;
+  pullProxyInherited?: EffectiveProxy | null;
+  controlPlane?: ControlPlaneProxy | null;
 }) {
   const { tr } = useI18n();
   const toast = useToast();
@@ -85,10 +91,10 @@ export function DockerDaemonConfigFields({
         clusterDefaults,
         effectiveDataRoot,
         includeDataRoot: dataRootEditable,
-        systemPullProxyEnabled,
-        hostOutboundProxy,
+        showPullProxy,
+        inheritedPullProxy: pullProxyInherited,
       }),
-    [value, clusterDefaults, effectiveDataRoot, dataRootEditable, systemPullProxyEnabled, hostOutboundProxy],
+    [value, clusterDefaults, effectiveDataRoot, dataRootEditable, showPullProxy, pullProxyInherited],
   );
 
   const inlineJsonError = useMemo(() => {
@@ -179,41 +185,58 @@ export function DockerDaemonConfigFields({
         </>
       )}
 
+      {showPullProxy && (
       <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-700/80 dark:bg-slate-950/40">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-medium text-slate-800 dark:text-slate-100">
             <TermLabel
               term={tr('镜像拉取代理 (Pull Proxy)', 'Image Pull Proxy')}
               tip={tr(
-                '如果被控端与控制面不在同一子网，系统设置中的局域网代理可能无法从该节点连通，建议改为「强制直连」或配置节点可达的「自定义 HTTP(S) 代理」。',
-                'If the managed host is not in the same subnet as the control plane, a LAN proxy configured in System Settings may be unreachable from this host. Switch to "Direct" or configure a reachable "Custom HTTP(S) Proxy".',
+                '未单独设置时跟随主机默认出站代理，主机也未设置时跟随所属 Nomad 集群的集群代理。被控端与控制面不在同一子网时，控制面的局域网代理可能连不上，请先测试。',
+                'Unset follows the host default outbound proxy, then the Nomad cluster proxy. A LAN control-plane proxy may be unreachable from hosts in other subnets; test first.',
               )}
             />
           </div>
-          {systemPullProxyEnabled !== undefined && (
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {hostOutboundProxy?.mode
-                ? tr('主机默认出站代理：', 'Host default proxy: ') +
-                  (hostOutboundProxy.mode === 'none'
-                    ? tr('强制直连', 'Direct')
-                    : hostOutboundProxy.mode === 'system'
-                      ? tr('强制系统代理', 'System Proxy')
-                      : hostOutboundProxy.url || tr('自定义', 'Custom'))
-                : `${tr('系统默认拉取代理：', 'System default pull proxy: ')}${systemPullProxyEnabled ? tr('开启', 'Enabled') : tr('直连', 'Direct')}`}
-            </span>
-          )}
         </div>
+        {pullProxyEffective && (
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr('当前实际使用：', 'Currently uses: ')}
+            <span className={pullProxyEffective.error ? 'text-rose-600 dark:text-rose-400' : 'font-mono text-slate-700 dark:text-slate-200'}>
+              {effectiveProxyText(pullProxyEffective, tr)}
+            </span>
+          </div>
+        )}
         <Select
           label={tr('代理模式', 'Proxy Mode')}
           disabled={disabled}
           value={value.pull_proxy_mode}
           onChange={(e) => onChange({ ...value, pull_proxy_mode: e.target.value as PullProxyMode })}
         >
-          <option value="">{inheritLabel || tr('沿用上级默认（集群模板 / 系统设置）', 'Inherit (Cluster Defaults / System Proxy)')}</option>
-          <option value="system">{tr('强制走系统下载代理', 'Use System Proxy')}</option>
-          <option value="none">{tr('强制直连（不使用代理）', 'Direct (Disable Proxy)')}</option>
+          <option value="">{inheritLabel || tr('跟随主机默认出站代理', 'Follow host default outbound proxy')}</option>
+          <option value="system">{tr('引用控制面代理', 'Use Control-Plane Proxy')}</option>
+          <option value="none">{tr('直连（不使用代理）', 'Direct (No Proxy)')}</option>
           <option value="custom">{tr('自定义 HTTP(S) 代理', 'Custom HTTP(S) Proxy')}</option>
         </Select>
+        {value.pull_proxy_mode === '' && pullProxyInherited && (
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr('跟随后将使用：', 'Following uses: ')}
+            <span className="font-mono text-slate-700 dark:text-slate-200">{effectiveProxyText(pullProxyInherited, tr)}</span>
+          </div>
+        )}
+        {value.pull_proxy_mode === 'system' && (() => {
+          const w = controlPlaneProxyWarning(controlPlane, tr);
+          return (
+            <div
+              className={`rounded-lg border px-3 py-2 text-[11px] ${
+                w.level === 'error'
+                  ? 'border-rose-200 bg-rose-50/70 text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-200'
+                  : 'border-sky-200 bg-sky-50/70 text-sky-800 dark:border-sky-500/30 dark:bg-sky-950/30 dark:text-sky-200'
+              }`}
+            >
+              {w.text}
+            </div>
+          );
+        })()}
 
         {value.pull_proxy_mode === 'custom' && (
           <div className="grid gap-3 sm:grid-cols-3">
@@ -258,6 +281,7 @@ export function DockerDaemonConfigFields({
           />
         )}
       </div>
+      )}
 
       {!externalOnly && (
         <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-700/80 dark:bg-slate-950/40">
@@ -390,7 +414,6 @@ export function DockerManagePanel({
   const [dockerBusy, setDockerBusy] = useState(false);
   const [dockerVer, setDockerVer] = useState('');
   const [dockerInstallProxyEnabled, setDockerInstallProxyEnabled] = useState(false);
-  const [dockerPullProxyEnabled, setDockerPullProxyEnabled] = useState(false);
   const [dockerDrain, setDockerDrain] = useState(false);
   const [dockerConfirm, setDockerConfirm] = useState(false);
   const [dockerAllowInterruption, setDockerAllowInterruption] = useState(false);
@@ -419,7 +442,6 @@ export function DockerManagePanel({
         setDockerInstallProxyEnabled(
           Boolean(defaults.settings?.['proxy.use_for_docker_install'] ?? defaults.settings?.['proxy.use_for_releases']),
         );
-        setDockerPullProxyEnabled(Boolean(defaults.settings?.['proxy.use_for_docker_pull']));
         // Nomad's Docker driver can end tasks when the daemon connection closes.
         setDockerDrain(Boolean(res.docker?.cluster_id));
         setDockerConfirm(false);
@@ -703,16 +725,10 @@ export function DockerManagePanel({
               dataRootEditable={dockerInfo.mode === 'absent'}
               effectiveDataRoot={dockerInfo.effective?.data_root}
               externalOnly={dockerInfo.mode === 'external'}
-              systemPullProxyEnabled={dockerPullProxyEnabled}
               clusterDefaults={dockerInfo.cluster_defaults}
-              hostOutboundProxy={dockerInfo.host_outbound_proxy}
-              inheritLabel={
-                dockerInfo.host_outbound_proxy?.mode
-                  ? tr('沿用主机默认出站代理', 'Inherit Host Default Proxy')
-                  : dockerInfo.cluster_id
-                    ? tr('沿用所属集群默认模板 / 系统代理', 'Inherit Cluster Defaults / System Proxy')
-                    : tr('沿用系统设置中的默认拉取代理', 'Inherit System Pull Proxy')
-              }
+              pullProxyEffective={dockerInfo.pull_proxy_effective}
+              pullProxyInherited={dockerInfo.pull_proxy_inherited}
+              controlPlane={dockerInfo.control_plane_proxy}
             />
             {proxyTestRes && (
               <div

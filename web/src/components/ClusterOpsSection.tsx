@@ -467,6 +467,18 @@ export function ClusterOpsSection({
         <>
           {showStatusSection && (
             <>
+          {!isVault && status?.health_reasons?.length > 0 && (
+            <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              <div className="flex items-center gap-2 font-medium">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {tr('异常原因', 'Health Issues')}
+              </div>
+              <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-sm leading-6">
+                {status.health_reasons.map((reason: string, index: number) => <li key={index}>{reason}</li>)}
+              </ul>
+              <p className="mt-2 text-xs opacity-80">{tr('可在下方异常节点的「日志」中查看连接目标和详细错误。', 'Open Logs on the affected node below to inspect connection targets and detailed errors.')}</p>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <Card title={tr('连接与运行信息', 'Connection & Runtime')}>
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-5 gap-y-3 text-sm">
@@ -574,7 +586,7 @@ export function ClusterOpsSection({
                   {tr('单机体验模式运行正常，不支持节点宕机容灾；生产环境建议使用 3 台主机。', 'Single-node mode is healthy (no HA failover). Use 3+ hosts for production.')}
                 </p>
               )}
-              {status?.raft_error && (
+              {status?.raft_error && !status?.health_reasons?.length && (
                 <p className="mt-4 break-words text-xs text-amber-700 dark:text-amber-300">{tr('仲裁信息暂不可用：', 'Quorum info unavailable: ')}{status.raft_error}</p>
               )}
               {!isSingleMode && initialized && status?.failure_tolerance === 0 && (
@@ -667,6 +679,16 @@ export function ClusterOpsSection({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge>{n.role === 'server_client' ? 'Server + Client' : n.role === 'server' ? 'Server' : 'Client'}</Badge>
                               <StatusBadge value={n.service_status} />
+                              {(n.role === 'client' || n.role === 'server_client') && (
+                                <Badge tone={n.client_status === 'ready' ? 'green' : n.client_status === 'down' || n.client_status === 'disconnected' ? 'red' : 'amber'}>
+                                  {n.client_status === 'ready' ? tr('Client 就绪', 'Client Ready')
+                                    : n.client_status === 'down' ? tr('Client 失联', 'Client Down')
+                                      : n.client_status === 'disconnected' ? tr('Client 断开连接', 'Client Disconnected')
+                                        : n.client_status === 'initializing' ? tr('Client 初始化中', 'Client Initializing')
+                                          : n.client_status === 'not_registered' ? tr('Client 未注册', 'Client Not Registered')
+                                            : tr('Client 状态未知', 'Client Unknown')}
+                                </Badge>
+                              )}
                               {nodeConfigs?.[n.node_id]?.cni && <Badge tone="blue">CNI</Badge>}
                               {nodeConfigs?.[n.node_id]?.raw_exec && <Badge tone="amber">raw_exec</Badge>}
                               {Array.isArray(nodeConfigs?.[n.node_id]?.host_volumes) && nodeConfigs[n.node_id].host_volumes.length > 0 && (
@@ -684,6 +706,13 @@ export function ClusterOpsSection({
                                 <Badge tone="blue">{tr('自定义 HCL', 'Custom HCL')}</Badge>
                               )}
                             </div>
+                          )}
+                          {!isVault && n.error && <p className="mt-2 max-w-lg break-words text-xs leading-5 text-amber-700 dark:text-amber-300">{n.error}</p>}
+                          {!isVault && n.client_status_updated_at && (
+                            <p className="mt-1 text-xs text-slate-500">{tr('Client 状态更新时间：', 'Client status updated: ')}{fmtTime(n.client_status_updated_at, locale)}</p>
+                          )}
+                          {!isVault && n.client_event?.Timestamp && (
+                            <p className="mt-1 text-xs text-slate-500">{tr('最近事件时间：', 'Last event: ')}{fmtTime(n.client_event.Timestamp, locale)}</p>
                           )}
                         </td>
                         <td className="py-3 pr-4">

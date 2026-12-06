@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
@@ -818,6 +819,8 @@ type NodeStatus struct {
 	LastContact      string     `json:"last_contact,omitempty"`
 	LastIndex        uint64     `json:"last_index,omitempty"`
 	ClientStatus     string     `json:"client_status,omitempty"`
+	ClientUpdatedAt  *time.Time `json:"client_status_updated_at,omitempty"`
+	ClientEvent      *NodeEvent `json:"client_event,omitempty"`
 	Eligibility      string     `json:"scheduling_eligibility,omitempty"`
 	Draining         bool       `json:"draining"`
 	NodePool         string     `json:"node_pool,omitempty"`
@@ -843,6 +846,7 @@ type StatusReport struct {
 	ReadyClients       int          `json:"ready_clients"`
 	Clients            int          `json:"clients"`
 	RaftError          string       `json:"raft_error,omitempty"`
+	HealthReasons      []string     `json:"health_reasons,omitempty"`
 	Nodes              []NodeStatus `json:"nodes"`
 }
 
@@ -870,19 +874,32 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 	var raft []RaftServer
 	var ap *AutopilotHealth
 	var nodes []NodeStub
+	var clusterAPI *Client
+	nodesKnown := false
 	if cl.InitState == db.InitInitialized {
 		if api, _, err := s.apiClient(ctx, cl, ""); err != nil {
 			rep.RaftError = err.Error()
 		} else {
+			clusterAPI = api
 			if raft, err = api.RaftConfiguration(ctx); err != nil {
 				rep.RaftError = err.Error()
 			}
 			if ap, err = api.Autopilot(ctx); err == nil {
 				ft := ap.FailureTolerance
 				rep.FailureTolerance = &ft
+			} else {
+				rep.HealthReasons = append(rep.HealthReasons, "无法读取 Server 健康状态："+err.Error())
 			}
-			nodes, _ = api.Nodes(ctx)
+			if nodes, err = api.Nodes(ctx); err != nil {
+				nodes = nil
+				rep.HealthReasons = append(rep.HealthReasons, "无法读取 Client 节点列表，Client 状态未知："+err.Error())
+			} else {
+				nodesKnown = true
+			}
 		}
+	}
+	if rep.RaftError != "" {
+		rep.HealthReasons = append(rep.HealthReasons, "无法读取 Raft 仲裁状态："+rep.RaftError)
 	}
 	now := s.DB.Now()
 	reachable, leaderSeen := 0, false
@@ -891,6 +908,7 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 		mc := memberConfig(m)
 		ns := NodeStatus{NodeID: m.NodeID, Name: m.NodeName, Role: m.Role, APIAddr: m.APIAddr, RaftRole: "none",
 			InstalledVersion: m.InstalledVersion, ConfigGeneration: mc.ConfigGeneration, CertExpiresAt: tp(m.CertExpiresAt)}
+		var nodeErrors []string
 		c, err := s.client(cl, m, tok)
 		if err == nil {
 			var h *AgentHealth
@@ -903,12 +921,15 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 					}
 				}
 				if h.Server != nil && !h.Server.OK {
-					ns.Error = h.Server.Message
+					nodeErrors = append(nodeErrors, "Server 健康检查失败："+h.Server.Message)
+				}
+				if h.Client != nil && !h.Client.OK {
+					nodeErrors = append(nodeErrors, "Client 健康检查失败："+h.Client.Message)
 				}
 			}
 		}
 		if err != nil {
-			ns.Error = err.Error()
+			nodeErrors = append(nodeErrors, "Nomad HTTP API 无法连接或健康探测失败："+err.Error())
 		}
 		ns.ServiceStatus = "unknown"
 		if ns.Reachable {
@@ -928,6 +949,9 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 						for _, h := range ap.Servers {
 							if h.ID == sv.ID {
 								ns.AutopilotHealthy, ns.LastContact, ns.LastIndex = h.Healthy, h.LastContact, h.LastIndex
+								if !h.Healthy {
+									nodeErrors = append(nodeErrors, "Server 未通过 Autopilot 健康检查")
+								}
 								if h.Healthy && h.Voter {
 									rep.HealthyVoters++
 								}
@@ -942,8 +966,11 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 		}
 		if IsClient(m.Role) {
 			rep.Clients++
+			ns.ClientStatus = "unknown"
+			clientFound := false
 			for _, n := range nodes {
 				if n.Name == mc.NodeName {
+					clientFound = true
 					ns.ClientStatus, ns.Eligibility, ns.Draining, ns.NodePool = n.Status, n.SchedulingEligibility, n.Drain, n.NodePool
 					if d, ok := n.Drivers["docker"]; ok {
 						v := d.Detected && d.Healthy
@@ -951,14 +978,52 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 					}
 					if n.Status == "ready" {
 						rep.ReadyClients++
+					} else {
+						switch n.Status {
+						case "down":
+							nodeErrors = append(nodeErrors, "Client 已失联（down），无法接收新任务")
+						case "disconnected":
+							nodeErrors = append(nodeErrors, "Client 已断开连接（disconnected），等待重新连接 Server")
+						case "initializing":
+							nodeErrors = append(nodeErrors, "Client 正在初始化，尚未就绪")
+						default:
+							nodeErrors = append(nodeErrors, "Client 尚未就绪，当前状态："+n.Status)
+						}
+						// 仅异常 Client 读取详情，保留服务端记录的最近事件作为诊断依据。
+						if detail, err := clusterAPI.Node(ctx, n.ID); err != nil {
+							nodeErrors = append(nodeErrors, "无法读取 Client 节点事件："+err.Error())
+						} else {
+							if detail.StatusUpdatedAt > 0 {
+								updatedAt := time.Unix(detail.StatusUpdatedAt, 0)
+								ns.ClientUpdatedAt = &updatedAt
+							}
+							for _, event := range detail.Events {
+								if event.Message != "" && (ns.ClientEvent == nil || !event.Timestamp.Before(ns.ClientEvent.Timestamp)) {
+									event := event
+									ns.ClientEvent = &event
+								}
+							}
+							if ns.ClientEvent != nil {
+								nodeErrors = append(nodeErrors, "最近节点事件："+ns.ClientEvent.Message)
+							}
+						}
 					}
 					if mc.ClientNodeID != n.ID {
 						mc.ClientNodeID = n.ID
 						setMemberConfig(m, mc)
 						_ = db.UpdateClusterNodeInstall(ctx, s.DB.Writer, m, now)
 					}
+					break
 				}
 			}
+			if !clientFound && nodesKnown {
+				ns.ClientStatus = "not_registered"
+				nodeErrors = append(nodeErrors, "Server 节点列表中未找到此 Client，尚未注册或已被移除")
+			}
+		}
+		ns.Error = strings.Join(nodeErrors, "；")
+		if ns.Error != "" {
+			rep.HealthReasons = append(rep.HealthReasons, ns.Name+"："+ns.Error)
 		}
 		ns.VersionMismatch = ns.Version != "" && m.InstalledVersion != "" && ns.Version != m.InstalledVersion
 		if ns.Version != "" && !seenVer[ns.Version] {
@@ -971,12 +1036,29 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 	}
 	sort.Strings(rep.Versions)
 	rep.VersionsConsistent = len(rep.Versions) <= 1
+	if len(members) == 0 {
+		rep.HealthReasons = append(rep.HealthReasons, "集群尚未配置节点")
+	} else if reachable == 0 {
+		rep.HealthReasons = append(rep.HealthReasons, "所有节点的 Nomad HTTP API 均无法连接或健康探测失败")
+	}
+	if cl.InitState == db.InitInitialized {
+		if !leaderSeen && rep.RaftError == "" {
+			rep.HealthReasons = append(rep.HealthReasons, "未发现 Raft Leader，集群无法正常调度或写入")
+		}
+		if nodesKnown && rep.ReadyClients < rep.Clients {
+			reason := fmt.Sprintf("就绪 Client %d/%d", rep.ReadyClients, rep.Clients)
+			if rep.ReadyClients == 0 {
+				reason += "，没有可用 Client，任务无法调度"
+			}
+			rep.HealthReasons = append(rep.HealthReasons, reason)
+		}
+	}
 	switch {
 	case len(members) == 0 || reachable == 0:
 		rep.Health = "unreachable"
 	case cl.InitState != db.InitInitialized:
 		rep.Health = "uninitialized"
-	case !leaderSeen || reachable < len(members) || rep.ReadyClients < rep.Clients:
+	case !leaderSeen || reachable < len(members) || rep.ReadyClients < rep.Clients || len(rep.HealthReasons) > 0:
 		rep.Health = "degraded"
 	default:
 		rep.Health = "healthy"

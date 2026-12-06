@@ -565,12 +565,20 @@ type NodeDetail struct {
 	Datacenter            string            `json:"Datacenter"`
 	NodePool              string            `json:"NodePool"`
 	Status                string            `json:"Status"`
+	StatusUpdatedAt       int64             `json:"StatusUpdatedAt"`
+	Events                []NodeEvent       `json:"Events"`
 	SchedulingEligibility string            `json:"SchedulingEligibility"`
 	DrainStrategy         *struct{}         `json:"DrainStrategy"`
 	LastDrain             *Drain            `json:"LastDrain"`
 	Drivers               Drivers           `json:"Drivers"`
 	Attributes            map[string]string `json:"Attributes"`
 	HostVolumes           map[string]any    `json:"HostVolumes"`
+}
+
+// NodeEvent 保留 Nomad 节点事件的说明与发生时间。
+type NodeEvent struct {
+	Message   string    `json:"Message"`
+	Timestamp time.Time `json:"Timestamp"`
 }
 
 // Node reads one node.

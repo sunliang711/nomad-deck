@@ -179,7 +179,13 @@ export function DockerDaemonConfigFields({
       <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-700/80 dark:bg-slate-950/40">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-medium text-slate-800 dark:text-slate-100">
-            {tr('镜像拉取代理 (Pull Proxy)', 'Image Pull Proxy')}
+            <TermLabel
+              term={tr('镜像拉取代理 (Pull Proxy)', 'Image Pull Proxy')}
+              tip={tr(
+                '如果被控端与控制面不在同一子网，系统设置中的局域网代理可能无法从该节点连通，建议改为「强制直连」或配置节点可达的「自定义 HTTP(S) 代理」。',
+                'If the managed host is not in the same subnet as the control plane, a LAN proxy configured in System Settings may be unreachable from this host. Switch to "Direct" or configure a reachable "Custom HTTP(S) Proxy".',
+              )}
+            />
           </div>
           {systemPullProxyEnabled !== undefined && (
             <span className="text-[11px] text-slate-500 dark:text-slate-400">

@@ -480,9 +480,13 @@ func TestDockerInstallScriptsProxy(t *testing.T) {
 
 	preDeb := dockerPrecheckScript("deb", dir, proxy)
 	if !strings.Contains(preDeb, `Acquire::http::Proxy "http://user:nopass@10.2.1.115:9605";`) ||
+		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" update`) ||
 		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" install --simulate`) ||
 		!strings.Contains(preDeb, `trap cleanup_apt_proxy EXIT`) {
 		t.Fatalf("unexpected proxied deb precheck script:\n%s", preDeb)
+	}
+	if strings.Index(preDeb, `apt-get -c "$apt_proxy_conf" update`) > strings.Index(preDeb, `apt-get -c "$apt_proxy_conf" install --simulate`) {
+		t.Fatalf("apt-get update should run before install --simulate:\n%s", preDeb)
 	}
 
 	instDeb := dockerInstallScript("deb", dir, proxy, false)
@@ -494,8 +498,18 @@ func TestDockerInstallScriptsProxy(t *testing.T) {
 	}
 
 	preDirect := dockerPrecheckScript("deb", dir, "")
-	if strings.Contains(preDirect, "Acquire::http::Proxy") || strings.Contains(preDirect, "apt_proxy_conf") {
-		t.Fatalf("direct precheck should not configure apt proxy:\n%s", preDirect)
+	if strings.Contains(preDirect, "Acquire::http::Proxy") || strings.Contains(preDirect, "apt_proxy_conf") ||
+		!strings.Contains(preDirect, "apt-get update") {
+		t.Fatalf("direct precheck should run apt-get update without configuring apt proxy:\n%s", preDirect)
+	}
+
+	preRPM := dockerPrecheckScript("rpm", dir, proxy)
+	if !strings.Contains(preRPM, "export http_proxy=") || !strings.Contains(preRPM, "dnf makecache --refresh") ||
+		!strings.Contains(preRPM, "dnf install --assumeno") {
+		t.Fatalf("unexpected proxied rpm precheck script:\n%s", preRPM)
+	}
+	if strings.Index(preRPM, "dnf makecache --refresh") > strings.Index(preRPM, "dnf install --assumeno") {
+		t.Fatalf("dnf makecache should run before dnf install --assumeno:\n%s", preRPM)
 	}
 
 	instRPM := dockerInstallScript("rpm", dir, proxy, false)

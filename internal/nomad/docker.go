@@ -404,8 +404,9 @@ ND_APT_PROXY
 `, sshx.Quote(dir+"/.apt-proxy.XXXXXX"), strconv.Quote(pkgProxyURL), strconv.Quote(pkgProxyURL))
 }
 
-// dockerPrecheckScript checks that installing the staged packages only
-// needs dependencies available from the host's configured repositories.
+// dockerPrecheckScript refreshes package indexes and checks that installing the
+// staged packages only needs dependencies available from the host's configured
+// repositories.
 func dockerPrecheckScript(format, dir, pkgProxyURL string) string {
 	if format == "deb" {
 		aptArgs := ""
@@ -422,8 +423,9 @@ trap 'exit 143' TERM HUP
 ` + dockerAptProxySetup(dir, pkgProxyURL)
 		}
 		return fmt.Sprintf(`set -e
-cd %s
-%ssim_out=$(DEBIAN_FRONTEND=noninteractive apt-get %sinstall --simulate -y --allow-change-held-packages ./*.deb 2>&1) || { printf '%%s\n' "$sim_out"; echo "依赖预检失败：上面列出的系统依赖无法从已配置的软件源获得"; exit 1; }
+cd %[1]s
+%[2]sDEBIAN_FRONTEND=noninteractive apt-get %[3]supdate || { echo "更新软件源索引失败：请检查主机软件源配置或网络/代理连接"; exit 1; }
+sim_out=$(DEBIAN_FRONTEND=noninteractive apt-get %[3]sinstall --simulate -y --allow-change-held-packages ./*.deb 2>&1) || { printf '%%s\n' "$sim_out"; echo "依赖预检失败：上面列出的系统依赖无法从已配置的软件源获得"; exit 1; }
 printf '%%s\n' "$sim_out" | grep -E '^Inst ' | awk '{print $2}' | tr '\n' ' '
 `, sshx.Quote(dir), proxySetup, aptArgs)
 	}
@@ -433,7 +435,8 @@ printf '%%s\n' "$sim_out" | grep -E '^Inst ' | awk '{print $2}' | tr '\n' ' '
 		envSetup = fmt.Sprintf("export http_proxy=%s https_proxy=%s HTTP_PROXY=%s HTTPS_PROXY=%s\n", quoted, quoted, quoted, quoted)
 	}
 	return fmt.Sprintf(`cd %s || exit 1
-%sout=$(dnf install --assumeno ./*.rpm 2>&1)
+%sdnf makecache --refresh || { echo "更新软件源索引失败：请检查主机软件源配置或网络/代理连接"; exit 1; }
+out=$(dnf install --assumeno ./*.rpm 2>&1)
 echo "$out" | tail -n 40
 if echo "$out" | grep -Eq 'nothing provides|Problem:|conflicting requests|^Error:'; then
   echo "依赖预检失败：上面列出的系统依赖无法从已配置的软件源获得"; exit 1

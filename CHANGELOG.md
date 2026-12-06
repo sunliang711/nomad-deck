@@ -26,6 +26,7 @@
 - Nomad/Vault 节点应急凭据的加密密码最小长度调整为 6 个字符，前后端校验与提示保持一致。
 
 ### Fixed
+- 安装托管 Docker 的依赖预检前自动刷新软件源索引（Debian/Ubuntu 执行 `apt-get update`，CentOS/RHEL 等 RPM 系执行 `dnf makecache --refresh`），避免云主机镜像本地索引为空导致误报缺少依赖；Docker「镜像拉取代理 (Pull Proxy)」补充跨子网代理可达性提示。
 - 编排工作台的前置体检按节点的生效配置（集群 Client 默认配置 + 节点覆盖）判断 CNI 与 Docker 卷挂载，修复节点继承集群 CNI 时仍误报「CNI 插件未启用（bridge 网络）」的问题；CNI、raw_exec、Docker 卷挂载与 Host Volume 的修复提示改为引导至集群「Client 默认配置」，并直达集群配置页。
 - 集群自定义 HCL 不再允许设置由表单托管的 Client 配置（Meta、Node Pool、Host Volume、地址族、驱动插件等），避免其在节点配置之后加载而悄悄覆盖各节点的设置；节点自定义 HCL 设置同类配置时给出提示。
 - 集群 CNI 版本只在集群配置中修改，节点配置不再改写集群级设置。

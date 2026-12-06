@@ -147,5 +147,17 @@ describe('dockerConfig helpers', () => {
       'https-proxy': 'http://10.7.0.1:3128',
       'no-proxy': '10.7.0.0/16,127.0.0.1,::1,localhost',
     });
+
+    // The host default outbound proxy wins over the cluster Docker defaults.
+    const hostOverCluster = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
+      clusterDefaults: { pull_proxy: { mode: 'custom', url: 'http://10.9.0.1:3128', no_proxy: ['cluster.local'] } },
+      hostOutboundProxy: { mode: 'none' },
+    });
+    assert.equal(JSON.parse(hostOverCluster.json).proxies, undefined);
+
+    const clusterOnly = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
+      clusterDefaults: { pull_proxy: { mode: 'custom', url: 'http://10.9.0.1:3128', no_proxy: ['cluster.local'] } },
+    });
+    assert.equal(JSON.parse(clusterOnly.json).proxies['http-proxy'], 'http://10.9.0.1:3128');
   });
 });

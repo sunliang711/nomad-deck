@@ -202,15 +202,13 @@ func mergeDocker(defaults, host DockerConfig) DockerConfig {
 
 // dockerHost bundles a host with its Docker context.
 type dockerHost struct {
-	node      *db.Node
-	clusterID string // Nomad cluster of the host ("" if none)
-	cl        *nomadCluster
-	member    *db.ClusterNode
+	node         *db.Node
+	clusterID    string // Nomad cluster of the host ("" if none)
+	cl           *nomadCluster
+	member       *db.ClusterNode
 	host         DockerConfig // host overrides
 	defaults     DockerConfig
 	hostOutbound *PullProxy // host-level default outbound proxy
-	// proxyOwner says whose password the effective pull proxy uses.
-	proxyAAD string
 }
 
 func (d *dockerHost) effective() DockerConfig {
@@ -232,7 +230,7 @@ func (s *Service) loadDockerHost(ctx context.Context, nodeID string) (*dockerHos
 	if err != nil {
 		return nil, err
 	}
-	d := &dockerHost{node: n, hostOutbound: netx.ParseScopedProxyJSON(n.OutboundProxyJSON), proxyAAD: nodeProxyAAD(n.ID)}
+	d := &dockerHost{node: n, hostOutbound: netx.ParseScopedProxyJSON(n.OutboundProxyJSON)}
 	_ = json.Unmarshal([]byte(n.DockerConfigJSON), &d.host)
 	if d.clusterID, err = db.NomadClusterOfNode(ctx, s.DB.Reader, nodeID); err != nil {
 		return nil, err
@@ -245,9 +243,6 @@ func (s *Service) loadDockerHost(ctx context.Context, nodeID string) (*dockerHos
 			_ = json.Unmarshal(d.cl.Settings.DockerDefaults, &d.defaults)
 		}
 		d.member, _ = db.GetClusterNode(ctx, s.DB.Reader, d.clusterID, nodeID)
-		if d.host.PullProxy == nil && d.defaults.PullProxy != nil {
-			d.proxyAAD = clusterProxyAAD(d.clusterID)
-		}
 	}
 	return d, nil
 }
@@ -270,26 +265,27 @@ func dockerTarget(n *db.Node) (release.DockerTarget, error) {
 	return t, nil
 }
 
+// effectivePullProxySource picks the pull proxy that applies to the host and
+// the AAD of its password. Host-level settings win over cluster-level ones:
+// the host's Docker override, then the host default outbound proxy, then the
+// cluster Docker defaults; nil falls back to the system pull-proxy switch.
 func (d *dockerHost) effectivePullProxySource() (*PullProxy, string) {
 	if d.host.PullProxy != nil && d.host.PullProxy.Mode != "" {
 		return d.host.PullProxy, nodeProxyAAD(d.node.ID)
 	}
-	if d.defaults.PullProxy != nil && d.defaults.PullProxy.Mode != "" {
-		return d.defaults.PullProxy, clusterProxyAAD(d.clusterID)
-	}
 	if d.hostOutbound != nil && d.hostOutbound.Mode != "" {
 		return d.hostOutbound, db.NodeOutboundProxyAAD(d.node.ID)
+	}
+	if d.defaults.PullProxy != nil && d.defaults.PullProxy.Mode != "" {
+		return d.defaults.PullProxy, clusterProxyAAD(d.clusterID)
 	}
 	return nil, ""
 }
 
 // pullProxyURL resolves the effective pull proxy to a URL with credentials
 // ("" for none).
-func (s *Service) pullProxyURL(ctx context.Context, d *dockerHost, p *PullProxy) (string, []string, error) {
-	aad := d.proxyAAD
-	if p == nil || p.Mode == "" {
-		p, aad = d.effectivePullProxySource()
-	}
+func (s *Service) pullProxyURL(ctx context.Context, d *dockerHost) (string, []string, error) {
+	p, aad := d.effectivePullProxySource()
 	return resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForDockerPull, aad, "Docker 镜像拉取代理")
 }
 
@@ -400,29 +396,71 @@ chmod 0755 "$policy_path"
 `
 }
 
+// pkgProxy is the proxy host package managers use (empty URL for direct).
+type pkgProxy struct {
+	URL     string
+	NoProxy []string
+}
+
+var reAptDirectHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
+
+// aptDirectHosts returns the no-proxy entries apt can bypass: apt matches
+// exact host names only, so wildcards, domain suffixes, CIDRs and entries
+// with ports are left to the proxy.
+func aptDirectHosts(noProxy []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range noProxy {
+		h = strings.TrimSpace(h)
+		if !reAptDirectHost.MatchString(h) || seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out
+}
+
 // dockerAptProxySetup generates shell lines that configure an isolated temporary
 // apt proxy file cleaned up on exit when an HTTP/HTTPS proxy URL is provided.
-func dockerAptProxySetup(dir, pkgProxyURL string) string {
-	if pkgProxyURL == "" {
+func dockerAptProxySetup(dir string, p pkgProxy) string {
+	if p.URL == "" {
 		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Acquire::http::Proxy %s;\nAcquire::https::Proxy %s;\n", strconv.Quote(p.URL), strconv.Quote(p.URL))
+	for _, h := range aptDirectHosts(p.NoProxy) {
+		fmt.Fprintf(&b, "Acquire::http::Proxy::%s \"DIRECT\";\nAcquire::https::Proxy::%s \"DIRECT\";\n", h, h)
 	}
 	return fmt.Sprintf(`apt_proxy_conf=$(mktemp %s)
 chmod 0600 "$apt_proxy_conf"
 cat > "$apt_proxy_conf" <<'ND_APT_PROXY'
-Acquire::http::Proxy %s;
-Acquire::https::Proxy %s;
-ND_APT_PROXY
-`, sshx.Quote(dir+"/.apt-proxy.XXXXXX"), strconv.Quote(pkgProxyURL), strconv.Quote(pkgProxyURL))
+%sND_APT_PROXY
+`, sshx.Quote(dir+"/.apt-proxy.XXXXXX"), b.String())
+}
+
+// pkgProxyEnv exports the proxy environment dnf (libcurl) honours.
+func pkgProxyEnv(p pkgProxy) string {
+	if p.URL == "" {
+		return ""
+	}
+	quoted := sshx.Quote(p.URL)
+	env := fmt.Sprintf("export http_proxy=%s https_proxy=%s HTTP_PROXY=%s HTTPS_PROXY=%s\n", quoted, quoted, quoted, quoted)
+	if len(p.NoProxy) > 0 {
+		np := sshx.Quote(strings.Join(p.NoProxy, ","))
+		env += fmt.Sprintf("export no_proxy=%s NO_PROXY=%s\n", np, np)
+	}
+	return env
 }
 
 // dockerPrecheckScript refreshes package indexes and checks that installing the
 // staged packages only needs dependencies available from the host's configured
 // repositories.
-func dockerPrecheckScript(format, dir, pkgProxyURL string) string {
+func dockerPrecheckScript(format, dir string, p pkgProxy) string {
 	if format == "deb" {
 		aptArgs := ""
 		proxySetup := ""
-		if pkgProxyURL != "" {
+		if p.URL != "" {
 			aptArgs = `-c "$apt_proxy_conf" `
 			proxySetup = `apt_proxy_conf=""
 cleanup_apt_proxy() {
@@ -431,7 +469,7 @@ cleanup_apt_proxy() {
 trap cleanup_apt_proxy EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
-` + dockerAptProxySetup(dir, pkgProxyURL)
+` + dockerAptProxySetup(dir, p)
 		}
 		return fmt.Sprintf(`set -e
 cd %[1]s
@@ -440,11 +478,7 @@ sim_out=$(DEBIAN_FRONTEND=noninteractive apt-get %[3]sinstall --simulate -y --al
 printf '%%s\n' "$sim_out" | grep -E '^Inst ' | awk '{print $2}' | tr '\n' ' '
 `, sshx.Quote(dir), proxySetup, aptArgs)
 	}
-	envSetup := ""
-	if pkgProxyURL != "" {
-		quoted := sshx.Quote(pkgProxyURL)
-		envSetup = fmt.Sprintf("export http_proxy=%s https_proxy=%s HTTP_PROXY=%s HTTPS_PROXY=%s\n", quoted, quoted, quoted, quoted)
-	}
+	envSetup := pkgProxyEnv(p)
 	return fmt.Sprintf(`cd %s || exit 1
 %sdnf makecache --refresh || { echo "更新软件源索引失败：请检查主机软件源配置或网络/代理连接"; exit 1; }
 out=$(dnf install --assumeno ./*.rpm 2>&1)
@@ -457,13 +491,13 @@ fi
 
 // dockerInstallScript installs (or upgrades/downgrades) the staged packages
 // and pins their versions against routine system upgrades.
-func dockerInstallScript(format, dir, pkgProxyURL string, downgrade bool) string {
+func dockerInstallScript(format, dir string, p pkgProxy, downgrade bool) string {
 	if format == "deb" {
 		aptArgs := ""
 		proxySetup := ""
-		if pkgProxyURL != "" {
+		if p.URL != "" {
 			aptArgs = `-c "$apt_proxy_conf" `
-			proxySetup = dockerAptProxySetup(dir, pkgProxyURL) + `cleanup_install() {
+			proxySetup = dockerAptProxySetup(dir, p) + `cleanup_install() {
   if [ -n "${apt_proxy_conf:-}" ]; then rm -f -- "$apt_proxy_conf"; fi
   restore_policy
 }
@@ -482,11 +516,7 @@ echo "已安装并锁定版本：$(dpkg-query -W -f='${Package}=${Version} ' %[2
 	if downgrade {
 		verb = "downgrade"
 	}
-	envSetup := ""
-	if pkgProxyURL != "" {
-		quoted := sshx.Quote(pkgProxyURL)
-		envSetup = fmt.Sprintf("export http_proxy=%s https_proxy=%s HTTP_PROXY=%s HTTPS_PROXY=%s\n", quoted, quoted, quoted, quoted)
-	}
+	envSetup := pkgProxyEnv(p)
 	return fmt.Sprintf(`set -e
 cd %[1]s
 %[6]srpm --import %[3]s
@@ -546,16 +576,16 @@ var reVersionIn = regexp.MustCompile(`([0-9]+\.[0-9]+\.[0-9]+)`)
 
 // DockerView is the Docker state of a host.
 type DockerView struct {
-	NodeID      string            `json:"node_id"`
-	Mode        string            `json:"mode"`
-	Status      string            `json:"status"`
-	Version     string            `json:"version"`
-	ClusterID   string            `json:"cluster_id,omitempty"`
-	Repository  string            `json:"repository,omitempty"`
-	Unsupported string            `json:"unsupported_reason,omitempty"`
-	HostConfig        DockerConfigView     `json:"host_config"`
-	Effective         DockerConfigView     `json:"effective"`
-	Defaults          *DockerConfigView    `json:"cluster_defaults,omitempty"`
+	NodeID            string                `json:"node_id"`
+	Mode              string                `json:"mode"`
+	Status            string                `json:"status"`
+	Version           string                `json:"version"`
+	ClusterID         string                `json:"cluster_id,omitempty"`
+	Repository        string                `json:"repository,omitempty"`
+	Unsupported       string                `json:"unsupported_reason,omitempty"`
+	HostConfig        DockerConfigView      `json:"host_config"`
+	Effective         DockerConfigView      `json:"effective"`
+	Defaults          *DockerConfigView     `json:"cluster_defaults,omitempty"`
 	HostOutboundProxy *netx.ScopedProxyView `json:"host_outbound_proxy,omitempty"`
 	// ConfigState tells whether the effective configuration is applied:
 	// synced, pending, unknown ("" without Docker).
@@ -664,27 +694,30 @@ func filepathExt(name string) string {
 	return ""
 }
 
-func (s *Service) packageManagerProxyURL(ctx context.Context, n *db.Node) (proxyURL, proxyAddr string, err error) {
+// packageManagerProxy resolves the proxy host package managers use: the host
+// default outbound proxy, else the system proxy when its package-manager
+// switch is on.
+func (s *Service) packageManagerProxy(ctx context.Context, n *db.Node) (pkgProxy, error) {
 	if n == nil {
-		return "", "", nil
+		return pkgProxy{}, nil
 	}
 	hp := netx.ParseScopedProxyJSON(n.OutboundProxyJSON)
-	proxyURL, _, err = resolveProxyURL(ctx, s.Proxy, s.Keys, hp, netx.SettingUseForPkgManager, db.NodeOutboundProxyAAD(n.ID), "主机包管理器代理")
+	proxyURL, noProxy, err := resolveProxyURL(ctx, s.Proxy, s.Keys, hp, netx.SettingUseForPkgManager, db.NodeOutboundProxyAAD(n.ID), "主机包管理器代理")
 	if err != nil || proxyURL == "" {
-		return "", "", err
+		return pkgProxy{}, err
 	}
-	return proxyURL, netx.RedactProxyURL(proxyURL), nil
+	return pkgProxy{URL: proxyURL, NoProxy: noProxy}, nil
 }
 
 // installDockerPackages runs the dependency precheck and installs the
 // staged packages.
 func (s *Service) installDockerPackages(ctx context.Context, nc *cluster.NodeCtx, d *dockerHost, format, dir string, downgrade bool) error {
-	pkgProxyURL, pkgProxyAddr, err := s.packageManagerProxyURL(ctx, d.node)
+	pp, err := s.packageManagerProxy(ctx, d.node)
 	if err != nil {
 		return err
 	}
-	if pkgProxyAddr != "" {
-		nc.Step.Logf("包管理器依赖检查与安装将经代理 %s 执行", pkgProxyAddr)
+	if pp.URL != "" {
+		nc.Step.Logf("包管理器依赖检查与安装将经代理 %s 执行", netx.RedactProxyURL(pp.URL))
 	}
 	if format == "rpm" {
 		kr, err := s.Releases.Docker(ctx).ArmoredRPMKey()
@@ -697,11 +730,11 @@ func (s *Service) installDockerPackages(ctx context.Context, nc *cluster.NodeCtx
 	}
 	if !downgrade {
 		nc.Step.Logf("依赖预检")
-		if err := nc.Remote(ctx, "docker-precheck", dockerPrecheckScript(format, dir, pkgProxyURL)); err != nil {
+		if err := nc.Remote(ctx, "docker-precheck", dockerPrecheckScript(format, dir, pp)); err != nil {
 			return err
 		}
 	}
-	if err := nc.Remote(ctx, "docker-install", dockerInstallScript(format, dir, pkgProxyURL, downgrade)); err != nil {
+	if err := nc.Remote(ctx, "docker-install", dockerInstallScript(format, dir, pp, downgrade)); err != nil {
 		return err
 	}
 	_, _ = nc.Run(ctx, "rm -rf -- "+sshx.Quote(dir))
@@ -712,7 +745,7 @@ func (s *Service) installDockerPackages(ctx context.Context, nc *cluster.NodeCtx
 // mode) or the proxy drop-in (external mode), restarting Docker.
 func (s *Service) writeDaemonConfig(ctx context.Context, nc *cluster.NodeCtx, d *dockerHost, mode string, firstInstall bool) (string, error) {
 	eff := d.effective()
-	proxyURL, extra, err := s.pullProxyURL(ctx, d, eff.PullProxy)
+	proxyURL, extra, err := s.pullProxyURL(ctx, d)
 	if err != nil {
 		return "", err
 	}
@@ -863,7 +896,7 @@ func (s *Service) InstallDocker(ctx context.Context, actor audit.Actor, nodeID s
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := s.packageManagerProxyURL(ctx, d.node); err != nil {
+	if _, err := s.packageManagerProxy(ctx, d.node); err != nil {
 		return nil, err
 	}
 	action := "docker.install"
@@ -975,7 +1008,7 @@ func (s *Service) UpgradeDocker(ctx context.Context, actor audit.Actor, nodeID s
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := s.packageManagerProxyURL(ctx, d.node); err != nil {
+	if _, err := s.packageManagerProxy(ctx, d.node); err != nil {
 		return nil, err
 	}
 	task, err := s.Ops.Submit(ctx, ops.Spec{Action: "docker.upgrade", TargetType: "node", TargetID: nodeID, Locks: s.dockerLocks(d),
@@ -1296,9 +1329,6 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 		return nil, err
 	}
 	d.host = cfg
-	if d.host.PullProxy != nil {
-		d.proxyAAD = nodeProxyAAD(nodeID)
-	}
 	b, _ := json.Marshal(cfg)
 	if d.node.DockerMode == "absent" {
 		if err := db.UpdateNodeDocker(ctx, s.DB.Writer, nodeID, d.node.DockerMode, d.node.DockerStatus, d.node.DockerVersion, string(b), s.DB.Now()); err != nil {
@@ -1308,7 +1338,7 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 			ResourceName: d.node.Name, Summary: map[string]any{"applied": false}})
 		return nil, nil
 	}
-	if _, _, err := s.pullProxyURL(ctx, d, d.effective().PullProxy); err != nil {
+	if _, _, err := s.pullProxyURL(ctx, d); err != nil {
 		return nil, err
 	}
 	task, err := s.Ops.Submit(ctx, ops.Spec{Action: "docker.config", TargetType: "node", TargetID: nodeID, Locks: s.dockerLocks(d),
@@ -1420,11 +1450,8 @@ func (s *Service) TestPullProxy(ctx context.Context, actor audit.Actor, nodeID s
 		return nil, err
 	}
 	d.host = cfg
-	if d.host.PullProxy != nil {
-		d.proxyAAD = nodeProxyAAD(nodeID)
-	}
 	eff := d.effective()
-	proxyURL, _, err := s.pullProxyURL(ctx, d, eff.PullProxy)
+	proxyURL, _, err := s.pullProxyURL(ctx, d)
 	if err != nil {
 		return nil, err
 	}
@@ -1523,7 +1550,7 @@ func (s *Service) UpgradeClusterDocker(ctx context.Context, actor audit.Actor, c
 		if err := s.checkDockerUpgrade(d, in); err != nil {
 			return nil, err
 		}
-		if _, _, err := s.packageManagerProxyURL(ctx, d.node); err != nil {
+		if _, err := s.packageManagerProxy(ctx, d.node); err != nil {
 			return nil, err
 		}
 		targets = append(targets, it.NodeID)
@@ -1749,7 +1776,7 @@ func (s *Service) expectedDockerConfigText(ctx context.Context, d *dockerHost, m
 		return "", ""
 	}
 	eff := d.effective()
-	proxyURL, extra, err := s.pullProxyURL(ctx, d, eff.PullProxy)
+	proxyURL, extra, err := s.pullProxyURL(ctx, d)
 	if err != nil {
 		proxyURL = ""
 		extra = nil

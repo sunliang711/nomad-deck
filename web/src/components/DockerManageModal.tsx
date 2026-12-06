@@ -192,7 +192,7 @@ export function DockerDaemonConfigFields({
           </div>
           {systemPullProxyEnabled !== undefined && (
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {hostOutboundProxy?.mode && !clusterDefaults?.pull_proxy?.mode
+              {hostOutboundProxy?.mode
                 ? tr('主机默认出站代理：', 'Host default proxy: ') +
                   (hostOutboundProxy.mode === 'none'
                     ? tr('强制直连', 'Direct')
@@ -707,10 +707,10 @@ export function DockerManagePanel({
               clusterDefaults={dockerInfo.cluster_defaults}
               hostOutboundProxy={dockerInfo.host_outbound_proxy}
               inheritLabel={
-                dockerInfo.cluster_id
-                  ? tr('沿用所属集群默认模板 / 主机代理 / 系统代理', 'Inherit Cluster Defaults / Host Proxy / System Proxy')
-                  : dockerInfo.host_outbound_proxy?.mode
-                    ? tr('沿用主机默认出站代理', 'Inherit Host Default Proxy')
+                dockerInfo.host_outbound_proxy?.mode
+                  ? tr('沿用主机默认出站代理', 'Inherit Host Default Proxy')
+                  : dockerInfo.cluster_id
+                    ? tr('沿用所属集群默认模板 / 系统代理', 'Inherit Cluster Defaults / System Proxy')
                     : tr('沿用系统设置中的默认拉取代理', 'Inherit System Pull Proxy')
               }
             />

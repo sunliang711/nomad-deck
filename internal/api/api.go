@@ -325,6 +325,8 @@ func (a *API) Handler() http.Handler {
 
 				r.Post("/nodes/{id}/docker/{action}", a.dockerAction)
 				r.Put("/nodes/{id}/docker/config", a.putDockerConfig)
+				r.Get("/nodes/{id}/outbound-proxy/sync/preview", a.previewHostProxySync)
+				r.Post("/nodes/{id}/outbound-proxy/sync", a.syncHostProxy)
 				r.Post("/nodes/{id}/docker/proxy-test", a.dockerProxyTest)
 				r.Post("/nodes/{id}/docker/prune", a.pruneDocker)
 				r.Post("/clusters/{id}/docker/upgrade/plan", a.clusterDockerPlan)

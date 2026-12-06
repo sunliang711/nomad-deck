@@ -3,6 +3,7 @@ package nomad
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -70,37 +71,60 @@ func resolveProxyURL(ctx context.Context, proxyMgr *netx.Manager, keys *crypto.K
 	return u, noProxy, nil
 }
 
-func (s *Service) hostOutboundProxy(ctx context.Context, nodeID string) (*PullProxy, string) {
+// hostOutboundProxy loads the host default outbound proxy of nodeID and the
+// AAD of its password (nil when the host inherits).
+func (s *Service) hostOutboundProxy(ctx context.Context, nodeID string) (*PullProxy, string, error) {
 	if s.DB == nil || nodeID == "" {
-		return nil, ""
+		return nil, "", nil
 	}
 	n, err := db.GetNode(ctx, s.DB.Reader, nodeID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, "", nil
+	}
 	if err != nil {
-		return nil, ""
+		return nil, "", fmt.Errorf("读取主机默认出站代理：%w", err)
 	}
 	p := netx.ParseScopedProxyJSON(n.OutboundProxyJSON)
 	if p == nil {
-		return nil, ""
+		return nil, "", nil
 	}
-	return p, db.NodeOutboundProxyAAD(n.ID)
+	return p, db.NodeOutboundProxyAAD(n.ID), nil
 }
 
-func (s *Service) effectiveArtifactProxySource(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) (*PullProxy, string) {
+// effectiveArtifactProxySource picks the Artifact proxy that applies to a
+// client and the AAD of its password. Host-level settings win over the
+// cluster setting: the node's Artifact override, then the host default
+// outbound proxy, then the cluster Artifact proxy; nil falls back to the
+// system Artifact switch.
+func (s *Service) effectiveArtifactProxySource(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) (*PullProxy, string, error) {
 	mc := memberConfig(m)
 	if mc.ArtifactProxy != nil && mc.ArtifactProxy.Mode != "" {
-		return mc.ArtifactProxy, db.NodeArtifactProxyAAD(m.ID)
+		return mc.ArtifactProxy, db.NodeArtifactProxyAAD(m.ID), nil
+	}
+	return s.inheritedArtifactProxySource(ctx, cl, m)
+}
+
+// inheritedArtifactProxySource is the Artifact proxy a client inherits when
+// it has no override of its own.
+func (s *Service) inheritedArtifactProxySource(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) (*PullProxy, string, error) {
+	p, aad, err := s.hostOutboundProxy(ctx, m.NodeID)
+	if err != nil || p != nil {
+		return p, aad, err
 	}
 	if cl.Settings.ArtifactProxy != nil && cl.Settings.ArtifactProxy.Mode != "" {
-		return cl.Settings.ArtifactProxy, db.ClusterArtifactProxyAAD(cl.ID)
+		return cl.Settings.ArtifactProxy, db.ClusterArtifactProxyAAD(cl.ID), nil
 	}
-	return s.hostOutboundProxy(ctx, m.NodeID)
+	return nil, "", nil
 }
 
 func (s *Service) effectiveArtifactProxy(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, m *db.ClusterNode) (string, []string, error) {
 	if !IsClient(m.Role) {
 		return "", nil, nil
 	}
-	p, aad := s.effectiveArtifactProxySource(ctx, cl, m)
+	p, aad, err := s.effectiveArtifactProxySource(ctx, cl, m)
+	if err != nil {
+		return "", nil, err
+	}
 	proxyURL, extra, err := resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForNomadArtifact, aad, "Artifact 拉取代理")
 	if err != nil || proxyURL == "" {
 		return proxyURL, nil, err
@@ -264,11 +288,8 @@ func (s *Service) TestArtifactProxy(ctx context.Context, actor audit.Actor, clus
 	aad := db.NodeArtifactProxyAAD(m.ID)
 	old := memberConfig(m).ArtifactProxy
 	if p == nil {
-		if cl.Settings.ArtifactProxy != nil && cl.Settings.ArtifactProxy.Mode != "" {
-			p = cl.Settings.ArtifactProxy
-			aad = db.ClusterArtifactProxyAAD(cl.ID)
-		} else {
-			p, aad = s.hostOutboundProxy(ctx, m.NodeID)
+		if p, aad, err = s.inheritedArtifactProxySource(ctx, cl, m); err != nil {
+			return nil, err
 		}
 	} else {
 		if err := applyProxyPassword(&p, old, in.ArtifactProxyPassword, aad, s.Keys); err != nil {
@@ -319,9 +340,9 @@ func (s *Service) prepareArtifactProxyInput(ctx context.Context, raw *PullProxy,
 // ArtifactProxySyncPreview summarizes installed Nomad clusters that follow the
 // centralized system artifact proxy setting and would be restarted on sync.
 type ArtifactProxySyncPreview struct {
-	Count                int      `json:"count"`
-	Clusters             []string `json:"clusters"`
-	RequiresSingleConfirm bool    `json:"requires_single_confirm"`
+	Count                 int      `json:"count"`
+	Clusters              []string `json:"clusters"`
+	RequiresSingleConfirm bool     `json:"requires_single_confirm"`
 }
 
 func (s *Service) artifactSyncTargets(ctx context.Context) ([]*nomadCluster, [][]*db.ClusterNode, bool, error) {
@@ -349,7 +370,10 @@ func (s *Service) artifactSyncTargets(ctx context.Context) ([]*nomadCluster, [][
 			if m.InstallState != "installed" || !IsClient(m.Role) {
 				continue
 			}
-			src, _ := s.effectiveArtifactProxySource(ctx, cl, m)
+			src, _, err := s.effectiveArtifactProxySource(ctx, cl, m)
+			if err != nil {
+				return nil, nil, false, err
+			}
 			if src != nil && (src.Mode == "none" || src.Mode == "custom") {
 				continue
 			}
@@ -396,82 +420,104 @@ func (s *Service) SyncNomadArtifactSystemProxy(ctx context.Context, actor audit.
 	}
 	// Pre-validate every affected member's effective proxy before queuing tasks.
 	for i, cl := range cls {
-		members, err := db.ListClusterNodes(ctx, s.DB.Reader, cl.ID)
-		if err != nil {
+		if err := s.validateArtifactTargets(ctx, cl, targetGroups[i]); err != nil {
 			return nil, err
-		}
-		for _, m := range targetGroups[i] {
-			if _, _, err := s.effectiveArtifactProxy(ctx, cl, members, m); err != nil {
-				return nil, fmt.Errorf("集群 %s 节点 %s：%w", cl.Name, m.NodeName, err)
-			}
 		}
 	}
 	var taskIDs []string
 	for i, cl := range cls {
-		clusterID := cl.ID
-		targetIDs := map[string]bool{}
-		for _, m := range targetGroups[i] {
-			targetIDs[m.NodeID] = true
-		}
-		allMembers, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
+		task, err := s.submitArtifactProxyRollout(ctx, actor, cl, targetGroups[i], confirmSingle)
 		if err != nil {
 			return nil, err
 		}
-		task, err := s.Ops.Submit(ctx, ops.Spec{
-			Action:      "cluster.artifact_proxy_sync",
-			TargetType:  "cluster",
-			TargetID:    clusterID,
-			Locks:       memberLocks(clusterID, allMembers),
-			TriggeredBy: actor.Name,
-			Params:      map[string]any{"confirm_single_node": confirmSingle},
-			Run: func(ctx context.Context, t *ops.Task) error {
-				freshCl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
-				if err != nil {
-					return err
-				}
-				if err := s.requireOperable(freshCl); err != nil {
-					return err
-				}
-				freshMembers, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
-				if err != nil {
-					return err
-				}
-				gi, err := s.genInput(ctx, freshCl, freshMembers)
-				if err != nil {
-					return err
-				}
-				freshTargets := make([]*db.ClusterNode, 0, len(freshMembers))
-				for _, m := range freshMembers {
-					if targetIDs[m.NodeID] && m.InstallState == "installed" && IsClient(m.Role) {
-						freshTargets = append(freshTargets, m)
-					}
-				}
-				for _, m := range s.rollingOrder(ctx, freshCl, freshTargets) {
-					if err := func() (err error) {
-						nc, err := s.remote().Open(ctx, t, m.NodeID, "同步 Artifact 下载代理")
-						if err != nil {
-							return err
-						}
-						defer func() { nc.Done(ctx, err) }()
-						if err := s.gateFor(ctx, freshCl, m, confirmSingle, nc.Step.Logf); err != nil {
-							return err
-						}
-						return s.applyAndVerify(ctx, freshCl, nc, gi, m)
-					}(); err != nil {
-						return fmt.Errorf("滚动执行在 %s 处停止：%w", m.NodeName, err)
-					}
-				}
-				return nil
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
-		_ = s.Audit.Record(ctx, nil, audit.Event{
-			Actor: actor, Action: "cluster.artifact_proxy_sync", ResourceType: "cluster",
-			ResourceID: clusterID, ResourceName: cl.Name, OperationTaskID: task.ID,
-		})
 		taskIDs = append(taskIDs, task.ID)
 	}
 	return taskIDs, nil
+}
+
+// validateArtifactTargets resolves the effective Artifact proxy of every
+// target so configuration errors surface before any task is queued.
+func (s *Service) validateArtifactTargets(ctx context.Context, cl *nomadCluster, targets []*db.ClusterNode) error {
+	members, err := db.ListClusterNodes(ctx, s.DB.Reader, cl.ID)
+	if err != nil {
+		return err
+	}
+	for _, m := range targets {
+		if _, _, err := s.effectiveArtifactProxy(ctx, cl, members, m); err != nil {
+			return fmt.Errorf("集群 %s 节点 %s：%w", cl.Name, m.NodeName, err)
+		}
+	}
+	return nil
+}
+
+// submitArtifactProxyRollout queues a rolling re-apply of the Nomad client
+// configuration on targets so their Artifact proxy takes effect.
+func (s *Service) submitArtifactProxyRollout(ctx context.Context, actor audit.Actor, cl *nomadCluster, targets []*db.ClusterNode, confirmSingle bool) (*db.OperationTask, error) {
+	clusterID := cl.ID
+	targetIDs := map[string]bool{}
+	nodeIDs := make([]string, 0, len(targets))
+	for _, m := range targets {
+		targetIDs[m.NodeID] = true
+		nodeIDs = append(nodeIDs, m.NodeID)
+	}
+	allMembers, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	task, err := s.Ops.Submit(ctx, ops.Spec{
+		Action:      "cluster.artifact_proxy_sync",
+		TargetType:  "cluster",
+		TargetID:    clusterID,
+		Locks:       memberLocks(clusterID, allMembers),
+		TriggeredBy: actor.Name,
+		Params:      map[string]any{"confirm_single_node": confirmSingle, "node_ids": nodeIDs},
+		Run: func(ctx context.Context, t *ops.Task) error {
+			freshCl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
+			if err != nil {
+				return err
+			}
+			if err := s.requireOperable(freshCl); err != nil {
+				return err
+			}
+			freshMembers, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
+			if err != nil {
+				return err
+			}
+			gi, err := s.genInput(ctx, freshCl, freshMembers)
+			if err != nil {
+				return err
+			}
+			freshTargets := make([]*db.ClusterNode, 0, len(freshMembers))
+			for _, m := range freshMembers {
+				if targetIDs[m.NodeID] && m.InstallState == "installed" && IsClient(m.Role) {
+					freshTargets = append(freshTargets, m)
+				}
+			}
+			for _, m := range s.rollingOrder(ctx, freshCl, freshTargets) {
+				if err := func() (err error) {
+					nc, err := s.remote().Open(ctx, t, m.NodeID, "同步 Artifact 下载代理")
+					if err != nil {
+						return err
+					}
+					defer func() { nc.Done(ctx, err) }()
+					if err := s.gateFor(ctx, freshCl, m, confirmSingle, nc.Step.Logf); err != nil {
+						return err
+					}
+					return s.applyAndVerify(ctx, freshCl, nc, gi, m)
+				}(); err != nil {
+					return fmt.Errorf("滚动执行在 %s 处停止：%w", m.NodeName, err)
+				}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	_ = s.Audit.Record(ctx, nil, audit.Event{
+		Actor: actor, Action: "cluster.artifact_proxy_sync", ResourceType: "cluster",
+		ResourceID: clusterID, ResourceName: cl.Name, OperationTaskID: task.ID,
+		Summary: map[string]any{"node_ids": nodeIDs},
+	})
+	return task, nil
 }

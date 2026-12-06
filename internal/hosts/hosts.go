@@ -388,6 +388,9 @@ func (in *NodeInput) validate() error {
 
 func (s *Service) prepareOutboundProxy(raw, old *netx.ScopedProxy, pass *string, nodeID string) (string, error) {
 	p := netx.NormalizeProxyMode(raw)
+	if p != nil && p.Mode == "none" {
+		p.NoProxy = nil
+	}
 	if err := netx.ValidateProxySetting(p, "主机默认出站代理"); err != nil {
 		if msg, ok := netx.ProxyValidationMessage(err); ok {
 			return "", badRequest("%s", msg)
@@ -405,6 +408,28 @@ func (s *Service) prepareOutboundProxy(raw, old *netx.ScopedProxy, pass *string,
 		return "", err
 	}
 	return string(b), nil
+}
+
+// outboundProxySummary describes a stored host default outbound proxy for
+// audit logs without credentials: inherit, none, system, or the custom URL.
+func outboundProxySummary(raw string) string {
+	p := netx.ParseScopedProxyJSON(raw)
+	switch {
+	case p == nil:
+		return "inherit"
+	case p.Mode == "custom":
+		return "custom " + netx.RedactProxyURL(p.URL)
+	default:
+		return p.Mode
+	}
+}
+
+// orDefaultJSON maps an empty stored JSON column to "{}".
+func orDefaultJSON(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return "{}"
+	}
+	return raw
 }
 
 // CreateNode registers a host.
@@ -442,7 +467,8 @@ func (s *Service) CreateNode(ctx context.Context, actor audit.Actor, in NodeInpu
 			return err
 		}
 		return s.Audit.Record(ctx, tx, audit.Event{Actor: actor, Action: "node.create", ResourceType: "node", ResourceID: n.ID,
-			ResourceName: n.Name, Summary: map[string]any{"host": n.Host, "ssh_port": n.SSHPort, "ssh_user": n.SSHUser, "use_sudo": n.UseSudo}})
+			ResourceName: n.Name, Summary: map[string]any{"host": n.Host, "ssh_port": n.SSHPort, "ssh_user": n.SSHUser, "use_sudo": n.UseSudo,
+				"outbound_proxy": outboundProxySummary(n.OutboundProxyJSON)}})
 	})
 	if err != nil {
 		return nil, err
@@ -473,12 +499,14 @@ func (s *Service) UpdateNode(ctx context.Context, actor audit.Actor, id string, 
 		labels, _ := json.Marshal(orEmpty(in.Labels))
 		n.Name, n.Host, n.SSHPort, n.SSHUser, n.SSHKeyID, n.UseSudo = in.Name, strings.TrimSpace(in.Host), in.SSHPort, in.SSHUser, in.SSHKeyID, in.UseSudo
 		n.LabelsJSON, n.Notes = string(labels), in.Notes
+		outboundChanged := false
 		if in.OutboundProxy.Set {
 			oldProxy := netx.ParseScopedProxyJSON(n.OutboundProxyJSON)
 			outboundJSON, err := s.prepareOutboundProxy(in.OutboundProxy.Value, oldProxy, in.OutboundProxyPassword, n.ID)
 			if err != nil {
 				return err
 			}
+			outboundChanged = outboundJSON != orDefaultJSON(n.OutboundProxyJSON)
 			n.OutboundProxyJSON = outboundJSON
 		}
 		if err := db.UpdateNodeConnection(ctx, tx, n, s.DB.Now()); err != nil {
@@ -494,7 +522,8 @@ func (s *Service) UpdateNode(ctx context.Context, actor audit.Actor, id string, 
 		}
 		return s.Audit.Record(ctx, tx, audit.Event{Actor: actor, Action: "node.update", ResourceType: "node", ResourceID: id,
 			ResourceName: n.Name, Summary: map[string]any{"host": n.Host, "ssh_port": n.SSHPort, "ssh_user": n.SSHUser,
-				"use_sudo": n.UseSudo, "host_key_reset": addrChanged}})
+				"use_sudo": n.UseSudo, "host_key_reset": addrChanged,
+				"outbound_proxy": outboundProxySummary(n.OutboundProxyJSON), "outbound_proxy_changed": outboundChanged}})
 	})
 	if err != nil {
 		return nil, err

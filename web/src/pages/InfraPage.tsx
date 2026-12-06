@@ -13,6 +13,7 @@ import { resolveTabParam } from '../lib/selectionMemory';
 import type { Locale } from '../lib/locale';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
+import { useOpsDrawer } from '../lib/opsDrawer';
 import { CodeEditor } from '../components/CodeEditor';
 import { HostIdentityLink } from '../components/HostIdentityLink';
 import { HostFirewallTab } from '../components/HostFirewallTab';
@@ -87,6 +88,11 @@ export function InfraPage() {
   return <InfraRuntimePage key={nodeId} nodeId={nodeId} />;
 }
 
+function outboundProxySignature(p: any): string {
+  if (!p?.mode) return '';
+  return JSON.stringify([p.mode, p.url || '', p.username || '', Array.isArray(p.no_proxy) ? p.no_proxy : [], Boolean(p.password_set)]);
+}
+
 function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   const { isAdmin } = useAuth();
   const navigate = useNavigate();
@@ -94,6 +100,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   const { locale, isEn, tr } = useI18n();
   const toast = useToast();
   const askConfirm = useConfirm();
+  const { openTask, openTaskList } = useOpsDrawer();
 
   const topTab: InfraTab = resolveTabParam(searchParams, ['nodes', 'keys'] as const, 'nodes');
   const hostTab: InfraHostTab = resolveTabParam(searchParams, ['overview', 'preflight', 'identity', 'firewall'] as const, 'overview');
@@ -431,6 +438,46 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     }
   };
 
+  // Offers to re-apply Docker and the Nomad client on a host whose default
+  // outbound proxy changed; both restart their service to pick it up.
+  const syncHostOutboundProxy = async (node: any) => {
+    try {
+      const pv = await apiGet(`/api/v1/nodes/${node.id}/outbound-proxy/sync/preview`);
+      const parts: string[] = [];
+      if (pv?.docker) parts.push(tr('Docker 守护进程（将重启 Docker）', 'Docker daemon (restarts Docker)'));
+      if (pv?.nomad_cluster) {
+        parts.push(tr(`Nomad Client（集群 ${pv.nomad_cluster}，将重启 Nomad）`, `Nomad client (cluster ${pv.nomad_cluster}, restarts Nomad)`));
+      }
+      if (parts.length === 0) return;
+      const singleNote = pv?.requires_single_confirm
+        ? tr('该主机是单机 Nomad 集群的唯一节点，重启期间会短暂中断 API 与调度。', 'This host is the only node of a single-node Nomad cluster; API and scheduling pause briefly during restart.')
+        : '';
+      const ok = await askConfirm(
+        tr(
+          `主机「${node.name}」的默认出站代理已变更，需重新下发以下配置才会生效：${parts.join('、')}。${singleNote}是否立即同步？`,
+          `The default outbound proxy of host "${node.name}" changed. It takes effect after re-applying: ${parts.join(', ')}. ${singleNote}Apply now?`,
+        ),
+        { title: tr('同步主机出站代理', 'Apply Host Outbound Proxy'), confirmText: tr('立即同步', 'Apply Now') },
+      );
+      if (!ok) {
+        toast.info(
+          tr('出站代理已保存，Docker 与 Nomad Client 将在下次配置下发时生效', 'Outbound proxy saved; Docker and Nomad client pick it up on the next config rollout'),
+          { position: 'top-right', durationMs: 6000 },
+        );
+        return;
+      }
+      const res = await apiPost(`/api/v1/nodes/${node.id}/outbound-proxy/sync`, { confirm_single_node: Boolean(pv?.requires_single_confirm) });
+      const tasks: string[] = Array.isArray(res?.task_ids) ? res.task_ids : [];
+      if (tasks.length === 1) {
+        openTask(tasks[0], tr('同步主机出站代理', 'Apply Host Outbound Proxy'));
+      } else if (tasks.length > 1) {
+        openTaskList();
+      }
+    } catch (ex: any) {
+      toast.error(ex?.message || tr('同步主机出站代理失败', 'Failed to apply host outbound proxy'), { position: 'top-right', durationMs: 6000 });
+    }
+  };
+
   const saveNode = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormBusy(true);
@@ -441,9 +488,11 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
         .map((s) => s.trim())
         .filter(Boolean);
       const outbound_proxy =
-        nodeForm.outbound_proxy_mode === 'none' || nodeForm.outbound_proxy_mode === 'system'
+        nodeForm.outbound_proxy_mode === 'none'
+          ? { mode: 'none' }
+          : nodeForm.outbound_proxy_mode === 'system'
           ? {
-              mode: nodeForm.outbound_proxy_mode,
+              mode: 'system',
               ...(noProxyList.length > 0 ? { no_proxy: noProxyList } : {}),
             }
           : nodeForm.outbound_proxy_mode === 'custom'
@@ -468,9 +517,13 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
         nodePayload.outbound_proxy_password = nodeForm.outbound_proxy_password;
       }
       let savedNode: any = editingNode;
+      let outboundProxyChanged = false;
       if (editingNode) {
         const res = await apiPut(`/api/v1/nodes/${editingNode.id}`, nodePayload);
         savedNode = res.node || editingNode;
+        outboundProxyChanged =
+          outboundProxySignature(editingNode.outbound_proxy) !== outboundProxySignature(savedNode.outbound_proxy) ||
+          Boolean(nodePayload.outbound_proxy_password);
       } else {
         const res = await apiPost('/api/v1/nodes', nodePayload);
         savedNode = res.node;
@@ -498,6 +551,10 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       }
 
       closeNodeModal();
+
+      if (outboundProxyChanged && savedNode?.id) {
+        await syncHostOutboundProxy(savedNode);
+      }
 
       let detectedClonePeers: string[] = [];
       let detectedCloneNode: any = null;

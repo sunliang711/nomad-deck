@@ -292,13 +292,13 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, _, err := svc.pullProxyURL(ctx, &dockerHost{}, nil)
+	got, _, err := svc.pullProxyURL(ctx, &dockerHost{})
 	if err != nil || !strings.HasPrefix(got, "http://alice:") || !strings.HasSuffix(got, "@10.0.0.2:3128") {
 		t.Fatalf("expected central http proxy url, got %q err=%v", got, err)
 	}
 
 	// Explicit mode "none" overrides centralized proxy setting.
-	got, _, err = svc.pullProxyURL(ctx, &dockerHost{}, &PullProxy{Mode: "none"})
+	got, _, err = svc.pullProxyURL(ctx, &dockerHost{node: &db.Node{ID: "n0"}, host: DockerConfig{PullProxy: &PullProxy{Mode: "none"}}})
 	if err != nil || got != "" {
 		t.Fatalf("mode none should disable pull proxy even if setting enabled, got %q err=%v", got, err)
 	}
@@ -309,7 +309,7 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, _, err = svc.pullProxyURL(ctx, &dockerHost{}, nil)
+	got, _, err = svc.pullProxyURL(ctx, &dockerHost{})
 	if err != nil || got != "" {
 		t.Fatalf("expected direct when central switch false, got %q err=%v", got, err)
 	}
@@ -324,16 +324,33 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 		ID:                "n-host",
 		OutboundProxyJSON: `{"mode":"custom","url":"http://10.8.8.8:3128","username":"hu","password_encrypted":"` + hostEnc + `"}`,
 	}
-	dh := &dockerHost{node: hostNode, hostOutbound: netx.ParseScopedProxyJSON(hostNode.OutboundProxyJSON), proxyAAD: nodeProxyAAD(hostNode.ID)}
-	got, _, err = svc.pullProxyURL(ctx, dh, nil)
+	dh := &dockerHost{node: hostNode, hostOutbound: netx.ParseScopedProxyJSON(hostNode.OutboundProxyJSON)}
+	got, _, err = svc.pullProxyURL(ctx, dh)
 	if err != nil || got != "http://hu:hostpw@10.8.8.8:3128" {
 		t.Fatalf("expected pullProxyURL to inherit host outbound proxy, got %q err=%v", got, err)
 	}
+	// The host default outbound proxy wins over the cluster Docker defaults.
+	dh.clusterID = "c1"
+	dh.defaults = DockerConfig{PullProxy: &PullProxy{Mode: "system"}}
+	if got, _, err = svc.pullProxyURL(ctx, dh); err != nil || got != "http://hu:hostpw@10.8.8.8:3128" {
+		t.Fatalf("host outbound proxy should win over cluster defaults, got %q err=%v", got, err)
+	}
+	// The host's own Docker pull proxy wins over the host default outbound proxy.
+	dh.host = DockerConfig{PullProxy: &PullProxy{Mode: "none"}}
+	if got, _, err = svc.pullProxyURL(ctx, dh); err != nil || got != "" {
+		t.Fatalf("host Docker override should win over host outbound proxy, got %q err=%v", got, err)
+	}
+	// Without a host-level setting the cluster defaults apply.
+	dh.host = DockerConfig{}
+	dh.hostOutbound = nil
+	if got, _, err = svc.pullProxyURL(ctx, dh); err != nil || !strings.HasPrefix(got, "http://alice:") {
+		t.Fatalf("cluster defaults should apply without host-level settings, got %q err=%v", got, err)
+	}
 	// Package manager proxy uses host outbound proxy, or falls back to SettingUseForPkgManager
 	// (decoupled from SettingUseForDockerInstall).
-	pkgURL, pkgAddr, err := svc.packageManagerProxyURL(ctx, hostNode)
-	if err != nil || pkgURL != "http://hu:hostpw@10.8.8.8:3128" || pkgAddr != "http://10.8.8.8:3128" {
-		t.Fatalf("expected pkg manager proxy from host outbound proxy, got url=%q addr=%q err=%v", pkgURL, pkgAddr, err)
+	pp, err := svc.packageManagerProxy(ctx, hostNode)
+	if err != nil || pp.URL != "http://hu:hostpw@10.8.8.8:3128" {
+		t.Fatalf("expected pkg manager proxy from host outbound proxy, got %+v err=%v", pp, err)
 	}
 	plainNode := &db.Node{ID: "n-plain", OutboundProxyJSON: "{}"}
 	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
@@ -344,16 +361,16 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if pkgURL, _, err := svc.packageManagerProxyURL(ctx, plainNode); err != nil || pkgURL != "" {
-		t.Fatalf("SettingUseForDockerInstall must NOT enable package manager proxy, got %q err=%v", pkgURL, err)
+	if pp, err := svc.packageManagerProxy(ctx, plainNode); err != nil || pp.URL != "" {
+		t.Fatalf("SettingUseForDockerInstall must NOT enable package manager proxy, got %+v err=%v", pp, err)
 	}
 	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
 		return db.PutSettingJSON(ctx, tx, netx.SettingUseForPkgManager, true, d.NowString())
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if pkgURL, pkgAddr, err := svc.packageManagerProxyURL(ctx, plainNode); err != nil || !strings.HasPrefix(pkgURL, "http://alice:") || pkgAddr != "http://10.0.0.2:3128" {
-		t.Fatalf("SettingUseForPkgManager should enable package manager proxy, got url=%q addr=%q err=%v", pkgURL, pkgAddr, err)
+	if pp, err := svc.packageManagerProxy(ctx, plainNode); err != nil || !strings.HasPrefix(pp.URL, "http://alice:") {
+		t.Fatalf("SettingUseForPkgManager should enable package manager proxy, got %+v err=%v", pp, err)
 	}
 }
 
@@ -518,7 +535,7 @@ func TestBuildDockerPruneScript(t *testing.T) {
 
 func TestDockerInstallScriptsProxy(t *testing.T) {
 	dir := "/opt/nomad-deck/.staging/op1/docker-29.10.1"
-	proxy := "http://user:nopass@10.2.1.115:9605"
+	proxy := pkgProxy{URL: "http://user:nopass@10.2.1.115:9605", NoProxy: []string{"mirror.internal", ".corp", "10.0.0.0/8", "*.lan", "repo:8080"}}
 
 	preDeb := dockerPrecheckScript("deb", dir, proxy)
 	if !strings.Contains(preDeb, `Acquire::http::Proxy "http://user:nopass@10.2.1.115:9605";`) ||
@@ -526,6 +543,13 @@ func TestDockerInstallScriptsProxy(t *testing.T) {
 		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" install --simulate`) ||
 		!strings.Contains(preDeb, `trap cleanup_apt_proxy EXIT`) {
 		t.Fatalf("unexpected proxied deb precheck script:\n%s", preDeb)
+	}
+	// apt bypasses exact host names only.
+	if !strings.Contains(preDeb, `Acquire::http::Proxy::mirror.internal "DIRECT";`) ||
+		!strings.Contains(preDeb, `Acquire::https::Proxy::mirror.internal "DIRECT";`) ||
+		strings.Contains(preDeb, `Proxy::.corp`) || strings.Contains(preDeb, `10.0.0.0/8`) ||
+		strings.Contains(preDeb, `*.lan`) || strings.Contains(preDeb, `repo:8080`) {
+		t.Fatalf("unexpected apt DIRECT entries:\n%s", preDeb)
 	}
 	if strings.Index(preDeb, `apt-get -c "$apt_proxy_conf" update`) > strings.Index(preDeb, `apt-get -c "$apt_proxy_conf" install --simulate`) {
 		t.Fatalf("apt-get update should run before install --simulate:\n%s", preDeb)
@@ -539,7 +563,7 @@ func TestDockerInstallScriptsProxy(t *testing.T) {
 		t.Fatalf("unexpected proxied deb install script:\n%s", instDeb)
 	}
 
-	preDirect := dockerPrecheckScript("deb", dir, "")
+	preDirect := dockerPrecheckScript("deb", dir, pkgProxy{})
 	if strings.Contains(preDirect, "Acquire::http::Proxy") || strings.Contains(preDirect, "apt_proxy_conf") ||
 		!strings.Contains(preDirect, "apt-get update") {
 		t.Fatalf("direct precheck should run apt-get update without configuring apt proxy:\n%s", preDirect)
@@ -547,6 +571,7 @@ func TestDockerInstallScriptsProxy(t *testing.T) {
 
 	preRPM := dockerPrecheckScript("rpm", dir, proxy)
 	if !strings.Contains(preRPM, "export http_proxy=") || !strings.Contains(preRPM, "dnf makecache --refresh") ||
+		!strings.Contains(preRPM, "export no_proxy='mirror.internal,.corp,10.0.0.0/8,*.lan,repo:8080'") ||
 		!strings.Contains(preRPM, "dnf install --assumeno") {
 		t.Fatalf("unexpected proxied rpm precheck script:\n%s", preRPM)
 	}

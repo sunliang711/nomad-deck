@@ -26,7 +26,7 @@ const (
 // proxy drop-in for external hosts; data-root excluded).
 func (s *Service) dockerFingerprint(ctx context.Context, d *dockerHost, mode string) (string, error) {
 	eff := d.effective()
-	proxyURL, extra, err := s.pullProxyURL(ctx, d, eff.PullProxy)
+	proxyURL, extra, err := s.pullProxyURL(ctx, d)
 	if err != nil {
 		return "", err
 	}

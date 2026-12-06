@@ -3,8 +3,9 @@
 ## [Unreleased]
 
 ### Added
-- 系统下载代理拆分为「控制面出站」与「被控主机出站」两组开关，新增「主机包管理器（apt-get / dnf）」独立代理开关（仅 HTTP/HTTPS，默认关闭），与「Docker 安装 / 升级（控制面下载安装包）」彻底解耦。
-- 每台被控主机支持单独配置「主机默认出站代理」（沿用系统设置 / 强制直连 / 强制系统代理 / 自定义 HTTP(S) 代理），供主机包管理器、Docker 镜像拉取与 Nomad Artifact 下载按需继承。
+- 系统下载代理拆分为「控制面出站」与「被控主机出站」两组开关，新增「主机包管理器（apt-get / dnf）」独立代理开关（仅 HTTP/HTTPS，新安装默认关闭），与「Docker 安装 / 升级（控制面下载安装包）」彻底解耦。升级时，原先开启「Docker 安装 / 升级」代理且系统代理为 HTTP(S) 的环境自动开启该开关，被控主机装包行为保持不变；跨子网主机可在主机上设为「强制直连」。
+- 每台被控主机支持单独配置「主机默认出站代理」（沿用系统设置 / 强制直连 / 强制系统代理 / 自定义 HTTP(S) 代理），供主机包管理器、Docker 镜像拉取与 Nomad Artifact 下载继承。生效顺序为：该主机 Docker / Artifact 单独设置 → 主机默认出站代理 → 集群 Docker 默认模板 / 集群 Artifact 代理 → 系统开关；主机级设置优先于集群级设置。直连例外（no_proxy）同时用于 dnf 和 apt（apt 仅支持完整主机名）。
+- 修改主机默认出站代理后，若该主机的 Docker 或 Nomad Client 受影响，保存时提示立即重新下发（分别重启 Docker 与 Nomad Client），也可稍后随下次配置下发生效；变更写入审计日志（不含凭据）。
 - Job 确认运行支持 10秒、30秒、1分钟、2分钟、3分钟、5分钟、10分钟及自定义延迟，点击后显示倒计时并到点自动提交，等待期间可取消；配置变更、计划失效或登录过期时停止等待。
 - Nomad/Vault 集群支持手动生成节点应急凭据包：设置独立密码后，将最高权限 Token、连接材料及 Vault 当前解封分片加密写入 Server 节点，包内附 OpenSSL 解密与 CLI 使用说明；重复执行覆盖旧包，现有运维凭据与自动任务保持原样。
 - Nomad 集群提供「Client 默认配置」：CNI、raw_exec、Docker 驱动选项、驱动禁用列表、Node Pool、CPU 总算力、Client Meta、Host Volume 与 Host Network 作为集群级默认值保存，所有 Client 节点（含后续扩容加入的节点）继承，修改后滚动下发到未覆盖的节点。节点配置按组显示「继承集群默认 / 本节点已覆盖」并可一键恢复继承；Meta、Host Volume、Host Network 与集群条目合并，同名以节点为准。已有集群在升级时按现有节点配置自动生成默认值并转换为节点覆盖，节点实际生效的配置保持不变。
@@ -28,7 +29,7 @@
 - Nomad/Vault 节点应急凭据的加密密码最小长度调整为 6 个字符，前后端校验与提示保持一致。
 
 ### Fixed
-- 修复控制面开启 Docker 安装下载代理时误将其注入远端被控主机 `apt-get` / `dnf` 的问题，并为 `apt-get update` 增加 `-o APT::Update::Error-Mode=any`，确保软件源或代理不可达时立即中止并报出真实网络错误。
+- 修复控制面开启 Docker 安装下载代理时误将其注入远端被控主机 `apt-get` / `dnf` 的问题，并为 `apt-get update` 增加 `-o APT::Update::Error-Mode=any`，确保软件源或代理不可达时立即中止并报出真实网络错误。注意：主机上任一已配置的软件源无法访问时，Docker 安装 / 升级的依赖预检都会失败，需要先修复或移除该软件源。
 - 安装托管 Docker 的依赖预检前自动刷新软件源索引（Debian/Ubuntu 执行 `apt-get update`，CentOS/RHEL 等 RPM 系执行 `dnf makecache --refresh`），避免云主机镜像本地索引为空导致误报缺少依赖；Docker「镜像拉取代理 (Pull Proxy)」补充跨子网代理可达性提示。
 - 编排工作台的前置体检按节点的生效配置（集群 Client 默认配置 + 节点覆盖）判断 CNI 与 Docker 卷挂载，修复节点继承集群 CNI 时仍误报「CNI 插件未启用（bridge 网络）」的问题；CNI、raw_exec、Docker 卷挂载与 Host Volume 的修复提示改为引导至集群「Client 默认配置」，并直达集群配置页。
 - 集群自定义 HCL 不再允许设置由表单托管的 Client 配置（Meta、Node Pool、Host Volume、地址族、驱动插件等），避免其在节点配置之后加载而悄悄覆盖各节点的设置；节点自定义 HCL 设置同类配置时给出提示。

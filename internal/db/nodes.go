@@ -28,8 +28,8 @@ type Node struct {
 	DockerVersion    string
 	DockerConfigJSON string
 	// DockerAppliedHash fingerprints the daemon configuration last applied.
-	DockerAppliedHash string
-	OutboundProxyJSON string
+	DockerAppliedHash  string
+	OutboundProxyJSON  string
 	MachineID          string
 	AddressAliasesJSON string
 	TimeSync           string

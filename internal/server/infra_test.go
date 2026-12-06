@@ -251,6 +251,30 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if _, has := b["node"].(map[string]any)["outbound_proxy"]; has {
 		t.Fatalf("null outbound_proxy should clear field: %v", b["node"])
 	}
+	// Direct mode drops no_proxy entries, and the change is audited without credentials.
+	if code, b = root.do("PUT", "/api/v1/nodes/"+dkProxyID, map[string]any{
+		"name": "dk-proxy", "host": "10.0.0.22", "ssh_user": "root", "use_sudo": true,
+		"outbound_proxy": map[string]any{"mode": "none", "no_proxy": []string{"10.0.0.0/8"}},
+	}, nil); code != 200 {
+		t.Fatalf("set node outbound_proxy none: %d %v", code, b)
+	}
+	if op3 := b["node"].(map[string]any)["outbound_proxy"].(map[string]any); op3["mode"] != "none" || op3["no_proxy"] != nil {
+		t.Fatalf("none outbound_proxy must drop no_proxy: %v", op3)
+	}
+	var auditSummary string
+	e.app.DB.Reader.QueryRow(`SELECT request_summary_json FROM audit_logs WHERE action = 'node.update' AND resource_id = ?
+		ORDER BY created_at DESC, rowid DESC LIMIT 1`, dkProxyID).Scan(&auditSummary)
+	if !strings.Contains(auditSummary, `"outbound_proxy":"none"`) || !strings.Contains(auditSummary, `"outbound_proxy_changed":true`) {
+		t.Fatalf("node.update audit must record the outbound proxy change: %s", auditSummary)
+	}
+	// A host without Docker or Nomad has nothing to re-apply.
+	if code, b = root.do("GET", "/api/v1/nodes/"+dkProxyID+"/outbound-proxy/sync/preview", nil, nil); code != 200 ||
+		b["docker"] != false || b["nomad_cluster"] != nil {
+		t.Fatalf("outbound proxy sync preview: %d %v", code, b)
+	}
+	if code, b = root.do("POST", "/api/v1/nodes/"+dkProxyID+"/outbound-proxy/sync", map[string]any{}, nil); code != 200 || b["count"] != float64(0) {
+		t.Fatalf("outbound proxy sync without targets: %d %v", code, b)
+	}
 
 	code, b = root.do("POST", "/api/v1/nodes", map[string]any{"name": "dk", "host": "10.0.0.21", "ssh_user": "ops", "use_sudo": true}, nil)
 	if code != 201 {

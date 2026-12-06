@@ -43,8 +43,8 @@ export function ArtifactProxyFields({
   const inheritLabel =
     scope === 'cluster'
       ? tr('沿用系统设置（按系统「Nomad 任务拉取 Artifact」开关）', 'Inherit System Setting (Follow "Nomad Task Artifact Downloads")')
-      : hostOutboundProxy?.mode && !clusterMode
-        ? tr('沿用所属集群 / 主机默认出站代理', 'Inherit Cluster / Host Default Proxy')
+      : hostOutboundProxy?.mode
+        ? tr('沿用主机默认出站代理', 'Inherit Host Default Proxy')
         : tr('沿用所属集群设置', 'Inherit Cluster Setting');
 
   const effectiveHint = (() => {
@@ -65,6 +65,8 @@ export function ArtifactProxyFields({
           : hostOutboundProxy?.mode === 'none'
             ? tr('主机默认强制直连', 'Host Default Direct')
             : '';
+    // Host-level settings win over the cluster: host default outbound proxy,
+    // then the cluster Artifact proxy, then the system switch.
     const clusterDesc =
       clusterMode === 'custom'
         ? tr('集群自定义代理', 'Cluster Custom Proxy')
@@ -72,11 +74,13 @@ export function ArtifactProxyFields({
           ? tr('集群强制系统代理', 'Cluster System Proxy')
           : clusterMode === 'none'
             ? tr('集群强制直连', 'Cluster Direct')
-            : hostDesc || (systemEnabled ? tr('跟随系统（开启）', 'Follows System (Enabled)') : tr('跟随系统（直连）', 'Follows System (Direct)'));
+            : systemEnabled
+              ? tr('跟随系统（开启）', 'Follows System (Enabled)')
+              : tr('跟随系统（直连）', 'Follows System (Direct)');
     return (
       <span>
-        {tr('上级默认：', 'Cluster/System default: ')}
-        {clusterDesc}
+        {tr('上级默认：', 'Inherited default: ')}
+        {hostDesc || clusterDesc}
       </span>
     );
   })();

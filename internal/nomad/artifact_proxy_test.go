@@ -255,4 +255,17 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 	if err != nil || proxyURL != "http://hu:host-art-pw@10.7.7.7:3128" || !slices.Contains(noProxy, "internal.local") {
 		t.Fatalf("expected artifact proxy to inherit host outbound proxy, got %q %v err=%v", proxyURL, noProxy, err)
 	}
+
+	// The host default outbound proxy wins over the cluster Artifact proxy.
+	cl.Settings.ArtifactProxy = &PullProxy{Mode: "none"}
+	if proxyURL, _, err = svc.effectiveArtifactProxy(ctx, cl, members, members[0]); err != nil || proxyURL != "http://hu:host-art-pw@10.7.7.7:3128" {
+		t.Fatalf("host outbound proxy should win over cluster artifact proxy, got %q err=%v", proxyURL, err)
+	}
+	// Without a host-level setting the cluster Artifact proxy applies.
+	if _, err := d.Writer.Exec(`UPDATE nodes SET outbound_proxy_json = '{}' WHERE id = 'n1'`); err != nil {
+		t.Fatal(err)
+	}
+	if proxyURL, _, err = svc.effectiveArtifactProxy(ctx, cl, members, members[0]); err != nil || proxyURL != "" {
+		t.Fatalf("cluster artifact proxy none should apply without host-level settings, got %q err=%v", proxyURL, err)
+	}
 }

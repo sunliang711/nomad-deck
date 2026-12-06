@@ -103,50 +103,50 @@ func (a *API) deleteSSHKey(w http.ResponseWriter, r *http.Request) {
 // ---- Nodes ----
 
 type nodeView struct {
-	ID                 string            `json:"id"`
-	Name               string            `json:"name"`
-	Host               string            `json:"host"`
-	SSHPort            int               `json:"ssh_port"`
-	SSHUser            string            `json:"ssh_user"`
-	SSHKeyID           string            `json:"ssh_key_id"`
-	UseSudo            bool              `json:"use_sudo"`
-	SudoReady          bool              `json:"sudo_ready"`
-	SELinuxMode        string            `json:"selinux_mode"`
-	SwapEnabled        bool              `json:"swap_enabled"`
-	OSFamily           string            `json:"os_family"`
-	OSCodename         string            `json:"os_codename"`
-	PackageManager     string            `json:"package_manager"`
-	DockerMode         string            `json:"docker_mode"`
-	DockerStatus       string            `json:"docker_status"`
-	DockerVersion      string            `json:"docker_version"`
-	MachineID          string            `json:"machine_id"`
-	AddressAliases     []string          `json:"address_aliases"`
-	TimeSync           string            `json:"time_sync"`
-	ClockSkewMS        int64             `json:"clock_skew_ms"`
-	HostKeyFingerprint string            `json:"host_key_fingerprint"`
-	OSInfo             string            `json:"os_info"`
-	Arch               string            `json:"arch"`
-	CPUCores           int               `json:"cpu_cores"`
-	CPUPercent         float64           `json:"cpu_percent"`
-	MemTotalBytes      int64             `json:"mem_total_bytes"`
-	MemUsedBytes       int64             `json:"mem_used_bytes"`
-	MemPercent         float64           `json:"mem_percent"`
-	DiskMount          string            `json:"disk_mount"`
-	DiskDefaultPath    string            `json:"disk_default_path"`
-	DiskTotalBytes     int64             `json:"disk_total_bytes"`
-	DiskUsedBytes      int64             `json:"disk_used_bytes"`
-	DiskAvailBytes     int64             `json:"disk_avail_bytes"`
-	DiskPercent        float64           `json:"disk_percent"`
-	DiskMounts         []sshx.DiskMount  `json:"disk_mounts"`
-	IsControlPlaneHost bool              `json:"is_control_plane_host"`
-	ControlPlaneInDocker bool              `json:"control_plane_in_docker"`
-	Status               string            `json:"status"`
-	LastCheckedAt      any               `json:"last_checked_at"`
-	Labels             map[string]string `json:"labels"`
-	Notes              string            `json:"notes"`
-	OutboundProxy      *netx.ScopedProxyView `json:"outbound_proxy,omitempty"`
-	CreatedAt          any               `json:"created_at"`
-	UpdatedAt          any               `json:"updated_at"`
+	ID                   string                `json:"id"`
+	Name                 string                `json:"name"`
+	Host                 string                `json:"host"`
+	SSHPort              int                   `json:"ssh_port"`
+	SSHUser              string                `json:"ssh_user"`
+	SSHKeyID             string                `json:"ssh_key_id"`
+	UseSudo              bool                  `json:"use_sudo"`
+	SudoReady            bool                  `json:"sudo_ready"`
+	SELinuxMode          string                `json:"selinux_mode"`
+	SwapEnabled          bool                  `json:"swap_enabled"`
+	OSFamily             string                `json:"os_family"`
+	OSCodename           string                `json:"os_codename"`
+	PackageManager       string                `json:"package_manager"`
+	DockerMode           string                `json:"docker_mode"`
+	DockerStatus         string                `json:"docker_status"`
+	DockerVersion        string                `json:"docker_version"`
+	MachineID            string                `json:"machine_id"`
+	AddressAliases       []string              `json:"address_aliases"`
+	TimeSync             string                `json:"time_sync"`
+	ClockSkewMS          int64                 `json:"clock_skew_ms"`
+	HostKeyFingerprint   string                `json:"host_key_fingerprint"`
+	OSInfo               string                `json:"os_info"`
+	Arch                 string                `json:"arch"`
+	CPUCores             int                   `json:"cpu_cores"`
+	CPUPercent           float64               `json:"cpu_percent"`
+	MemTotalBytes        int64                 `json:"mem_total_bytes"`
+	MemUsedBytes         int64                 `json:"mem_used_bytes"`
+	MemPercent           float64               `json:"mem_percent"`
+	DiskMount            string                `json:"disk_mount"`
+	DiskDefaultPath      string                `json:"disk_default_path"`
+	DiskTotalBytes       int64                 `json:"disk_total_bytes"`
+	DiskUsedBytes        int64                 `json:"disk_used_bytes"`
+	DiskAvailBytes       int64                 `json:"disk_avail_bytes"`
+	DiskPercent          float64               `json:"disk_percent"`
+	DiskMounts           []sshx.DiskMount      `json:"disk_mounts"`
+	IsControlPlaneHost   bool                  `json:"is_control_plane_host"`
+	ControlPlaneInDocker bool                  `json:"control_plane_in_docker"`
+	Status               string                `json:"status"`
+	LastCheckedAt        any                   `json:"last_checked_at"`
+	Labels               map[string]string     `json:"labels"`
+	Notes                string                `json:"notes"`
+	OutboundProxy        *netx.ScopedProxyView `json:"outbound_proxy,omitempty"`
+	CreatedAt            any                   `json:"created_at"`
+	UpdatedAt            any                   `json:"updated_at"`
 }
 
 func (a *API) defaultDiskPath(ctx context.Context) string {
@@ -197,8 +197,8 @@ func (a *API) nodeOfWithDiskPath(n *db.Node, defaultDiskPath string) nodeView {
 		IsControlPlaneHost:   a.Hosts.IsControlPlaneHost(n),
 		ControlPlaneInDocker: a.Hosts.IsControlPlaneInDocker(),
 		Status:               n.Status, LastCheckedAt: fmtTime(n.LastCheckedAt), Notes: n.Notes,
-		OutboundProxy:        netx.ViewOfScopedProxy(netx.ParseScopedProxyJSON(n.OutboundProxyJSON)),
-		CreatedAt:            fmtTime(n.CreatedAt), UpdatedAt: fmtTime(n.UpdatedAt)}
+		OutboundProxy: netx.ViewOfScopedProxy(netx.ParseScopedProxyJSON(n.OutboundProxyJSON)),
+		CreatedAt:     fmtTime(n.CreatedAt), UpdatedAt: fmtTime(n.UpdatedAt)}
 	_ = json.Unmarshal([]byte(n.AddressAliasesJSON), &v.AddressAliases)
 	_ = json.Unmarshal([]byte(n.LabelsJSON), &v.Labels)
 	if v.AddressAliases == nil {

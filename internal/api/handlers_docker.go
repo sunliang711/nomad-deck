@@ -194,3 +194,35 @@ func (a *API) pruneDocker(w http.ResponseWriter, r *http.Request) {
 	}
 	taskResponse(w, t)
 }
+
+func (a *API) previewHostProxySync(w http.ResponseWriter, r *http.Request) {
+	if a.Nomad == nil {
+		writeJSON(w, http.StatusOK, nomad.HostProxySyncPreview{})
+		return
+	}
+	p, err := a.Nomad.PreviewHostProxySync(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (a *API) syncHostProxy(w http.ResponseWriter, r *http.Request) {
+	if a.Nomad == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"task_ids": []string{}, "count": 0})
+		return
+	}
+	var in struct {
+		ConfirmSingle bool `json:"confirm_single_node"`
+	}
+	if r.ContentLength > 0 && !decodeJSON(w, r, &in) {
+		return
+	}
+	taskIDs, err := a.Nomad.SyncHostOutboundProxy(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.ConfirmSingle)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"task_ids": taskIDs, "count": len(taskIDs)})
+}

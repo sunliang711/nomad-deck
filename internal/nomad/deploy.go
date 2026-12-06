@@ -412,9 +412,9 @@ func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.H
 	}
 	defer t.Interruptible()()
 	if hc.UseProxy {
-		step.Logf("下载网络：经系统代理 %s", hc.ProxyAddr)
+		step.Logf("下载网络：未缓存的安装包经系统代理 %s 下载，已缓存的直接使用", hc.ProxyAddr)
 	} else {
-		step.Logf("下载网络：直连（如访问 GitHub 等外网缓慢，可在「系统设置 → 下载代理」中配置代理；本任务开始后修改代理设置不影响本任务）")
+		step.Logf("下载网络：未缓存的安装包直连下载，已缓存的直接使用（如访问 GitHub 等外网缓慢，可在「系统设置 → 下载代理」中配置代理；本任务开始后修改代理设置不影响本任务）")
 	}
 	a := &artifacts{nomad: map[string]*release.Artifact{}, cni: map[string]*release.Artifact{}, docker: map[string][]*release.Artifact{},
 		dockerVersion: autoDocker(cl)}

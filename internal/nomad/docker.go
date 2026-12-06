@@ -657,7 +657,7 @@ func (s *Service) fetchDocker(ctx context.Context, step *ops.Step, hc *cluster.H
 		return nil, err
 	}
 	if hc.UseProxy {
-		step.Logf("经系统代理 %s 下载", hc.ProxyAddr)
+		step.Logf("未缓存的安装包经系统代理 %s 下载，已缓存的直接使用", hc.ProxyAddr)
 	}
 	step.Logf("Docker 仓库 %s，目标版本 %s", t, version)
 	defer step.Interruptible()()

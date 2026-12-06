@@ -383,7 +383,7 @@ func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *httpClien
 		return nil, err
 	}
 	if hc.useProxy {
-		step.Logf("经系统代理 %s 下载", hc.proxyAddr)
+		step.Logf("未缓存的安装包经系统代理 %s 下载，已缓存的直接使用", hc.proxyAddr)
 	}
 	defer step.Interruptible()()
 	arts := map[string]*release.Artifact{}

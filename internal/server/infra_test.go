@@ -110,7 +110,7 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_releases": true}, nil); code != 400 || errCode(b) != "proxy_not_configured" {
 		t.Fatalf("enabling proxy.use_for_releases without proxy must fail: %d %v", code, b)
 	}
-	for _, k := range []string{"proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_self_update"} {
+	for _, k := range []string{"proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_pkg_manager", "proxy.use_for_self_update"} {
 		if code, b := root.do("PUT", "/api/v1/settings", map[string]any{k: true}, nil); code != 400 || errCode(b) != "proxy_not_configured" {
 			t.Fatalf("enabling %s without proxy must fail: %d %v", k, code, b)
 		}
@@ -144,6 +144,9 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_nomad_artifact": true}, nil); code != 400 {
 		t.Fatalf("enabling proxy.use_for_nomad_artifact with socks5 must fail: %d %v", code, b)
 	}
+	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_pkg_manager": true}, nil); code != 400 {
+		t.Fatalf("enabling proxy.use_for_pkg_manager with socks5 must fail: %d %v", code, b)
+	}
 	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{
 		"proxy.use_for_releases":       true,
 		"proxy.use_for_nomad":          true,
@@ -160,10 +163,10 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if strings.Contains(raw, "proxy-secret") || !strings.HasPrefix(raw, "nd1:") {
 		t.Fatalf("proxy password must be encrypted: %s", raw)
 	}
-	// Omitting the password keeps it; HTTP proxy allows proxy.use_for_docker_pull and proxy.use_for_nomad_artifact.
+	// Omitting the password keeps it; HTTP proxy allows proxy.use_for_docker_pull, proxy.use_for_nomad_artifact, and proxy.use_for_pkg_manager.
 	root.do("PUT", "/api/v1/settings/proxy", map[string]any{"enabled": true, "type": "http", "host": "10.0.0.1", "port": 3128, "username": "u"}, nil)
-	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_docker_pull": true, "proxy.use_for_nomad_artifact": true}, nil); code != 200 {
-		t.Fatalf("enable proxy.use_for_docker_pull & proxy.use_for_nomad_artifact under http must succeed: %d %v", code, b)
+	if code, b := root.do("PUT", "/api/v1/settings", map[string]any{"proxy.use_for_docker_pull": true, "proxy.use_for_nomad_artifact": true, "proxy.use_for_pkg_manager": true}, nil); code != 200 {
+		t.Fatalf("enable managed-host proxy scopes under http must succeed: %d %v", code, b)
 	}
 	if code, b := root.do("POST", "/api/v1/settings/proxy/sync-docker", map[string]any{}, nil); code != 200 {
 		t.Fatalf("sync-docker: %d %v", code, b)
@@ -188,7 +191,7 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	}
 	_, stRes := root.do("GET", "/api/v1/settings", nil, nil)
 	st := stRes["settings"].(map[string]any)
-	for _, k := range []string{"proxy.use_for_releases", "proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_self_update"} {
+	for _, k := range []string{"proxy.use_for_releases", "proxy.use_for_nomad", "proxy.use_for_vault", "proxy.use_for_docker_install", "proxy.use_for_docker_pull", "proxy.use_for_nomad_artifact", "proxy.use_for_pkg_manager", "proxy.use_for_self_update"} {
 		if st[k] != false {
 			t.Fatalf("disabling proxy must clear %s: %v", k, st)
 		}
@@ -207,6 +210,48 @@ func TestSettingsAndProxyAPI(t *testing.T) {
 	if code, b := root.do("GET", "/api/v1/releases/docker?node_id=missing", nil, nil); code != 404 {
 		t.Fatalf("unknown node: %d %v", code, b)
 	}
+	// Host outbound proxy: create with custom encrypted proxy, preserve on omitted update, clear on null.
+	code, b = root.do("POST", "/api/v1/nodes", map[string]any{
+		"name":                    "dk-proxy",
+		"host":                    "10.0.0.22",
+		"ssh_user":                "root",
+		"use_sudo":                true,
+		"outbound_proxy":          map[string]any{"mode": "custom", "url": "http://10.9.0.1:3128", "username": "u1", "no_proxy": []string{"10.0.0.0/8"}},
+		"outbound_proxy_password": "host-proxy-secret",
+	}, nil)
+	if code != 201 {
+		t.Fatalf("create node with outbound proxy: %d %v", code, b)
+	}
+	dkProxyNode := b["node"].(map[string]any)
+	dkProxyID := dkProxyNode["id"].(string)
+	op := dkProxyNode["outbound_proxy"].(map[string]any)
+	if op["mode"] != "custom" || op["password_set"] != true || op["password_encrypted"] != nil {
+		t.Fatalf("unexpected outbound_proxy view: %v", op)
+	}
+	var rawOutbound string
+	e.app.DB.Reader.QueryRow(`SELECT outbound_proxy_json FROM nodes WHERE id = ?`, dkProxyID).Scan(&rawOutbound)
+	if strings.Contains(rawOutbound, "host-proxy-secret") || !strings.Contains(rawOutbound, "nd1:") {
+		t.Fatalf("outbound proxy password must be encrypted: %s", rawOutbound)
+	}
+	// Updating connection notes without outbound_proxy preserves existing outbound_proxy.
+	if code, b = root.do("PUT", "/api/v1/nodes/"+dkProxyID, map[string]any{
+		"name": "dk-proxy", "host": "10.0.0.22", "ssh_user": "root", "use_sudo": true, "notes": "kept",
+	}, nil); code != 200 {
+		t.Fatalf("partial node update: %d %v", code, b)
+	}
+	if op2, ok := b["node"].(map[string]any)["outbound_proxy"].(map[string]any); !ok || op2["mode"] != "custom" || op2["password_set"] != true {
+		t.Fatalf("omitting outbound_proxy must preserve existing setting: %v", b)
+	}
+	// Explicit null clears outbound_proxy back to inherit.
+	if code, b = root.do("PUT", "/api/v1/nodes/"+dkProxyID, map[string]any{
+		"name": "dk-proxy", "host": "10.0.0.22", "ssh_user": "root", "use_sudo": true, "outbound_proxy": nil,
+	}, nil); code != 200 {
+		t.Fatalf("clear node outbound_proxy: %d %v", code, b)
+	}
+	if _, has := b["node"].(map[string]any)["outbound_proxy"]; has {
+		t.Fatalf("null outbound_proxy should clear field: %v", b["node"])
+	}
+
 	code, b = root.do("POST", "/api/v1/nodes", map[string]any{"name": "dk", "host": "10.0.0.21", "ssh_user": "ops", "use_sudo": true}, nil)
 	if code != 201 {
 		t.Fatalf("create node: %d %v", code, b)

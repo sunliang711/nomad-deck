@@ -29,6 +29,7 @@ const (
 	SettingUseForDockerInstall = "proxy.use_for_docker_install"
 	SettingUseForDockerPull    = "proxy.use_for_docker_pull"
 	SettingUseForNomadArtifact = "proxy.use_for_nomad_artifact"
+	SettingUseForPkgManager    = "proxy.use_for_pkg_manager"
 	SettingUseForSelfUpdate    = "proxy.use_for_self_update"
 	SettingUseForReleases      = "proxy.use_for_releases" // legacy alias
 )

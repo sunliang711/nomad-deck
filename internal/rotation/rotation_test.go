@@ -39,9 +39,13 @@ func seedAllEncrypted(t *testing.T, d *db.DB, keys *crypto.Keyring, snapPath str
 			[]any{enc("pw", db.SettingAAD("proxy.password")), now, enc(`[{"id":"t1"}]`, db.SettingAAD("backup.targets")), now}},
 		{`INSERT INTO ssh_keys (id, name, algorithm, public_key, private_key_encrypted, fingerprint, is_default, created_at, updated_at)
 			VALUES ('k1', 'k', 'ed25519', 'p', ?, 'fp', 1, ?, ?)`, []any{enc("ssh-private", db.SSHKeyAAD("k1")), now, now}},
-		{`INSERT INTO nodes (id, name, host, ssh_user, ssh_key_id, docker_config_json, created_at, updated_at)
-			VALUES ('n1', 'n', '10.0.0.1', 'root', 'k1', ?, ?, ?)`,
-			[]any{`{"pull_proxy":{"url":"http://p:3128","password_encrypted":"` + enc("node-proxy", db.NodePullProxyAAD("n1")) + `"}}`, now, now}},
+		{`INSERT INTO nodes (id, name, host, ssh_user, ssh_key_id, docker_config_json, outbound_proxy_json, created_at, updated_at)
+			VALUES ('n1', 'n', '10.0.0.1', 'root', 'k1', ?, ?, ?, ?)`,
+			[]any{
+				`{"pull_proxy":{"url":"http://p:3128","password_encrypted":"` + enc("node-proxy", db.NodePullProxyAAD("n1")) + `"}}`,
+				`{"mode":"custom","url":"http://p:3128","username":"u","password_encrypted":"` + enc("node-outbound-proxy", db.NodeOutboundProxyAAD("n1")) + `"}`,
+				now, now,
+			}},
 		{`INSERT INTO clusters (id, name, type, mode, ca_key_encrypted, client_key_encrypted, gossip_key_encrypted, gossip_key_pending_encrypted,
 			admin_token_encrypted, config_json, created_at, updated_at) VALUES ('c1', 'c', 'vault', 'single', ?, ?, ?, ?, ?, ?, ?, ?)`,
 			[]any{enc("ca", db.ClusterCAKeyAAD("c1")), enc("client", db.ClusterClientKeyAAD("c1")), enc("gossip", db.ClusterGossipKeyAAD("c1")),

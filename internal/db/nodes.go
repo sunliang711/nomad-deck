@@ -28,7 +28,8 @@ type Node struct {
 	DockerVersion    string
 	DockerConfigJSON string
 	// DockerAppliedHash fingerprints the daemon configuration last applied.
-	DockerAppliedHash  string
+	DockerAppliedHash string
+	OutboundProxyJSON string
 	MachineID          string
 	AddressAliasesJSON string
 	TimeSync           string
@@ -61,7 +62,7 @@ const nodeCols = `id, name, host, ssh_port, ssh_user, ssh_key_id, use_sudo, sudo
 	COALESCE(machine_id, ''), address_aliases_json, time_sync, clock_skew_ms, host_key_fingerprint, os_info, arch,
 	cpu_cores, cpu_percent, mem_total_bytes, mem_used_bytes, mem_percent,
 	disk_mount, disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_percent, disk_mounts_json,
-	probe_json, status, COALESCE(last_checked_at, ''), labels_json, notes, created_at, updated_at, docker_applied_hash`
+	probe_json, status, COALESCE(last_checked_at, ''), labels_json, notes, created_at, updated_at, docker_applied_hash, outbound_proxy_json`
 
 func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 	var n Node
@@ -72,7 +73,7 @@ func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 		&n.MachineID, &n.AddressAliasesJSON, &n.TimeSync, &n.ClockSkewMS, &n.HostKeyFingerprint, &n.OSInfo, &n.Arch,
 		&n.CPUCores, &n.CPUPercent, &n.MemTotalBytes, &n.MemUsedBytes, &n.MemPercent,
 		&n.DiskMount, &n.DiskTotalBytes, &n.DiskUsedBytes, &n.DiskAvailBytes, &n.DiskPercent, &n.DiskMountsJSON,
-		&n.ProbeJSON, &n.Status, &checked, &n.LabelsJSON, &n.Notes, &created, &updated, &n.DockerAppliedHash)
+		&n.ProbeJSON, &n.Status, &checked, &n.LabelsJSON, &n.Notes, &created, &updated, &n.DockerAppliedHash, &n.OutboundProxyJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -88,8 +89,8 @@ func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 func InsertNode(ctx context.Context, q Querier, n *Node) error {
 	now := FormatTime(n.CreatedAt)
 	_, err := q.ExecContext(ctx, `INSERT INTO nodes(id, name, host, ssh_port, ssh_user, ssh_key_id, use_sudo,
-		labels_json, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Name, n.Host, n.SSHPort, n.SSHUser, n.SSHKeyID, boolInt(n.UseSudo), orDefault(n.LabelsJSON, "{}"), n.Notes, now, now)
+		labels_json, notes, outbound_proxy_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Name, n.Host, n.SSHPort, n.SSHUser, n.SSHKeyID, boolInt(n.UseSudo), orDefault(n.LabelsJSON, "{}"), n.Notes, orDefault(n.OutboundProxyJSON, "{}"), now, now)
 	return mapUnique(err)
 }
 
@@ -142,9 +143,9 @@ func ListNodes(ctx context.Context, q Querier) ([]*Node, error) {
 // UpdateNodeConnection updates editable connection fields.
 func UpdateNodeConnection(ctx context.Context, q Querier, n *Node, now time.Time) error {
 	res, err := q.ExecContext(ctx, `UPDATE nodes SET name = ?, host = ?, ssh_port = ?, ssh_user = ?, ssh_key_id = ?,
-		use_sudo = ?, labels_json = ?, notes = ?, updated_at = ? WHERE id = ?`,
+		use_sudo = ?, labels_json = ?, notes = ?, outbound_proxy_json = ?, updated_at = ? WHERE id = ?`,
 		n.Name, n.Host, n.SSHPort, n.SSHUser, n.SSHKeyID, boolInt(n.UseSudo), orDefault(n.LabelsJSON, "{}"), n.Notes,
-		FormatTime(now), n.ID)
+		orDefault(n.OutboundProxyJSON, "{}"), FormatTime(now), n.ID)
 	if err != nil {
 		return mapUnique(err)
 	}

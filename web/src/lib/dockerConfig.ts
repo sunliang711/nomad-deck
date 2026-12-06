@@ -247,6 +247,7 @@ export function buildDaemonJSONPreview(
     effectiveDataRoot?: string;
     includeDataRoot?: boolean;
     systemPullProxyEnabled?: boolean;
+    hostOutboundProxy?: any;
   },
 ): { json: string; parseError: ExtraDaemonJSONError | null } {
   const defaults = opts?.clusterDefaults || {};
@@ -302,13 +303,18 @@ export function buildDaemonJSONPreview(
     merged['data-root'] = dataRoot;
   }
 
-  const effectiveProxyMode = draft.pull_proxy_mode || defaults.pull_proxy?.mode || '';
+  const hostOutbound = opts?.hostOutboundProxy || null;
+  const effectiveProxyMode = draft.pull_proxy_mode || defaults.pull_proxy?.mode || hostOutbound?.mode || '';
   const noProxyEntries = new Set<string>(['localhost', '127.0.0.1', '::1']);
   const extraNoProxy = draft.pull_proxy_mode
     ? splitCSV(draft.pull_proxy_no_proxy)
-    : Array.isArray(defaults.pull_proxy?.no_proxy)
-      ? defaults.pull_proxy.no_proxy
-      : [];
+    : defaults.pull_proxy?.mode
+      ? Array.isArray(defaults.pull_proxy?.no_proxy)
+        ? defaults.pull_proxy.no_proxy
+        : []
+      : Array.isArray(hostOutbound?.no_proxy)
+        ? hostOutbound.no_proxy
+        : [];
   for (const item of extraNoProxy) noProxyEntries.add(item);
 
   let proxyPreview = '';
@@ -319,14 +325,20 @@ export function buildDaemonJSONPreview(
         draft.pull_proxy_username.trim(),
         Boolean(draft.pull_proxy_password || draft.pull_proxy_password_set),
       );
-    } else if (defaults.pull_proxy?.url) {
+    } else if (defaults.pull_proxy?.mode === 'custom' && defaults.pull_proxy?.url) {
       proxyPreview = maskCustomProxyPreview(
         defaults.pull_proxy.url,
         defaults.pull_proxy.username || '',
         Boolean(defaults.pull_proxy.password_set),
       );
+    } else if (hostOutbound?.mode === 'custom' && hostOutbound?.url) {
+      proxyPreview = maskCustomProxyPreview(
+        hostOutbound.url,
+        hostOutbound.username || '',
+        Boolean(hostOutbound.password_set),
+      );
     }
-  } else if (effectiveProxyMode !== 'none' && opts?.systemPullProxyEnabled) {
+  } else if (effectiveProxyMode === 'system' || (effectiveProxyMode !== 'none' && opts?.systemPullProxyEnabled)) {
     proxyPreview = '<system-proxy>';
   }
 

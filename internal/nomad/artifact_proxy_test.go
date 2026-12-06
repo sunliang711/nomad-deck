@@ -227,4 +227,32 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 	if p, _, err := svc.effectiveArtifactProxy(ctx, cl, members, srv); err != nil || p != "" {
 		t.Fatalf("pure server must ignore artifact proxy, got %q err=%v", p, err)
 	}
+
+	// Host default outbound proxy is inherited when cluster & member artifact_proxy are unset.
+	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
+		return pm.Save(ctx, tx, &netx.ProxyConfig{Type: "http", Host: "10.2.1.115", Port: 9605}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cl.Settings.ArtifactProxy = nil
+	if err := svc.saveSettings(ctx, cl); err != nil {
+		t.Fatal(err)
+	}
+	mc.ArtifactProxy = nil
+	setMemberConfig(members[0], mc)
+	if err := db.UpdateClusterNodeInstall(ctx, d.Writer, members[0], d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	hostEnc, err := keys.EncryptString("host-art-pw", db.NodeOutboundProxyAAD("n1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer.Exec(`UPDATE nodes SET outbound_proxy_json = ? WHERE id = 'n1'`,
+		`{"mode":"custom","url":"http://10.7.7.7:3128","username":"hu","password_encrypted":"`+hostEnc+`","no_proxy":["internal.local"]}`); err != nil {
+		t.Fatal(err)
+	}
+	proxyURL, noProxy, err = svc.effectiveArtifactProxy(ctx, cl, members, members[0])
+	if err != nil || proxyURL != "http://hu:host-art-pw@10.7.7.7:3128" || !slices.Contains(noProxy, "internal.local") {
+		t.Fatalf("expected artifact proxy to inherit host outbound proxy, got %q %v err=%v", proxyURL, noProxy, err)
+	}
 }

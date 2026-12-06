@@ -132,5 +132,20 @@ describe('dockerConfig helpers', () => {
     assert.equal(parsed['fixed-cidr-v6'], 'fd01::/80');
     assert.equal(parsed['max-concurrent-downloads'], 6);
     assert.equal(parsed.proxies['http-proxy'], 'http://alice:***@10.0.0.5:3128');
+
+    const hostInherited = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
+      systemPullProxyEnabled: true,
+      hostOutboundProxy: { mode: 'none' },
+    });
+    assert.equal(JSON.parse(hostInherited.json).proxies, undefined);
+
+    const hostCustom = buildDaemonJSONPreview(emptyDockerConfigDraft(), {
+      hostOutboundProxy: { mode: 'custom', url: 'http://10.7.0.1:3128', no_proxy: ['10.7.0.0/16'] },
+    });
+    assert.deepEqual(JSON.parse(hostCustom.json).proxies, {
+      'http-proxy': 'http://10.7.0.1:3128',
+      'https-proxy': 'http://10.7.0.1:3128',
+      'no-proxy': '10.7.0.0/16,127.0.0.1,::1,localhost',
+    });
   });
 });

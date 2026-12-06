@@ -43,123 +43,49 @@ func init() {
 	)
 }
 
+func wrapProxyErr(err error) error {
+	if msg, ok := netx.ProxyValidationMessage(err); ok {
+		return badRequest("%s", msg)
+	}
+	return err
+}
+
 func normalizeProxyMode(p *PullProxy) *PullProxy {
-	if p == nil {
-		return nil
-	}
-	mode := strings.TrimSpace(p.Mode)
-	if mode == "" || mode == "inherit" {
-		return nil
-	}
-	cp := *p
-	cp.Mode = mode
-	cp.URL = strings.TrimSpace(cp.URL)
-	cp.Username = strings.TrimSpace(cp.Username)
-	return &cp
+	return netx.NormalizeProxyMode(p)
 }
 
 func validateProxySetting(p *PullProxy, label string) error {
-	if p == nil {
-		return nil
-	}
-	switch p.Mode {
-	case "none", "system":
-	case "custom":
-		u, err := url.Parse(p.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" && u.Path != "/" {
-			return badRequest("%s地址需为 http(s)://主机:端口，认证信息单独填写", label)
-		}
-	default:
-		return badRequest("%s模式需为 none、system 或 custom", label)
-	}
-	for _, h := range p.NoProxy {
-		if !reNoProxy.MatchString(h) {
-			return badRequest("no-proxy 条目 %q 不合法", h)
-		}
-	}
-	return nil
+	return wrapProxyErr(netx.ValidateProxySetting(p, label))
 }
 
 func applyProxyPassword(p **PullProxy, old *PullProxy, pass *string, aad string, keys *crypto.Keyring) error {
-	if *p == nil || (*p).Mode != "custom" {
-		if *p != nil {
-			(*p).PasswordEncrypted = ""
-			(*p).Username = ""
-		}
-		return nil
-	}
-	(*p).PasswordEncrypted = ""
-	if (*p).Username == "" {
-		return nil
-	}
-	if pass != nil {
-		if *pass != "" {
-			enc, err := keys.EncryptString(*pass, aad)
-			if err != nil {
-				return err
-			}
-			(*p).PasswordEncrypted = enc
-		}
-		return nil
-	}
-	if old != nil && old.Mode == "custom" {
-		(*p).PasswordEncrypted = old.PasswordEncrypted
-	}
-	return nil
+	return netx.ApplyProxyPassword(p, old, pass, aad, keys)
 }
 
 func resolveProxyURL(ctx context.Context, proxyMgr *netx.Manager, keys *crypto.Keyring, p *PullProxy, settingKey, aad, label string) (string, []string, error) {
-	mode := ""
-	var noProxy []string
-	if p != nil {
-		mode = p.Mode
-		noProxy = p.NoProxy
-	}
-	if mode == "none" {
-		return "", nil, nil
-	}
-	if mode == "" {
-		if proxyMgr == nil || !proxyMgr.UseByDefault(ctx, settingKey) {
-			return "", nil, nil
-		}
-		mode = "system"
-	}
-	if mode == "system" {
-		if proxyMgr == nil {
-			return "", nil, badRequest("%s选择了沿用系统代理，但尚未配置系统代理", label)
-		}
-		cfg, pass, err := proxyMgr.Load(ctx)
-		if err != nil {
-			return "", nil, err
-		}
-		if cfg == nil || cfg.Host == "" {
-			return "", nil, badRequest("%s选择了沿用系统代理，但尚未配置系统代理", label)
-		}
-		if cfg.Type == "socks5" {
-			return "", nil, badRequest("系统代理为 SOCKS5，%s需要 HTTP(S) 代理", label)
-		}
-		merged := make([]string, 0, len(cfg.NoProxy)+len(noProxy))
-		merged = append(merged, cfg.NoProxy...)
-		merged = append(merged, noProxy...)
-		return cfg.URL(pass).String(), merged, nil
-	}
-	u, err := url.Parse(p.URL)
+	u, noProxy, err := netx.ResolveScopedProxyURL(ctx, proxyMgr, keys, p, settingKey, aad, label)
 	if err != nil {
-		return "", nil, err
+		return "", nil, wrapProxyErr(err)
 	}
-	if p.Username != "" {
-		pass := ""
-		if p.PasswordEncrypted != "" {
-			if pass, err = keys.DecryptString(p.PasswordEncrypted, aad); err != nil {
-				return "", nil, err
-			}
-		}
-		u.User = url.UserPassword(p.Username, pass)
-	}
-	return strings.TrimRight(u.String(), "/"), p.NoProxy, nil
+	return u, noProxy, nil
 }
 
-func (s *Service) effectiveArtifactProxySource(cl *nomadCluster, m *db.ClusterNode) (*PullProxy, string) {
+func (s *Service) hostOutboundProxy(ctx context.Context, nodeID string) (*PullProxy, string) {
+	if s.DB == nil || nodeID == "" {
+		return nil, ""
+	}
+	n, err := db.GetNode(ctx, s.DB.Reader, nodeID)
+	if err != nil {
+		return nil, ""
+	}
+	p := netx.ParseScopedProxyJSON(n.OutboundProxyJSON)
+	if p == nil {
+		return nil, ""
+	}
+	return p, db.NodeOutboundProxyAAD(n.ID)
+}
+
+func (s *Service) effectiveArtifactProxySource(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) (*PullProxy, string) {
 	mc := memberConfig(m)
 	if mc.ArtifactProxy != nil && mc.ArtifactProxy.Mode != "" {
 		return mc.ArtifactProxy, db.NodeArtifactProxyAAD(m.ID)
@@ -167,14 +93,14 @@ func (s *Service) effectiveArtifactProxySource(cl *nomadCluster, m *db.ClusterNo
 	if cl.Settings.ArtifactProxy != nil && cl.Settings.ArtifactProxy.Mode != "" {
 		return cl.Settings.ArtifactProxy, db.ClusterArtifactProxyAAD(cl.ID)
 	}
-	return nil, ""
+	return s.hostOutboundProxy(ctx, m.NodeID)
 }
 
 func (s *Service) effectiveArtifactProxy(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, m *db.ClusterNode) (string, []string, error) {
 	if !IsClient(m.Role) {
 		return "", nil, nil
 	}
-	p, aad := s.effectiveArtifactProxySource(cl, m)
+	p, aad := s.effectiveArtifactProxySource(ctx, cl, m)
 	proxyURL, extra, err := resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForNomadArtifact, aad, "Artifact 拉取代理")
 	if err != nil || proxyURL == "" {
 		return proxyURL, nil, err
@@ -338,8 +264,12 @@ func (s *Service) TestArtifactProxy(ctx context.Context, actor audit.Actor, clus
 	aad := db.NodeArtifactProxyAAD(m.ID)
 	old := memberConfig(m).ArtifactProxy
 	if p == nil {
-		p = cl.Settings.ArtifactProxy
-		aad = db.ClusterArtifactProxyAAD(cl.ID)
+		if cl.Settings.ArtifactProxy != nil && cl.Settings.ArtifactProxy.Mode != "" {
+			p = cl.Settings.ArtifactProxy
+			aad = db.ClusterArtifactProxyAAD(cl.ID)
+		} else {
+			p, aad = s.hostOutboundProxy(ctx, m.NodeID)
+		}
 	} else {
 		if err := applyProxyPassword(&p, old, in.ArtifactProxyPassword, aad, s.Keys); err != nil {
 			return nil, err
@@ -419,7 +349,7 @@ func (s *Service) artifactSyncTargets(ctx context.Context) ([]*nomadCluster, [][
 			if m.InstallState != "installed" || !IsClient(m.Role) {
 				continue
 			}
-			src, _ := s.effectiveArtifactProxySource(cl, m)
+			src, _ := s.effectiveArtifactProxySource(ctx, cl, m)
 			if src != nil && (src.Mode == "none" || src.Mode == "custom") {
 				continue
 			}

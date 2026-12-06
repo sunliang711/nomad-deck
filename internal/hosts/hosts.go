@@ -22,6 +22,7 @@ import (
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/netx"
 	"nomad-deck/internal/release"
 	"nomad-deck/internal/sshx"
 )
@@ -347,14 +348,16 @@ func (s *Service) DeleteKey(ctx context.Context, actor audit.Actor, id string) e
 
 // NodeInput is the editable part of a host.
 type NodeInput struct {
-	Name     string            `json:"name"`
-	Host     string            `json:"host"`
-	SSHPort  int               `json:"ssh_port"`
-	SSHUser  string            `json:"ssh_user"`
-	SSHKeyID string            `json:"ssh_key_id"`
-	UseSudo  bool              `json:"use_sudo"`
-	Labels   map[string]string `json:"labels"`
-	Notes    string            `json:"notes"`
+	Name                  string            `json:"name"`
+	Host                  string            `json:"host"`
+	SSHPort               int               `json:"ssh_port"`
+	SSHUser               string            `json:"ssh_user"`
+	SSHKeyID              string            `json:"ssh_key_id"`
+	UseSudo               bool              `json:"use_sudo"`
+	Labels                map[string]string `json:"labels"`
+	Notes                 string            `json:"notes"`
+	OutboundProxy         netx.ProxyPatch   `json:"outbound_proxy"`
+	OutboundProxyPassword *string           `json:"outbound_proxy_password"`
 }
 
 func (in *NodeInput) validate() error {
@@ -383,15 +386,45 @@ func (in *NodeInput) validate() error {
 	return nil
 }
 
+func (s *Service) prepareOutboundProxy(raw, old *netx.ScopedProxy, pass *string, nodeID string) (string, error) {
+	p := netx.NormalizeProxyMode(raw)
+	if err := netx.ValidateProxySetting(p, "主机默认出站代理"); err != nil {
+		if msg, ok := netx.ProxyValidationMessage(err); ok {
+			return "", badRequest("%s", msg)
+		}
+		return "", err
+	}
+	if err := netx.ApplyProxyPassword(&p, old, pass, db.NodeOutboundProxyAAD(nodeID), s.Keys); err != nil {
+		return "", err
+	}
+	if p == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 // CreateNode registers a host.
 func (s *Service) CreateNode(ctx context.Context, actor audit.Actor, in NodeInput) (*db.Node, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
+	nodeID := db.NewID()
+	outboundJSON := "{}"
+	if in.OutboundProxy.Set {
+		var err error
+		if outboundJSON, err = s.prepareOutboundProxy(in.OutboundProxy.Value, nil, in.OutboundProxyPassword, nodeID); err != nil {
+			return nil, err
+		}
+	}
 	labels, _ := json.Marshal(orEmpty(in.Labels))
 	now := s.DB.Now()
-	n := &db.Node{ID: db.NewID(), Name: in.Name, Host: strings.TrimSpace(in.Host), SSHPort: in.SSHPort, SSHUser: in.SSHUser,
-		SSHKeyID: in.SSHKeyID, UseSudo: in.UseSudo, LabelsJSON: string(labels), Notes: in.Notes, CreatedAt: now, UpdatedAt: now}
+	n := &db.Node{ID: nodeID, Name: in.Name, Host: strings.TrimSpace(in.Host), SSHPort: in.SSHPort, SSHUser: in.SSHUser,
+		SSHKeyID: in.SSHKeyID, UseSudo: in.UseSudo, LabelsJSON: string(labels), Notes: in.Notes,
+		OutboundProxyJSON: outboundJSON, CreatedAt: now, UpdatedAt: now}
 	err := s.DB.WithTx(ctx, func(tx *sql.Tx) error {
 		if n.SSHKeyID == "" {
 			k, err := db.GetDefaultSSHKey(ctx, tx)
@@ -440,6 +473,14 @@ func (s *Service) UpdateNode(ctx context.Context, actor audit.Actor, id string, 
 		labels, _ := json.Marshal(orEmpty(in.Labels))
 		n.Name, n.Host, n.SSHPort, n.SSHUser, n.SSHKeyID, n.UseSudo = in.Name, strings.TrimSpace(in.Host), in.SSHPort, in.SSHUser, in.SSHKeyID, in.UseSudo
 		n.LabelsJSON, n.Notes = string(labels), in.Notes
+		if in.OutboundProxy.Set {
+			oldProxy := netx.ParseScopedProxyJSON(n.OutboundProxyJSON)
+			outboundJSON, err := s.prepareOutboundProxy(in.OutboundProxy.Value, oldProxy, in.OutboundProxyPassword, n.ID)
+			if err != nil {
+				return err
+			}
+			n.OutboundProxyJSON = outboundJSON
+		}
 		if err := db.UpdateNodeConnection(ctx, tx, n, s.DB.Now()); err != nil {
 			if errors.Is(err, db.ErrUnique) {
 				return conflict("name_taken", "主机名称已存在")

@@ -49,6 +49,9 @@ func SettingAAD(key string) string { return "system_settings:" + key }
 // NodePullProxyAAD binds a host's Docker pull proxy password.
 func NodePullProxyAAD(nodeID string) string { return "nodes.docker_config_json.pull_proxy:" + nodeID }
 
+// NodeOutboundProxyAAD binds a host's default outbound proxy password.
+func NodeOutboundProxyAAD(nodeID string) string { return "nodes.outbound_proxy_json:" + nodeID }
+
 // ClusterPullProxyAAD binds a cluster's default Docker pull proxy password.
 func ClusterPullProxyAAD(clusterID string) string {
 	return "clusters.config_json.docker_defaults.pull_proxy:" + clusterID
@@ -83,6 +86,8 @@ var SecretColumns = []SecretColumn{
 		JSONPath: []string{"artifact_proxy", "password_encrypted"}, AAD: byID(NodeArtifactProxyAAD)},
 	{Field: "nodes.docker_config_json.pull_proxy.password_encrypted", Table: "nodes", Column: "docker_config_json",
 		JSONPath: []string{"pull_proxy", "password_encrypted"}, AAD: byID(NodePullProxyAAD)},
+	{Field: "nodes.outbound_proxy_json.password_encrypted", Table: "nodes", Column: "outbound_proxy_json",
+		JSONPath: []string{"password_encrypted"}, AAD: byID(NodeOutboundProxyAAD)},
 	{Field: "vault_secrets_custody.bootstrap_root_token_encrypted", Table: "vault_secrets_custody", Column: "bootstrap_root_token_encrypted",
 		AAD: func(r map[string]any) string { return VaultRootTokenAAD(RowString(r, "cluster_id")) }},
 	{Field: "vault_secrets_custody.admin_token_encrypted", Table: "vault_secrets_custody", Column: "admin_token_encrypted",

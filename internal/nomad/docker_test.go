@@ -313,6 +313,48 @@ func TestPullProxyURLCentralSetting(t *testing.T) {
 	if err != nil || got != "" {
 		t.Fatalf("expected direct when central switch false, got %q err=%v", got, err)
 	}
+
+	// Host-level default outbound proxy is inherited when Docker pull proxy is unset,
+	// and overridden by cluster or Docker-specific settings.
+	hostEnc, err := keys.EncryptString("hostpw", db.NodeOutboundProxyAAD("n-host"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostNode := &db.Node{
+		ID:                "n-host",
+		OutboundProxyJSON: `{"mode":"custom","url":"http://10.8.8.8:3128","username":"hu","password_encrypted":"` + hostEnc + `"}`,
+	}
+	dh := &dockerHost{node: hostNode, hostOutbound: netx.ParseScopedProxyJSON(hostNode.OutboundProxyJSON), proxyAAD: nodeProxyAAD(hostNode.ID)}
+	got, _, err = svc.pullProxyURL(ctx, dh, nil)
+	if err != nil || got != "http://hu:hostpw@10.8.8.8:3128" {
+		t.Fatalf("expected pullProxyURL to inherit host outbound proxy, got %q err=%v", got, err)
+	}
+	// Package manager proxy uses host outbound proxy, or falls back to SettingUseForPkgManager
+	// (decoupled from SettingUseForDockerInstall).
+	pkgURL, pkgAddr, err := svc.packageManagerProxyURL(ctx, hostNode)
+	if err != nil || pkgURL != "http://hu:hostpw@10.8.8.8:3128" || pkgAddr != "http://10.8.8.8:3128" {
+		t.Fatalf("expected pkg manager proxy from host outbound proxy, got url=%q addr=%q err=%v", pkgURL, pkgAddr, err)
+	}
+	plainNode := &db.Node{ID: "n-plain", OutboundProxyJSON: "{}"}
+	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := db.PutSettingJSON(ctx, tx, netx.SettingUseForDockerInstall, true, d.NowString()); err != nil {
+			return err
+		}
+		return db.PutSettingJSON(ctx, tx, netx.SettingUseForPkgManager, false, d.NowString())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if pkgURL, _, err := svc.packageManagerProxyURL(ctx, plainNode); err != nil || pkgURL != "" {
+		t.Fatalf("SettingUseForDockerInstall must NOT enable package manager proxy, got %q err=%v", pkgURL, err)
+	}
+	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
+		return db.PutSettingJSON(ctx, tx, netx.SettingUseForPkgManager, true, d.NowString())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if pkgURL, pkgAddr, err := svc.packageManagerProxyURL(ctx, plainNode); err != nil || !strings.HasPrefix(pkgURL, "http://alice:") || pkgAddr != "http://10.0.0.2:3128" {
+		t.Fatalf("SettingUseForPkgManager should enable package manager proxy, got url=%q addr=%q err=%v", pkgURL, pkgAddr, err)
+	}
 }
 
 func TestDockerSizeHelpers(t *testing.T) {
@@ -480,7 +522,7 @@ func TestDockerInstallScriptsProxy(t *testing.T) {
 
 	preDeb := dockerPrecheckScript("deb", dir, proxy)
 	if !strings.Contains(preDeb, `Acquire::http::Proxy "http://user:nopass@10.2.1.115:9605";`) ||
-		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" update`) ||
+		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" update -o APT::Update::Error-Mode=any`) ||
 		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" install --simulate`) ||
 		!strings.Contains(preDeb, `trap cleanup_apt_proxy EXIT`) {
 		t.Fatalf("unexpected proxied deb precheck script:\n%s", preDeb)

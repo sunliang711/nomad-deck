@@ -54,6 +54,7 @@ export function DockerDaemonConfigFields({
   inheritLabel,
   systemPullProxyEnabled,
   clusterDefaults,
+  hostOutboundProxy,
 }: {
   value: DockerConfigDraft;
   onChange: (next: DockerConfigDraft) => void;
@@ -64,6 +65,7 @@ export function DockerDaemonConfigFields({
   inheritLabel?: string;
   systemPullProxyEnabled?: boolean;
   clusterDefaults?: any;
+  hostOutboundProxy?: any;
 }) {
   const { tr } = useI18n();
   const toast = useToast();
@@ -84,8 +86,9 @@ export function DockerDaemonConfigFields({
         effectiveDataRoot,
         includeDataRoot: dataRootEditable,
         systemPullProxyEnabled,
+        hostOutboundProxy,
       }),
-    [value, clusterDefaults, effectiveDataRoot, dataRootEditable, systemPullProxyEnabled],
+    [value, clusterDefaults, effectiveDataRoot, dataRootEditable, systemPullProxyEnabled, hostOutboundProxy],
   );
 
   const inlineJsonError = useMemo(() => {
@@ -189,8 +192,14 @@ export function DockerDaemonConfigFields({
           </div>
           {systemPullProxyEnabled !== undefined && (
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {tr('系统默认拉取代理：', 'System default pull proxy: ')}
-              {systemPullProxyEnabled ? tr('开启', 'Enabled') : tr('直连', 'Direct')}
+              {hostOutboundProxy?.mode && !clusterDefaults?.pull_proxy?.mode
+                ? tr('主机默认出站代理：', 'Host default proxy: ') +
+                  (hostOutboundProxy.mode === 'none'
+                    ? tr('强制直连', 'Direct')
+                    : hostOutboundProxy.mode === 'system'
+                      ? tr('强制系统代理', 'System Proxy')
+                      : hostOutboundProxy.url || tr('自定义', 'Custom'))
+                : `${tr('系统默认拉取代理：', 'System default pull proxy: ')}${systemPullProxyEnabled ? tr('开启', 'Enabled') : tr('直连', 'Direct')}`}
             </span>
           )}
         </div>
@@ -696,10 +705,13 @@ export function DockerManagePanel({
               externalOnly={dockerInfo.mode === 'external'}
               systemPullProxyEnabled={dockerPullProxyEnabled}
               clusterDefaults={dockerInfo.cluster_defaults}
+              hostOutboundProxy={dockerInfo.host_outbound_proxy}
               inheritLabel={
                 dockerInfo.cluster_id
-                  ? tr('沿用所属集群默认模板 / 系统代理', 'Inherit Cluster Defaults / System Proxy')
-                  : tr('沿用系统设置中的默认拉取代理', 'Inherit System Pull Proxy')
+                  ? tr('沿用所属集群默认模板 / 主机代理 / 系统代理', 'Inherit Cluster Defaults / Host Proxy / System Proxy')
+                  : dockerInfo.host_outbound_proxy?.mode
+                    ? tr('沿用主机默认出站代理', 'Inherit Host Default Proxy')
+                    : tr('沿用系统设置中的默认拉取代理', 'Inherit System Pull Proxy')
               }
             />
             {proxyTestRes && (

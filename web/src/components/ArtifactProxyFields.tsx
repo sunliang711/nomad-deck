@@ -21,6 +21,7 @@ export function ArtifactProxyFields({
   resetKey,
   systemEnabled,
   clusterMode,
+  hostOutboundProxy,
   onTest,
   testing = false,
   testResult,
@@ -32,6 +33,7 @@ export function ArtifactProxyFields({
   resetKey?: string | number;
   systemEnabled?: boolean;
   clusterMode?: string;
+  hostOutboundProxy?: any;
   onTest?: () => void;
   testing?: boolean;
   testResult?: ArtifactProxyTestResult | null;
@@ -41,7 +43,9 @@ export function ArtifactProxyFields({
   const inheritLabel =
     scope === 'cluster'
       ? tr('沿用系统设置（按系统「Nomad 任务拉取 Artifact」开关）', 'Inherit System Setting (Follow "Nomad Task Artifact Downloads")')
-      : tr('沿用所属集群设置', 'Inherit Cluster Setting');
+      : hostOutboundProxy?.mode && !clusterMode
+        ? tr('沿用所属集群 / 主机默认出站代理', 'Inherit Cluster / Host Default Proxy')
+        : tr('沿用所属集群设置', 'Inherit Cluster Setting');
 
   const effectiveHint = (() => {
     if (scope === 'cluster') {
@@ -53,6 +57,14 @@ export function ArtifactProxyFields({
         </span>
       );
     }
+    const hostDesc =
+      hostOutboundProxy?.mode === 'custom'
+        ? tr(`主机默认代理 (${hostOutboundProxy.url || '自定义'})`, `Host Default Proxy (${hostOutboundProxy.url || 'Custom'})`)
+        : hostOutboundProxy?.mode === 'system'
+          ? tr('主机默认强制系统代理', 'Host Default System Proxy')
+          : hostOutboundProxy?.mode === 'none'
+            ? tr('主机默认强制直连', 'Host Default Direct')
+            : '';
     const clusterDesc =
       clusterMode === 'custom'
         ? tr('集群自定义代理', 'Cluster Custom Proxy')
@@ -60,9 +72,7 @@ export function ArtifactProxyFields({
           ? tr('集群强制系统代理', 'Cluster System Proxy')
           : clusterMode === 'none'
             ? tr('集群强制直连', 'Cluster Direct')
-            : systemEnabled
-              ? tr('跟随系统（开启）', 'Follows System (Enabled)')
-              : tr('跟随系统（直连）', 'Follows System (Direct)');
+            : hostDesc || (systemEnabled ? tr('跟随系统（开启）', 'Follows System (Enabled)') : tr('跟随系统（直连）', 'Follows System (Direct)'));
     return (
       <span>
         {tr('上级默认：', 'Cluster/System default: ')}

@@ -138,6 +138,7 @@ export function SettingsPage() {
     use_for_docker_install: false,
     use_for_docker_pull: false,
     use_for_nomad_artifact: false,
+    use_for_pkg_manager: false,
     use_for_self_update: false,
   });
   const [savedProxySnap, setSavedProxySnap] = useState('');
@@ -203,6 +204,7 @@ export function SettingsPage() {
       use_for_docker_install: Boolean(p.use_for_docker_install),
       use_for_docker_pull: Boolean(p.use_for_docker_pull),
       use_for_nomad_artifact: Boolean(p.use_for_nomad_artifact),
+      use_for_pkg_manager: Boolean(p.use_for_pkg_manager),
       use_for_self_update: Boolean(p.use_for_self_update),
     });
 
@@ -239,6 +241,7 @@ export function SettingsPage() {
         use_for_docker_install: Boolean(nextSettings['proxy.use_for_docker_install'] ?? legacyReleases),
         use_for_docker_pull: Boolean(nextSettings['proxy.use_for_docker_pull']),
         use_for_nomad_artifact: Boolean(nextSettings['proxy.use_for_nomad_artifact']),
+        use_for_pkg_manager: Boolean(nextSettings['proxy.use_for_pkg_manager']),
         use_for_self_update: Boolean(nextSettings['proxy.use_for_self_update']),
       };
       setProxy(nextProxy);
@@ -396,6 +399,7 @@ export function SettingsPage() {
         !prev.use_for_docker_install &&
         !prev.use_for_docker_pull &&
         !prev.use_for_nomad_artifact &&
+        !prev.use_for_pkg_manager &&
         !prev.use_for_self_update
       ) {
         return {
@@ -406,6 +410,7 @@ export function SettingsPage() {
           use_for_docker_install: true,
           use_for_docker_pull: false,
           use_for_nomad_artifact: false,
+          use_for_pkg_manager: false,
           use_for_self_update: true,
         };
       }
@@ -420,6 +425,7 @@ export function SettingsPage() {
     'proxy.use_for_docker_install': false,
     'proxy.use_for_docker_pull': false,
     'proxy.use_for_nomad_artifact': false,
+    'proxy.use_for_pkg_manager': false,
     'proxy.use_for_self_update': false,
   };
 
@@ -490,6 +496,7 @@ export function SettingsPage() {
       } else {
         const useDockerPull = proxy.type !== 'socks5' && Boolean(proxy.use_for_docker_pull);
         const useNomadArtifact = proxy.type !== 'socks5' && Boolean(proxy.use_for_nomad_artifact);
+        const usePkgManager = proxy.type !== 'socks5' && Boolean(proxy.use_for_pkg_manager);
         await apiPut('/api/v1/settings/proxy', proxyPayload(true));
         await apiPut('/api/v1/settings', {
           'proxy.use_for_releases': Boolean(proxy.use_for_nomad || proxy.use_for_vault || proxy.use_for_docker_install),
@@ -498,6 +505,7 @@ export function SettingsPage() {
           'proxy.use_for_docker_install': Boolean(proxy.use_for_docker_install),
           'proxy.use_for_docker_pull': useDockerPull,
           'proxy.use_for_nomad_artifact': useNomadArtifact,
+          'proxy.use_for_pkg_manager': usePkgManager,
           'proxy.use_for_self_update': Boolean(proxy.use_for_self_update),
         });
         let syncMsg = '';
@@ -902,6 +910,7 @@ export function SettingsPage() {
                                 type: nextType,
                                 use_for_docker_pull: nextType === 'socks5' ? false : proxy.use_for_docker_pull,
                                 use_for_nomad_artifact: nextType === 'socks5' ? false : proxy.use_for_nomad_artifact,
+                                use_for_pkg_manager: nextType === 'socks5' ? false : proxy.use_for_pkg_manager,
                               });
                             }}
                           >
@@ -976,88 +985,122 @@ export function SettingsPage() {
                       </div>
                     </div>
 
-                    <div className="xl:col-span-6 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-3">
+                    <div className="xl:col-span-6 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-4 space-y-4">
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">{tr('3. 按场景启用下载代理', '3. Proxy Scope')}</div>
-                      <div className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
-                        <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Nomad 集群（部署 / 扩容 / 升级 / CNI 插件）', 'Nomad Clusters (Deploy / Scale / Upgrade / CNI)')}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('获取 Nomad 官方版本列表、安装包及 CNI 插件包时使用系统代理', 'Use system proxy for Nomad release lists, binaries, and CNI plugins')}</div>
-                          </div>
-                          <Switch
-                            checked={Boolean(proxy.use_for_nomad)}
-                            disabled={!isAdmin}
-                            onChange={(v) => setProxy({ ...proxy, use_for_nomad: v })}
-                            label={tr('Nomad 集群使用系统代理', 'Use proxy for Nomad')}
-                          />
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          {tr('控制面出站（Control Plane · HTTP / HTTPS / SOCKS5）', 'Control Plane Outbound (HTTP / HTTPS / SOCKS5)')}
                         </div>
-                        <div className="flex items-center justify-between gap-4 py-2.5">
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Vault 集群（部署 / 扩容 / 升级 / 版本列表）', 'Vault Clusters (Deploy / Scale / Upgrade / Versions)')}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('获取 Vault 官方版本列表、部署、扩容与滚动升级安装包时使用系统代理', 'Use system proxy for Vault release lists and cluster binaries')}</div>
-                          </div>
-                          <Switch
-                            checked={Boolean(proxy.use_for_vault)}
-                            disabled={!isAdmin}
-                            onChange={(v) => setProxy({ ...proxy, use_for_vault: v })}
-                            label={tr('Vault 集群使用系统代理', 'Use proxy for Vault')}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between gap-4 py-2.5">
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Docker 安装 / 升级（主机与版本列表）', 'Docker Install / Upgrade')}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('拉取 Docker 官方仓库索引及分发安装包到主机时使用系统代理', 'Use system proxy when fetching Docker APT/RPM indices and packages')}</div>
-                          </div>
-                          <Switch
-                            checked={Boolean(proxy.use_for_docker_install)}
-                            disabled={!isAdmin}
-                            onChange={(v) => setProxy({ ...proxy, use_for_docker_install: v })}
-                            label={tr('Docker 安装与升级使用系统代理', 'Use proxy for Docker install')}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between gap-4 py-2.5">
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Docker 拉取容器镜像', 'Docker Image Pulls')}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {proxy.type === 'socks5'
-                                ? tr('Docker 守护进程镜像拉取仅支持 HTTP / HTTPS 代理，SOCKS5 下不可用', 'Docker daemon pull proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
-                                : tr('为主机 Docker 守护进程配置 HTTP(S) 拉取代理（保存后同步至默认主机）', 'Configure HTTP(S) pull proxy on Docker daemons (synced to hosts on save)')}
+                        <div className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                          <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Nomad 集群（部署 / 扩容 / 升级 / CNI 插件）', 'Nomad Clusters (Deploy / Scale / Upgrade / CNI)')}</div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('控制面获取 Nomad 官方版本列表、安装包及 CNI 插件包时使用系统代理', 'Control plane uses system proxy for Nomad release lists, binaries, and CNI plugins')}</div>
                             </div>
+                            <Switch
+                              checked={Boolean(proxy.use_for_nomad)}
+                              disabled={!isAdmin}
+                              onChange={(v) => setProxy({ ...proxy, use_for_nomad: v })}
+                              label={tr('Nomad 集群使用系统代理', 'Use proxy for Nomad')}
+                            />
                           </div>
-                          <Switch
-                            checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_docker_pull)}
-                            disabled={!isAdmin || proxy.type === 'socks5'}
-                            onChange={(v) => setProxy({ ...proxy, use_for_docker_pull: v })}
-                            label={tr('Docker 拉取容器镜像使用系统代理', 'Use proxy for Docker pulls')}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between gap-4 py-2.5">
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Nomad 任务拉取 Artifact', 'Nomad Task Artifact Downloads')}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {proxy.type === 'socks5'
-                                ? tr('Nomad Artifact 下载代理仅支持 HTTP / HTTPS 代理，SOCKS5 下不可用', 'Nomad Artifact proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
-                                : tr('为 Nomad Client 配置 HTTP(S) Artifact 下载代理（同时影响 raw_exec 默认代理环境）', 'Configure HTTP(S) Artifact proxy on Nomad Clients (also inherited by raw_exec)')}
+                          <div className="flex items-center justify-between gap-4 py-2.5">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Vault 集群（部署 / 扩容 / 升级 / 版本列表）', 'Vault Clusters (Deploy / Scale / Upgrade / Versions)')}</div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('控制面获取 Vault 官方版本列表、部署、扩容与滚动升级安装包时使用系统代理', 'Control plane uses system proxy for Vault release lists and cluster binaries')}</div>
                             </div>
+                            <Switch
+                              checked={Boolean(proxy.use_for_vault)}
+                              disabled={!isAdmin}
+                              onChange={(v) => setProxy({ ...proxy, use_for_vault: v })}
+                              label={tr('Vault 集群使用系统代理', 'Use proxy for Vault')}
+                            />
                           </div>
-                          <Switch
-                            checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_nomad_artifact)}
-                            disabled={!isAdmin || proxy.type === 'socks5'}
-                            onChange={(v) => setProxy({ ...proxy, use_for_nomad_artifact: v })}
-                            label={tr('Nomad 任务拉取 Artifact 使用系统代理', 'Use proxy for Nomad Artifacts')}
-                          />
+                          <div className="flex items-center justify-between gap-4 py-2.5">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Docker 安装 / 升级（获取安装包与版本列表）', 'Docker Install / Upgrade (Fetch Packages & Versions)')}</div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('控制面拉取 Docker 官方仓库索引及下载安装包时使用系统代理（不影响被控端包管理器）', 'Control plane uses system proxy when fetching Docker APT/RPM indices and packages (does not affect host pkg manager)')}</div>
+                            </div>
+                            <Switch
+                              checked={Boolean(proxy.use_for_docker_install)}
+                              disabled={!isAdmin}
+                              onChange={(v) => setProxy({ ...proxy, use_for_docker_install: v })}
+                              label={tr('Docker 安装与升级使用系统代理', 'Use proxy for Docker install')}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('控制面自更新与版本检查（GitHub）', 'Control Plane Self-Update (GitHub)')}</div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('控制面检测新版本并从 GitHub Release 下载二进制包时使用系统代理', 'Control plane uses system proxy for GitHub release checks and self-update downloads')}</div>
+                            </div>
+                            <Switch
+                              checked={Boolean(proxy.use_for_self_update)}
+                              disabled={!isAdmin}
+                              onChange={(v) => setProxy({ ...proxy, use_for_self_update: v })}
+                              label={tr('控制面自更新使用系统代理', 'Use proxy for self-update')}
+                            />
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('控制面自更新与版本检查（GitHub）', 'Control Plane Self-Update (GitHub)')}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('控制面检测新版本并从 GitHub Release 下载二进制包时使用系统代理', 'Use system proxy for GitHub release checks and self-update downloads')}</div>
+                      </div>
+
+                      <div className="border-t border-slate-200/80 pt-3 space-y-2 dark:border-slate-800">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            {tr('被控主机出站（Managed Hosts · 仅 HTTP / HTTPS）', 'Managed Hosts Outbound (HTTP / HTTPS Only)')}
+                          </span>
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                            {tr('可在单台主机「默认出站代理」单独覆盖', 'Overridable per host via Host Default Proxy')}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                          <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Docker 拉取容器镜像', 'Docker Image Pulls')}</div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {proxy.type === 'socks5'
+                                  ? tr('Docker 守护进程镜像拉取仅支持 HTTP / HTTPS 代理，SOCKS5 下不可用', 'Docker daemon pull proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
+                                  : tr('为主机 Docker 守护进程配置 HTTP(S) 拉取代理（保存后同步至默认主机）', 'Configure HTTP(S) pull proxy on Docker daemons (synced to hosts on save)')}
+                              </div>
+                            </div>
+                            <Switch
+                              checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_docker_pull)}
+                              disabled={!isAdmin || proxy.type === 'socks5'}
+                              onChange={(v) => setProxy({ ...proxy, use_for_docker_pull: v })}
+                              label={tr('Docker 拉取容器镜像使用系统代理', 'Use proxy for Docker pulls')}
+                            />
                           </div>
-                          <Switch
-                            checked={Boolean(proxy.use_for_self_update)}
-                            disabled={!isAdmin}
-                            onChange={(v) => setProxy({ ...proxy, use_for_self_update: v })}
-                            label={tr('控制面自更新使用系统代理', 'Use proxy for self-update')}
-                          />
+                          <div className="flex items-center justify-between gap-4 py-2.5">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Nomad 任务拉取 Artifact', 'Nomad Task Artifact Downloads')}</div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {proxy.type === 'socks5'
+                                  ? tr('Nomad Artifact 下载代理仅支持 HTTP / HTTPS 代理，SOCKS5 下不可用', 'Nomad Artifact proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
+                                  : tr('为 Nomad Client 配置 HTTP(S) Artifact 下载代理（同时影响 raw_exec 默认代理环境）', 'Configure HTTP(S) Artifact proxy on Nomad Clients (also inherited by raw_exec)')}
+                              </div>
+                            </div>
+                            <Switch
+                              checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_nomad_artifact)}
+                              disabled={!isAdmin || proxy.type === 'socks5'}
+                              onChange={(v) => setProxy({ ...proxy, use_for_nomad_artifact: v })}
+                              label={tr('Nomad 任务拉取 Artifact 使用系统代理', 'Use proxy for Nomad Artifacts')}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('主机包管理器（apt-get / dnf 刷新与装包）', 'Host Package Manager (apt-get / dnf)')}</div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {proxy.type === 'socks5'
+                                  ? tr('包管理器代理仅支持 HTTP / HTTPS，SOCKS5 下不可用', 'Package manager proxy only supports HTTP / HTTPS (unavailable for SOCKS5)')
+                                  : tr('被控主机在预检与安装系统依赖（如 iptables）时使用系统代理；跨子网主机建议保持关闭', 'Managed hosts use system proxy for apt-get/dnf dependency checks; keep off for cross-subnet hosts')}
+                              </div>
+                            </div>
+                            <Switch
+                              checked={proxy.type !== 'socks5' && Boolean(proxy.use_for_pkg_manager)}
+                              disabled={!isAdmin || proxy.type === 'socks5'}
+                              onChange={(v) => setProxy({ ...proxy, use_for_pkg_manager: v })}
+                              label={tr('主机包管理器使用系统代理', 'Use proxy for host package manager')}
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>

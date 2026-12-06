@@ -37,16 +37,9 @@ const (
 	DefaultTestImage  = "busybox:1.36"
 )
 
-// PullProxy is the proxy the Docker daemon uses to pull images.
-type PullProxy struct {
-	// Mode is none, system (reuse the system proxy) or custom.
-	Mode     string   `json:"mode"`
-	URL      string   `json:"url,omitempty"` // custom: http(s)://host:port
-	Username string   `json:"username,omitempty"`
-	NoProxy  []string `json:"no_proxy,omitempty"`
-	// PasswordEncrypted holds the custom proxy password (master key).
-	PasswordEncrypted string `json:"password_encrypted,omitempty"`
-}
+// PullProxy is the proxy configuration shared by Docker, Nomad Artifacts, and
+// host default outbound proxies.
+type PullProxy = netx.ScopedProxy
 
 // DockerConfig is a Docker Engine configuration: the cluster defaults
 // (clusters.config_json.docker_defaults) or a host's overrides
@@ -213,8 +206,9 @@ type dockerHost struct {
 	clusterID string // Nomad cluster of the host ("" if none)
 	cl        *nomadCluster
 	member    *db.ClusterNode
-	host      DockerConfig // host overrides
-	defaults  DockerConfig
+	host         DockerConfig // host overrides
+	defaults     DockerConfig
+	hostOutbound *PullProxy // host-level default outbound proxy
 	// proxyOwner says whose password the effective pull proxy uses.
 	proxyAAD string
 }
@@ -238,7 +232,7 @@ func (s *Service) loadDockerHost(ctx context.Context, nodeID string) (*dockerHos
 	if err != nil {
 		return nil, err
 	}
-	d := &dockerHost{node: n, proxyAAD: nodeProxyAAD(n.ID)}
+	d := &dockerHost{node: n, hostOutbound: netx.ParseScopedProxyJSON(n.OutboundProxyJSON), proxyAAD: nodeProxyAAD(n.ID)}
 	_ = json.Unmarshal([]byte(n.DockerConfigJSON), &d.host)
 	if d.clusterID, err = db.NomadClusterOfNode(ctx, s.DB.Reader, nodeID); err != nil {
 		return nil, err
@@ -276,10 +270,27 @@ func dockerTarget(n *db.Node) (release.DockerTarget, error) {
 	return t, nil
 }
 
+func (d *dockerHost) effectivePullProxySource() (*PullProxy, string) {
+	if d.host.PullProxy != nil && d.host.PullProxy.Mode != "" {
+		return d.host.PullProxy, nodeProxyAAD(d.node.ID)
+	}
+	if d.defaults.PullProxy != nil && d.defaults.PullProxy.Mode != "" {
+		return d.defaults.PullProxy, clusterProxyAAD(d.clusterID)
+	}
+	if d.hostOutbound != nil && d.hostOutbound.Mode != "" {
+		return d.hostOutbound, db.NodeOutboundProxyAAD(d.node.ID)
+	}
+	return nil, ""
+}
+
 // pullProxyURL resolves the effective pull proxy to a URL with credentials
 // ("" for none).
 func (s *Service) pullProxyURL(ctx context.Context, d *dockerHost, p *PullProxy) (string, []string, error) {
-	return resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForDockerPull, d.proxyAAD, "Docker 镜像拉取代理")
+	aad := d.proxyAAD
+	if p == nil || p.Mode == "" {
+		p, aad = d.effectivePullProxySource()
+	}
+	return resolveProxyURL(ctx, s.Proxy, s.Keys, p, netx.SettingUseForDockerPull, aad, "Docker 镜像拉取代理")
 }
 
 // noProxyList is the no-proxy list: loopback, the Nomad cluster members
@@ -424,7 +435,7 @@ trap 'exit 143' TERM HUP
 		}
 		return fmt.Sprintf(`set -e
 cd %[1]s
-%[2]sDEBIAN_FRONTEND=noninteractive apt-get %[3]supdate || { echo "更新软件源索引失败：请检查主机软件源配置或网络/代理连接"; exit 1; }
+%[2]sDEBIAN_FRONTEND=noninteractive apt-get %[3]supdate -o APT::Update::Error-Mode=any || { echo "更新软件源索引失败：请检查主机软件源配置或网络/代理连接"; exit 1; }
 sim_out=$(DEBIAN_FRONTEND=noninteractive apt-get %[3]sinstall --simulate -y --allow-change-held-packages ./*.deb 2>&1) || { printf '%%s\n' "$sim_out"; echo "依赖预检失败：上面列出的系统依赖无法从已配置的软件源获得"; exit 1; }
 printf '%%s\n' "$sim_out" | grep -E '^Inst ' | awk '{print $2}' | tr '\n' ' '
 `, sshx.Quote(dir), proxySetup, aptArgs)
@@ -542,9 +553,10 @@ type DockerView struct {
 	ClusterID   string            `json:"cluster_id,omitempty"`
 	Repository  string            `json:"repository,omitempty"`
 	Unsupported string            `json:"unsupported_reason,omitempty"`
-	HostConfig  DockerConfigView  `json:"host_config"`
-	Effective   DockerConfigView  `json:"effective"`
-	Defaults    *DockerConfigView `json:"cluster_defaults,omitempty"`
+	HostConfig        DockerConfigView     `json:"host_config"`
+	Effective         DockerConfigView     `json:"effective"`
+	Defaults          *DockerConfigView    `json:"cluster_defaults,omitempty"`
+	HostOutboundProxy *netx.ScopedProxyView `json:"host_outbound_proxy,omitempty"`
 	// ConfigState tells whether the effective configuration is applied:
 	// synced, pending, unknown ("" without Docker).
 	ConfigState string `json:"config_state,omitempty"`
@@ -574,7 +586,8 @@ func (s *Service) GetDocker(ctx context.Context, nodeID string) (*DockerView, er
 		return nil, err
 	}
 	v := &DockerView{NodeID: d.node.ID, Mode: d.node.DockerMode, Status: d.node.DockerStatus, Version: d.node.DockerVersion,
-		ClusterID: d.clusterID, HostConfig: viewOf(d.host), Effective: viewOf(d.effective()), ConfigState: s.dockerConfigState(ctx, d)}
+		ClusterID: d.clusterID, HostConfig: viewOf(d.host), Effective: viewOf(d.effective()),
+		HostOutboundProxy: netx.ViewOfScopedProxy(d.hostOutbound), ConfigState: s.dockerConfigState(ctx, d)}
 	if d.clusterID != "" {
 		dv := viewOf(d.defaults)
 		v.Defaults = &dv
@@ -651,23 +664,27 @@ func filepathExt(name string) string {
 	return ""
 }
 
-func (s *Service) packageManagerProxyURL(ctx context.Context, useProxy bool) (proxyURL, proxyAddr string) {
-	if !useProxy || s.Proxy == nil {
-		return "", ""
+func (s *Service) packageManagerProxyURL(ctx context.Context, n *db.Node) (proxyURL, proxyAddr string, err error) {
+	if n == nil {
+		return "", "", nil
 	}
-	cfg, pass, err := s.Proxy.Load(ctx)
-	if err != nil || cfg == nil || (cfg.Type != "http" && cfg.Type != "https") {
-		return "", ""
+	hp := netx.ParseScopedProxyJSON(n.OutboundProxyJSON)
+	proxyURL, _, err = resolveProxyURL(ctx, s.Proxy, s.Keys, hp, netx.SettingUseForPkgManager, db.NodeOutboundProxyAAD(n.ID), "主机包管理器代理")
+	if err != nil || proxyURL == "" {
+		return "", "", err
 	}
-	return cfg.URL(pass).String(), cfg.Address()
+	return proxyURL, netx.RedactProxyURL(proxyURL), nil
 }
 
 // installDockerPackages runs the dependency precheck and installs the
 // staged packages.
-func (s *Service) installDockerPackages(ctx context.Context, nc *cluster.NodeCtx, format, dir string, downgrade, useProxy bool) error {
-	pkgProxyURL, pkgProxyAddr := s.packageManagerProxyURL(ctx, useProxy)
+func (s *Service) installDockerPackages(ctx context.Context, nc *cluster.NodeCtx, d *dockerHost, format, dir string, downgrade bool) error {
+	pkgProxyURL, pkgProxyAddr, err := s.packageManagerProxyURL(ctx, d.node)
+	if err != nil {
+		return err
+	}
 	if pkgProxyAddr != "" {
-		nc.Step.Logf("包管理器依赖检查与安装将经系统代理 %s 执行", pkgProxyAddr)
+		nc.Step.Logf("包管理器依赖检查与安装将经代理 %s 执行", pkgProxyAddr)
 	}
 	if format == "rpm" {
 		kr, err := s.Releases.Docker(ctx).ArmoredRPMKey()
@@ -792,7 +809,7 @@ func (s *Service) recordDocker(ctx context.Context, d *dockerHost, mode, version
 }
 
 // installDockerOn performs a fresh managed install on an open host session.
-func (s *Service) installDockerOn(ctx context.Context, t *ops.Task, nc *cluster.NodeCtx, d *dockerHost, arts []*release.Artifact, version string, useProxy bool) error {
+func (s *Service) installDockerOn(ctx context.Context, t *ops.Task, nc *cluster.NodeCtx, d *dockerHost, arts []*release.Artifact, version string) error {
 	target, err := dockerTarget(d.node)
 	if err != nil {
 		return err
@@ -801,7 +818,7 @@ func (s *Service) installDockerOn(ctx context.Context, t *ops.Task, nc *cluster.
 	if err != nil {
 		return err
 	}
-	if err := s.installDockerPackages(ctx, nc, target.Format, dir, false, useProxy); err != nil {
+	if err := s.installDockerPackages(ctx, nc, d, target.Format, dir, false); err != nil {
 		return err
 	}
 	got, err := s.writeDaemonConfig(ctx, nc, d, "managed", true)
@@ -846,6 +863,9 @@ func (s *Service) InstallDocker(ctx context.Context, actor audit.Actor, nodeID s
 	if err != nil {
 		return nil, err
 	}
+	if _, _, err := s.packageManagerProxyURL(ctx, d.node); err != nil {
+		return nil, err
+	}
 	action := "docker.install"
 	if adopt {
 		action = "docker.adopt"
@@ -878,7 +898,7 @@ func (s *Service) InstallDocker(ctx context.Context, actor audit.Actor, nodeID s
 					return err
 				}
 			}
-			err = s.installDockerOn(ctx, t, nc, d, arts, version, hc.UseProxy)
+			err = s.installDockerOn(ctx, t, nc, d, arts, version)
 			return err
 		}})
 	if err != nil {
@@ -953,6 +973,9 @@ func (s *Service) UpgradeDocker(ctx context.Context, actor audit.Actor, nodeID s
 	}
 	hc, err := cluster.NewHTTPClientFor(ctx, s.Proxy, netx.SettingUseForDockerInstall, in.UseProxy)
 	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.packageManagerProxyURL(ctx, d.node); err != nil {
 		return nil, err
 	}
 	task, err := s.Ops.Submit(ctx, ops.Spec{Action: "docker.upgrade", TargetType: "node", TargetID: nodeID, Locks: s.dockerLocks(d),
@@ -1158,7 +1181,7 @@ func (s *Service) upgradeDockerHost(ctx context.Context, t *ops.Task, nodeID str
 	if err != nil {
 		return err
 	}
-	if err = s.installDockerPackages(ctx, nc, target.Format, dir, false, hc.UseProxy); err != nil {
+	if err = s.installDockerPackages(ctx, nc, d, target.Format, dir, false); err != nil {
 		return err
 	}
 	verify := func() error {
@@ -1207,7 +1230,7 @@ func (s *Service) upgradeDockerHost(ctx context.Context, t *ops.Task, nodeID str
 			nc.Step.Logf("验证失败（%v），按缓存的 %s 安装包回退", verr, cur)
 			pdir, perr := s.stageDocker(ctx, t, nc, prev, cur)
 			if perr == nil {
-				perr = s.installDockerPackages(ctx, nc, target.Format, pdir, true, hc.UseProxy)
+				perr = s.installDockerPackages(ctx, nc, d, target.Format, pdir, true)
 			}
 			if perr == nil {
 				var out string
@@ -1500,6 +1523,9 @@ func (s *Service) UpgradeClusterDocker(ctx context.Context, actor audit.Actor, c
 		if err := s.checkDockerUpgrade(d, in); err != nil {
 			return nil, err
 		}
+		if _, _, err := s.packageManagerProxyURL(ctx, d.node); err != nil {
+			return nil, err
+		}
 		targets = append(targets, it.NodeID)
 		locks = append(locks, ops.LockReq{Key: ops.HostLock(it.NodeID, "docker"), Mode: ops.Exclusive})
 	}
@@ -1545,7 +1571,7 @@ func (s *Service) SyncDockerSystemProxy(ctx context.Context, actor audit.Actor) 
 		if err != nil {
 			return nil, err
 		}
-		if eff := d.effective(); eff.PullProxy != nil && (eff.PullProxy.Mode == "custom" || eff.PullProxy.Mode == "none") {
+		if src, _ := d.effectivePullProxySource(); src != nil && (src.Mode == "custom" || src.Mode == "none") {
 			continue
 		}
 		d.host.PullProxy = nil

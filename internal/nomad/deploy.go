@@ -739,7 +739,7 @@ func (s *Service) installNode(ctx context.Context, t *ops.Task, gi *genInput, m 
 		if err != nil {
 			return err
 		}
-		if err := s.installDockerOn(ctx, t, nc, d, arts, artsVersion(arts), s.dockerInstallUsesProxy(ctx)); err != nil {
+		if err := s.installDockerOn(ctx, t, nc, d, arts, artsVersion(arts)); err != nil {
 			return fmt.Errorf("自动安装 Docker 失败：%w", err)
 		}
 	}

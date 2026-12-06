@@ -124,6 +124,12 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     ssh_key_id: '',
     use_sudo: true,
     notes: '',
+    outbound_proxy_mode: '',
+    outbound_proxy_url: '',
+    outbound_proxy_username: '',
+    outbound_proxy_password: '',
+    outbound_proxy_password_set: false,
+    outbound_proxy_no_proxy: '',
   });
   const [oneTimePassword, setOneTimePassword] = useState('');
   const [showBatchAdd, setShowBatchAdd] = useState(false);
@@ -269,7 +275,21 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     }
     setEditingNode(null);
     const defKey = keys.find((k) => k.is_default)?.id || keys[0]?.id || '';
-    setNodeForm({ name: '', host: '', ssh_port: 22, ssh_user: 'root', ssh_key_id: defKey, use_sudo: true, notes: '' });
+    setNodeForm({
+      name: '',
+      host: '',
+      ssh_port: 22,
+      ssh_user: 'root',
+      ssh_key_id: defKey,
+      use_sudo: true,
+      notes: '',
+      outbound_proxy_mode: '',
+      outbound_proxy_url: '',
+      outbound_proxy_username: '',
+      outbound_proxy_password: '',
+      outbound_proxy_password_set: false,
+      outbound_proxy_no_proxy: '',
+    });
     setOneTimePassword('');
     setSaveAndTest(true);
     setShowNodeModal(true);
@@ -279,6 +299,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setErr('');
     setNodeModalErr('');
     setEditingNode(n);
+    const op = n.outbound_proxy || null;
     setNodeForm({
       name: n.name,
       host: n.host,
@@ -287,6 +308,12 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       ssh_key_id: n.ssh_key_id || '',
       use_sudo: Boolean(n.use_sudo),
       notes: n.notes || '',
+      outbound_proxy_mode: op?.mode || '',
+      outbound_proxy_url: op?.url || '',
+      outbound_proxy_username: op?.username || '',
+      outbound_proxy_password: '',
+      outbound_proxy_password_set: Boolean(op?.password_set),
+      outbound_proxy_no_proxy: Array.isArray(op?.no_proxy) ? op.no_proxy.join(', ') : '',
     });
     setOneTimePassword('');
     setSaveAndTest(true);
@@ -409,12 +436,43 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setFormBusy(true);
     setNodeModalErr('');
     try {
+      const noProxyList = nodeForm.outbound_proxy_no_proxy
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const outbound_proxy =
+        nodeForm.outbound_proxy_mode === 'none' || nodeForm.outbound_proxy_mode === 'system'
+          ? {
+              mode: nodeForm.outbound_proxy_mode,
+              ...(noProxyList.length > 0 ? { no_proxy: noProxyList } : {}),
+            }
+          : nodeForm.outbound_proxy_mode === 'custom'
+            ? {
+                mode: 'custom',
+                url: nodeForm.outbound_proxy_url.trim(),
+                ...(nodeForm.outbound_proxy_username.trim() ? { username: nodeForm.outbound_proxy_username.trim() } : {}),
+                ...(noProxyList.length > 0 ? { no_proxy: noProxyList } : {}),
+              }
+            : null;
+      const nodePayload: Record<string, any> = {
+        name: nodeForm.name,
+        host: nodeForm.host,
+        ssh_port: nodeForm.ssh_port,
+        ssh_user: nodeForm.ssh_user,
+        ssh_key_id: nodeForm.ssh_key_id,
+        use_sudo: nodeForm.use_sudo,
+        notes: nodeForm.notes,
+        outbound_proxy,
+      };
+      if (nodeForm.outbound_proxy_mode === 'custom' && nodeForm.outbound_proxy_password) {
+        nodePayload.outbound_proxy_password = nodeForm.outbound_proxy_password;
+      }
       let savedNode: any = editingNode;
       if (editingNode) {
-        const res = await apiPut(`/api/v1/nodes/${editingNode.id}`, nodeForm);
+        const res = await apiPut(`/api/v1/nodes/${editingNode.id}`, nodePayload);
         savedNode = res.node || editingNode;
       } else {
-        const res = await apiPost('/api/v1/nodes', nodeForm);
+        const res = await apiPost('/api/v1/nodes', nodePayload);
         savedNode = res.node;
         if (savedNode) {
           setEditingNode(savedNode);
@@ -992,6 +1050,26 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                           <div>
                             <dt className="text-slate-500">{tr('包管理器', 'Package Manager')}</dt>
                             <dd className="mt-0.5 font-mono text-slate-900 dark:text-slate-100">{dn.package_manager || '-'}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">
+                              <TermLabel
+                                term={tr('默认出站代理', 'Default Outbound Proxy')}
+                                tip={tr(
+                                  '被控主机执行 apt-get/dnf、Docker 镜像拉取与 Nomad Artifact 下载时的默认代理（可在各自配置中单独覆盖）。',
+                                  'Default outbound proxy inherited by apt-get/dnf, Docker image pulls, and Nomad Artifact downloads on this host unless overridden.',
+                                )}
+                              />
+                            </dt>
+                            <dd className="mt-0.5 text-slate-900 dark:text-slate-100">
+                              {dn.outbound_proxy?.mode === 'none'
+                                ? tr('强制直连', 'Direct (Disabled)')
+                                : dn.outbound_proxy?.mode === 'system'
+                                  ? tr('强制系统代理', 'System Proxy')
+                                  : dn.outbound_proxy?.mode === 'custom'
+                                    ? <span className="font-mono break-all">{dn.outbound_proxy.url}</span>
+                                    : tr('沿用系统设置', 'Inherit System Settings')}
+                            </dd>
                           </div>
                           <div className="sm:col-span-2">
                             <dt className="text-slate-500">Docker Engine</dt>
@@ -1815,6 +1893,70 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                   />
                   <span>{tr('保存后立即测试 SSH 连接并探测环境', 'Test SSH connection and probe host after saving')}</span>
                 </label>
+              </div>
+              <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="font-medium text-slate-800 dark:text-slate-100">
+                    <TermLabel
+                      term={tr('主机默认出站代理（可选）', 'Host Default Outbound Proxy (Optional)')}
+                      tip={tr(
+                        '供本机包管理器（apt-get / dnf）、Docker 镜像拉取与 Nomad Artifact 下载继承。跨子网云主机如果连不上控制面的局域网系统代理，可在此设为「强制直连」或配置节点可达的自定义代理。',
+                        'Inherited by host package managers (apt-get/dnf), Docker image pulls, and Nomad Artifact downloads. Set "Direct" or a reachable custom proxy for cross-subnet hosts that cannot reach a LAN system proxy.',
+                      )}
+                    />
+                  </div>
+                  <Link to="/settings?tab=proxy" className="text-[11px] text-indigo-600 hover:underline dark:text-indigo-400">
+                    {tr('系统代理设置', 'Proxy Settings')}
+                  </Link>
+                </div>
+                <Select
+                  label={tr('默认出站代理模式', 'Default Outbound Proxy Mode')}
+                  value={nodeForm.outbound_proxy_mode}
+                  onChange={(e) => setNodeForm({ ...nodeForm, outbound_proxy_mode: e.target.value })}
+                >
+                  <option value="">{tr('沿用系统设置（按各场景开关决定）', 'Inherit System Settings')}</option>
+                  <option value="none">{tr('强制直连（跨子网/云主机推荐）', 'Direct (Disable Proxy)')}</option>
+                  <option value="system">{tr('强制走系统下载代理', 'Force System Proxy')}</option>
+                  <option value="custom">{tr('自定义 HTTP(S) 代理', 'Custom HTTP(S) Proxy')}</option>
+                </Select>
+                {nodeForm.outbound_proxy_mode === 'custom' && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-3">
+                      <Input
+                        label={tr('代理 URL（http:// 或 https://主机:端口）', 'Proxy URL (http(s)://host:port)')}
+                        placeholder="http://10.0.0.1:3128"
+                        required
+                        value={nodeForm.outbound_proxy_url}
+                        onChange={(e) => setNodeForm({ ...nodeForm, outbound_proxy_url: e.target.value })}
+                      />
+                    </div>
+                    <Input
+                      label={tr('用户名（可选）', 'Username (optional)')}
+                      value={nodeForm.outbound_proxy_username}
+                      onChange={(e) => setNodeForm({ ...nodeForm, outbound_proxy_username: e.target.value })}
+                    />
+                    <div className="sm:col-span-2">
+                      <SecretInput
+                        label={
+                          nodeForm.outbound_proxy_password_set
+                            ? tr('密码（已加密保存，留空保持不变）', 'Password (saved encrypted; leave blank to keep)')
+                            : tr('密码（可选）', 'Password (optional)')
+                        }
+                        hasStoredValue={nodeForm.outbound_proxy_password_set}
+                        value={nodeForm.outbound_proxy_password}
+                        onChangeValue={(val) => setNodeForm({ ...nodeForm, outbound_proxy_password: val })}
+                      />
+                    </div>
+                  </div>
+                )}
+                {(nodeForm.outbound_proxy_mode === 'system' || nodeForm.outbound_proxy_mode === 'custom') && (
+                  <Input
+                    label={tr('直连例外 no_proxy（逗号分隔）', 'Bypass no_proxy (comma-separated)')}
+                    placeholder="registry.internal, 10.0.0.0/8"
+                    value={nodeForm.outbound_proxy_no_proxy}
+                    onChange={(e) => setNodeForm({ ...nodeForm, outbound_proxy_no_proxy: e.target.value })}
+                  />
+                )}
               </div>
               <Input label={tr('备注（可选）', 'Notes (optional)')} placeholder={tr('用途说明或机房位置', 'Role notes or rack location')} value={nodeForm.notes} onChange={(e) => setNodeForm({ ...nodeForm, notes: e.target.value })} />
             </form>

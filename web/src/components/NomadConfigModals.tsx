@@ -1998,6 +1998,7 @@ export function NomadNodeConfigModal({
             disabled={busy}
             systemEnabled={systemArtifactProxyEnabled}
             clusterMode={cluster?.settings?.artifact_proxy?.mode || ''}
+            hostOutboundProxy={dockerInfo?.host_outbound_proxy}
             onTest={() => void handleTestArtifactProxy()}
             testing={testingArtifactProxy}
             testResult={artifactProxyTestResult}

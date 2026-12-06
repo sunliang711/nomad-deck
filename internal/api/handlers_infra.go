@@ -12,6 +12,7 @@ import (
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/hosts"
+	"nomad-deck/internal/netx"
 	"nomad-deck/internal/sshx"
 )
 
@@ -143,6 +144,7 @@ type nodeView struct {
 	LastCheckedAt      any               `json:"last_checked_at"`
 	Labels             map[string]string `json:"labels"`
 	Notes              string            `json:"notes"`
+	OutboundProxy      *netx.ScopedProxyView `json:"outbound_proxy,omitempty"`
 	CreatedAt          any               `json:"created_at"`
 	UpdatedAt          any               `json:"updated_at"`
 }
@@ -195,7 +197,8 @@ func (a *API) nodeOfWithDiskPath(n *db.Node, defaultDiskPath string) nodeView {
 		IsControlPlaneHost:   a.Hosts.IsControlPlaneHost(n),
 		ControlPlaneInDocker: a.Hosts.IsControlPlaneInDocker(),
 		Status:               n.Status, LastCheckedAt: fmtTime(n.LastCheckedAt), Notes: n.Notes,
-		CreatedAt: fmtTime(n.CreatedAt), UpdatedAt: fmtTime(n.UpdatedAt)}
+		OutboundProxy:        netx.ViewOfScopedProxy(netx.ParseScopedProxyJSON(n.OutboundProxyJSON)),
+		CreatedAt:            fmtTime(n.CreatedAt), UpdatedAt: fmtTime(n.UpdatedAt)}
 	_ = json.Unmarshal([]byte(n.AddressAliasesJSON), &v.AddressAliases)
 	_ = json.Unmarshal([]byte(n.LabelsJSON), &v.Labels)
 	if v.AddressAliases == nil {

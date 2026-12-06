@@ -179,6 +179,7 @@ var settingDefs = map[string]settingDef{
 	netx.SettingUseForDockerInstall:  {Default: false, Validate: boolVal},
 	netx.SettingUseForDockerPull:     {Default: false, Validate: boolVal},
 	netx.SettingUseForNomadArtifact: {Default: false, Validate: boolVal},
+	netx.SettingUseForPkgManager:    {Default: false, Validate: boolVal},
 	netx.SettingUseForSelfUpdate:     {Default: false, Validate: boolVal},
 	"release.mirror_url":           {Default: "", Validate: optHTTPURL},
 	"release.pgp_public_key": {Default: "", Validate: func(raw json.RawMessage) (any, error) {
@@ -283,6 +284,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		netx.SettingUseForDockerInstall,
 		netx.SettingUseForDockerPull,
 		netx.SettingUseForNomadArtifact,
+		netx.SettingUseForPkgManager,
 		netx.SettingUseForSelfUpdate,
 	}
 	anyProxy := false
@@ -308,6 +310,10 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if vals[netx.SettingUseForNomadArtifact] == true && cfg.Type == "socks5" {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "系统代理为 SOCKS5，Nomad Artifact 下载代理需要 HTTP(S) 代理")
+			return
+		}
+		if vals[netx.SettingUseForPkgManager] == true && cfg.Type == "socks5" {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "系统代理为 SOCKS5，主机包管理器代理需要 HTTP(S) 代理")
 			return
 		}
 	}
@@ -400,6 +406,7 @@ func (a *API) putProxy(w http.ResponseWriter, r *http.Request) {
 				netx.SettingUseForDockerInstall,
 				netx.SettingUseForDockerPull,
 				netx.SettingUseForNomadArtifact,
+				netx.SettingUseForPkgManager,
 				netx.SettingUseForSelfUpdate,
 			} {
 				if err := db.PutSettingJSON(r.Context(), tx, k, false, now); err != nil {
@@ -408,7 +415,7 @@ func (a *API) putProxy(w http.ResponseWriter, r *http.Request) {
 			}
 		} else if cfg != nil && cfg.Type == "socks5" {
 			now := a.DB.NowString()
-			for _, k := range []string{netx.SettingUseForDockerPull, netx.SettingUseForNomadArtifact} {
+			for _, k := range []string{netx.SettingUseForDockerPull, netx.SettingUseForNomadArtifact, netx.SettingUseForPkgManager} {
 				if err := db.PutSettingJSON(r.Context(), tx, k, false, now); err != nil {
 					return err
 				}

@@ -348,8 +348,9 @@ func flattenPortRules(m map[portRuleKey][]PortRange) []ResolvedPortRule {
 
 func computePlanFingerprint(plan *ResolvedPlan) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "in=%v|fwd=%v|v6=%s|ra=%v|mld=%v|echo=%v|redir=%v\n",
+	fmt.Fprintf(&b, "in=%v|fwd=%v|fwd_ctr=%v|v6=%s|ra=%v|mld=%v|echo=%v|redir=%v\n",
 		plan.Config.InputEnabled, plan.Config.ForwardEnabled,
+		plan.Config.ForwardEnabled && plan.Config.ForwardAllowContainerOutbound,
 		plan.Config.IPv6Mode, plan.Config.ICMPv6AcceptRA,
 		plan.Config.ICMPv6AcceptMLD, plan.Config.ICMPv6AcceptEcho,
 		plan.Config.ICMPv6AcceptRedir,

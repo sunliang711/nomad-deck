@@ -798,6 +798,9 @@ func chooseBackend(requested string, inspect *InspectResult) (string, error) {
 	}
 }
 
+// checkEmptyAllowlist guards INPUT against accidental full host lockout when no
+// rules are enabled. FORWARD is allowed to remain empty so operators can drop all
+// unsolicited forwarding traffic without dummy placeholder rules.
 func checkEmptyAllowlist(plan *ResolvedPlan, confirmEmpty bool) error {
 	if confirmEmpty {
 		return nil
@@ -807,13 +810,6 @@ func checkEmptyAllowlist(plan *ResolvedPlan, confirmEmpty bool) error {
 			Status:  400,
 			Code:    "empty_allowlist",
 			Message: "拒绝下发：INPUT 链解析后白名单为空（没有任何有效 IP/网段或公开端口），启用将阻断全部入站流量",
-		}
-	}
-	if plan.Config.ForwardEnabled && plan.Forward.IsEmpty() {
-		return &auth.Error{
-			Status:  400,
-			Code:    "empty_allowlist",
-			Message: "拒绝下发：FORWARD 链解析后白名单为空，启用将阻断全部转发流量（如需强制空白名单拦截请勾选确认）",
 		}
 	}
 	return nil
@@ -840,6 +836,7 @@ func formatConflictError(conflicts []CustomFirewallConflict) string {
 func applyConfigToRecord(rec *db.NodeFirewall, cfg Config) {
 	rec.InputEnabled = cfg.InputEnabled
 	rec.ForwardEnabled = cfg.ForwardEnabled
+	rec.ForwardAllowContainerOutbound = cfg.ForwardAllowContainerOutbound
 	rec.Backend = cfg.Backend
 	rec.IPv6Mode = cfg.IPv6Mode
 	rec.ICMPv6AcceptRA = cfg.ICMPv6AcceptRA
@@ -856,6 +853,7 @@ func configFromRecord(rec *db.NodeFirewall) Config {
 	}
 	cfg.InputEnabled = rec.InputEnabled
 	cfg.ForwardEnabled = rec.ForwardEnabled
+	cfg.ForwardAllowContainerOutbound = rec.ForwardAllowContainerOutbound
 	if rec.Backend != "" {
 		cfg.Backend = rec.Backend
 	}

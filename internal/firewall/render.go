@@ -63,6 +63,11 @@ func emitNFTSet(b *strings.Builder, name, setType string, elems []string) {
 	b.WriteString("    }\n")
 }
 
+// containerBridgePrefixes lists Linux bridge interface prefixes used by Docker
+// and Nomad CNI so container-initiated outbound traffic can be matched by ingress
+// interface on the FORWARD hook without hardcoding container subnets.
+var containerBridgePrefixes = []string{"docker", "br-", "nomad", "cni"}
+
 func emitNFTChain(b *strings.Builder, chainName, hook, prefix string, cfg Config, c ResolvedChain, fingerprint string) {
 	fmt.Fprintf(b, "    chain %s {\n", chainName)
 	fmt.Fprintf(b, "        type filter hook %s priority %d; policy accept;\n", hook, NFTPriority)
@@ -73,6 +78,16 @@ func emitNFTChain(b *strings.Builder, chainName, hook, prefix string, cfg Config
 		b.WriteString("        meta nfproto ipv6 counter drop\n")
 	} else {
 		emitNFTICMPv6Rules(b, cfg)
+	}
+
+	if hook == "forward" && cfg.ForwardAllowContainerOutbound {
+		for _, pfx := range containerBridgePrefixes {
+			pat := pfx
+			if pfx != "nomad" {
+				pat += "*"
+			}
+			fmt.Fprintf(b, "        iifname %q return\n", pat)
+		}
 	}
 
 	fmt.Fprintf(b, "        tcp dport @%s_pub_tcp return\n", prefix)
@@ -173,8 +188,9 @@ func RenderIPTablesPreview(plan *ResolvedPlan) (string, error) {
 		fmt.Fprintf(&b, "# ipset %s (hash:net,port, inet): %d rule(s)\n", setV4P, len(c.PortRulesV4))
 		fmt.Fprintf(&b, "# ipset %s (hash:net, inet6): %s\n", setV6, joinPrefixes(c.AllowV6))
 		fmt.Fprintf(&b, "# ipset %s (hash:net,port, inet6): %d rule(s)\n", setV6P, len(c.PortRulesV6))
+		isForward := chainName == IPTForwardChain
 		b.WriteString("*filter (IPv4)\n")
-		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, false) {
+		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, false, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -182,7 +198,7 @@ func RenderIPTablesPreview(plan *ResolvedPlan) (string, error) {
 			}
 		}
 		b.WriteString("*filter (IPv6)\n")
-		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, true) {
+		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, true, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -305,10 +321,11 @@ fi
 		}
 		b.WriteString("EOF_SET\n")
 
+		isForward := chainName == IPTForwardChain
 		fmt.Fprintf(&b, "iptables -L %s -n >/dev/null 2>&1 || iptables -w 5 -N %s\n", chainName, chainName)
 		b.WriteString("iptables-restore --noflush -w 5 <<'EOF_IPT4'\n*filter\n")
 		fmt.Fprintf(&b, "-F %s\n", chainName)
-		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, false) {
+		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, false, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -339,7 +356,7 @@ fi
 		// Use unquoted heredoc only for $hl_opt substitution on ICMPv6 NDP lines.
 		b.WriteString("  ip6tables-restore --noflush -w 5 <<EOF_IPT6\n*filter\n")
 		fmt.Fprintf(&b, "-F %s\n", chainName)
-		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, false) {
+		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, false, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -356,7 +373,7 @@ fi
 	return b.String(), nil
 }
 
-func buildIPTablesRuleLines(family, srcSet, portSet string, c ResolvedChain, cfg Config, preview bool) []string {
+func buildIPTablesRuleLines(family, srcSet, portSet string, c ResolvedChain, cfg Config, preview, isForward bool) []string {
 	lines := []string{
 		"-i lo -j RETURN",
 		"-m state --state ESTABLISHED,RELATED -j RETURN",
@@ -397,6 +414,16 @@ func buildIPTablesRuleLines(family, srcSet, portSet string, c ResolvedChain, cfg
 		}
 		if cfg.ICMPv6AcceptRedir {
 			lines = append(lines, "-p icmpv6 --icmpv6-type redirect"+hl+" -j RETURN")
+		}
+	}
+
+	if isForward && cfg.ForwardAllowContainerOutbound {
+		for _, pfx := range containerBridgePrefixes {
+			pat := pfx
+			if pfx != "nomad" {
+				pat += "+"
+			}
+			lines = append(lines, fmt.Sprintf("-i %s -j RETURN", pat))
 		}
 	}
 

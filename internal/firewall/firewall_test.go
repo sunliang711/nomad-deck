@@ -786,3 +786,162 @@ func TestInspectScriptSyntaxAndSingleNFTPass(t *testing.T) {
 		t.Fatalf("inspectScript syntax error: %v (%s)", err, out)
 	}
 }
+
+func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer d.Close()
+
+	now := time.Date(2026, 12, 7, 7, 40, 0, 0, time.UTC)
+	d.Now = func() time.Time { return now }
+
+	key := &db.SSHKey{
+		ID: db.NewID(), Name: "k1", Algorithm: "ed25519",
+		PublicKey: "ssh-ed25519 AAAA", PrivateKeyEncrypted: "enc", Fingerprint: "SHA256:abc", CreatedAt: now,
+	}
+	if err := db.InsertSSHKey(ctx, d.Writer, key); err != nil {
+		t.Fatalf("insert key: %v", err)
+	}
+	node := &db.Node{
+		ID: db.NewID(), Name: "aliyun1", Host: "198.51.100.10", SSHPort: 22, SSHUser: "root",
+		SSHKeyID: key.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.InsertNode(ctx, d.Writer, node); err != nil {
+		t.Fatalf("insert node: %v", err)
+	}
+
+	remoteFP := ""
+	remoteInput := false
+	remoteForward := false
+	applyScripts := []string{}
+	svc := &Service{
+		DB:       d,
+		Resolver: &stubResolver{},
+		Runner: func(_ context.Context, _ *db.Node, script string) (string, string, error) {
+			if strings.Contains(script, "===ND_FW_META===") {
+				nftJSON := `{"nftables":[]}`
+				if remoteFP != "" {
+					var elems []string
+					elems = append(elems, `{"table":{"family":"inet","name":"nomad_deck_firewall"}}`)
+					if remoteInput {
+						elems = append(elems, `{"chain":{"family":"inet","table":"nomad_deck_firewall","name":"input_gate"}}`,
+							`{"rule":{"family":"inet","table":"nomad_deck_firewall","chain":"input_gate","comment":"ndfw:`+remoteFP+`","expr":[{"drop":null}]}}`)
+					}
+					if remoteForward {
+						elems = append(elems, `{"chain":{"family":"inet","table":"nomad_deck_firewall","name":"forward_gate"}}`,
+							`{"rule":{"family":"inet","table":"nomad_deck_firewall","chain":"forward_gate","comment":"ndfw:`+remoteFP+`","expr":[{"drop":null}]}}`)
+					}
+					nftJSON = `{"nftables":[` + strings.Join(elems, ",") + `]}`
+				}
+				return "===ND_FW_META===\nhas_nft=1\nhas_iptables=1\nhas_iptables-restore=1\nhas_ipset=1\nhas_docker=1\n===ND_FW_SSH===\nssh_connection=10.1.1.5 50000 198.51.100.10 22\n===ND_FW_NFT_JSON===\n" + nftJSON + "\n===ND_FW_IPT4===\n===ND_FW_IPT6===\n===ND_FW_END===\n", "", nil
+			}
+			if strings.Contains(script, "nft -f -") {
+				applyScripts = append(applyScripts, script)
+				remoteInput = strings.Contains(script, "chain input_gate")
+				remoteForward = strings.Contains(script, "chain forward_gate")
+				if m := reNDFWComment.FindStringSubmatch(script); len(m) == 2 {
+					remoteFP = m[1]
+				}
+			}
+			return "", "", nil
+		},
+	}
+
+	actor := audit.Actor{Name: "admin"}
+	// 1. INPUT empty still requires confirm_empty.
+	_, err = svc.Save(ctx, actor, node.ID, SaveRequest{
+		Config: Config{
+			InputEnabled:                  true,
+			ForwardEnabled:                true,
+			ForwardAllowContainerOutbound: true,
+			Rules:                         []Rule{},
+		},
+	})
+	var aerr *auth.Error
+	if !errors.As(err, &aerr) || aerr.Code != "empty_allowlist" {
+		t.Fatalf("expected empty_allowlist for empty INPUT, got %v", err)
+	}
+
+	// 2. FORWARD empty + ForwardAllowContainerOutbound=true succeeds without confirm_empty and syncs cleanly.
+	cfg := Config{
+		InputEnabled:                  true,
+		ForwardEnabled:                true,
+		ForwardAllowContainerOutbound: true,
+		Backend:                       BackendAuto,
+		IPv6Mode:                      IPv6ModeOn,
+		ICMPv6AcceptRA:                true,
+		ICMPv6AcceptMLD:               true,
+		Rules: []Rule{
+			{Chain: ChainInput, Src: "", Proto: "tcp", Dport: "22", Enabled: true},
+		},
+	}
+	view, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: cfg})
+	if err != nil {
+		t.Fatalf("Save with empty FORWARD failed: %v", err)
+	}
+	if view.Status != StatusActive || !view.Config.ForwardAllowContainerOutbound {
+		t.Fatalf("unexpected view: %+v", view)
+	}
+	if len(applyScripts) != 1 {
+		t.Fatalf("expected 1 apply script, got %d", len(applyScripts))
+	}
+	nftScript := applyScripts[0]
+	fwdIdx := strings.Index(nftScript, "chain forward_gate")
+	if fwdIdx < 0 {
+		t.Fatalf("missing forward_gate in nft script:\n%s", nftScript)
+	}
+	inSection := nftScript[:fwdIdx]
+	fwdSection := nftScript[fwdIdx:]
+	for _, pat := range []string{`iifname "docker*" return`, `iifname "br-*" return`, `iifname "nomad" return`, `iifname "cni*" return`} {
+		if !strings.Contains(fwdSection, pat) {
+			t.Fatalf("expected %s in forward_gate:\n%s", pat, fwdSection)
+		}
+		if strings.Contains(inSection, pat) {
+			t.Fatalf("did not expect container outbound rule %s in input_gate", pat)
+		}
+	}
+
+	// SyncNode with empty FORWARD must succeed as no-op.
+	sr, err := svc.SyncNode(ctx, actor, node.ID, false)
+	if err != nil || sr.Changed {
+		t.Fatalf("expected empty FORWARD SyncNode no-op, got changed=%v err=%v", sr, err)
+	}
+
+	// 3. Disabling ForwardAllowContainerOutbound changes fingerprint, removes bridge rules, and previews iptables cleanly.
+	cfg.ForwardAllowContainerOutbound = false
+	view2, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: cfg})
+	if err != nil {
+		t.Fatalf("Save with ForwardAllowContainerOutbound=false failed: %v", err)
+	}
+	if view2.AppliedSnapshot.Fingerprint == view.AppliedSnapshot.Fingerprint {
+		t.Fatalf("expected fingerprint to change when toggling forward_allow_container_outbound")
+	}
+	if strings.Contains(applyScripts[1], `iifname "docker*" return`) {
+		t.Fatalf("did not expect container outbound rule when disabled:\n%s", applyScripts[1])
+	}
+
+	// 4. Verify iptables preview includes -i <bridge> -j RETURN only for FORWARD when enabled.
+	cfg.ForwardAllowContainerOutbound = true
+	cfg.Backend = BackendIPTables
+	prev, err := svc.Preview(ctx, node.ID, cfg, "10.1.1.5", 22, BackendIPTables, "")
+	if err != nil {
+		t.Fatalf("Preview iptables failed: %v", err)
+	}
+	iptFwdIdx := strings.Index(prev.Ruleset, IPTForwardChain)
+	if iptFwdIdx < 0 {
+		t.Fatalf("missing %s in iptables preview:\n%s", IPTForwardChain, prev.Ruleset)
+	}
+	iptIn := prev.Ruleset[:iptFwdIdx]
+	iptFwd := prev.Ruleset[iptFwdIdx:]
+	for _, pat := range []string{"-i docker+ -j RETURN", "-i br-+ -j RETURN", "-i nomad -j RETURN", "-i cni+ -j RETURN"} {
+		if !strings.Contains(iptFwd, pat) {
+			t.Fatalf("expected %q in iptables FORWARD preview:\n%s", pat, iptFwd)
+		}
+		if strings.Contains(iptIn, pat) {
+			t.Fatalf("did not expect %q in iptables INPUT preview", pat)
+		}
+	}
+}

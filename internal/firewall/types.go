@@ -63,15 +63,16 @@ type Rule struct {
 
 // Config is the user-editable firewall policy for a single host.
 type Config struct {
-	InputEnabled       bool   `json:"input_enabled"`
-	ForwardEnabled     bool   `json:"forward_enabled"`
-	Backend            string `json:"backend"` // auto | nft | iptables
-	IPv6Mode           string `json:"ipv6_mode"` // on | off
-	ICMPv6AcceptRA     bool   `json:"icmpv6_accept_ra"`
-	ICMPv6AcceptMLD    bool   `json:"icmpv6_accept_mld"`
-	ICMPv6AcceptEcho   bool   `json:"icmpv6_accept_echo"`
-	ICMPv6AcceptRedir  bool   `json:"icmpv6_accept_redirect"`
-	Rules              []Rule `json:"rules"`
+	InputEnabled                  bool   `json:"input_enabled"`
+	ForwardEnabled                bool   `json:"forward_enabled"`
+	ForwardAllowContainerOutbound bool   `json:"forward_allow_container_outbound"`
+	Backend                       string `json:"backend"`   // auto | nft | iptables
+	IPv6Mode                      string `json:"ipv6_mode"` // on | off
+	ICMPv6AcceptRA                bool   `json:"icmpv6_accept_ra"`
+	ICMPv6AcceptMLD               bool   `json:"icmpv6_accept_mld"`
+	ICMPv6AcceptEcho              bool   `json:"icmpv6_accept_echo"`
+	ICMPv6AcceptRedir             bool   `json:"icmpv6_accept_redirect"`
+	Rules                         []Rule `json:"rules"`
 }
 
 // Enabled reports whether at least one chain is enabled.
@@ -82,13 +83,14 @@ func (c Config) Enabled() bool {
 // DefaultConfig returns the default disabled firewall policy.
 func DefaultConfig() Config {
 	return Config{
-		Backend:          BackendAuto,
-		IPv6Mode:         IPv6ModeOn,
-		ICMPv6AcceptRA:   true,
-		ICMPv6AcceptMLD:  true,
-		ICMPv6AcceptEcho: false,
-		ICMPv6AcceptRedir: false,
-		Rules:            []Rule{},
+		ForwardAllowContainerOutbound: true,
+		Backend:                       BackendAuto,
+		IPv6Mode:                      IPv6ModeOn,
+		ICMPv6AcceptRA:                true,
+		ICMPv6AcceptMLD:               true,
+		ICMPv6AcceptEcho:              false,
+		ICMPv6AcceptRedir:             false,
+		Rules:                         []Rule{},
 	}
 }
 

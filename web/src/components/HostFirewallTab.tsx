@@ -49,6 +49,7 @@ export interface FirewallRule {
 export interface FirewallConfig {
   input_enabled: boolean;
   forward_enabled: boolean;
+  forward_allow_container_outbound: boolean;
   backend: 'auto' | 'nft' | 'iptables';
   ipv6_mode: 'on' | 'off';
   icmpv6_accept_ra: boolean;
@@ -144,6 +145,7 @@ interface PreviewResult {
 const DEFAULT_CONFIG: FirewallConfig = {
   input_enabled: false,
   forward_enabled: false,
+  forward_allow_container_outbound: true,
   backend: 'auto',
   ipv6_mode: 'on',
   icmpv6_accept_ra: true,
@@ -193,6 +195,7 @@ function cloneConfig(cfg?: FirewallConfig | null): FirewallConfig {
   return {
     input_enabled: Boolean(src.input_enabled),
     forward_enabled: Boolean(src.forward_enabled),
+    forward_allow_container_outbound: src.forward_allow_container_outbound !== false,
     backend: src.backend || 'auto',
     ipv6_mode: src.ipv6_mode || 'on',
     icmpv6_accept_ra: src.icmpv6_accept_ra !== false,
@@ -1034,32 +1037,57 @@ export function HostFirewallTab({
             </div>
 
             <div
-              className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+              className={`rounded-xl border p-3.5 transition space-y-2.5 ${
                 draft.forward_enabled
                   ? 'border-indigo-200 bg-indigo-50/50 dark:border-indigo-500/35 dark:bg-indigo-500/10'
                   : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/40'
               }`}
             >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  <span>FORWARD {tr('链（转发流量）', 'Chain (Forwarded Traffic)')}</span>
-                  <Badge tone={draft.forward_enabled ? 'green' : 'neutral'}>
-                    {draft.forward_enabled ? tr('已开启', 'Enabled') : tr('已关闭', 'Disabled')}
-                  </Badge>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <span>FORWARD {tr('链（转发流量）', 'Chain (Forwarded Traffic)')}</span>
+                    <Badge tone={draft.forward_enabled ? 'green' : 'neutral'}>
+                      {draft.forward_enabled ? tr('已开启', 'Enabled') : tr('已关闭', 'Disabled')}
+                    </Badge>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {tr(`已配置 ${forwardRules.length} 条规则（启用 ${forwardRules.filter((r) => r.enabled).length} 条）`, `${forwardRules.length} rules (${forwardRules.filter((r) => r.enabled).length} enabled)`)}
+                  </p>
                 </div>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  {tr(`已配置 ${forwardRules.length} 条规则（启用 ${forwardRules.filter((r) => r.enabled).length} 条）`, `${forwardRules.length} rules (${forwardRules.filter((r) => r.enabled).length} enabled)`)}
-                </p>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={draft.forward_enabled}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, forward_enabled: e.target.checked }))}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>{tr('启用', 'Enable')}</span>
+                </label>
               </div>
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0">
+              <label
+                className={`flex items-start gap-2 border-t border-slate-200/70 pt-2 text-xs dark:border-slate-800 ${
+                  draft.forward_enabled
+                    ? 'text-slate-700 dark:text-slate-200 cursor-pointer'
+                    : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                }`}
+              >
                 <input
                   type="checkbox"
-                  disabled={!isAdmin}
-                  checked={draft.forward_enabled}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, forward_enabled: e.target.checked }))}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  disabled={!isAdmin || !draft.forward_enabled}
+                  checked={draft.forward_allow_container_outbound}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, forward_allow_container_outbound: e.target.checked }))
+                  }
+                  className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                 />
-                <span>{tr('启用', 'Enable')}</span>
+                <span>
+                  {tr(
+                    '允许容器主动出站（自动放行 docker* / br-* / nomad / cni* 网桥发起的出站访问，外部进入仍默认拦截）',
+                    'Allow container outbound (permit traffic initiated from docker* / br-* / nomad / cni* bridges while blocking unsolicited inbound)',
+                  )}
+                </span>
               </label>
             </div>
           </div>
@@ -1113,10 +1141,15 @@ export function HostFirewallTab({
           ) : (
             <div className="rounded-xl border border-sky-200/90 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200 leading-5">
               <div className="font-semibold mb-0.5">{tr('Docker 与容器转发流量提示', 'Docker & Container Forwarding Notice')}</div>
-              {tr(
-                '如需允许外部访问 Docker 映射端口的流量，请在 FORWARD 链中配置，且目的端口需填写容器内实际监听端口（例如 -p 8080:80 应填写 80）。另外，容器主动访问外网也会经过 FORWARD 链，如需允许容器出网，请将容器网段（例如 172.17.0.0/16）作为普通白名单规则加入。',
-                'To allow traffic to Docker published ports, configure rules in FORWARD using the container internal listening port (e.g. 80 for -p 8080:80). Container outbound traffic also traverses FORWARD; add the container subnet (e.g. 172.17.0.0/16) as a regular allowlist rule if containers need outbound access.',
-              )}
+              {draft.forward_allow_container_outbound
+                ? tr(
+                    '已开启「允许容器主动出站」：由 Docker（docker* / br-*）与 Nomad CNI（nomad / cni*）网桥主动对外发起的连接会自动放行；外部发往容器映射端口的新流量默认拦截（无需假规则占位）。如需向外部放行特定容器端口，请在下方添加规则，且目的端口填容器内实际监听端口（例如 -p 8080:80 应填 80）。',
+                    'Container outbound is allowed: traffic initiated from Docker (docker* / br-*) and Nomad CNI (nomad / cni*) bridges is automatically permitted, while unsolicited inbound forwarding is dropped even with an empty allowlist. Add FORWARD rules below using the container internal listening port (e.g. 80 for -p 8080:80) only when external access is needed.',
+                  )
+                : tr(
+                    '未开启「允许容器主动出站」：外部进入容器与容器主动出网均受 FORWARD 链拦截。如需允许容器访问外网，可勾选上方「允许容器主动出站」或手动添加容器网段规则；如需放行外部访问容器映射端口，请填写容器内实际监听端口（例如 -p 8080:80 应填 80）。',
+                    'Container outbound is NOT exempted: both inbound and container-initiated forwarded traffic are gated by FORWARD. Enable "Allow container outbound" above or add container subnet rules if containers need internet access.',
+                  )}
             </div>
           )}
 
@@ -1139,7 +1172,11 @@ export function HostFirewallTab({
             <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
               {activeChainTab === 'input'
                 ? tr('暂未配置 INPUT 白名单规则。可点击右上角添加域名、IP/CIDR 或公开端口。', 'No INPUT rules yet. Add a domain, IP/CIDR, or public port.')
-                : tr('暂未配置 FORWARD 白名单规则。如无需管控转发/容器流量，可保持 FORWARD 链关闭。', 'No FORWARD rules yet. Leave FORWARD disabled if you do not need forwarding rules.')}
+                : draft.forward_enabled
+                  ? draft.forward_allow_container_outbound
+                    ? tr('当前 FORWARD 白名单规则为空：已默认拦截所有外部入站转发流量，并自动放行容器主动出站。', 'FORWARD allowlist is empty: all unsolicited inbound forwarding is blocked while container outbound remains allowed.')
+                    : tr('当前 FORWARD 白名单规则为空：已默认拦截所有转发流量（含容器出站）。', 'FORWARD allowlist is empty: all forwarded traffic is blocked (including container outbound).')
+                  : tr('暂未配置 FORWARD 白名单规则。开启 FORWARD 链后即使规则为空也会生效，默认拦截未授权转发流量。', 'No FORWARD rules yet. Enabling FORWARD works even with an empty list to drop unsolicited forwarded traffic.')}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">

@@ -70,6 +70,18 @@ import {
 
 const sampleHCL = STARTER_SAMPLES[0].hcl;
 
+function driverTone(driver: string): 'blue' | 'amber' | 'neutral' {
+  switch (driver) {
+    case 'docker':
+    case 'podman':
+      return 'blue';
+    case 'raw_exec':
+      return 'amber';
+    default:
+      return 'neutral';
+  }
+}
+
 export function JobCenterPage() {
   const { isAdmin } = useAuth();
   const { openComposer, isEditingJob, changeVersion } = useJobComposer();
@@ -353,10 +365,12 @@ export function JobCenterPage() {
       const effectiveStatus = j.stop || j.status === 'dead' ? 'stopped' : j.status === 'running' ? 'running' : 'pending';
       if (statusFilter !== 'all' && effectiveStatus !== statusFilter) return false;
       if (!q) return true;
+      const drivers: string[] = Array.isArray(j.drivers) ? j.drivers : [];
       return (
         String(j.id || '').toLowerCase().includes(q) ||
         String(j.namespace || '').toLowerCase().includes(q) ||
-        String(j.type || '').toLowerCase().includes(q)
+        String(j.type || '').toLowerCase().includes(q) ||
+        drivers.some((d) => String(d).toLowerCase().includes(q))
       );
     });
   }, [jobs, searchQuery, statusFilter]);
@@ -581,7 +595,7 @@ export function JobCenterPage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={tr('搜索 Job 名称、类型或命名空间…', 'Search job name, type, or namespace...')}
+                  placeholder={tr('搜索 Job 名称、类型、驱动或命名空间…', 'Search job name, type, driver, or namespace...')}
                   className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                 />
               </div>
@@ -614,12 +628,13 @@ export function JobCenterPage() {
                 <div className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">{tr('没有符合筛选条件的任务', 'No jobs match the current filter')}</div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[620px] text-left text-xs whitespace-nowrap">
+                  <table className="w-full min-w-[700px] text-left text-xs whitespace-nowrap">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
                         <th className="py-2.5 pr-4 font-medium">{tr('Job 名称', 'Job Name')}</th>
                         <th className="py-2.5 pr-4 font-medium">{tr('运行状态', 'Status')}</th>
                         <th className="py-2.5 pr-4 font-medium">{tr('类型', 'Type')}</th>
+                        <th className="py-2.5 pr-4 font-medium">{tr('驱动', 'Driver')}</th>
                         <th className="py-2.5 pr-4 font-medium">{tr('命名空间', 'Namespace')}</th>
                         <th className="py-2.5 text-right font-medium">{tr('操作', 'Actions')}</th>
                       </tr>
@@ -628,6 +643,7 @@ export function JobCenterPage() {
                       {filteredJobs.map((j) => {
                         const jobNs = j.namespace || effectiveBuilderNamespace;
                         const isEditing = isEditingJob(clusterId, jobNs, j.id);
+                        const drivers: string[] = Array.isArray(j.drivers) ? j.drivers : [];
                         return (
                           <tr key={`${jobNs}:${j.id}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                             <td className="py-3 pr-4">
@@ -647,6 +663,19 @@ export function JobCenterPage() {
                               <StatusBadge value={j.stop ? 'stopped' : j.status} />
                             </td>
                             <td className="py-3 pr-4 text-slate-600 dark:text-slate-300">{j.type || 'service'}</td>
+                            <td className="py-3 pr-4">
+                              {drivers.length > 0 ? (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {drivers.map((d) => (
+                                    <Badge key={d} tone={driverTone(d)}>
+                                      <span className="font-mono">{d}</span>
+                                    </Badge>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 dark:text-slate-500">-</span>
+                              )}
+                            </td>
                             <td className="py-3 pr-4 font-mono text-slate-600 dark:text-slate-300">{jobNs}</td>
                             <td className="py-3 text-right">
                               <div className="flex flex-wrap items-center justify-end gap-1.5">

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,6 +109,10 @@ func TestPlanApplyLifecycle(t *testing.T) {
 	d, err := s.Get(ctx, e.cl.ID, "default", "web", false)
 	if err != nil || d.Job != nil || d.Summary.Groups[0].Tasks[0].Driver != "raw_exec" {
 		t.Fatalf("viewer detail: %+v %v", d, err)
+	}
+	stubs, err := s.List(ctx, e.cl.ID, ListFilter{Namespace: "default"})
+	if err != nil || len(stubs) != 1 || !slices.Equal(stubs[0].Drivers, []string{"raw_exec"}) {
+		t.Fatalf("list drivers: %+v %v", stubs, err)
 	}
 	b, _ := json.Marshal(d)
 	if bytes.Contains(b, []byte("s3cr3t")) || bytes.Contains(b, []byte("sleep")) {
@@ -652,6 +657,82 @@ func TestPreflightDockerBindAndStaticPortConflicts(t *testing.T) {
 	sameJobIssues := strings.Join(s.Preflight(ctx, c, "c", job), "\n")
 	if strings.Contains(sameJobIssues, "被 caddy 占用") {
 		t.Fatalf("updating caddy should not conflict with itself, got:\n%s", sameJobIssues)
+	}
+}
+
+func TestPopulateDriversAndCache(t *testing.T) {
+	var webFetches atomic.Int32
+	var webDriver atomic.Value
+	webDriver.Store("docker")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/job/web":
+			webFetches.Add(1)
+			drv := webDriver.Load().(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ID": "web",
+				"TaskGroups": []any{
+					map[string]any{
+						"Name": "app",
+						"Tasks": []any{
+							map[string]any{"Name": "main", "Driver": drv},
+							map[string]any{"Name": "sidecar", "Driver": "raw_exec"},
+							map[string]any{"Name": "helper", "Driver": drv},
+						},
+					},
+				},
+			})
+		case "/v1/job/gone":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := nomad.NewClient(srv.URL, "", "", nil, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{}
+	ctx := context.Background()
+
+	stubs := []JobStub{
+		{ID: "web", Namespace: "default", JobModifyIndex: 10, Drivers: []string{}},
+		{ID: "gone", Namespace: "default", JobModifyIndex: 20, Drivers: []string{}},
+	}
+	s.populateDrivers(ctx, c, "c1", stubs)
+	if !slices.Equal(stubs[0].Drivers, []string{"docker", "raw_exec"}) {
+		t.Fatalf("expected deduplicated sorted drivers [docker raw_exec], got %v", stubs[0].Drivers)
+	}
+	if stubs[1].Drivers == nil || len(stubs[1].Drivers) != 0 {
+		t.Fatalf("expected non-nil empty drivers on 404, got %#v", stubs[1].Drivers)
+	}
+	if webFetches.Load() != 1 {
+		t.Fatalf("expected 1 fetch for web, got %d", webFetches.Load())
+	}
+
+	// Same JobModifyIndex hits the cache without calling Nomad again.
+	stubs2 := []JobStub{{ID: "web", Namespace: "default", JobModifyIndex: 10, Drivers: []string{}}}
+	s.populateDrivers(ctx, c, "c1", stubs2)
+	if !slices.Equal(stubs2[0].Drivers, []string{"docker", "raw_exec"}) {
+		t.Fatalf("expected cached drivers [docker raw_exec], got %v", stubs2[0].Drivers)
+	}
+	if webFetches.Load() != 1 {
+		t.Fatalf("expected cache hit with 1 total fetch, got %d", webFetches.Load())
+	}
+
+	// Bumping JobModifyIndex refreshes the drivers.
+	webDriver.Store("exec")
+	stubs3 := []JobStub{{ID: "web", Namespace: "default", JobModifyIndex: 11, Drivers: []string{}}}
+	s.populateDrivers(ctx, c, "c1", stubs3)
+	if !slices.Equal(stubs3[0].Drivers, []string{"exec", "raw_exec"}) {
+		t.Fatalf("expected refreshed drivers [exec raw_exec], got %v", stubs3[0].Drivers)
+	}
+	if webFetches.Load() != 2 {
+		t.Fatalf("expected 2 total fetches after index change, got %d", webFetches.Load())
 	}
 }
 

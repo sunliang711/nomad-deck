@@ -19,7 +19,9 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"nomad-deck/internal/audit"
@@ -46,6 +48,9 @@ type Service struct {
 	PlanTTL time.Duration
 
 	plans *planStore
+
+	driverMu    sync.RWMutex
+	driverCache map[string][]string
 }
 
 var (
@@ -219,6 +224,7 @@ type JobStub struct {
 	JobModifyIndex uint64         `json:"job_modify_index"`
 	SubmitTime     int64          `json:"submit_time"`
 	Groups         []string       `json:"groups"`
+	Drivers        []string       `json:"drivers"`
 }
 
 // ListFilter filters the job list.
@@ -253,7 +259,7 @@ func (s *Service) List(ctx context.Context, clusterID string, f ListFilter) ([]J
 		st := JobStub{ID: str(r["ID"]), Name: str(r["Name"]), Namespace: str(r["Namespace"]), Type: str(r["Type"]),
 			Status: str(r["Status"]), ParentID: str(r["ParentID"]), NodePool: str(r["NodePool"]),
 			Priority: int(u64(r["Priority"])), JobModifyIndex: u64(r["JobModifyIndex"]), SubmitTime: int64(u64(r["SubmitTime"])),
-			Allocations: map[string]int{}, Datacenters: []string{}, Groups: []string{}}
+			Allocations: map[string]int{}, Datacenters: []string{}, Groups: []string{}, Drivers: []string{}}
 		st.Stop, _ = r["Stop"].(bool)
 		st.Periodic, _ = r["Periodic"].(bool)
 		st.Parameterized, _ = r["ParameterizedJob"].(bool)
@@ -279,6 +285,7 @@ func (s *Service) List(ctx context.Context, clusterID string, f ListFilter) ([]J
 			out = append(out, st)
 		}
 	}
+	s.populateDrivers(ctx, c, clusterID, out)
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Namespace != out[j].Namespace {
 			return out[i].Namespace < out[j].Namespace
@@ -286,6 +293,98 @@ func (s *Service) List(ctx context.Context, clusterID string, f ListFilter) ([]J
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
+}
+
+func extractDrivers(j Job) []string {
+	seen := map[string]struct{}{}
+	out := []string{}
+	for _, g := range list(j["TaskGroups"]) {
+		for _, t := range list(obj(g)["Tasks"]) {
+			d := strings.TrimSpace(str(obj(t)["Driver"]))
+			if d == "" {
+				continue
+			}
+			if _, ok := seen[d]; ok {
+				continue
+			}
+			seen[d] = struct{}{}
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func driverCacheKey(clusterID string, st JobStub) string {
+	return clusterID + "\x00" + st.Namespace + "\x00" + st.ID + "\x00" + strconv.FormatUint(st.JobModifyIndex, 10)
+}
+
+func (s *Service) cachedDrivers(key string) ([]string, bool) {
+	s.driverMu.RLock()
+	defer s.driverMu.RUnlock()
+	v, ok := s.driverCache[key]
+	if !ok {
+		return nil, false
+	}
+	return append([]string(nil), v...), true
+}
+
+func (s *Service) cacheDrivers(key string, drivers []string) {
+	s.driverMu.Lock()
+	defer s.driverMu.Unlock()
+	if s.driverCache == nil {
+		s.driverCache = map[string][]string{}
+	} else if len(s.driverCache) >= 2048 {
+		clear(s.driverCache)
+	}
+	s.driverCache[key] = append([]string(nil), drivers...)
+}
+
+func (s *Service) populateDrivers(ctx context.Context, c *nomad.Client, clusterID string, out []JobStub) {
+	var missing []int
+	for i := range out {
+		if out[i].JobModifyIndex > 0 {
+			if cached, ok := s.cachedDrivers(driverCacheKey(clusterID, out[i])); ok {
+				out[i].Drivers = cached
+				continue
+			}
+		}
+		missing = append(missing, i)
+	}
+	if len(missing) == 0 {
+		return
+	}
+	workers := 8
+	if len(missing) < workers {
+		workers = len(missing)
+	}
+	ch := make(chan int, len(missing))
+	for _, idx := range missing {
+		ch <- idx
+	}
+	close(ch)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range ch {
+				if ctx.Err() != nil {
+					return
+				}
+				j, err := getJob(ctx, c, out[idx].Namespace, out[idx].ID)
+				if err != nil || j == nil {
+					continue
+				}
+				drivers := extractDrivers(j)
+				out[idx].Drivers = drivers
+				if out[idx].JobModifyIndex > 0 {
+					s.cacheDrivers(driverCacheKey(clusterID, out[idx]), drivers)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // Detail is a job as returned to a caller: the safe summary always, the

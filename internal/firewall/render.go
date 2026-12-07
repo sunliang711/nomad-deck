@@ -6,6 +6,22 @@ import (
 	"strings"
 )
 
+var (
+	protectedOutboundV4 = []string{
+		"10.0.0.0/8",
+		"100.64.0.0/10",
+		"127.0.0.0/8",
+		"169.254.0.0/16",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+	}
+	protectedOutboundV6 = []string{
+		"::1/128",
+		"fc00::/7",
+		"fe80::/10",
+	}
+)
+
 // RenderNFT generates the complete atomic nftables ruleset document for plan.
 func RenderNFT(plan *ResolvedPlan) string {
 	var b strings.Builder
@@ -18,12 +34,18 @@ func RenderNFT(plan *ResolvedPlan) string {
 	}
 	if plan.Config.ForwardEnabled {
 		emitNFTChainSets(&b, "fwd", plan.Forward)
+		if plan.Config.AllowContainerOutbound() && plan.ContainerOutbound.Active() {
+			emitNFTSet(&b, "fwd_priv_v4", "ipv4_addr", protectedOutboundV4)
+			if plan.Config.IPv6Mode != IPv6ModeOff {
+				emitNFTSet(&b, "fwd_priv_v6", "ipv6_addr", protectedOutboundV6)
+			}
+		}
 	}
 	if plan.Config.InputEnabled {
-		emitNFTChain(&b, NFTInputChain, "input", "in", plan.Config, plan.Input, plan.Fingerprint)
+		emitNFTChain(&b, NFTInputChain, "input", "in", plan.Config, plan.Input, ContainerOutboundPlan{}, plan.Fingerprint)
 	}
 	if plan.Config.ForwardEnabled {
-		emitNFTChain(&b, NFTForwardChain, "forward", "fwd", plan.Config, plan.Forward, plan.Fingerprint)
+		emitNFTChain(&b, NFTForwardChain, "forward", "fwd", plan.Config, plan.Forward, plan.ContainerOutbound, plan.Fingerprint)
 	}
 	b.WriteString("}\n")
 	return b.String()
@@ -63,12 +85,7 @@ func emitNFTSet(b *strings.Builder, name, setType string, elems []string) {
 	b.WriteString("    }\n")
 }
 
-// containerBridgePrefixes lists Linux bridge interface prefixes used by Docker
-// and Nomad CNI so container-initiated outbound traffic can be matched by ingress
-// interface on the FORWARD hook without hardcoding container subnets.
-var containerBridgePrefixes = []string{"docker", "br-", "nomad", "cni"}
-
-func emitNFTChain(b *strings.Builder, chainName, hook, prefix string, cfg Config, c ResolvedChain, fingerprint string) {
+func emitNFTChain(b *strings.Builder, chainName, hook, prefix string, cfg Config, c ResolvedChain, ctr ContainerOutboundPlan, fingerprint string) {
 	fmt.Fprintf(b, "    chain %s {\n", chainName)
 	fmt.Fprintf(b, "        type filter hook %s priority %d; policy accept;\n", hook, NFTPriority)
 	b.WriteString("        iifname \"lo\" return\n")
@@ -80,13 +97,20 @@ func emitNFTChain(b *strings.Builder, chainName, hook, prefix string, cfg Config
 		emitNFTICMPv6Rules(b, cfg)
 	}
 
-	if hook == "forward" && cfg.ForwardAllowContainerOutbound {
-		for _, pfx := range containerBridgePrefixes {
-			pat := pfx
-			if pfx != "nomad" {
-				pat += "*"
+	if hook == "forward" && cfg.AllowContainerOutbound() && ctr.Active() {
+		for _, t := range ctr.Targets {
+			for _, egress := range ctr.EgressIfaces {
+				for _, s4 := range t.SubnetsV4 {
+					fmt.Fprintf(b, "        iifname %q oifname %q ip saddr %s ip daddr != @fwd_priv_v4 return\n",
+						t.Interface, egress, FormatPrefix(s4))
+				}
+				if cfg.IPv6Mode != IPv6ModeOff {
+					for _, s6 := range t.SubnetsV6 {
+						fmt.Fprintf(b, "        iifname %q oifname %q ip6 saddr %s ip6 daddr != @fwd_priv_v6 return\n",
+							t.Interface, egress, FormatPrefix(s6))
+					}
+				}
 			}
-			fmt.Fprintf(b, "        iifname %q return\n", pat)
 		}
 	}
 
@@ -189,8 +213,16 @@ func RenderIPTablesPreview(plan *ResolvedPlan) (string, error) {
 		fmt.Fprintf(&b, "# ipset %s (hash:net, inet6): %s\n", setV6, joinPrefixes(c.AllowV6))
 		fmt.Fprintf(&b, "# ipset %s (hash:net,port, inet6): %d rule(s)\n", setV6P, len(c.PortRulesV6))
 		isForward := chainName == IPTForwardChain
+		var ctr ContainerOutboundPlan
+		if isForward {
+			ctr = plan.ContainerOutbound
+		}
+		if isForward && plan.Config.AllowContainerOutbound() && ctr.Active() {
+			fmt.Fprintf(&b, "# ipset %s (hash:net, inet): %s\n", IPSetFwdPrivV4, strings.Join(protectedOutboundV4, ", "))
+			fmt.Fprintf(&b, "# ipset %s (hash:net, inet6): %s\n", IPSetFwdPrivV6, strings.Join(protectedOutboundV6, ", "))
+		}
 		b.WriteString("*filter (IPv4)\n")
-		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, false, isForward) {
+		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, ctr, false, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -198,7 +230,7 @@ func RenderIPTablesPreview(plan *ResolvedPlan) (string, error) {
 			}
 		}
 		b.WriteString("*filter (IPv6)\n")
-		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, true, isForward) {
+		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, ctr, true, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -295,6 +327,7 @@ fi
 `)
 
 	emitChainBlock := func(enabled bool, parent, chainName, setV4, setV4P, setV6, setV6P string, c ResolvedChain) {
+		isForward := chainName == IPTForwardChain
 		if !enabled {
 			fmt.Fprintf(&b, "cleanup_chain iptables %s %s\n", parent, chainName)
 			fmt.Fprintf(&b, "cleanup_chain ip6tables %s %s\n", parent, chainName)
@@ -302,6 +335,10 @@ fi
 			fmt.Fprintf(&b, "ipset destroy %s >/dev/null 2>&1 || true\n", setV4P)
 			fmt.Fprintf(&b, "ipset destroy %s >/dev/null 2>&1 || true\n", setV6)
 			fmt.Fprintf(&b, "ipset destroy %s >/dev/null 2>&1 || true\n", setV6P)
+			if isForward {
+				fmt.Fprintf(&b, "ipset destroy %s >/dev/null 2>&1 || true\n", IPSetFwdPrivV4)
+				fmt.Fprintf(&b, "ipset destroy %s >/dev/null 2>&1 || true\n", IPSetFwdPrivV6)
+			}
 			return
 		}
 
@@ -321,11 +358,24 @@ fi
 		}
 		b.WriteString("EOF_SET\n")
 
-		isForward := chainName == IPTForwardChain
+		var ctr ContainerOutboundPlan
+		if isForward {
+			ctr = plan.ContainerOutbound
+		}
+		if isForward && plan.Config.AllowContainerOutbound() && ctr.Active() {
+			fmt.Fprintf(&b, "swap_ipset %s hash:net inet <<'EOF_SET'\n", IPSetFwdPrivV4)
+			for _, cidr := range protectedOutboundV4 {
+				b.WriteString(cidr + "\n")
+			}
+			b.WriteString("EOF_SET\n")
+		} else if isForward {
+			fmt.Fprintf(&b, "ipset destroy %s >/dev/null 2>&1 || true\n", IPSetFwdPrivV4)
+		}
+
 		fmt.Fprintf(&b, "iptables -L %s -n >/dev/null 2>&1 || iptables -w 5 -N %s\n", chainName, chainName)
 		b.WriteString("iptables-restore --noflush -w 5 <<'EOF_IPT4'\n*filter\n")
 		fmt.Fprintf(&b, "-F %s\n", chainName)
-		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, false, isForward) {
+		for _, line := range buildIPTablesRuleLines("inet", setV4, setV4P, c, plan.Config, ctr, false, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -352,11 +402,21 @@ fi
 		}
 		b.WriteString("EOF_SET\n")
 
+		if isForward && plan.Config.AllowContainerOutbound() && ctr.Active() && plan.Config.IPv6Mode != IPv6ModeOff {
+			fmt.Fprintf(&b, "  swap_ipset %s hash:net inet6 <<'EOF_SET'\n", IPSetFwdPrivV6)
+			for _, cidr := range protectedOutboundV6 {
+				b.WriteString(cidr + "\n")
+			}
+			b.WriteString("EOF_SET\n")
+		} else if isForward {
+			fmt.Fprintf(&b, "  ipset destroy %s >/dev/null 2>&1 || true\n", IPSetFwdPrivV6)
+		}
+
 		fmt.Fprintf(&b, "  ip6tables -L %s -n >/dev/null 2>&1 || ip6tables -w 5 -N %s\n", chainName, chainName)
 		// Use unquoted heredoc only for $hl_opt substitution on ICMPv6 NDP lines.
 		b.WriteString("  ip6tables-restore --noflush -w 5 <<EOF_IPT6\n*filter\n")
 		fmt.Fprintf(&b, "-F %s\n", chainName)
-		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, false, isForward) {
+		for _, line := range buildIPTablesRuleLines("inet6", setV6, setV6P, c, plan.Config, ctr, false, isForward) {
 			if line == "-j DROP" {
 				fmt.Fprintf(&b, "-A %s -m comment --comment \"ndfw:%s\" -j DROP\n", chainName, plan.Fingerprint)
 			} else {
@@ -373,7 +433,7 @@ fi
 	return b.String(), nil
 }
 
-func buildIPTablesRuleLines(family, srcSet, portSet string, c ResolvedChain, cfg Config, preview, isForward bool) []string {
+func buildIPTablesRuleLines(family, srcSet, portSet string, c ResolvedChain, cfg Config, ctr ContainerOutboundPlan, preview, isForward bool) []string {
 	lines := []string{
 		"-i lo -j RETURN",
 		"-m state --state ESTABLISHED,RELATED -j RETURN",
@@ -417,13 +477,21 @@ func buildIPTablesRuleLines(family, srcSet, portSet string, c ResolvedChain, cfg
 		}
 	}
 
-	if isForward && cfg.ForwardAllowContainerOutbound {
-		for _, pfx := range containerBridgePrefixes {
-			pat := pfx
-			if pfx != "nomad" {
-				pat += "+"
+	if isForward && cfg.AllowContainerOutbound() && ctr.Active() {
+		for _, t := range ctr.Targets {
+			for _, egress := range ctr.EgressIfaces {
+				if family == "inet" {
+					for _, s4 := range t.SubnetsV4 {
+						lines = append(lines, fmt.Sprintf("-i %s -o %s -s %s -m set ! --match-set %s dst -j RETURN",
+							t.Interface, egress, FormatPrefix(s4), IPSetFwdPrivV4))
+					}
+				} else {
+					for _, s6 := range t.SubnetsV6 {
+						lines = append(lines, fmt.Sprintf("-i %s -o %s -s %s -m set ! --match-set %s dst -j RETURN",
+							t.Interface, egress, FormatPrefix(s6), IPSetFwdPrivV6))
+					}
+				}
 			}
-			lines = append(lines, fmt.Sprintf("-i %s -j RETURN", pat))
 		}
 	}
 
@@ -495,7 +563,7 @@ func RenderCleanupScript(backend string) string {
 		fmt.Fprintf(&b, "cleanup_chain iptables FORWARD %s\n", IPTForwardChain)
 		fmt.Fprintf(&b, "cleanup_chain ip6tables FORWARD %s\n", IPTForwardChain)
 		b.WriteString("if command -v ipset >/dev/null 2>&1; then\n")
-		for _, s := range []string{IPSetInV4, IPSetInV6, IPSetInV4Port, IPSetInV6Port, IPSetFwdV4, IPSetFwdV6, IPSetFwdV4Port, IPSetFwdV6Port} {
+		for _, s := range []string{IPSetInV4, IPSetInV6, IPSetInV4Port, IPSetInV6Port, IPSetFwdV4, IPSetFwdV6, IPSetFwdV4Port, IPSetFwdV6Port, IPSetFwdPrivV4, IPSetFwdPrivV6} {
 			fmt.Fprintf(&b, "  ipset destroy %s >/dev/null 2>&1 || true\n", s)
 		}
 		b.WriteString("fi\n")

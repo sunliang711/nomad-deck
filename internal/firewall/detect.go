@@ -74,6 +74,30 @@ if command -v ip6tables-save >/dev/null 2>&1; then
   ip6tables-save 2>/dev/null
 fi
 echo ""
+echo "===ND_FW_CONTAINERS==="
+if command -v ip >/dev/null 2>&1; then
+  ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print "egress_if=" $(i+1); break}}'
+  ip -6 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print "egress_if=" $(i+1); break}}'
+fi
+if command -v docker >/dev/null 2>&1; then
+  net_ids="$(docker network ls --filter driver=bridge -q 2>/dev/null)"
+  if [ -n "$net_ids" ]; then
+    docker network inspect $net_ids --format 'docker_bridge={{.Id}}|{{index .Options "com.docker.network.bridge.name"}}|{{range .IPAM.Config}}{{.Subnet}},{{end}}' 2>/dev/null
+  fi
+fi
+if command -v ip >/dev/null 2>&1; then
+  cni_bridges="nomad"
+  for f in /opt/cni/config/*.conf /opt/cni/config/*.conflist /etc/cni/net.d/*.conf /etc/cni/net.d/*.conflist; do
+    [ -r "$f" ] || continue
+    bn="$(sed -n 's/.*"bridge"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$f" 2>/dev/null)"
+    [ -n "$bn" ] && cni_bridges="$cni_bridges $bn"
+  done
+  for br in $(printf '%s\n' $cni_bridges | sort -u); do
+    ip link show dev "$br" >/dev/null 2>&1 || continue
+    cidrs="$(ip -o addr show dev "$br" scope global 2>/dev/null | awk '{print $4}' | tr '\n' ',')"
+    [ -n "$cidrs" ] && printf 'cni_bridge=%s|%s\n' "$br" "$cidrs"
+  done
+fi
 echo "===ND_FW_END==="
 `
 
@@ -172,7 +196,107 @@ func ParseInspectOutput(raw string, now time.Time) *InspectResult {
 
 	res.CustomDetected = len(res.Conflicts) > 0
 	res.DockerOnly = !res.CustomDetected && (ipt4.dockerDetected || ipt6.dockerDetected || nftRes.dockerDetected)
+	res.ContainerBridges, res.EgressIfaces = parseContainerNetworks(sections["ND_FW_CONTAINERS"])
 	return res
+}
+
+func parseContainerNetworks(raw string) ([]ContainerBridge, []string) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	type acc struct {
+		v4 map[string]bool
+		v6 map[string]bool
+	}
+	bridges := map[string]*acc{}
+	addSubnet := func(iface, cidr string) {
+		if !isValidIfaceName(iface) {
+			return
+		}
+		p, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+		if err != nil || p.Bits() == 0 {
+			return
+		}
+		p = p.Masked()
+		entry := bridges[iface]
+		if entry == nil {
+			entry = &acc{v4: map[string]bool{}, v6: map[string]bool{}}
+			bridges[iface] = entry
+		}
+		if p.Addr().Is4() {
+			entry.v4[p.String()] = true
+		} else if p.Addr().Is6() {
+			entry.v6[p.String()] = true
+		}
+	}
+
+	egressSeen := map[string]bool{}
+	sc := bufio.NewScanner(strings.NewReader(raw))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "egress_if="):
+			iface := strings.TrimSpace(strings.TrimPrefix(line, "egress_if="))
+			if isValidIfaceName(iface) {
+				egressSeen[iface] = true
+			}
+		case strings.HasPrefix(line, "docker_bridge="):
+			val := strings.TrimPrefix(line, "docker_bridge=")
+			parts := strings.SplitN(val, "|", 3)
+			if len(parts) != 3 {
+				continue
+			}
+			id := strings.TrimSpace(parts[0])
+			iface := strings.TrimSpace(parts[1])
+			if iface == "" && len(id) >= 12 {
+				iface = "br-" + id[:12]
+			}
+			for _, sub := range strings.Split(parts[2], ",") {
+				addSubnet(iface, sub)
+			}
+		case strings.HasPrefix(line, "cni_bridge="):
+			val := strings.TrimPrefix(line, "cni_bridge=")
+			parts := strings.SplitN(val, "|", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			iface := strings.TrimSpace(parts[0])
+			for _, sub := range strings.Split(parts[1], ",") {
+				addSubnet(iface, sub)
+			}
+		}
+	}
+
+	var outBridges []ContainerBridge
+	for iface, entry := range bridges {
+		if len(entry.v4) == 0 && len(entry.v6) == 0 {
+			continue
+		}
+		cb := ContainerBridge{Interface: iface}
+		for s := range entry.v4 {
+			cb.SubnetsV4 = append(cb.SubnetsV4, s)
+		}
+		for s := range entry.v6 {
+			cb.SubnetsV6 = append(cb.SubnetsV6, s)
+		}
+		sortStrings(cb.SubnetsV4)
+		sortStrings(cb.SubnetsV6)
+		outBridges = append(outBridges, cb)
+	}
+	sortContainerBridges(outBridges)
+
+	var outEgress []string
+	for iface := range egressSeen {
+		if bridges[iface] != nil || !isAllowedEgressIface(iface) {
+			continue
+		}
+		outEgress = append(outEgress, iface)
+	}
+	sortStrings(outEgress)
+	return outBridges, outEgress
 }
 
 func isCompatMirrorConflict(nftSource string, ipt4, ipt6 []CustomFirewallConflict) bool {

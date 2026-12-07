@@ -812,10 +812,23 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 	if err := db.InsertNode(ctx, d.Writer, node); err != nil {
 		t.Fatalf("insert node: %v", err)
 	}
+	legacyNode := &db.Node{
+		ID: db.NewID(), Name: "legacy", Host: "198.51.100.11", SSHPort: 22, SSHUser: "root",
+		SSHKeyID: key.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.InsertNode(ctx, d.Writer, legacyNode); err != nil {
+		t.Fatalf("insert legacy node: %v", err)
+	}
+	// Simulate an existing row upgraded via 0024 (column defaults to 0).
+	if _, err := d.Writer.ExecContext(ctx, `INSERT INTO node_firewalls (node_id, input_enabled, forward_enabled, updated_at) VALUES (?, 1, 1, ?)`,
+		legacyNode.ID, db.FormatTime(now)); err != nil {
+		t.Fatalf("insert legacy firewall row: %v", err)
+	}
 
 	remoteFP := ""
 	remoteInput := false
 	remoteForward := false
+	includeDockerNets := true
 	applyScripts := []string{}
 	svc := &Service{
 		DB:       d,
@@ -836,7 +849,14 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 					}
 					nftJSON = `{"nftables":[` + strings.Join(elems, ",") + `]}`
 				}
-				return "===ND_FW_META===\nhas_nft=1\nhas_iptables=1\nhas_iptables-restore=1\nhas_ipset=1\nhas_docker=1\n===ND_FW_SSH===\nssh_connection=10.1.1.5 50000 198.51.100.10 22\n===ND_FW_NFT_JSON===\n" + nftJSON + "\n===ND_FW_IPT4===\n===ND_FW_IPT6===\n===ND_FW_END===\n", "", nil
+				ctrSection := ""
+				if includeDockerNets {
+					ctrSection = "egress_if=eth0\n" +
+						"docker_bridge=fae4ef3b9293b6082c9c3bdcec2093d1594814414c73026242b8252cd97d7d9c|docker0|172.17.0.0/16,\n" +
+						"docker_bridge=abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890||172.18.0.0/16,fd00:18::/64,\n" +
+						"cni_bridge=nomad|172.26.64.0/20,\n"
+				}
+				return "===ND_FW_META===\nhas_nft=1\nhas_iptables=1\nhas_iptables-restore=1\nhas_ipset=1\nhas_docker=1\n===ND_FW_SSH===\nssh_connection=10.1.1.5 50000 198.51.100.10 22\n===ND_FW_NFT_JSON===\n" + nftJSON + "\n===ND_FW_IPT4===\n===ND_FW_IPT6===\n===ND_FW_CONTAINERS===\n" + ctrSection + "===ND_FW_END===\n", "", nil
 			}
 			if strings.Contains(script, "nft -f -") {
 				applyScripts = append(applyScripts, script)
@@ -851,12 +871,23 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 	}
 
 	actor := audit.Actor{Name: "admin"}
+
+	// 0a. New host defaults ForwardAllowContainerOutbound=true; legacy migrated row keeps false.
+	newView, err := svc.Get(ctx, node.ID, "")
+	if err != nil || !newView.Config.AllowContainerOutbound() {
+		t.Fatalf("expected new host default AllowContainerOutbound=true, got %+v err=%v", newView, err)
+	}
+	legacyView, err := svc.Get(ctx, legacyNode.ID, "")
+	if err != nil || legacyView.Config.AllowContainerOutbound() {
+		t.Fatalf("expected legacy host AllowContainerOutbound=false after migration, got %+v err=%v", legacyView, err)
+	}
+
 	// 1. INPUT empty still requires confirm_empty.
 	_, err = svc.Save(ctx, actor, node.ID, SaveRequest{
 		Config: Config{
 			InputEnabled:                  true,
 			ForwardEnabled:                true,
-			ForwardAllowContainerOutbound: true,
+			ForwardAllowContainerOutbound: BoolPtr(true),
 			Rules:                         []Rule{},
 		},
 	})
@@ -865,11 +896,11 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 		t.Fatalf("expected empty_allowlist for empty INPUT, got %v", err)
 	}
 
-	// 2. FORWARD empty + ForwardAllowContainerOutbound=true succeeds without confirm_empty and syncs cleanly.
+	// 2. FORWARD empty + ForwardAllowContainerOutbound=true succeeds without confirm_empty and restricts to confirmed bridges + egress + public dst.
 	cfg := Config{
 		InputEnabled:                  true,
 		ForwardEnabled:                true,
-		ForwardAllowContainerOutbound: true,
+		ForwardAllowContainerOutbound: BoolPtr(true),
 		Backend:                       BackendAuto,
 		IPv6Mode:                      IPv6ModeOn,
 		ICMPv6AcceptRA:                true,
@@ -882,7 +913,7 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save with empty FORWARD failed: %v", err)
 	}
-	if view.Status != StatusActive || !view.Config.ForwardAllowContainerOutbound {
+	if view.Status != StatusActive || !view.Config.AllowContainerOutbound() {
 		t.Fatalf("unexpected view: %+v", view)
 	}
 	if len(applyScripts) != 1 {
@@ -895,12 +926,37 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 	}
 	inSection := nftScript[:fwdIdx]
 	fwdSection := nftScript[fwdIdx:]
-	for _, pat := range []string{`iifname "docker*" return`, `iifname "br-*" return`, `iifname "nomad" return`, `iifname "cni*" return`} {
-		if !strings.Contains(fwdSection, pat) {
-			t.Fatalf("expected %s in forward_gate:\n%s", pat, fwdSection)
+	for _, unexpected := range []string{`iifname "br-*"`, `iifname "docker*"`, `iifname "cni*"`} {
+		if strings.Contains(nftScript, unexpected) {
+			t.Fatalf("must not emit broad interface wildcard %s:\n%s", unexpected, nftScript)
 		}
-		if strings.Contains(inSection, pat) {
-			t.Fatalf("did not expect container outbound rule %s in input_gate", pat)
+	}
+	for _, expected := range []string{
+		`set fwd_priv_v4`,
+		`10.0.0.0/8`,
+		`172.16.0.0/12`,
+		`192.168.0.0/16`,
+		`100.64.0.0/10`,
+		`169.254.0.0/16`,
+		`set fwd_priv_v6`,
+		`fc00::/7`,
+		`fe80::/10`,
+	} {
+		if !strings.Contains(nftScript, expected) {
+			t.Fatalf("expected %s in nft script:\n%s", expected, nftScript)
+		}
+	}
+	for _, rule := range []string{
+		`iifname "docker0" oifname "eth0" ip saddr 172.17.0.0/16 ip daddr != @fwd_priv_v4 return`,
+		`iifname "br-abcdef123456" oifname "eth0" ip saddr 172.18.0.0/16 ip daddr != @fwd_priv_v4 return`,
+		`iifname "br-abcdef123456" oifname "eth0" ip6 saddr fd00:18::/64 ip6 daddr != @fwd_priv_v6 return`,
+		`iifname "nomad" oifname "eth0" ip saddr 172.26.64.0/20 ip daddr != @fwd_priv_v4 return`,
+	} {
+		if !strings.Contains(fwdSection, rule) {
+			t.Fatalf("expected %s in forward_gate:\n%s", rule, fwdSection)
+		}
+		if strings.Contains(inSection, rule) {
+			t.Fatalf("did not expect container outbound rule %s in input_gate", rule)
 		}
 	}
 
@@ -910,8 +966,16 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 		t.Fatalf("expected empty FORWARD SyncNode no-op, got changed=%v err=%v", sr, err)
 	}
 
-	// 3. Disabling ForwardAllowContainerOutbound changes fingerprint, removes bridge rules, and previews iptables cleanly.
-	cfg.ForwardAllowContainerOutbound = false
+	// 3. Omitting ForwardAllowContainerOutbound (nil) on Save preserves existing stored value (true).
+	omittedCfg := cfg
+	omittedCfg.ForwardAllowContainerOutbound = nil
+	viewPreserved, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: omittedCfg})
+	if err != nil || !viewPreserved.Config.AllowContainerOutbound() {
+		t.Fatalf("expected omitted ForwardAllowContainerOutbound to preserve true, got %+v err=%v", viewPreserved, err)
+	}
+
+	// 4. Disabling ForwardAllowContainerOutbound changes fingerprint and removes container rules.
+	cfg.ForwardAllowContainerOutbound = BoolPtr(false)
 	view2, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: cfg})
 	if err != nil {
 		t.Fatalf("Save with ForwardAllowContainerOutbound=false failed: %v", err)
@@ -919,14 +983,23 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 	if view2.AppliedSnapshot.Fingerprint == view.AppliedSnapshot.Fingerprint {
 		t.Fatalf("expected fingerprint to change when toggling forward_allow_container_outbound")
 	}
-	if strings.Contains(applyScripts[1], `iifname "docker*" return`) {
-		t.Fatalf("did not expect container outbound rule when disabled:\n%s", applyScripts[1])
+	lastApply := applyScripts[len(applyScripts)-1]
+	if strings.Contains(lastApply, `iifname "docker0"`) || strings.Contains(lastApply, `fwd_priv_v4`) {
+		t.Fatalf("did not expect container outbound rule when disabled:\n%s", lastApply)
+	}
+	// Omitting on Save while stored value is false preserves false.
+	viewPreservedFalse, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: omittedCfg})
+	if err != nil || viewPreservedFalse.Config.AllowContainerOutbound() {
+		t.Fatalf("expected omitted ForwardAllowContainerOutbound to preserve false, got %+v err=%v", viewPreservedFalse, err)
 	}
 
-	// 4. Verify iptables preview includes -i <bridge> -j RETURN only for FORWARD when enabled.
-	cfg.ForwardAllowContainerOutbound = true
+	// 5. Verify iptables preview includes confirmed container bridges + egress + !priv_dst only for FORWARD when enabled.
+	cfg.ForwardAllowContainerOutbound = BoolPtr(true)
 	cfg.Backend = BackendIPTables
-	prev, err := svc.Preview(ctx, node.ID, cfg, "10.1.1.5", 22, BackendIPTables, "")
+	prev, err := svc.Preview(ctx, node.ID, cfg, "10.1.1.5", 22, BackendIPTables, "", &InspectResult{
+		ContainerBridges: view.Inspect.ContainerBridges,
+		EgressIfaces:     view.Inspect.EgressIfaces,
+	})
 	if err != nil {
 		t.Fatalf("Preview iptables failed: %v", err)
 	}
@@ -936,12 +1009,29 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 	}
 	iptIn := prev.Ruleset[:iptFwdIdx]
 	iptFwd := prev.Ruleset[iptFwdIdx:]
-	for _, pat := range []string{"-i docker+ -j RETURN", "-i br-+ -j RETURN", "-i nomad -j RETURN", "-i cni+ -j RETURN"} {
+	for _, pat := range []string{
+		"-i docker0 -o eth0 -s 172.17.0.0/16 -m set ! --match-set ndfw_fwd_priv_v4 dst -j RETURN",
+		"-i br-abcdef123456 -o eth0 -s 172.18.0.0/16 -m set ! --match-set ndfw_fwd_priv_v4 dst -j RETURN",
+		"-i br-abcdef123456 -o eth0 -s fd00:18::/64 -m set ! --match-set ndfw_fwd_priv_v6 dst -j RETURN",
+		"-i nomad -o eth0 -s 172.26.64.0/20 -m set ! --match-set ndfw_fwd_priv_v4 dst -j RETURN",
+	} {
 		if !strings.Contains(iptFwd, pat) {
 			t.Fatalf("expected %q in iptables FORWARD preview:\n%s", pat, iptFwd)
 		}
 		if strings.Contains(iptIn, pat) {
 			t.Fatalf("did not expect %q in iptables INPUT preview", pat)
 		}
+	}
+
+	// 6. Fail-closed when no container bridges/egress interfaces exist on host.
+	includeDockerNets = false
+	cfg.Backend = BackendAuto
+	viewNoNet, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: cfg})
+	if err != nil {
+		t.Fatalf("Save with no detected container nets failed: %v", err)
+	}
+	lastApply = applyScripts[len(applyScripts)-1]
+	if strings.Contains(lastApply, `fwd_priv_v4`) || strings.Contains(lastApply, `oifname`) {
+		t.Fatalf("expected fail-closed when no container bridges/egress detected, got:\n%s (view=%+v)", lastApply, viewNoNet)
 	}
 }

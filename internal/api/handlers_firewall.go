@@ -40,15 +40,21 @@ func (a *API) previewNodeFirewall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Config        firewall.Config `json:"config"`
-		SSHClientIP   string          `json:"ssh_client_ip"`
-		SSHServerPort int             `json:"ssh_server_port"`
-		BackendHint   string          `json:"backend_hint"`
+		Config           firewall.Config            `json:"config"`
+		SSHClientIP      string                     `json:"ssh_client_ip"`
+		SSHServerPort    int                        `json:"ssh_server_port"`
+		BackendHint      string                     `json:"backend_hint"`
+		ContainerBridges []firewall.ContainerBridge `json:"container_bridges"`
+		EgressIfaces     []string                   `json:"egress_ifaces"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	res, err := a.Firewall.Preview(r.Context(), chi.URLParam(r, "id"), req.Config, req.SSHClientIP, req.SSHServerPort, req.BackendHint, clientIPFrom(r.Context()))
+	res, err := a.Firewall.Preview(
+		r.Context(), chi.URLParam(r, "id"), req.Config,
+		req.SSHClientIP, req.SSHServerPort, req.BackendHint, clientIPFrom(r.Context()),
+		&firewall.InspectResult{ContainerBridges: req.ContainerBridges, EgressIfaces: req.EgressIfaces},
+	)
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

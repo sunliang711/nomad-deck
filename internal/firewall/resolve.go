@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -346,11 +347,102 @@ func flattenPortRules(m map[portRuleKey][]PortRange) []ResolvedPortRule {
 	return out
 }
 
+var reValidIfaceName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,15}$`)
+
+func isValidIfaceName(name string) bool {
+	return reValidIfaceName.MatchString(name)
+}
+
+func isAllowedEgressIface(name string) bool {
+	if !isValidIfaceName(name) || name == "lo" || name == "nomad" {
+		return false
+	}
+	for _, pfx := range []string{"docker", "veth", "cni", "dummy"} {
+		if strings.HasPrefix(name, pfx) {
+			return false
+		}
+	}
+	return true
+}
+
+func sortStrings(items []string) {
+	sort.Strings(items)
+}
+
+func sortContainerBridges(items []ContainerBridge) {
+	sort.Slice(items, func(i, j int) bool { return items[i].Interface < items[j].Interface })
+}
+
+// BindContainerOutbound attaches validated, confirmed container bridge targets
+// and default-route egress interfaces to plan and updates its fingerprint.
+func BindContainerOutbound(plan *ResolvedPlan, bridges []ContainerBridge, egressIfaces []string) {
+	if plan == nil {
+		return
+	}
+	plan.ContainerOutbound = ContainerOutboundPlan{}
+	if plan.Config.ForwardEnabled && plan.Config.AllowContainerOutbound() {
+		bridgeSet := map[string]bool{}
+		var targets []ContainerOutboundTarget
+		seenTarget := map[string]int{}
+		for _, b := range bridges {
+			iface := strings.TrimSpace(b.Interface)
+			if !isValidIfaceName(iface) {
+				continue
+			}
+			var v4, v6 []netip.Prefix
+			for _, raw := range b.SubnetsV4 {
+				if p, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil && p.Bits() > 0 && p.Addr().Is4() {
+					v4 = append(v4, p.Masked())
+				}
+			}
+			for _, raw := range b.SubnetsV6 {
+				if p, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil && p.Bits() > 0 && p.Addr().Is6() {
+					v6 = append(v6, p.Masked())
+				}
+			}
+			v4 = PruneCoveredPrefixes(v4)
+			v6 = PruneCoveredPrefixes(v6)
+			if len(v4) == 0 && len(v6) == 0 {
+				continue
+			}
+			bridgeSet[iface] = true
+			if idx, exists := seenTarget[iface]; exists {
+				targets[idx].SubnetsV4 = PruneCoveredPrefixes(append(targets[idx].SubnetsV4, v4...))
+				targets[idx].SubnetsV6 = PruneCoveredPrefixes(append(targets[idx].SubnetsV6, v6...))
+			} else {
+				seenTarget[iface] = len(targets)
+				targets = append(targets, ContainerOutboundTarget{
+					Interface: iface,
+					SubnetsV4: v4,
+					SubnetsV6: v6,
+				})
+			}
+		}
+		sort.Slice(targets, func(i, j int) bool { return targets[i].Interface < targets[j].Interface })
+
+		egressSet := map[string]bool{}
+		var egress []string
+		for _, raw := range egressIfaces {
+			iface := strings.TrimSpace(raw)
+			if bridgeSet[iface] || !isAllowedEgressIface(iface) || egressSet[iface] {
+				continue
+			}
+			egressSet[iface] = true
+			egress = append(egress, iface)
+		}
+		sort.Strings(egress)
+		plan.ContainerOutbound = ContainerOutboundPlan{
+			Targets:      targets,
+			EgressIfaces: egress,
+		}
+	}
+	plan.Fingerprint = computePlanFingerprint(plan)
+}
+
 func computePlanFingerprint(plan *ResolvedPlan) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "in=%v|fwd=%v|fwd_ctr=%v|v6=%s|ra=%v|mld=%v|echo=%v|redir=%v\n",
+	fmt.Fprintf(&b, "in=%v|fwd=%v|v6=%s|ra=%v|mld=%v|echo=%v|redir=%v\n",
 		plan.Config.InputEnabled, plan.Config.ForwardEnabled,
-		plan.Config.ForwardEnabled && plan.Config.ForwardAllowContainerOutbound,
 		plan.Config.IPv6Mode, plan.Config.ICMPv6AcceptRA,
 		plan.Config.ICMPv6AcceptMLD, plan.Config.ICMPv6AcceptEcho,
 		plan.Config.ICMPv6AcceptRedir,
@@ -360,6 +452,21 @@ func computePlanFingerprint(plan *ResolvedPlan) string {
 	}
 	if plan.Config.ForwardEnabled {
 		writeChainForHash(&b, "FWD", plan.Forward)
+		if plan.Config.AllowContainerOutbound() {
+			b.WriteString("fwd_ctr=1\n")
+			for _, e := range plan.ContainerOutbound.EgressIfaces {
+				b.WriteString("eg:" + e + "\n")
+			}
+			for _, t := range plan.ContainerOutbound.Targets {
+				b.WriteString("br:" + t.Interface + "\n")
+				for _, p := range t.SubnetsV4 {
+					b.WriteString("s4:" + FormatPrefix(p) + "\n")
+				}
+				for _, p := range t.SubnetsV6 {
+					b.WriteString("s6:" + FormatPrefix(p) + "\n")
+				}
+			}
+		}
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:8])

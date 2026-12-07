@@ -103,6 +103,8 @@ interface InspectResult {
   runtime_fingerprint?: string;
   ssh_client_ip?: string;
   ssh_server_port?: number;
+  container_bridges?: Array<{ interface: string; subnets_v4?: string[]; subnets_v6?: string[] }>;
+  egress_ifaces?: string[];
   inspected_at?: string;
 }
 
@@ -195,7 +197,10 @@ function cloneConfig(cfg?: FirewallConfig | null): FirewallConfig {
   return {
     input_enabled: Boolean(src.input_enabled),
     forward_enabled: Boolean(src.forward_enabled),
-    forward_allow_container_outbound: src.forward_allow_container_outbound !== false,
+    forward_allow_container_outbound:
+      typeof src.forward_allow_container_outbound === 'boolean'
+        ? src.forward_allow_container_outbound
+        : DEFAULT_CONFIG.forward_allow_container_outbound,
     backend: src.backend || 'auto',
     ipv6_mode: src.ipv6_mode || 'on',
     icmpv6_accept_ra: src.icmpv6_accept_ra !== false,
@@ -612,6 +617,8 @@ export function HostFirewallTab({
         ssh_client_ip: sshClientIP,
         ssh_server_port: sshServerPort,
         backend_hint: view?.inspect?.recommended_backend || view?.active_backend || '',
+        container_bridges: view?.inspect?.container_bridges || [],
+        egress_ifaces: view?.inspect?.egress_ifaces || [],
       });
       setPreviewResult(res.preview || null);
     } catch (ex: any) {
@@ -1084,8 +1091,8 @@ export function HostFirewallTab({
                 />
                 <span>
                   {tr(
-                    '允许容器主动出站（自动放行 docker* / br-* / nomad / cni* 网桥发起的出站访问，外部进入仍默认拦截）',
-                    'Allow container outbound (permit traffic initiated from docker* / br-* / nomad / cni* bridges while blocking unsolicited inbound)',
+                    '允许容器主动访问公网（仅放行已确认容器网桥经默认出口网卡访问公网，拦截内网与跨网桥及外部入站转发）',
+                    'Allow container public outbound (only permit confirmed container bridges out via default egress interface to public destinations)',
                   )}
                 </span>
               </label>
@@ -1143,12 +1150,12 @@ export function HostFirewallTab({
               <div className="font-semibold mb-0.5">{tr('Docker 与容器转发流量提示', 'Docker & Container Forwarding Notice')}</div>
               {draft.forward_allow_container_outbound
                 ? tr(
-                    '已开启「允许容器主动出站」：由 Docker（docker* / br-*）与 Nomad CNI（nomad / cni*）网桥主动对外发起的连接会自动放行；外部发往容器映射端口的新流量默认拦截（无需假规则占位）。如需向外部放行特定容器端口，请在下方添加规则，且目的端口填容器内实际监听端口（例如 -p 8080:80 应填 80）。',
-                    'Container outbound is allowed: traffic initiated from Docker (docker* / br-*) and Nomad CNI (nomad / cni*) bridges is automatically permitted, while unsolicited inbound forwarding is dropped even with an empty allowlist. Add FORWARD rules below using the container internal listening port (e.g. 80 for -p 8080:80) only when external access is needed.',
+                    '已开启「允许容器主动访问公网」：仅放行主机已确认的容器网桥（Docker bridge / Nomad CNI）经默认出口网卡访问公网；发往私有内网/链路本地/元数据的流量、跨网桥流量及外部入站流量仍默认拦截（无需假规则占位）。如需放行外部访问或内网目标，请在下方添加规则（目的端口填容器内实际监听端口）。',
+                    'Container public outbound is enabled: only confirmed container bridges (Docker bridge / Nomad CNI) exiting via default-route interfaces to public destinations are permitted. Private/link-local/metadata destinations, cross-bridge traffic, and unsolicited inbound forwarding remain dropped.',
                   )
                 : tr(
-                    '未开启「允许容器主动出站」：外部进入容器与容器主动出网均受 FORWARD 链拦截。如需允许容器访问外网，可勾选上方「允许容器主动出站」或手动添加容器网段规则；如需放行外部访问容器映射端口，请填写容器内实际监听端口（例如 -p 8080:80 应填 80）。',
-                    'Container outbound is NOT exempted: both inbound and container-initiated forwarded traffic are gated by FORWARD. Enable "Allow container outbound" above or add container subnet rules if containers need internet access.',
+                    '未开启「允许容器主动访问公网」：外部进入容器与容器主动出网均受 FORWARD 链拦截。如需允许容器访问公网，可勾选上方「允许容器主动访问公网」或手动添加容器网段规则；如需放行外部访问容器映射端口，请填写容器内实际监听端口（例如 -p 8080:80 应填 80）。',
+                    'Container public outbound is NOT exempted: both inbound and container-initiated forwarded traffic are gated by FORWARD. Enable the option above or add container subnet rules if containers need internet access.',
                   )}
             </div>
           )}

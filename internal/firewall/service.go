@@ -217,15 +217,21 @@ func (s *Service) Inspect(ctx context.Context, actor audit.Actor, nodeID string)
 }
 
 // Preview resolves rules and renders the nftables/iptables output without touching the host.
-func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshClientIP string, sshPort int, backendHint, webClientIP string) (*PreviewResult, error) {
+func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshClientIP string, sshPort int, backendHint, webClientIP string, containerHint ...*InspectResult) (*PreviewResult, error) {
 	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.ForwardAllowContainerOutbound == nil {
+		cfg.ForwardAllowContainerOutbound = BoolPtr(rec.ForwardAllowContainerOutbound)
 	}
 	cache := parseResolveCache(rec.ResolveCacheJSON)
 	plan, _, err := ResolveConfig(ctx, cfg, cache, s.Resolver, s.DB.Now())
 	if err != nil {
 		return nil, err
+	}
+	if len(containerHint) > 0 && containerHint[0] != nil {
+		BindContainerOutbound(plan, containerHint[0].ContainerBridges, containerHint[0].EgressIfaces)
 	}
 
 	backend := plan.Config.Backend
@@ -288,6 +294,11 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
 	if err != nil {
 		return nil, err
+	}
+
+	// Preserve existing (or default for new host) container outbound policy when older callers omit the field.
+	if req.Config.ForwardAllowContainerOutbound == nil {
+		req.Config.ForwardAllowContainerOutbound = BoolPtr(rec.ForwardAllowContainerOutbound)
 	}
 
 	normCfg, err := ValidateAndNormalizeConfig(req.Config)
@@ -380,6 +391,7 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 	if err != nil {
 		return nil, err
 	}
+	BindContainerOutbound(plan, inspect.ContainerBridges, inspect.EgressIfaces)
 
 	if err := checkEmptyAllowlist(plan, req.ConfirmEmpty); err != nil {
 		return nil, err
@@ -550,6 +562,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
 		return out, err
 	}
+	BindContainerOutbound(plan, inspect.ContainerBridges, inspect.EgressIfaces)
 
 	if inspect.CustomDetected {
 		out.Blocked = true
@@ -836,7 +849,7 @@ func formatConflictError(conflicts []CustomFirewallConflict) string {
 func applyConfigToRecord(rec *db.NodeFirewall, cfg Config) {
 	rec.InputEnabled = cfg.InputEnabled
 	rec.ForwardEnabled = cfg.ForwardEnabled
-	rec.ForwardAllowContainerOutbound = cfg.ForwardAllowContainerOutbound
+	rec.ForwardAllowContainerOutbound = cfg.AllowContainerOutbound()
 	rec.Backend = cfg.Backend
 	rec.IPv6Mode = cfg.IPv6Mode
 	rec.ICMPv6AcceptRA = cfg.ICMPv6AcceptRA
@@ -853,7 +866,7 @@ func configFromRecord(rec *db.NodeFirewall) Config {
 	}
 	cfg.InputEnabled = rec.InputEnabled
 	cfg.ForwardEnabled = rec.ForwardEnabled
-	cfg.ForwardAllowContainerOutbound = rec.ForwardAllowContainerOutbound
+	cfg.ForwardAllowContainerOutbound = BoolPtr(rec.ForwardAllowContainerOutbound)
 	if rec.Backend != "" {
 		cfg.Backend = rec.Backend
 	}

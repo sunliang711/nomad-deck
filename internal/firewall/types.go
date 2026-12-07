@@ -23,6 +23,8 @@ const (
 	IPSetFwdV6     = "ndfw_fwd_v6"
 	IPSetFwdV4Port = "ndfw_fwd_v4p"
 	IPSetFwdV6Port = "ndfw_fwd_v6p"
+	IPSetFwdPrivV4 = "ndfw_fwd_priv_v4"
+	IPSetFwdPrivV6 = "ndfw_fwd_priv_v6"
 
 	ChainInput   = "input"
 	ChainForward = "forward"
@@ -61,11 +63,14 @@ type Rule struct {
 	Enabled  bool   `json:"enabled"`
 }
 
+// BoolPtr returns a pointer to v for optional boolean config fields.
+func BoolPtr(v bool) *bool { return &v }
+
 // Config is the user-editable firewall policy for a single host.
 type Config struct {
 	InputEnabled                  bool   `json:"input_enabled"`
 	ForwardEnabled                bool   `json:"forward_enabled"`
-	ForwardAllowContainerOutbound bool   `json:"forward_allow_container_outbound"`
+	ForwardAllowContainerOutbound *bool  `json:"forward_allow_container_outbound,omitempty"`
 	Backend                       string `json:"backend"`   // auto | nft | iptables
 	IPv6Mode                      string `json:"ipv6_mode"` // on | off
 	ICMPv6AcceptRA                bool   `json:"icmpv6_accept_ra"`
@@ -80,10 +85,16 @@ func (c Config) Enabled() bool {
 	return c.InputEnabled || c.ForwardEnabled
 }
 
-// DefaultConfig returns the default disabled firewall policy.
+// AllowContainerOutbound reports whether confirmed container bridges may
+// initiate public outbound connections through the FORWARD gate.
+func (c Config) AllowContainerOutbound() bool {
+	return c.ForwardAllowContainerOutbound != nil && *c.ForwardAllowContainerOutbound
+}
+
+// DefaultConfig returns the default disabled firewall policy for newly configured hosts.
 func DefaultConfig() Config {
 	return Config{
-		ForwardAllowContainerOutbound: true,
+		ForwardAllowContainerOutbound: BoolPtr(true),
 		Backend:                       BackendAuto,
 		IPv6Mode:                      IPv6ModeOn,
 		ICMPv6AcceptRA:                true,
@@ -151,15 +162,41 @@ type ShadowWarning struct {
 	Message string `json:"message"`
 }
 
+// ContainerBridge represents a confirmed container bridge interface and its subnets.
+type ContainerBridge struct {
+	Interface string   `json:"interface"`
+	SubnetsV4 []string `json:"subnets_v4,omitempty"`
+	SubnetsV6 []string `json:"subnets_v6,omitempty"`
+}
+
+// ContainerOutboundTarget pairs a validated container bridge interface with its IPv4/IPv6 subnets.
+type ContainerOutboundTarget struct {
+	Interface string
+	SubnetsV4 []netip.Prefix
+	SubnetsV6 []netip.Prefix
+}
+
+// ContainerOutboundPlan holds confirmed container bridge targets and default-route egress interfaces.
+type ContainerOutboundPlan struct {
+	Targets      []ContainerOutboundTarget
+	EgressIfaces []string
+}
+
+// Active reports whether confirmed container bridges and egress interfaces are available to allowlist.
+func (p ContainerOutboundPlan) Active() bool {
+	return len(p.Targets) > 0 && len(p.EgressIfaces) > 0
+}
+
 // ResolvedPlan is the complete compiled firewall state ready to render or compare.
 type ResolvedPlan struct {
-	Config      Config
-	Input       ResolvedChain
-	Forward     ResolvedChain
-	Domains     map[string]DomainResolutionInfo
-	Degraded    bool
-	Warnings    []ShadowWarning
-	Fingerprint string
+	Config            Config
+	Input             ResolvedChain
+	Forward           ResolvedChain
+	ContainerOutbound ContainerOutboundPlan
+	Domains           map[string]DomainResolutionInfo
+	Degraded          bool
+	Warnings          []ShadowWarning
+	Fingerprint       string
 }
 
 // CustomFirewallConflict describes a detected non-Docker, non-NomadDeck firewall artifact.
@@ -171,23 +208,25 @@ type CustomFirewallConflict struct {
 
 // InspectResult holds live SSH inspection results for a host's firewall environment.
 type InspectResult struct {
-	SupportedBackends []string                 `json:"supported_backends"` // ["nft", "iptables"]
-	Recommended       string                   `json:"recommended_backend"`
-	HasNFT            bool                     `json:"has_nft"`
-	HasIPTables       bool                     `json:"has_iptables"`
-	HasIP6Tables      bool                     `json:"has_ip6tables"`
-	HasIPSet          bool                     `json:"has_ipset"`
-	DockerPresent     bool                     `json:"docker_present"`
-	DockerOnly        bool                     `json:"docker_only"`
-	CustomDetected    bool                     `json:"custom_detected"`
-	Conflicts         []CustomFirewallConflict `json:"conflicts"`
-	RuntimeBackend    string                   `json:"runtime_backend"` // "" | nft | iptables
-	RuntimeInput      bool                     `json:"runtime_input"`
-	RuntimeForward    bool                     `json:"runtime_forward"`
-	RuntimeFingerprint string                  `json:"runtime_fingerprint"`
-	SSHClientIP       string                   `json:"ssh_client_ip"`
-	SSHServerPort     int                      `json:"ssh_server_port"`
-	InspectedAt       time.Time                `json:"inspected_at"`
+	SupportedBackends  []string                 `json:"supported_backends"` // ["nft", "iptables"]
+	Recommended        string                   `json:"recommended_backend"`
+	HasNFT             bool                     `json:"has_nft"`
+	HasIPTables        bool                     `json:"has_iptables"`
+	HasIP6Tables       bool                     `json:"has_ip6tables"`
+	HasIPSet           bool                     `json:"has_ipset"`
+	DockerPresent      bool                     `json:"docker_present"`
+	DockerOnly         bool                     `json:"docker_only"`
+	CustomDetected     bool                     `json:"custom_detected"`
+	Conflicts          []CustomFirewallConflict `json:"conflicts"`
+	RuntimeBackend     string                   `json:"runtime_backend"` // "" | nft | iptables
+	RuntimeInput       bool                     `json:"runtime_input"`
+	RuntimeForward     bool                     `json:"runtime_forward"`
+	RuntimeFingerprint string                   `json:"runtime_fingerprint"`
+	SSHClientIP        string                   `json:"ssh_client_ip"`
+	SSHServerPort      int                      `json:"ssh_server_port"`
+	ContainerBridges   []ContainerBridge        `json:"container_bridges,omitempty"`
+	EgressIfaces       []string                 `json:"egress_ifaces,omitempty"`
+	InspectedAt        time.Time                `json:"inspected_at"`
 }
 
 // ChainSnapshot stores human-readable applied elements for UI display and delta logging.

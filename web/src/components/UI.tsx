@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, AlertCircle, Eye, EyeOff, Info, ExternalLink, Copy, Check, Inbox, Loader2, ChevronDown, Search, Languages, Moon, Sun } from 'lucide-react';
+import { X, AlertCircle, Eye, EyeOff, Info, ExternalLink, Copy, Check, Inbox, Loader2, ChevronDown, Search, Languages, Moon, Sun, MoveDiagonal } from 'lucide-react';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
@@ -1042,6 +1042,7 @@ export function Modal({
   headerActions,
   children,
   wide = false,
+  resizable = false,
   size,
   busy = false,
   dismissible = true,
@@ -1059,6 +1060,7 @@ export function Modal({
   headerActions?: React.ReactNode;
   children: React.ReactNode;
   wide?: boolean;
+  resizable?: boolean;
   size?: 'md' | 'lg' | 'xl' | 'workspace';
   busy?: boolean;
   dismissible?: boolean;
@@ -1077,6 +1079,7 @@ export function Modal({
       onClose={onClose}
       onEscape={onEscape}
       headerActions={headerActions}
+      resizable={resizable}
       size={resolvedSize}
       busy={busy}
       dismissible={dismissible}
@@ -1098,6 +1101,7 @@ function ModalDialog({
   onEscape,
   headerActions,
   children,
+  resizable,
   size,
   busy,
   dismissible,
@@ -1113,6 +1117,7 @@ function ModalDialog({
   onEscape?: () => void;
   headerActions?: React.ReactNode;
   children: React.ReactNode;
+  resizable: boolean;
   size: 'md' | 'lg' | 'xl' | 'workspace';
   busy: boolean;
   dismissible: boolean;
@@ -1124,6 +1129,8 @@ function ModalDialog({
 }) {
   const { tr } = useI18n();
   const root = useRef<HTMLDivElement>(null);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
+  const resizeDrag = useRef<{ pointerId: number; x: number; y: number; width: number; height: number } | null>(null);
   const backdropGuard = useMemo(() => createBackdropClickGuard(), []);
   const escapeRef = useRef(onEscape || onClose);
   const blockedRef = useRef(false);
@@ -1178,6 +1185,8 @@ function ModalDialog({
   }, [active]);
 
   const maxW = size === 'workspace' ? 'max-w-[1600px] h-[calc(100dvh-40px)]' : size === 'md' ? 'max-w-md' : size === 'xl' ? 'max-w-4xl' : 'max-w-xl';
+  const widthClass = resizable && dimensions ? 'max-w-full' : maxW;
+  const heightClass = resizable ? 'max-h-full min-h-[min(16rem,100%)] min-w-[min(24rem,100%)]' : 'max-h-[calc(100dvh-40px)]';
 
   return createPortal(
     <div
@@ -1210,7 +1219,8 @@ function ModalDialog({
         aria-label={typeof title === 'string' ? title : tr('对话窗口', 'Dialog')}
         aria-busy={busy}
         tabIndex={-1}
-        className={`modal-container ${maxW} ${placement === 'right' ? 'h-dvh rounded-none sm:rounded-l-2xl' : 'max-h-[calc(100dvh-40px)]'} flex flex-col overflow-hidden border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900`}
+        style={resizable ? dimensions : undefined}
+        className={`modal-container ${widthClass} ${placement === 'right' ? 'h-dvh rounded-none sm:rounded-l-2xl' : heightClass} flex flex-col overflow-hidden border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900`}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4 shrink-0 dark:border-slate-800">
           <h3 className="font-semibold text-base text-slate-900 dark:text-slate-100 truncate">{title}</h3>
@@ -1229,8 +1239,45 @@ function ModalDialog({
             )}
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto overscroll-contain p-6">{children}</div>
+        <div className={`flex-1 overflow-y-auto overscroll-contain p-6${resizable ? ' flex min-h-0 flex-col' : ''}`}>{children}</div>
         {footer && <div className="shrink-0 border-t border-slate-200 bg-white px-6 py-4 dark:border-slate-800 dark:bg-slate-900">{footer}</div>}
+        {resizable && (
+          <button
+            type="button"
+            aria-label={tr('调整窗口大小（方向键）', 'Resize window (arrow keys)')}
+            title={tr('拖动调整宽度和高度', 'Drag to resize width and height')}
+            className="absolute bottom-1 right-1 grid h-6 w-6 cursor-nwse-resize touch-none place-items-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            onPointerDown={(event) => {
+              if (event.button !== 0 || resizeDrag.current || !root.current) return;
+              const { width, height } = root.current.getBoundingClientRect();
+              resizeDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, width, height };
+              event.currentTarget.setPointerCapture(event.pointerId);
+              event.preventDefault();
+            }}
+            onPointerMove={(event) => {
+              const drag = resizeDrag.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              // A centered window grows on both sides so its corner follows the pointer.
+              setDimensions({
+                width: Math.max(0, drag.width + 2 * (event.clientX - drag.x)),
+                height: Math.max(0, drag.height + 2 * (event.clientY - drag.y)),
+              });
+            }}
+            onLostPointerCapture={() => { resizeDrag.current = null; }}
+            onKeyDown={(event) => {
+              if (!root.current) return;
+              const step = 32;
+              const dx = event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0;
+              const dy = event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0;
+              if (!dx && !dy) return;
+              event.preventDefault();
+              const { width, height } = root.current.getBoundingClientRect();
+              setDimensions({ width: Math.max(0, width + dx), height: Math.max(0, height + dy) });
+            }}
+          >
+            <MoveDiagonal aria-hidden="true" className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
     </div>,
     document.body,

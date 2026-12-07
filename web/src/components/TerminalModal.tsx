@@ -238,14 +238,15 @@ export function TerminalModal({
       onClose={onClose}
       onEscape={onMinimize}
       wide
+      resizable={!!hostId}
       headerActions={onMinimize && (
         <button type="button" onClick={onMinimize} aria-label={tr('最小化终端', 'Minimize terminal')} title={tr('最小化，会话保持连接', 'Minimize and keep the session connected')} className="modal-close shrink-0">
           <Minus className="h-4 w-4" />
         </button>
       )}
     >
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+      <div className={hostId ? 'flex min-h-0 flex-1 flex-col gap-3' : 'space-y-3'}>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span className="break-all">{host ? host.address : `Allocation: ${allocId}`}</span>
           <span role="status">{tr('状态：', 'Status: ')}{statusText}</span>
           {!needsHostPassword && (err || statusKey === 'closed') && <Button size="sm" onClick={() => setRevision((value) => value + 1)}>{tr('重新连接', 'Reconnect')}</Button>}
@@ -253,7 +254,7 @@ export function TerminalModal({
         <ErrorAlert message={err} />
         {needsHostPassword && (
           <form
-            className="space-y-3"
+            className="shrink-0 space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
               const form = event.currentTarget;
@@ -279,7 +280,7 @@ export function TerminalModal({
             </Button>
           </form>
         )}
-        <div ref={containerRef} hidden={needsHostPassword} data-terminal-input={hostId ? '' : undefined} className="h-[420px] w-full overflow-hidden rounded bg-slate-950 p-1" />
+        <div ref={containerRef} hidden={needsHostPassword} data-terminal-input={hostId ? '' : undefined} className={`h-[420px] w-full overflow-hidden rounded bg-slate-950 p-1${hostId ? ' min-h-0 flex-auto' : ''}`} />
       </div>
     </Modal>
   );

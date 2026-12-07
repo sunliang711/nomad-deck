@@ -183,13 +183,14 @@ func UpdateClusterTLS(ctx context.Context, q Querier, c *Cluster, now time.Time)
 	return err
 }
 
-// UpdateClusterSettings stores editable cluster settings.
+// UpdateClusterSettings stores editable cluster settings without touching the
+// cluster's name (use RenameCluster for renames).
 func UpdateClusterSettings(ctx context.Context, q Querier, c *Cluster, now time.Time) error {
-	_, err := q.ExecContext(ctx, `UPDATE clusters SET name = ?, public_api_url = ?, api_endpoints_json = ?, config_json = ?,
+	_, err := q.ExecContext(ctx, `UPDATE clusters SET public_api_url = ?, api_endpoints_json = ?, config_json = ?,
 		tls_config_json = ?, updated_at = ? WHERE id = ?`,
-		c.Name, c.PublicAPIURL, orJSON(c.APIEndpointsJSON, "[]"), orJSON(c.ConfigJSON, "{}"), orJSON(c.TLSConfigJSON, "{}"),
+		c.PublicAPIURL, orJSON(c.APIEndpointsJSON, "[]"), orJSON(c.ConfigJSON, "{}"), orJSON(c.TLSConfigJSON, "{}"),
 		FormatTime(now), c.ID)
-	return mapUnique(err)
+	return err
 }
 
 // RenameCluster updates a cluster's unique name.

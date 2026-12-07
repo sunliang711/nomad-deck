@@ -1208,8 +1208,8 @@ export function ClusterOpsSection({
             {isVault && !isNotDeployed && (
               <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                 {tr(
-                  '本次仅更新控制面中的集群名称，不会重启 Vault 节点；Vault 原生界面中的 cluster_name 将在下次配置下发或升级时同步。',
-                  'Updates the control-plane display name only without restarting Vault nodes; cluster_name in the Vault UI syncs on the next config rollout or upgrade.',
+                  '本次仅更新控制面中的集群名称，不会重启 Vault 节点；Vault 原生界面中的 cluster_name 仅在下次重新下发配置（如续期证书、轮换 CA 或迁移集群通信地址）时同步。',
+                  'Updates the control-plane display name only without restarting Vault nodes; cluster_name in the Vault UI only syncs when node configs are regenerated (such as cert renewal, CA rotation, or cluster address migration).',
                 )}
               </p>
             )}

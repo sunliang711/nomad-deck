@@ -242,3 +242,41 @@ func TestMigrationSafeKeepDefaultSMTPSelection(t *testing.T) {
 		t.Fatalf("expected smtp_config appended by migration 18, got %v", sel.Items)
 	}
 }
+
+func TestUpdateClusterSettingsPreservesRenamedName(t *testing.T) {
+	ctx := context.Background()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	now := d.Now()
+	cl := &Cluster{ID: NewID(), Name: "old-name", Type: "nomad", Mode: "single", ConfigJSON: `{"a":1}`, CreatedAt: now, UpdatedAt: now}
+	if err := InsertCluster(ctx, d.Writer, cl); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a settings caller that loaded the cluster before RenameCluster ran.
+	stale, err := GetCluster(ctx, d.Reader, cl.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RenameCluster(ctx, d.Writer, cl.ID, "new-name", d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stale.PublicAPIURL = "https://nomad.example.com:4646"
+	stale.ConfigJSON = `{"a":2}`
+	if err := UpdateClusterSettings(ctx, d.Writer, stale, d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetCluster(ctx, d.Reader, cl.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "new-name" {
+		t.Fatalf("UpdateClusterSettings clobbered renamed name: got %q, want %q", got.Name, "new-name")
+	}
+	if got.PublicAPIURL != "https://nomad.example.com:4646" || got.ConfigJSON != `{"a":2}` {
+		t.Fatalf("settings were not saved: %+v", got)
+	}
+}

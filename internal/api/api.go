@@ -288,6 +288,8 @@ func (a *API) Handler() http.Handler {
 				r.Delete("/clusters/{id}/snapshots/{snapshot_id}", a.deleteSnapshot)
 
 				r.Post("/clusters/{id}/nodes/{node_id}/config/rollback", a.rollbackNodeConfig)
+				r.Post("/clusters/{id}/cluster-addr/check", a.checkClusterAddr)
+				r.Post("/clusters/{id}/cluster-addr/migrate", a.migrateClusterAddr)
 				r.Post("/vault/{id}/init", a.vaultInit)
 				r.Post("/vault/{id}/init/reset", a.vaultInitReset)
 				r.Post("/vault/{id}/unseal", a.vaultUnseal)

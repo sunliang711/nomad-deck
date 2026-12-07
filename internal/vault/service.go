@@ -323,11 +323,15 @@ func (s *Service) insertMember(ctx context.Context, tx *sql.Tx, c *db.Cluster, s
 		adv = n.Host
 	}
 	if !validAddr(adv) {
-		return nil, badRequest("主机 %s 的通信地址不合法", n.Name)
+		return nil, badRequest("主机 %s 的管理地址不合法", n.Name)
+	}
+	internal := strings.TrimSpace(mi.ClusterAddr)
+	if internal != "" && !validAddr(internal) {
+		return nil, badRequest("主机 %s 的集群通信地址不合法", n.Name)
 	}
 	m := &db.ClusterNode{ID: db.NewID(), ClusterID: c.ID, ClusterType: "vault", NodeID: n.ID, Role: "raft_node",
-		AdvertiseAddr: adv, APIAddr: APIAddr(adv, st.APIPort, c.TLSEnabled), ClusterAddr: ClusterAddr(adv, st.ClusterPort, c.TLSEnabled),
-		CreatedAt: now, UpdatedAt: now}
+		AdvertiseAddr: adv, APIAddr: APIAddr(adv, st.APIPort, c.TLSEnabled), InternalAddr: internal, CreatedAt: now, UpdatedAt: now}
+	m.ClusterAddr = ClusterAddr(m.ClusterHost(), st.ClusterPort, c.TLSEnabled)
 	setMemberConfig(m, MemberConfig{RaftNodeID: raftNodeID(n.Name)})
 	if err := db.InsertClusterNode(ctx, tx, m); err != nil {
 		if errors.Is(err, db.ErrUnique) {
@@ -462,17 +466,19 @@ func (s *Service) adminClient(ctx context.Context, cl *cluster) (*Client, *db.Cl
 
 // NodeStatus is the live state of one member.
 type NodeStatus struct {
-	NodeID     string `json:"node_id"`
-	Name       string `json:"name"`
-	APIAddr    string `json:"api_addr"`
-	Reachable  bool   `json:"reachable"`
-	Init       bool   `json:"initialized"`
-	Sealed     bool   `json:"sealed"`
-	Role       string `json:"raft_role"`
-	Voter      bool   `json:"is_voter"`
-	Version    string `json:"version"`
-	Enterprise bool   `json:"enterprise"`
-	Error      string `json:"error,omitempty"`
+	NodeID      string `json:"node_id"`
+	Name        string `json:"name"`
+	APIAddr     string `json:"api_addr"`
+	Advertise   string `json:"advertise_addr"`
+	ClusterHost string `json:"cluster_host"`
+	Reachable   bool   `json:"reachable"`
+	Init        bool   `json:"initialized"`
+	Sealed      bool   `json:"sealed"`
+	Role        string `json:"raft_role"`
+	Voter       bool   `json:"is_voter"`
+	Version     string `json:"version"`
+	Enterprise  bool   `json:"enterprise"`
+	Error       string `json:"error,omitempty"`
 }
 
 // SyncStatus probes every member, stores node and cluster state and
@@ -503,7 +509,8 @@ func (s *Service) SyncStatus(ctx context.Context, clusterID string) ([]NodeStatu
 	out := make([]NodeStatus, len(members))
 	reachable, sealed, active, uninit := 0, 0, 0, 0
 	for i, m := range members {
-		ns := NodeStatus{NodeID: m.NodeID, Name: m.NodeName, APIAddr: m.APIAddr, Role: "none"}
+		ns := NodeStatus{NodeID: m.NodeID, Name: m.NodeName, APIAddr: m.APIAddr, Advertise: m.AdvertiseAddr, ClusterHost: m.ClusterHost(),
+			Role: "none"}
 		c, err := s.client(cl, m, "")
 		var h *Health
 		if err == nil {

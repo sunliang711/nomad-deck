@@ -128,12 +128,13 @@ type NodeConfig struct {
 	Datacenter             string
 	NodeName               string
 	Role                   string
-	Advertise              string
+	Advertise              string // HTTP advertise host (the address the control plane uses)
+	ClusterAdvertise       string // RPC/Serf advertise host; empty means Advertise
 	HTTPPort               int
 	RPCPort                int
 	SerfPort               int
 	Generation             int
-	Servers                []string // advertise addresses of every server (retry_join)
+	Servers                []string // intra-cluster hosts of every server (retry_join)
 	BootstrapN             int      // bootstrap_expect for servers
 	GossipKey              string
 	TLS                    bool
@@ -197,6 +198,13 @@ func sortedKeys(m map[string]string) []string {
 	return out
 }
 
+func (c NodeConfig) clusterAdvertise() string {
+	if c.ClusterAdvertise != "" {
+		return c.ClusterAdvertise
+	}
+	return c.Advertise
+}
+
 // RenderBase renders 10-base.hcl.
 func RenderBase(c NodeConfig) string {
 	var b strings.Builder
@@ -207,13 +215,14 @@ func RenderBase(c NodeConfig) string {
 	fmt.Fprintf(&b, "data_dir   = %q\n", DataDir)
 	fmt.Fprintf(&b, "bind_addr  = \"0.0.0.0\"\n")
 	fmt.Fprintf(&b, "log_level  = \"INFO\"\n\n")
+	cadv := c.clusterAdvertise()
 	fmt.Fprintf(&b, "advertise {\n  http = %q\n  rpc  = %q\n  serf = %q\n}\n\n",
-		hostPort(c.Advertise, c.HTTPPort), hostPort(c.Advertise, c.RPCPort), hostPort(c.Advertise, c.SerfPort))
+		hostPort(c.Advertise, c.HTTPPort), hostPort(cadv, c.RPCPort), hostPort(cadv, c.SerfPort))
 	fmt.Fprintf(&b, "ports {\n  http = %d\n  rpc  = %d\n  serf = %d\n}\n\n", c.HTTPPort, c.RPCPort, c.SerfPort)
 	if IsServer(c.Role) {
 		var join []string
 		for _, s := range c.Servers {
-			if s != c.Advertise {
+			if s != cadv {
 				join = append(join, hostPort(s, c.SerfPort))
 			}
 		}

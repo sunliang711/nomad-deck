@@ -661,10 +661,14 @@ func (s *Service) insertMember(ctx context.Context, tx *sql.Tx, c *db.Cluster, s
 		adv = n.Host
 	}
 	if !validAddr(adv) {
-		return nil, badRequest("主机 %s 的通信地址不合法", n.Name)
+		return nil, badRequest("主机 %s 的管理地址不合法", n.Name)
+	}
+	internal := strings.TrimSpace(mi.ClusterAddr)
+	if internal != "" && !validAddr(internal) {
+		return nil, badRequest("主机 %s 的集群通信地址不合法", n.Name)
 	}
 	m := &db.ClusterNode{ID: db.NewID(), ClusterID: c.ID, ClusterType: "nomad", NodeID: n.ID, Role: mi.Role,
-		AdvertiseAddr: adv, APIAddr: APIAddr(adv, st.HTTPPort, c.TLSEnabled), CreatedAt: now, UpdatedAt: now}
+		AdvertiseAddr: adv, APIAddr: APIAddr(adv, st.HTTPPort, c.TLSEnabled), InternalAddr: internal, CreatedAt: now, UpdatedAt: now}
 	mc := MemberConfig{NodeName: nodeName(n.Name)}
 	setMemberConfig(m, mc)
 	if err := db.InsertClusterNode(ctx, tx, m); err != nil {
@@ -809,6 +813,8 @@ type NodeStatus struct {
 	Name             string     `json:"name"`
 	Role             string     `json:"role"`
 	APIAddr          string     `json:"api_addr"`
+	AdvertiseAddr    string     `json:"advertise_addr"`
+	ClusterHost      string     `json:"cluster_host"`
 	Reachable        bool       `json:"reachable"`
 	Version          string     `json:"version"`
 	InstalledVersion string     `json:"installed_version"`
@@ -906,7 +912,8 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 	seenVer := map[string]bool{}
 	for _, m := range members {
 		mc := memberConfig(m)
-		ns := NodeStatus{NodeID: m.NodeID, Name: m.NodeName, Role: m.Role, APIAddr: m.APIAddr, RaftRole: "none",
+		ns := NodeStatus{NodeID: m.NodeID, Name: m.NodeName, Role: m.Role, APIAddr: m.APIAddr, AdvertiseAddr: m.AdvertiseAddr,
+			ClusterHost: m.ClusterHost(), RaftRole: "none",
 			InstalledVersion: m.InstalledVersion, ConfigGeneration: mc.ConfigGeneration, CertExpiresAt: tp(m.CertExpiresAt)}
 		var nodeErrors []string
 		c, err := s.client(cl, m, tok)
@@ -937,7 +944,8 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 		}
 		if IsServer(m.Role) {
 			for _, sv := range raft {
-				if sv.Node == mc.NodeName+"."+cl.Region || strings.HasPrefix(sv.Address, m.AdvertiseAddr+":") || sv.Node == mc.NodeName {
+				if sv.Node == mc.NodeName+"."+cl.Region || strings.HasPrefix(sv.Address, m.ClusterHost()+":") ||
+					strings.HasPrefix(sv.Address, m.AdvertiseAddr+":") || sv.Node == mc.NodeName {
 					ns.Voter = sv.Voter
 					ns.RaftRole = "follower"
 					if sv.Leader {

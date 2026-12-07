@@ -187,7 +187,7 @@ func (s *Service) service(ctx context.Context, t *ops.Task, nc *nodeCtx, action 
 
 // sansFor lists the hosts a node certificate must cover.
 func sansFor(cl *cluster, m *db.ClusterNode, n *db.Node) []string {
-	hostsList := []string{"localhost", "127.0.0.1", "::1", m.AdvertiseAddr, n.Host}
+	hostsList := []string{"localhost", "127.0.0.1", "::1", m.AdvertiseAddr, m.ClusterHost(), n.Host}
 	var aliases []string
 	_ = json.Unmarshal([]byte(n.AddressAliasesJSON), &aliases)
 	hostsList = append(hostsList, aliases...)
@@ -218,7 +218,7 @@ func sum(b []byte) string {
 func (s *Service) buildGeneration(cl *cluster, m *db.ClusterNode, n *db.Node, peers []string, gen int,
 	ca *pki.CA, caBundle string, current *pki.Material) ([]GenerationFile, *pki.Material, error) {
 	mc := memberConfig(m)
-	cfg := RenderConfig(NodeConfig{ClusterName: cl.Name, RaftNodeID: mc.RaftNodeID, Advertise: m.AdvertiseAddr,
+	cfg := RenderConfig(NodeConfig{ClusterName: cl.Name, RaftNodeID: mc.RaftNodeID, Advertise: m.AdvertiseAddr, ClusterHost: m.ClusterHost(),
 		APIPort: cl.Settings.APIPort, ClusterPort: cl.Settings.ClusterPort, TLS: cl.TLSEnabled, Generation: gen, Peers: peers,
 		Version: cl.Settings.Version})
 	if err := ValidateHCL("config.hcl", cfg); err != nil {
@@ -518,6 +518,9 @@ func (s *Service) runDeploy(ctx context.Context, t *ops.Task, clusterID, version
 		return err
 	}
 	cl.Settings.Version = version // the config is rendered for the version being deployed
+	if err := s.resolveClusterHosts(ctx, t, cl, members); err != nil {
+		return err
+	}
 	_ = t.Checkpoint(map[string]any{"phase": "deploy", "version": version})
 	arts, err := s.fetchArtifacts(ctx, t, hc, version, members)
 	if err != nil {

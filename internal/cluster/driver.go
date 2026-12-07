@@ -26,6 +26,9 @@ type PreflightIssue struct {
 type MemberInput struct {
 	NodeID        string `json:"node_id"`
 	AdvertiseAddr string `json:"advertise_addr"`
+	// ClusterAddr is the intra-cluster address; empty lets the deployment
+	// choose one from the host's interfaces.
+	ClusterAddr string `json:"cluster_addr,omitempty"`
 	// Role is the Nomad role (server, client, server_client); Vault
 	// members are always Raft nodes and ignore it.
 	Role string `json:"role,omitempty"`
@@ -41,6 +44,7 @@ type DeployInput struct {
 // JoinInput adds a node to a running cluster.
 type JoinInput struct {
 	AdvertiseAddr string `json:"advertise_addr"`
+	ClusterAddr   string `json:"cluster_addr,omitempty"`
 	Role          string `json:"role,omitempty"`
 	UseProxy      *bool  `json:"use_proxy"`
 	ConfirmSwap   bool   `json:"confirm_swap"`
@@ -145,6 +149,11 @@ type Driver interface {
 	NodeService(ctx context.Context, actor audit.Actor, clusterID, nodeID, action string, confirmSingle bool) (*db.OperationTask, error)
 	RollbackGeneration(ctx context.Context, actor audit.Actor, clusterID, nodeID string, confirmSingle bool) (*db.OperationTask, error)
 	CheckGate(ctx context.Context, clusterID, nodeID string) (*GateResult, error)
+
+	// Intra-cluster address of a single-node cluster: check a target
+	// address, then move the cluster to it.
+	CheckClusterAddr(ctx context.Context, clusterID, target string) (*AddrCheckResult, error)
+	MigrateClusterAddr(ctx context.Context, actor audit.Actor, clusterID string, in AddrMigrateInput) (*db.OperationTask, error)
 
 	// Upgrades and certificates.
 	PlanUpgrade(ctx context.Context, clusterID, version string) (*UpgradePlan, error)

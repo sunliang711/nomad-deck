@@ -297,7 +297,7 @@ func (s *Service) NodeJoin(ctx context.Context, actor audit.Actor, clusterID, no
 	var m *db.ClusterNode
 	if err := s.DB.WithTx(ctx, func(tx *sql.Tx) error {
 		m, err = s.insertMember(ctx, tx, cl.Cluster, cl.Settings, cluster.MemberInput{NodeID: nodeID, AdvertiseAddr: in.AdvertiseAddr,
-			Role: in.Role}, s.DB.Now())
+			ClusterAddr: in.ClusterAddr, Role: in.Role}, s.DB.Now())
 		return err
 	}); err != nil {
 		return nil, err
@@ -347,6 +347,9 @@ func (s *Service) runJoin(ctx context.Context, t *ops.Task, clusterID, memberID 
 	}
 	if m == nil {
 		return errors.New("member disappeared")
+	}
+	if err := s.resolveJoinHost(ctx, t, members, m); err != nil {
+		return err
 	}
 	arts, err := s.fetchArtifacts(ctx, t, hc, cl, cl.Settings.Version, []*db.ClusterNode{m})
 	if err != nil {

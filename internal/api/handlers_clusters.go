@@ -101,6 +101,7 @@ type memberView struct {
 	AdvertiseAddr    string          `json:"advertise_addr"`
 	APIAddr          string          `json:"api_addr"`
 	ClusterAddr      string          `json:"cluster_addr"`
+	ClusterHost      string          `json:"cluster_host"` // intra-cluster host (Nomad RPC/Serf, Vault cluster_addr)
 	InstallState     string          `json:"install_state"`
 	InstalledVersion string          `json:"installed_version"`
 	ServiceStatus    string          `json:"service_status"`
@@ -117,7 +118,7 @@ type memberView struct {
 
 func memberOf(m *db.ClusterNode) memberView {
 	return memberView{NodeID: m.NodeID, Name: m.NodeName, Host: m.NodeHost, Role: m.Role, AdvertiseAddr: m.AdvertiseAddr,
-		APIAddr: m.APIAddr, ClusterAddr: m.ClusterAddr, InstallState: m.InstallState, InstalledVersion: m.InstalledVersion,
+		APIAddr: m.APIAddr, ClusterAddr: m.ClusterAddr, ClusterHost: m.ClusterHost(), InstallState: m.InstallState, InstalledVersion: m.InstalledVersion,
 		ServiceStatus: m.ServiceStatus, RaftRole: m.RaftRole, IsVoter: m.IsVoter, IsSealed: m.IsSealed,
 		Config: sanitizeMemberConfig(m.NodeConfigJSON), CertExpiresAt: fmtTime(m.CertExpiresAt), LastSyncedAt: fmtTime(m.LastSyncedAt)}
 }
@@ -450,6 +451,40 @@ func (a *API) clusterGate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"gate": res})
+}
+
+func (a *API) checkClusterAddr(w http.ResponseWriter, r *http.Request) {
+	var in cluster.AddrMigrateInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	d, _, ok := a.driver(w, r)
+	if !ok {
+		return
+	}
+	res, err := d.CheckClusterAddr(r.Context(), chi.URLParam(r, "id"), in.Target)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"check": res})
+}
+
+func (a *API) migrateClusterAddr(w http.ResponseWriter, r *http.Request) {
+	var in cluster.AddrMigrateInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	d, _, ok := a.driver(w, r)
+	if !ok {
+		return
+	}
+	t, err := d.MigrateClusterAddr(r.Context(), a.actor(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	taskResponse(w, t)
 }
 
 func (a *API) upgradePlan(w http.ResponseWriter, r *http.Request) {

@@ -278,9 +278,10 @@ nomad-deck/
 | `cluster_type` | TEXT | 冗余存储所属集群类型（`nomad` / `vault` / `consul`），用于强约束单机单实例目录隔离 |
 | `node_id` | TEXT FK | 关联 `nodes.id` |
 | `role` | TEXT | Nomad：`server` / `client` / `server_client`；Vault：`raft_node`；Consul（预留）：`server` / `client` |
-| `advertise_addr` | TEXT | 集群内部通信 IP（多网卡主机显式指定） |
+| `advertise_addr` | TEXT | 管理地址：控制面访问该节点 API 使用的主机名或 IP，也是 Nomad `advertise.http` 与 Vault `api_addr` 的主机部分 |
 | `api_addr` | TEXT | 该节点直连 HTTP/HTTPS API 地址（如 `https://10.0.0.11:8200`，用于单节点解封、健康检查与升级验活） |
-| `cluster_addr` | TEXT | Vault 节点间 Raft 通信地址（如 `https://10.0.0.11:8201`） |
+| `internal_addr` | TEXT | 集群通信地址：节点之间通信使用的主机名或 IP（Nomad `advertise.rpc` / `advertise.serf` 与 `retry_join`，Vault `cluster_addr`）；为空表示与管理地址相同 |
+| `cluster_addr` | TEXT | Vault 节点间 Raft 通信地址（如 `https://10.0.0.11:8201`），由集群通信地址派生 |
 | `install_state` | TEXT | `pending` / `installed` / `uninstalled` / `failed` |
 | `installed_version` | TEXT | 当前运行二进制版本 |
 | `kept_versions_json` | TEXT | 节点磁盘保留的历史版本列表 |
@@ -600,6 +601,17 @@ nomad-deck/
      - **证书续期与 CA 轮换**：支持节点证书一键续期（Standby → Active 顺序滚动分发、生效并解封）与双 CA 重叠轮换（同步更新联动 Nomad 节点的 `vault-ca.crt`）。
    - **滚动升级与安全熔断**：升级前按 5.3 的版本跨度规则校验并生成/验证升级前 Raft 快照；顺序为**逐台升级 Standby（升级 → 重启 → 直连自动解封 → 校验恢复健康 `standby` 且 `is_voter=1` 与复制正常）→ 全部 Standby 健康后正常停止旧版本的 Active 节点（不使用 `step-down`，避免升级流程中领导权回到旧版本节点），确认已升级的节点接管为 Active 后，再升级原 Active 节点、启动并解封，校验其以健康 `standby` 重新加入**；若新版本可能已修改存储状态则严禁自动降级回切旧二进制，立即熔断并引导按快照恢复。
    - **Vault 业务管理页（走 Vault HTTP API）**：Auth 方法管理、Policy HCL 在线编辑、**多引擎 KV 安全管理**（支持嵌套挂载路径，如 `apps/prod/kv/`，API 通过查询参数传递 `mount` 与 `path`；KV v2 读取携带 `version`，写入强制传 `cas` 防并发覆盖，冲突返回 409 要求刷新重读；明确区分 `soft-delete` 软删除、`destroy` 销毁版本与 `delete-metadata` 删除元数据三种动作）、证书到期检查与 `doctor` 诊断。
+
+### 5.4.1 集群通信地址
+
+每个集群成员有两个地址：管理地址供控制面访问节点 API，集群通信地址供节点之间通信。Nomad 的 RPC（4647）、Serf（4648）通告地址与 `retry_join` 使用集群通信地址，HTTP 通告地址使用管理地址；Vault 的 `cluster_addr`（8201）使用集群通信地址，`api_addr` 与 `retry_join` 的 `leader_api_addr` 使用管理地址。两个地址都写入节点证书的 SAN。
+
+- **新建集群时的选择**：建集群或扩容时可手动填写集群通信地址；留空时，部署任务在「确定集群通信地址」步骤中通过 SSH 读取各主机的全局 IPv4 地址（忽略 Docker、CNI、虚拟网桥等容器与覆盖网络网卡）和默认路由源地址：
+  - 单节点：管理地址配置在本机网卡上时沿用管理地址，否则使用默认路由源地址。同机的 Server 与 Client 因此不经过网关和公网防火墙通信。
+  - 多节点：所有成员的管理地址都配置在各自网卡上时沿用管理地址；否则选择所有成员共同所在的网段，各成员使用自己在该网段内的地址；找不到共同网段时使用管理地址。
+  - 扩容：集群 Server 使用管理地址通信时，新节点同样使用管理地址；否则新节点必须拥有与 Server 集群通信地址同网段的本机地址，找不到时扩容被拒绝并提示手动填写。
+- **单节点集群迁移**：集群运维页的「集群通信地址」卡片提供检测与迁移，仅适用于单节点集群，多节点集群检测时直接提示不支持。检测不改动任何内容，逐项核对：目标地址在本机网卡上（或为管理地址）、与当前地址不同、主机本机能连通目标地址的集群端口、Nomad 集群有 Leader 或 Vault 已解封且解封密钥托管可用，以及集群未处于维护模式。检测全部通过后才能迁移。迁移任务依次生成新的配置代际、停止服务、在 Raft 数据目录写入 `peers.json`（唯一投票成员指向新地址）、启动服务（Vault 使用托管密钥自动解封），并确认 Leader 已选出、Raft 成员地址已更新、Nomad Client 已就绪，以及本节点运行中的实例副本数量不少于迁移前。Nomad 启动时会将域名形式的通告地址解析为 IP，因此目标为域名时 `peers.json` 写入在节点上解析得到的 IP；Vault 的 Raft 成员地址直接取 `cluster_addr` 中的主机名。任一步骤失败时按相同流程恢复原集群通信地址。迁移期间 Nomad 停止调度数十秒，已在运行的任务进程不受影响；Vault 有数秒至数十秒不可读取密钥。以管理地址为目标再迁移一次，即恢复与控制面访问相同的通信地址。
+- **必须改写 Raft 成员地址的原因**：单节点 Nomad 只改通告地址并重启时，Raft 配置保留旧地址，Leader 尝试移除同 ID 的旧条目，但集群只有一个投票成员，移除被拒绝并持续报错；已初始化的 Vault 节点重启时不会重新加入集群，Raft 中的地址也不会更新。两者都通过 `peers.json` 显式改写成员地址。
 
 ### 5.5 Nomad 与 Vault 集群级联动（Workload Identity / JWT）
 

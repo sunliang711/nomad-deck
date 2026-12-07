@@ -230,6 +230,7 @@ type ClusterNode struct {
 	AdvertiseAddr    string
 	APIAddr          string
 	ClusterAddr      string
+	InternalAddr     string // intra-cluster host (Nomad RPC/Serf, Vault cluster_addr); empty = AdvertiseAddr
 	InstallState     string
 	InstalledVersion string
 	KeptVersionsJSON string
@@ -248,7 +249,7 @@ type ClusterNode struct {
 }
 
 const clusterNodeCols = `cn.id, cn.cluster_id, cn.cluster_type, cn.node_id, cn.role, cn.advertise_addr, cn.api_addr, cn.cluster_addr,
-	cn.install_state, cn.installed_version, cn.kept_versions_json, cn.service_status, cn.raft_role, cn.is_voter, cn.is_sealed,
+	cn.internal_addr, cn.install_state, cn.installed_version, cn.kept_versions_json, cn.service_status, cn.raft_role, cn.is_voter, cn.is_sealed,
 	cn.node_config_json, COALESCE(cn.cert_expires_at, ''), COALESCE(cn.last_synced_at, ''), cn.created_at, cn.updated_at,
 	n.name, n.host`
 
@@ -258,7 +259,7 @@ func scanClusterNode(row interface{ Scan(...any) error }) (*ClusterNode, error) 
 	var sealed sql.NullInt64
 	var certExp, synced, created, updated string
 	err := row.Scan(&m.ID, &m.ClusterID, &m.ClusterType, &m.NodeID, &m.Role, &m.AdvertiseAddr, &m.APIAddr, &m.ClusterAddr,
-		&m.InstallState, &m.InstalledVersion, &m.KeptVersionsJSON, &m.ServiceStatus, &m.RaftRole, &voter, &sealed,
+		&m.InternalAddr, &m.InstallState, &m.InstalledVersion, &m.KeptVersionsJSON, &m.ServiceStatus, &m.RaftRole, &voter, &sealed,
 		&m.NodeConfigJSON, &certExp, &synced, &created, &updated, &m.NodeName, &m.NodeHost)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -279,9 +280,9 @@ func scanClusterNode(row interface{ Scan(...any) error }) (*ClusterNode, error) 
 // InsertClusterNode adds a membership.
 func InsertClusterNode(ctx context.Context, q Querier, m *ClusterNode) error {
 	_, err := q.ExecContext(ctx, `INSERT INTO cluster_nodes (id, cluster_id, cluster_type, node_id, role, advertise_addr, api_addr,
-		cluster_addr, install_state, installed_version, kept_versions_json, service_status, raft_role, is_voter, node_config_json,
-		created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.ClusterID, m.ClusterType, m.NodeID, m.Role, m.AdvertiseAddr, m.APIAddr, m.ClusterAddr,
+		cluster_addr, internal_addr, install_state, installed_version, kept_versions_json, service_status, raft_role, is_voter,
+		node_config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.ClusterID, m.ClusterType, m.NodeID, m.Role, m.AdvertiseAddr, m.APIAddr, m.ClusterAddr, m.InternalAddr,
 		orStr(m.InstallState, "pending"), m.InstalledVersion, orJSON(m.KeptVersionsJSON, "[]"), orStr(m.ServiceStatus, "unknown"),
 		orStr(m.RaftRole, "none"), boolInt(m.IsVoter), orJSON(m.NodeConfigJSON, "{}"), FormatTime(m.CreatedAt), FormatTime(m.UpdatedAt))
 	return mapUnique(err)
@@ -337,6 +338,22 @@ func UpdateClusterNodeInstall(ctx context.Context, q Querier, m *ClusterNode, no
 		node_config_json = ?, cert_expires_at = ?, updated_at = ? WHERE id = ?`,
 		m.InstallState, m.InstalledVersion, orJSON(m.KeptVersionsJSON, "[]"), orJSON(m.NodeConfigJSON, "{}"),
 		nullTime(m.CertExpiresAt), FormatTime(now), m.ID)
+	return err
+}
+
+// ClusterHost is the host a member uses for intra-cluster traffic.
+func (m *ClusterNode) ClusterHost() string {
+	if m.InternalAddr != "" {
+		return m.InternalAddr
+	}
+	return m.AdvertiseAddr
+}
+
+// UpdateClusterNodeAddrs stores a member's intra-cluster host and its
+// derived cluster address (Vault cluster_addr; empty for Nomad).
+func UpdateClusterNodeAddrs(ctx context.Context, q Querier, m *ClusterNode, now time.Time) error {
+	_, err := q.ExecContext(ctx, `UPDATE cluster_nodes SET internal_addr = ?, cluster_addr = ?, updated_at = ? WHERE id = ?`,
+		m.InternalAddr, m.ClusterAddr, FormatTime(now), m.ID)
 	return err
 }
 

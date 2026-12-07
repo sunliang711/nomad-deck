@@ -40,7 +40,8 @@ func GenerationDir(gen int) string { return ReleasesDir + "/" + strconv.Itoa(gen
 type NodeConfig struct {
 	ClusterName  string
 	RaftNodeID   string
-	Advertise    string // host part of api_addr/cluster_addr
+	Advertise    string // host part of api_addr
+	ClusterHost  string // host part of cluster_addr; empty means Advertise
 	APIPort      int
 	ClusterPort  int
 	TLS          bool
@@ -93,7 +94,11 @@ func RenderConfig(c NodeConfig) string {
 	fmt.Fprintf(&b, "disable_mlock = true\n")
 	fmt.Fprintf(&b, "cluster_name  = %q\n", c.ClusterName)
 	fmt.Fprintf(&b, "api_addr      = %q\n", APIAddr(c.Advertise, c.APIPort, c.TLS))
-	fmt.Fprintf(&b, "cluster_addr  = %q\n", ClusterAddr(c.Advertise, c.ClusterPort, c.TLS))
+	clusterHost := c.ClusterHost
+	if clusterHost == "" {
+		clusterHost = c.Advertise
+	}
+	fmt.Fprintf(&b, "cluster_addr  = %q\n", ClusterAddr(clusterHost, c.ClusterPort, c.TLS))
 	if unauthGenerateRoot(c.Version) {
 		// Emergency token recovery uses generate-root without a token; it
 		// still requires a threshold of unseal keys.

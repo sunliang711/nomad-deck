@@ -280,6 +280,7 @@ func (s *Service) noProxyList(ctx context.Context, d *dockerHost, extra []string
 		ms, _ := db.ListClusterNodes(ctx, s.DB.Reader, d.clusterID)
 		for _, m := range ms {
 			set[m.AdvertiseAddr] = true
+			set[m.ClusterHost()] = true
 		}
 	}
 	for _, e := range extra {

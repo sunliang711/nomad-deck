@@ -13,10 +13,11 @@ import (
 // raftServerOf finds the Raft entry of a server member (by RPC address or
 // by "<node name>.<region>").
 func raftServerOf(cl *nomadCluster, m *db.ClusterNode, raft []RaftServer) (RaftServer, bool) {
-	want := net.JoinHostPort(m.AdvertiseAddr, strconv.Itoa(cl.Settings.RPCPort))
+	want := net.JoinHostPort(m.ClusterHost(), strconv.Itoa(cl.Settings.RPCPort))
+	legacy := net.JoinHostPort(m.AdvertiseAddr, strconv.Itoa(cl.Settings.RPCPort))
 	name := memberConfig(m).NodeName
 	for _, sv := range raft {
-		if sv.Address == want || sv.Node == name+"."+cl.Region || sv.Node == name {
+		if sv.Address == want || sv.Address == legacy || sv.Node == name+"."+cl.Region || sv.Node == name {
 			return sv, true
 		}
 	}

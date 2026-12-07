@@ -234,3 +234,24 @@ func TestRenderedConfigValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderBaseClusterAdvertise(t *testing.T) {
+	c := sampleConfig(RoleServerClient)
+	c.Advertise, c.ClusterAdvertise = "aliyun.example.com", "172.26.159.151"
+	c.Servers, c.BootstrapN = []string{"172.26.159.151"}, 1
+	out := RenderBase(c)
+	for _, want := range []string{`http = "aliyun.example.com:4646"`, `rpc  = "172.26.159.151:4647"`, `serf = "172.26.159.151:4648"`,
+		`retry_join = ["172.26.159.151:4647"]`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	// The only server is the node itself: no server_join to itself.
+	if strings.Contains(out, `retry_join = ["172.26.159.151:4648"]`) {
+		t.Errorf("server must not join itself:\n%s", out)
+	}
+	c.ClusterAdvertise = ""
+	if out := RenderBase(c); !strings.Contains(out, `rpc  = "aliyun.example.com:4647"`) {
+		t.Errorf("empty ClusterAdvertise must fall back to Advertise:\n%s", out)
+	}
+}

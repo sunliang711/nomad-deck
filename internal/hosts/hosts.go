@@ -943,13 +943,13 @@ func WarningsForHostWithRuntime(n *db.Node, p *sshx.ProbeResult, isControlPlaneH
 	}
 	if isControlPlaneHost {
 		if controlPlaneInDocker {
-			w = append(w, "该主机与 NomadDeck 控制面同机，且当前控制面运行在 Docker 容器中：请勿在本页重启或重装该主机 Docker，否则会中断控制面服务；组建多节点集群时，请将该节点的集群通信地址（advertise_addr）填写真实内网 IP 而非 127.0.0.1")
+			w = append(w, "该主机与 NomadDeck 控制面同机，且当前控制面运行在 Docker 容器中：请勿在本页重启或重装该主机 Docker，否则会中断控制面服务；组建多节点集群时，请将该节点的管理地址（advertise_addr）填写真实内网 IP 而非 127.0.0.1")
 		} else {
-			w = append(w, "该主机与 NomadDeck 控制面同机：组建多节点集群时，请将该节点的集群通信地址（advertise_addr）填写真实内网 IP 而非 127.0.0.1")
+			w = append(w, "该主机与 NomadDeck 控制面同机：组建多节点集群时，请将该节点的管理地址（advertise_addr）填写真实内网 IP 而非 127.0.0.1")
 		}
 	}
 	if n != nil && (n.Host == "127.0.0.1" || strings.EqualFold(n.Host, "localhost") || n.Host == "::1") {
-		w = append(w, "当前主机 SSH 地址为回环地址，组建跨机集群时请将该节点的集群通信地址（advertise_addr）设为真实内网 IP")
+		w = append(w, "当前主机 SSH 地址为回环地址，组建跨机集群时请将该节点的管理地址（advertise_addr）设为真实内网 IP")
 	}
 	if !p.SudoReady {
 		w = append(w, "当前用户没有免密 sudo 权限，请在 sudoers 中为该用户配置 NOPASSWD")

@@ -310,8 +310,10 @@ func (s *Service) resetBootstrap(ctx context.Context, t *ops.Task, clusterID str
 	}
 	var leader *db.ClusterNode
 	for _, m := range servers(members) {
-		if strings.HasPrefix(leaderAddr, m.AdvertiseAddr+":") || strings.HasPrefix(leaderAddr, "["+m.AdvertiseAddr+"]:") {
-			leader = m
+		for _, h := range []string{m.ClusterHost(), m.AdvertiseAddr} {
+			if strings.HasPrefix(leaderAddr, h+":") || strings.HasPrefix(leaderAddr, "["+h+"]:") {
+				leader = m
+			}
 		}
 	}
 	if leader == nil {

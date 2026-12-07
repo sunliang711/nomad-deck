@@ -167,10 +167,10 @@ func (s *Service) nodeConfig(gi *genInput, m *db.ClusterNode, gen int) NodeConfi
 	}
 	var addrs []string
 	for _, sv := range servers(gi.members) {
-		addrs = append(addrs, sv.AdvertiseAddr)
+		addrs = append(addrs, sv.ClusterHost())
 	}
 	return NodeConfig{Region: cl.Region, Datacenter: cl.Datacenter, NodeName: mc.NodeName, Role: m.Role, Advertise: m.AdvertiseAddr,
-		HTTPPort: cl.Settings.HTTPPort, RPCPort: cl.Settings.RPCPort, SerfPort: cl.Settings.SerfPort, Generation: gen,
+		ClusterAdvertise: m.ClusterHost(), HTTPPort: cl.Settings.HTTPPort, RPCPort: cl.Settings.RPCPort, SerfPort: cl.Settings.SerfPort, Generation: gen,
 		Servers: addrs, BootstrapN: len(addrs), GossipKey: gi.gossip, TLS: cl.TLSEnabled, VerifyHTTPS: cl.Settings.VerifyHTTPSClient,
 		UI: cl.Settings.UI, Telemetry: !cl.Settings.DisableTelemetry, TelemetryOptions: cl.Settings.Telemetry,
 		JobGC: cl.Settings.JobGCThreshold, NodePool: eff.NodePool, Meta: eff.Meta, HostVolumes: eff.HostVolumes,
@@ -208,7 +208,8 @@ func (s *Service) buildGeneration(ctx context.Context, gi *genInput, m *db.Clust
 	if gi.cl.TLSEnabled {
 		now := time.Now()
 		mc := memberConfig(m)
-		names := cluster.NodeHosts(n, m.AdvertiseAddr, gi.cl.PublicAPIURL, append(roleDNS(m.Role, gi.cl.Region), mc.ExtraSANs...))
+		names := cluster.NodeHosts(n, m.AdvertiseAddr, gi.cl.PublicAPIURL,
+			append(append(roleDNS(m.Role, gi.cl.Region), m.ClusterHost()), mc.ExtraSANs...))
 		cn := roleDNS(m.Role, gi.cl.Region)[0]
 		if current != nil {
 			leaf = current
@@ -660,6 +661,9 @@ func (s *Service) runDeploy(ctx context.Context, t *ops.Task, clusterID, version
 	}
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
 	if err != nil {
+		return err
+	}
+	if err := s.resolveClusterHosts(ctx, t, members); err != nil {
 		return err
 	}
 	_ = t.Checkpoint(map[string]any{"phase": "install", "version": version})

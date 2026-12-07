@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, Circle, Copy, Download, KeyRound, Loader2, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, Circle, Copy, Download, KeyRound, Loader2, Network, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from 'lucide-react';
 import { apiGet, fmtTime } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
@@ -9,6 +9,7 @@ import { formatActionLabel, isTaskActiveStatus, isTaskFailureStatus } from '../l
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
 import { NodeCredentialsModal } from './NodeCredentialsModal';
+import { ClusterAddrModal } from './ClusterAddrModal';
 import { Badge, Button, Card, ExternalUrlLink, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
 
 interface ClusterOpsSectionProps {
@@ -113,6 +114,7 @@ export function ClusterOpsSection({
   const [forceRemove, setForceRemove] = useState(false);
   const [showCACert, setShowCACert] = useState(false);
   const [credentialsClusterID, setCredentialsClusterID] = useState('');
+  const [addrOpen, setAddrOpen] = useState(false);
   const busyRef = useRef(false);
   const { tasks, openTask } = useOpsDrawer();
   const activeTask = tasks.find((task) => task.target_id === cluster.id && isTaskActiveStatus(task.status));
@@ -662,6 +664,12 @@ export function ClusterOpsSection({
                               </button>
                             )}
                           </div>
+                          {n.cluster_host && (
+                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400" title={tr('节点之间通信使用的地址（Nomad RPC/Serf、Vault cluster_addr）', 'Address used between nodes (Nomad RPC/Serf, Vault cluster_addr)')}>
+                              {tr('集群通信', 'Cluster')}: <span className="font-mono">{n.cluster_host}</span>
+                              {n.cluster_host === n.advertise_addr && <span className="ml-1">{tr('（同管理地址）', '(same as management)')}</span>}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 pr-4">
                           {isVault ? (
@@ -930,6 +938,33 @@ export function ClusterOpsSection({
                   </div>
                 </div>
 
+                {initialized && (
+                  <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-950/40">
+                    <div className="flex items-start gap-2.5">
+                      <div className="rounded-lg bg-sky-50 p-2 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300 shrink-0">
+                        <Network className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{tr('集群通信地址', 'Cluster Address')}</h3>
+                        <p className="mt-0.5 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                          {tr('节点之间通信使用的地址，与控制面访问使用的管理地址分开。单节点集群可检测后迁移到本机网卡地址，避免同机流量绕行公网和防火墙。', 'Address used between nodes, separate from the management address the control plane uses. Single-node clusters can be checked and moved to a local NIC address so same-host traffic avoids the public path and firewall.')}
+                        </p>
+                        {clusterNodes.length === 1 && clusterNodes[0]?.cluster_host && (
+                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                            {tr('当前', 'Current')}: <span className="font-mono">{clusterNodes[0].cluster_host}</span>
+                            {clusterNodes[0].cluster_host === clusterNodes[0].advertise_addr && <span className="ml-1 text-slate-500">{tr('（同管理地址）', '(same as management)')}</span>}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-auto border-t border-slate-200/70 pt-3 dark:border-slate-800/80">
+                      <Button size="sm" disabled={blocked} onClick={() => setAddrOpen(true)}>
+                        {tr('检测与迁移', 'Check & Migrate')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-950/40">
                   <div className="flex items-start gap-2.5">
                     <div className="rounded-lg bg-amber-50 p-2 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300 shrink-0">
@@ -1047,6 +1082,17 @@ export function ClusterOpsSection({
 
       {isAdmin && credentialsClusterID === cluster.id && (
         <NodeCredentialsModal cluster={cluster} product={product} onClose={() => setCredentialsClusterID('')} />
+      )}
+
+      {isAdmin && (
+        <ClusterAddrModal
+          open={addrOpen}
+          product={product}
+          clusterId={cluster.id}
+          clusterName={cluster?.name || ''}
+          onClose={() => setAddrOpen(false)}
+          onError={onError}
+        />
       )}
 
       <Modal

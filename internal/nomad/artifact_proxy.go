@@ -85,6 +85,9 @@ func (s *Service) artifactNoProxyList(ctx context.Context, cl *nomadCluster, mem
 		if m.AdvertiseAddr != "" {
 			set[m.AdvertiseAddr] = true
 		}
+		if h := m.ClusterHost(); h != "" {
+			set[h] = true
+		}
 		if m.NodeHost != "" {
 			set[m.NodeHost] = true
 		}
@@ -96,6 +99,9 @@ func (s *Service) artifactNoProxyList(ctx context.Context, cl *nomadCluster, mem
 					for _, vm := range vMembers {
 						if vm.AdvertiseAddr != "" {
 							set[vm.AdvertiseAddr] = true
+						}
+						if h := vm.ClusterHost(); h != "" {
+							set[h] = true
 						}
 						if vm.NodeHost != "" {
 							set[vm.NodeHost] = true

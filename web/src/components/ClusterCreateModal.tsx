@@ -18,7 +18,7 @@ import { Badge, Button, EmptyState, ErrorAlert, Input, Modal, Select, StatusBadg
 import { useI18n } from '../lib/i18n';
 import { isLoopbackAddress } from '../lib/net';
 
-type Member = { node_id: string; role: string; advertise_addr: string };
+type Member = { node_id: string; role: string; advertise_addr: string; cluster_addr?: string };
 
 export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }: {
   open: boolean;
@@ -59,7 +59,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
     : isNomad
       ? servers < 3 || servers % 2 === 0 ? tr('请选择至少 3 台且为奇数台的 Server，推荐 3 台或 5 台。', 'Select an odd number of at least 3 Servers (3 or 5 recommended).') : ''
       : members.length < 3 ? tr('高可用集群至少需要 3 台主机，推荐 3 台或 5 台。', 'HA cluster requires at least 3 hosts (3 or 5 recommended).') : '';
-  const memberError = selectionError || (loopbackMembers.length > 0 ? tr('多节点集群成员的通信地址（advertise_addr）不能使用 127.0.0.1 或 localhost，请填写真实内网 IP。', 'Cluster members cannot use 127.0.0.1 or localhost as advertise_addr; enter a real private IP.') : '');
+  const memberError = selectionError || (loopbackMembers.length > 0 ? tr('多节点集群成员的管理地址（advertise_addr）不能使用 127.0.0.1 或 localhost，请填写真实内网 IP。', 'Cluster members cannot use 127.0.0.1 or localhost as advertise_addr; enter a real private IP.') : '');
 
   useEffect(() => {
     if (!open) return;
@@ -130,7 +130,10 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
         : {};
       const normalizedMembers = members.map((m) => {
         const addr = m.advertise_addr.trim();
-        return isNomad ? { ...m, advertise_addr: addr } : { node_id: m.node_id, advertise_addr: addr };
+        const clusterAddr = (m.cluster_addr || '').trim() || undefined;
+        return isNomad
+          ? { node_id: m.node_id, role: m.role, advertise_addr: addr, cluster_addr: clusterAddr }
+          : { node_id: m.node_id, advertise_addr: addr, cluster_addr: clusterAddr };
       });
       const res = await apiPost('/api/v1/clusters', {
         type: product, name: name.trim(), mode, public_api_url: publicURL.trim(),
@@ -308,11 +311,11 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                             )}
                             <div>
                               <Input
-                                label={tr('集群通信地址 (advertise_addr)', 'Advertise Address (advertise_addr)')}
+                                label={tr('管理地址 (advertise_addr)', 'Management Address (advertise_addr)')}
                                 required
                                 value={picked.advertise_addr}
                                 placeholder={n.host || tr('例如 10.0.0.11', 'e.g. 10.0.0.11')}
-                                hint={tr('默认填入主机 SSH 地址，用于节点间通信与证书签发；多节点请填真实内网 IP。', 'Defaults to SSH host address for peer traffic and TLS SANs; use a real private IP for multi-node clusters.')}
+                                hint={tr('控制面访问节点 API 的地址，默认填入主机 SSH 地址，并写入节点证书。', 'Address the control plane uses to reach the node API; defaults to the SSH host address and goes into the node certificate.')}
                                 onChange={(e) =>
                                   setMembers((prev) =>
                                     prev.map((m) => (m.node_id === n.id ? { ...m, advertise_addr: e.target.value } : m)),
@@ -325,6 +328,15 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                                 </p>
                               )}
                             </div>
+                            <Input
+                              label={tr('集群通信地址（可选）', 'Cluster Address (optional)')}
+                              value={picked.cluster_addr || ''}
+                              placeholder={tr('留空自动选择本机网卡地址', 'Leave empty to pick a local NIC address')}
+                              hint={tr('节点之间通信使用的地址（Nomad RPC/Serf、Vault cluster_addr）。留空时部署会读取网卡：单节点用本机网卡地址，多节点选所有成员共同的网段，找不到时使用管理地址。', 'Address used between nodes (Nomad RPC/Serf, Vault cluster_addr). When empty, deployment reads the NICs: a single node uses its local address, several nodes use a subnet they share, otherwise the management address.')}
+                              onChange={(e) =>
+                                setMembers((prev) => prev.map((m) => (m.node_id === n.id ? { ...m, cluster_addr: e.target.value } : m)))
+                              }
+                            />
                           </div>
                         )}
                         {picked && isNomad && picked.role !== 'server' && n.docker_mode === 'absent' && (

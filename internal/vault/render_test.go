@@ -31,3 +31,18 @@ func TestRenderConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRenderConfigClusterHost(t *testing.T) {
+	c := NodeConfig{ClusterName: "prod", RaftNodeID: "n1", Advertise: "vault.example.com", ClusterHost: "172.26.159.151",
+		APIPort: 8200, ClusterPort: 8201, TLS: true, Generation: 1, Version: "2.2.2"}
+	out := RenderConfig(c)
+	for _, want := range []string{`api_addr      = "https://vault.example.com:8200"`, `cluster_addr  = "https://172.26.159.151:8201"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	c.ClusterHost = ""
+	if out := RenderConfig(c); !strings.Contains(out, `cluster_addr  = "https://vault.example.com:8201"`) {
+		t.Errorf("empty ClusterHost must fall back to Advertise:\n%s", out)
+	}
+}

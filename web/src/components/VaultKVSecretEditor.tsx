@@ -122,6 +122,15 @@ export function VaultKVSecretEditor({ item, mount, saving, onSave, onDelete, onC
       setError(errorMessage(ex));
     }
   };
+  const copyFullJSON = async () => {
+    const payload = !editing ? JSON.stringify(original, null, 2) : data ? JSON.stringify(data, null, 2) : source;
+    try {
+      await copyText(payload);
+      toast.success(tr('已复制完整 JSON', 'Full JSON copied'));
+    } catch (ex) {
+      toast.error((ex as Error)?.message || tr('复制失败', 'Copy failed'));
+    }
+  };
   const updateRow = (index: number, patch: Partial<KVDataRow>) => setRows((prev) => prev.map((row, i) => i === index ? { ...row, ...patch } : row));
   const inputClass = 'w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
   const valuesVisible = editing || revealed;
@@ -146,11 +155,15 @@ export function VaultKVSecretEditor({ item, mount, saving, onSave, onDelete, onC
             {(['form', 'json'] as const).map((value) => <button key={value} type="button" disabled={saving} aria-pressed={mode === value} onClick={() => changeMode(value)} className={`rounded-md px-3 py-1.5 ${mode === value ? 'bg-white font-medium text-indigo-600 shadow-sm dark:bg-slate-800 dark:text-indigo-300' : 'text-slate-500'}`}>{value === 'form' ? tr('键值对', 'Key-Value') : tr('JSON 源码', 'Raw JSON')}</button>)}
           </div>
           <div className="flex flex-wrap gap-1">
-            {!editing && <Button size="sm" variant="ghost" onClick={() => setRevealed(!revealed)}>{revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}{revealed ? tr('隐藏值', 'Hide Values') : tr('显示值', 'Show Values')}</Button>}
+            {!editing && <>
+              <Button size="sm" variant="ghost" onClick={() => setRevealed(!revealed)}>{revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}{revealed ? tr('隐藏值', 'Hide Values') : tr('显示值', 'Show Values')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => void copyFullJSON()}><Copy className="h-3.5 w-3.5" />{tr('复制完整 JSON', 'Copy Full JSON')}</Button>
+            </>}
             {editing && mode === 'form' && <Button size="sm" disabled={saving} onClick={() => setRows((prev) => [...prev, { key: '', value: '', type: 'string' }])}><Plus className="h-3.5 w-3.5" />{tr('添加字段', 'Add Field')}</Button>}
             {editing && mode === 'json' && <>
               <Button size="sm" disabled={saving} onClick={() => { if (!data) { setError(errorMessage(validationError)); return; } setSource(JSON.stringify(data, null, 2)); setError(''); }}>{tr('格式化', 'Format')}</Button>
               <Button size="sm" disabled={saving} onClick={() => { if (!data) { setError(errorMessage(validationError)); return; } setError(''); toast.success(tr('JSON 校验通过', 'JSON is valid')); }}>{tr('校验 JSON', 'Validate JSON')}</Button>
+              <Button size="sm" disabled={saving} onClick={() => void copyFullJSON()}><Copy className="h-3.5 w-3.5" />{tr('复制完整 JSON', 'Copy Full JSON')}</Button>
             </>}
           </div>
         </div>

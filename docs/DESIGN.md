@@ -744,7 +744,7 @@ NomadDeck 在管理端内集成 Nomad 原生 Web UI 的常用查看与操作能�
 
 | `job_key` | 默认周期 | 用途说明 |
 | :--- | :--- | :--- |
-| `cluster_health_check` | `*/5 * * * *`（每 5 分钟） | 巡检所有主机 SSH 连通性、Nomad/Vault 服务状态，逐台直连节点同步 Raft Leader/Voter 与 Vault 节点级密封状态（跳过维护模式集群），刷新仪表盘健康总览 |
+| `cluster_health_check` | `*/5 * * * *`（每 5 分钟） | 巡检所有主机 SSH 连通性、Nomad/Vault 服务状态，逐台直连节点同步 Raft Leader/Voter 与 Vault 节点级密封状态（跳过维护模式集群），刷新仪表盘健康总览。告警邮件按单台主机、单个集群分别跟踪：某一项首次异常时立即发信，正文列出集群状态页给出的异常原因（如就绪 Client 数量、节点连接错误、封存节点）；持续异常的项目距上一封巡检邮件满 1 小时后合并提醒一次；已在邮件中告知过的项目恢复后发送恢复通知，注明异常持续时间；项目恢复后 1 小时内再次异常时不单独发信，并入下一次提醒。跟踪状态保存在控制面进程内存中，控制面重启后仍异常的项目会重新告警一次 |
 | `cert_expiry_check` | `0 8 * * *`（每日 08:00） | 检查所有集群 CA（`ca_expires_at`）、控制面客户端证书（`client_cert_expires_at`）及节点 TLS 证书（`cert_expires_at`）剩余有效期，小于阈值（默认 30 天）高亮告警 |
 | `vault_token_renew` | `0 */6 * * *`（每 6 小时） | 续租各 Vault 集群的 orphan 周期性运维 Admin Token 并刷新 `admin_token_expires_at`；续租失败时立即告警，不自动执行 `generate-root` 应急流程 |
 | `vault_auto_unseal_watch` | `*/2 * * * *`（每 2 分钟） | 扫描开启 `auto_unseal_by_deck`、未处于维护模式且 `unseal_suppressed_reason` 为空的 Vault 集群，逐台直连 `api_addr` 探测并自动解封 Sealed 节点 |

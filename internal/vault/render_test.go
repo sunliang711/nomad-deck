@@ -46,3 +46,16 @@ func TestRenderConfigClusterHost(t *testing.T) {
 		t.Errorf("empty ClusterHost must fall back to Advertise:\n%s", out)
 	}
 }
+
+func TestStatusReportHealthReasonList(t *testing.T) {
+	r := &StatusReport{InitState: "initialized", Nodes: []NodeDetail{
+		{NodeStatus: NodeStatus{Name: "v1", Error: "dial tcp: i/o timeout"}},
+		{NodeStatus: NodeStatus{Name: "v2", Init: true, Sealed: true}},
+		{NodeStatus: NodeStatus{Name: "v3", Init: true}},
+	}}
+	got := strings.Join(r.HealthReasonList(), "|")
+	want := "v1 无法连接：dial tcp: i/o timeout|v2 处于封存状态|没有 Active 节点，Vault 无法读写"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

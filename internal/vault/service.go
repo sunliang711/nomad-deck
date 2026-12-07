@@ -603,6 +603,29 @@ type StatusReport struct {
 	Nodes              []NodeDetail `json:"nodes"`
 }
 
+// HealthReasonList explains a non-healthy status from the node states
+// (cluster.HealthExplainer).
+func (r *StatusReport) HealthReasonList() []string {
+	var out []string
+	for _, n := range r.Nodes {
+		switch {
+		case n.Error != "":
+			out = append(out, n.Name+" 无法连接："+n.Error)
+		case !n.Init:
+			out = append(out, n.Name+" 尚未初始化")
+		case n.Sealed:
+			out = append(out, n.Name+" 处于封存状态")
+		}
+	}
+	if r.InitState == db.InitInitialized && r.ActiveNode == "" {
+		out = append(out, "没有 Active 节点，Vault 无法读写")
+	}
+	if r.RaftError != "" {
+		out = append(out, "无法读取 Raft 状态："+r.RaftError)
+	}
+	return out
+}
+
 // StatusDetail probes the cluster and adds autopilot data per node.
 func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusReport, error) {
 	nodes, health, err := s.SyncStatus(ctx, clusterID)

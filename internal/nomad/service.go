@@ -865,6 +865,9 @@ func tp(t time.Time) *time.Time {
 
 // StatusDetail probes every member, stores node and cluster state and
 // returns the live view.
+// HealthReasonList explains a non-healthy status (cluster.HealthExplainer).
+func (r *StatusReport) HealthReasonList() []string { return r.HealthReasons }
+
 func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusReport, error) {
 	cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
 	if err != nil {

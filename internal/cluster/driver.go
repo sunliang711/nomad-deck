@@ -131,6 +131,12 @@ type RestoreInput struct {
 	ResumeTaskID string `json:"resume_task_id"`
 }
 
+// HealthExplainer is implemented by status reports (the value Driver.Status
+// returns) that can say why a cluster is not healthy.
+type HealthExplainer interface {
+	HealthReasonList() []string
+}
+
 // Driver is implemented by every managed product. Product-specific
 // capabilities (Vault custody, Nomad governance) live on the concrete
 // services; everything a generic cluster page needs is here.

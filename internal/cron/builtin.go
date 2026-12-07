@@ -117,6 +117,10 @@ type Platform struct {
 	ValidateBackupSelection func(context.Context, *migration.Selection) error
 	// SelfUpdateCheck queries the latest release.
 	SelfUpdateCheck func(ctx context.Context) (string, error)
+
+	// healthAlerts tracks failing hosts and clusters between health check
+	// runs (alert once, remind hourly, report recovery).
+	healthAlerts healthTracker
 	// FirewallSync resolves domain rules and syncs all enabled host firewalls.
 	FirewallSync func(ctx context.Context, logf func(string, ...any)) (updated, unchanged, failed int, err error)
 }
@@ -289,7 +293,7 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, 8)
 		online := 0
-		var offlineNodes []string
+		var problems []healthProblem
 		for _, n := range nodes {
 			wg.Add(1)
 			go func(n *db.Node) {
@@ -302,7 +306,8 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 				if err != nil {
 					msg := fmt.Sprintf("主机 %s（%s）不可达：%v", n.Name, n.Host, err)
 					r.Logf("%s", msg)
-					offlineNodes = append(offlineNodes, msg)
+					problems = append(problems, healthProblem{Key: "node:" + n.ID,
+						Title: fmt.Sprintf("主机 %s（%s）不可达", n.Name, n.Host), Lines: []string{err.Error()}})
 					return
 				}
 				online++
@@ -315,42 +320,43 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 			return "", err
 		}
 		skipped := 0
-		var unhealthyClusters []string
 		for _, c := range clusters {
 			d := p.Drivers[c.Type]
 			if d == nil || c.InitState != db.InitInitialized || c.MaintenanceMode {
 				skipped++
 				continue
 			}
-			if _, err := d.Status(ctx, c.ID); err != nil {
+			var reasons []string
+			rep, err := d.Status(ctx, c.ID)
+			if err != nil {
 				r.Logf("集群 %s 状态同步失败：%v", c.Name, err)
+				reasons = append(reasons, "状态同步失败："+err.Error())
+			} else if ex, ok := rep.(cluster.HealthExplainer); ok {
+				reasons = ex.HealthReasonList()
 			}
 			if fresh, err := db.GetCluster(ctx, s.DB.Reader, c.ID); err == nil {
 				health[fresh.HealthStatus]++
 				if fresh.HealthStatus != "healthy" {
 					msg := fmt.Sprintf("集群 %s 状态：%s", c.Name, fresh.HealthStatus)
+					if len(reasons) > 0 {
+						msg += "（" + strings.Join(reasons, "；") + "）"
+					}
 					r.Logf("%s", msg)
-					unhealthyClusters = append(unhealthyClusters, msg)
+					problems = append(problems, healthProblem{Key: "cluster:" + c.ID,
+						Title: fmt.Sprintf("集群 %s（%s）状态：%s", c.Name, productName(c.Type), fresh.HealthStatus), Lines: reasons})
 				}
 			}
 		}
 		if s.Notify != nil {
-			if len(offlineNodes) > 0 || len(unhealthyClusters) > 0 {
-				var lines []string
-				lines = append(lines, offlineNodes...)
-				lines = append(lines, unhealthyClusters...)
+			if m := p.healthAlerts.observe(s.now(), problems, time.Hour, s.location(ctx)); m != nil {
 				s.Notify.Dispatch(notify.Event{
 					Key:          notify.EventCronHealthAlert,
-					Succeeded:    false,
-					Subject:      fmt.Sprintf("集群健康巡检异常（离线主机 %d 台，异常集群 %d 个）", len(offlineNodes), len(unhealthyClusters)),
-					Body:         strings.Join(lines, "\n"),
+					Succeeded:    m.Recovery,
+					Subject:      m.Subject,
+					Body:         m.Body,
 					ResourceType: "cron_job",
 					ResourceName: "cluster_health_check",
-					DedupKey:     "cron:health_alert",
-					Cooldown:     time.Hour,
 				})
-			} else {
-				s.Notify.ClearCooldown("cron:health_alert")
 			}
 		}
 		diskThreshold := db.IntSetting(ctx, s.DB.Reader, "node.disk_alert_threshold", 85)

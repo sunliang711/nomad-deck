@@ -6,6 +6,7 @@ import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
 import { useToast } from './Toast';
 import { createBackdropClickGuard, handlesDialogKey, isTopDialog, registerDialog } from './dialogLayers';
+import { SidePanelResizeHandle } from './SidePanelResizeHandle';
 
 export function LocaleToggleButton() {
   const { locale, toggleLocale, tr } = useI18n();
@@ -1079,7 +1080,7 @@ export function Modal({
       onClose={onClose}
       onEscape={onEscape}
       headerActions={headerActions}
-      resizable={resizable}
+      resizable={resizable && placement === 'center'}
       size={resolvedSize}
       busy={busy}
       dismissible={dismissible}
@@ -1130,6 +1131,7 @@ function ModalDialog({
   const { tr } = useI18n();
   const root = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
+  const [resizedWidth, setResizedWidth] = useState<number>();
   const resizeDrag = useRef<{ pointerId: number; x: number; y: number; width: number; height: number } | null>(null);
   const backdropGuard = useMemo(() => createBackdropClickGuard(), []);
   const escapeRef = useRef(onEscape || onClose);
@@ -1219,7 +1221,7 @@ function ModalDialog({
         aria-label={typeof title === 'string' ? title : tr('对话窗口', 'Dialog')}
         aria-busy={busy}
         tabIndex={-1}
-        style={resizable ? dimensions : undefined}
+        style={placement === 'right' ? { maxWidth: resizedWidth } : resizable ? dimensions : undefined}
         className={`modal-container ${widthClass} ${placement === 'right' ? 'h-dvh rounded-none sm:rounded-l-2xl' : heightClass} flex flex-col overflow-hidden border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900`}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4 shrink-0 dark:border-slate-800">
@@ -1241,6 +1243,7 @@ function ModalDialog({
         </div>
         <div className={`flex-1 overflow-y-auto overscroll-contain p-6${resizable ? ' flex min-h-0 flex-col' : ''}`}>{children}</div>
         {footer && <div className="shrink-0 border-t border-slate-200 bg-white px-6 py-4 dark:border-slate-800 dark:bg-slate-900">{footer}</div>}
+        {placement === 'right' && <SidePanelResizeHandle onResize={setResizedWidth} />}
         {resizable && (
           <button
             type="button"

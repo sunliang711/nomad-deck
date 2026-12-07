@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { createBackdropClickGuard, handlesDialogKey, isTopDialog, registerDialog } from './dialogLayers';
+import { SidePanelResizeHandle } from './SidePanelResizeHandle';
 
 interface DrawerProps {
   title: React.ReactNode;
@@ -40,6 +41,7 @@ export function Drawer({
 }: DrawerProps) {
   const { tr } = useI18n();
   const root = useRef<HTMLDivElement>(null);
+  const [resizedWidth, setResizedWidth] = useState<number>();
   const backdropGuard = useMemo(() => createBackdropClickGuard(), []);
   const close = useRef(onClose);
   const blocked = useRef(false);
@@ -116,7 +118,8 @@ export function Drawer({
         aria-label={typeof title === 'string' ? title : tr('详情抽屉', 'Details drawer')}
         aria-busy={busy}
         tabIndex={-1}
-        className={`drawer-panel ${widthClasses[width]}`}
+        style={{ maxWidth: resizedWidth }}
+        className={`drawer-panel relative ${widthClasses[width]}`}
       >
         <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-start justify-between gap-3 shrink-0 bg-white dark:bg-slate-900">
           <div className="min-w-0">
@@ -146,6 +149,7 @@ export function Drawer({
             {footer}
           </div>
         )}
+        <SidePanelResizeHandle onResize={setResizedWidth} />
       </div>
     </div>,
     document.body,

@@ -144,12 +144,37 @@ func (s *Scheduler) jobLocation(ctx context.Context, j *db.CronJob) *time.Locati
 	return s.location(ctx)
 }
 
+// builtinStaggerOffsets spreads high-frequency built-in jobs across distinct
+// seconds within each minute so host CPU probes do not collide with concurrent
+// firewall/vault checks or top-of-minute OS cron/sysstat bursts.
+var builtinStaggerOffsets = map[string]time.Duration{
+	"host_firewall_sync":      5 * time.Second,
+	"vault_auto_unseal_watch": 10 * time.Second,
+	"cluster_health_check":    25 * time.Second,
+}
+
+// staggerOffset returns the sub-minute execution offset for a built-in job.
+func staggerOffset(j *db.CronJob) time.Duration {
+	if j == nil {
+		return 0
+	}
+	return builtinStaggerOffsets[j.JobKey]
+}
+
+// next computes the next UTC run time for j strictly after after, preserving
+// the cron cadence while applying any built-in sub-minute stagger offset.
 func (s *Scheduler) next(ctx context.Context, j *db.CronJob, after time.Time) time.Time {
 	sch, err := ParseExpr(j.CronExpr)
 	if err != nil {
 		return time.Time{}
 	}
-	return sch.Next(after.In(s.jobLocation(ctx, j))).UTC()
+	loc := s.jobLocation(ctx, j)
+	offset := staggerOffset(j)
+	base := sch.Next(after.In(loc).Add(-offset))
+	if base.IsZero() {
+		return time.Time{}
+	}
+	return base.Add(offset).UTC()
 }
 
 // Timezone returns the configured scheduling timezone name.

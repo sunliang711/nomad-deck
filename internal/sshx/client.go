@@ -175,6 +175,16 @@ func (e *ErrExit) Error() string {
 	return fmt.Sprintf("remote command exited with %d", e.Code)
 }
 
+// buildRemoteCommand formats the remote shell invocation, skipping sudo -n for
+// root SSH sessions that already run with uid 0.
+func buildRemoteCommand(script string, target Target, opts RunOptions) string {
+	cmd := "/bin/sh -c " + Quote(script)
+	if opts.Sudo && target.UseSudo && target.User != "root" {
+		cmd = "sudo -n -- " + cmd
+	}
+	return cmd
+}
+
 // Run executes script with /bin/sh (optionally under sudo). The script text
 // must come from a fixed template; dynamic values must be validated or quoted.
 // When Stdout/Stderr are nil the output is captured in the result.
@@ -184,10 +194,7 @@ func (c *Client) Run(ctx context.Context, script string, opts RunOptions) (*Resu
 		return nil, err
 	}
 	defer sess.Close()
-	cmd := "/bin/sh -c " + Quote(script)
-	if opts.Sudo && c.target.UseSudo {
-		cmd = "sudo -n -- " + cmd
-	}
+	cmd := buildRemoteCommand(script, c.target, opts)
 	var outBuf, errBuf bytes.Buffer
 	res := &Result{}
 	sess.Stdin = opts.Stdin

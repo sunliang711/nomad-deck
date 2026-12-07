@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -773,5 +774,15 @@ func TestDefaultRulesAndControlPlaneWebLockout(t *testing.T) {
 	})
 	if err != nil || saved.Status != StatusActive {
 		t.Fatalf("expected pure-port 22+8555 to succeed, got status=%v err=%v", saved, err)
+	}
+}
+
+func TestInspectScriptSyntaxAndSingleNFTPass(t *testing.T) {
+	if !strings.Contains(inspectScript, `if [ -z "$nft_json" ]`) {
+		t.Fatalf("expected inspectScript to skip duplicate text ruleset dump when nft -j succeeds")
+	}
+	// Verify POSIX sh syntax.
+	if out, err := exec.Command("/bin/sh", "-n", "-c", inspectScript).CombinedOutput(); err != nil {
+		t.Fatalf("inspectScript syntax error: %v (%s)", err, out)
 	}
 }

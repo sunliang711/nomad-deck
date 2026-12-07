@@ -130,3 +130,27 @@ func TestParseMetricsDiskMountsAndSelectDiskMount(t *testing.T) {
 		t.Fatalf("expected / fallback match for /var/lib/docker, got %+v ok=%v", varMount, ok)
 	}
 }
+
+func TestBuildRemoteCommandSkipsSudoForRoot(t *testing.T) {
+	rootCmd := buildRemoteCommand("id", Target{User: "root", UseSudo: true}, RunOptions{Sudo: true})
+	if strings.HasPrefix(rootCmd, "sudo ") {
+		t.Fatalf("expected root session not to wrap with sudo, got %q", rootCmd)
+	}
+	nonRootCmd := buildRemoteCommand("id", Target{User: "eagle", UseSudo: true}, RunOptions{Sudo: true})
+	if !strings.HasPrefix(nonRootCmd, "sudo -n -- ") {
+		t.Fatalf("expected non-root sudo session to wrap with sudo -n, got %q", nonRootCmd)
+	}
+	noSudoFlag := buildRemoteCommand("id", Target{User: "eagle", UseSudo: false}, RunOptions{Sudo: true})
+	if strings.HasPrefix(noSudoFlag, "sudo ") {
+		t.Fatalf("expected UseSudo=false not to wrap with sudo, got %q", noSudoFlag)
+	}
+}
+
+func TestMetricsScriptSyntaxAndWindow(t *testing.T) {
+	if out, err := exec.Command("/bin/sh", "-n", "-c", metricsScript).CombinedOutput(); err != nil {
+		t.Fatalf("metricsScript syntax error: %v (%s)", err, out)
+	}
+	if !strings.Contains(metricsScript, "sleep 1\n") {
+		t.Fatalf("expected metricsScript to sample CPU over at least 1s, got:\n%s", metricsScript)
+	}
+}

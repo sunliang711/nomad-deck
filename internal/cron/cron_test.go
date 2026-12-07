@@ -730,3 +730,35 @@ func TestCronExecutionAuditLogging(t *testing.T) {
 		t.Fatalf("expected failed scheduled health check to be audited, got %+v", logs)
 	}
 }
+
+func TestBuiltinCronStaggerOffsets(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	s := newScheduler(t, d, engine)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fw := jobByKey(t, s, "host_firewall_sync")
+	unseal := jobByKey(t, s, "vault_auto_unseal_watch")
+	health := jobByKey(t, s, "cluster_health_check")
+
+	base := time.Date(2026, 12, 7, 6, 40, 0, 0, time.UTC)
+	if got := s.next(ctx, fw, base); !got.Equal(time.Date(2026, 12, 7, 6, 40, 5, 0, time.UTC)) {
+		t.Fatalf("expected firewall sync staggered to +5s, got %s", got)
+	}
+	if got := s.next(ctx, unseal, base); !got.Equal(time.Date(2026, 12, 7, 6, 40, 10, 0, time.UTC)) {
+		t.Fatalf("expected vault auto unseal staggered to +10s, got %s", got)
+	}
+	if got := s.next(ctx, health, base); !got.Equal(time.Date(2026, 12, 7, 6, 40, 25, 0, time.UTC)) {
+		t.Fatalf("expected cluster health check staggered to +25s, got %s", got)
+	}
+	// At or right after the staggered instant, next moves to the following 5-minute window.
+	atRun := time.Date(2026, 12, 7, 6, 40, 25, 0, time.UTC)
+	if got := s.next(ctx, health, atRun); !got.Equal(time.Date(2026, 12, 7, 6, 45, 25, 0, time.UTC)) {
+		t.Fatalf("expected next health check at 06:45:25Z, got %s", got)
+	}
+	afterRun := time.Date(2026, 12, 7, 6, 40, 26, 0, time.UTC)
+	if got := s.next(ctx, health, afterRun); !got.Equal(time.Date(2026, 12, 7, 6, 45, 25, 0, time.UTC)) {
+		t.Fatalf("expected next health check after 06:40:26Z at 06:45:25Z, got %s", got)
+	}
+}

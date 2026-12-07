@@ -53,12 +53,14 @@ done
 printf 'ssh_connection=%s\n' "$conn"
 
 echo "===ND_FW_NFT_JSON==="
+nft_json=""
 if command -v nft >/dev/null 2>&1; then
-  nft -j list ruleset 2>/dev/null
+  nft_json="$(nft -j list ruleset 2>/dev/null)"
+  printf '%s\n' "$nft_json"
 fi
-echo ""
 echo "===ND_FW_NFT_TEXT==="
-if command -v nft >/dev/null 2>&1; then
+# Only dump text ruleset when nft -j produced no output (older nftables fallback).
+if [ -z "$nft_json" ] && command -v nft >/dev/null 2>&1; then
   nft list ruleset 2>/dev/null
 fi
 echo ""

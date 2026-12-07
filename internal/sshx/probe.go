@@ -81,6 +81,9 @@ if [ -d /opt/nomad-deck ]; then d=/opt/nomad-deck; else d=/opt; fi
 if [ "$SUDO" != "false" ] && $SUDO test -w "$d" 2>/dev/null; then emit opt_writable 1; else emit opt_writable 0; fi
 ` + commonMetricsSnippet
 
+// commonMetricsSnippet gathers CPU core count, memory, CPU utilization over a
+// 1s /proc/stat window (avoiding sub-second jiffy quantization and transient
+// bursts on 1-vCPU hosts), and mounted disk capacities.
 const commonMetricsSnippet = `if [ -r /proc/cpuinfo ]; then
   emit cpu_cores "$( (nproc || grep -c '^processor' /proc/cpuinfo) 2>/dev/null )"
 fi
@@ -94,7 +97,7 @@ if [ -r /proc/meminfo ]; then
 fi
 if [ -r /proc/stat ]; then
   s1="$(head -n1 /proc/stat 2>/dev/null)"
-  (sleep 0.25 2>/dev/null || sleep 1)
+  sleep 1
   s2="$(head -n1 /proc/stat 2>/dev/null)"
   emit cpu_stat_1 "$s1"
   emit cpu_stat_2 "$s2"

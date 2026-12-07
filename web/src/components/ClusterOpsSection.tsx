@@ -610,11 +610,11 @@ export function ClusterOpsSection({
             }
           >
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left text-sm">
+              <table className="w-full min-w-[920px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                    <th className="py-3 pr-4">{tr('节点 / API 地址', 'Node / API Address')}</th>
-                    <th className="py-3 pr-4">
+                  <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400 whitespace-nowrap">
+                    <th className="py-2.5 pr-4 font-medium">{tr('节点 / API 地址', 'Node / API Address')}</th>
+                    <th className="py-2.5 pr-4 font-medium">
                       {isVault ? (
                         <TermLabel
                           term={tr('密封 / 状态', 'Seal / Status')}
@@ -624,14 +624,14 @@ export function ClusterOpsSection({
                         tr('角色 / 服务状态', 'Role / Service')
                       )}
                     </th>
-                    <th className="py-3 pr-4">
+                    <th className="py-2.5 pr-4 font-medium">
                       <TermLabel term={tr('Raft 角色', 'Raft Role')} tip={tr('节点在 Raft 共识集群中的角色（leader / follower / voter / none）。', 'Role in the Raft consensus group (leader / follower / voter / none).')} />
                     </th>
-                    <th className="py-3 pr-4">{tr('版本', 'Version')}</th>
-                    <th className="py-3 text-right">{tr('操作', 'Actions')}</th>
+                    <th className="py-2.5 pr-4 font-medium">{tr('版本', 'Version')}</th>
+                    <th className="py-2.5 text-right font-medium">{tr('操作', 'Actions')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {clusterNodes.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-500">
@@ -641,12 +641,21 @@ export function ClusterOpsSection({
                   )}
                   {clusterNodes.map((n: any) => {
                     const nodeInstalled = Boolean(n.installed_version) || n.service_status === 'active' || n.reachable;
+                    const cfg = nodeConfigs?.[n.node_id];
+                    const hasClientBadges = Boolean(
+                      cfg &&
+                        (cfg.cni ||
+                          cfg.raw_exec ||
+                          (Array.isArray(cfg.host_volumes) && cfg.host_volumes.length > 0) ||
+                          (Array.isArray(cfg.host_networks) && cfg.host_networks.length > 0) ||
+                          (Array.isArray(cfg.overrides) && cfg.overrides.length > 0) ||
+                          cfg.custom_hcl),
+                    );
                     return (
-                      <tr key={n.node_id}>
-                        <td className="py-3 pr-4">
-                          <div className="font-medium text-slate-900 dark:text-slate-100">{n.name}</div>
+                      <tr key={n.node_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                        <td className="py-3.5 pr-4 align-top">
                           <div className="flex flex-wrap items-center gap-2">
-                            <ExternalUrlLink url={n.api_addr || n.advertise_addr} />
+                            <span className="font-medium text-slate-900 dark:text-slate-100">{n.name}</span>
                             {(isVault || !cluster?.settings?.ui?.disabled) &&
                               isAdmin &&
                               initialized &&
@@ -657,21 +666,24 @@ export function ClusterOpsSection({
                                 type="button"
                                 onClick={() => onOpenWebUI(String(n.api_addr || n.advertise_addr), n.name)}
                                 title={tr(`验证管理员密码后自动登录 ${productName} UI，无需手动输入 Token，会话有效期为 1 小时`, `Verify your admin password to sign in to ${productName} UI automatically without entering a token. Session valid for 1 hour.`)}
-                                className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
                               >
                                 <KeyRound className="h-3 w-3" />
                                 <span>{tr('快捷登录UI', 'Quick UI Login')}</span>
                               </button>
                             )}
                           </div>
+                          <div className="mt-0.5">
+                            <ExternalUrlLink url={n.api_addr || n.advertise_addr} />
+                          </div>
                           {n.cluster_host && (
-                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400" title={tr('节点之间通信使用的地址（Nomad RPC/Serf、Vault cluster_addr）', 'Address used between nodes (Nomad RPC/Serf, Vault cluster_addr)')}>
+                            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400" title={tr('节点之间通信使用的地址（Nomad RPC/Serf、Vault cluster_addr）', 'Address used between nodes (Nomad RPC/Serf, Vault cluster_addr)')}>
                               {tr('集群通信', 'Cluster')}: <span className="font-mono">{n.cluster_host}</span>
                               {n.cluster_host === n.advertise_addr && <span className="ml-1">{tr('（同管理地址）', '(same as management)')}</span>}
                             </div>
                           )}
                         </td>
-                        <td className="py-3 pr-4">
+                        <td className="py-3.5 pr-4 align-top">
                           {isVault ? (
                             <div className="flex flex-wrap items-center gap-1.5">
                               {!nodeInstalled ? (
@@ -684,34 +696,40 @@ export function ClusterOpsSection({
                               <StatusBadge value={n.service_status} />
                             </div>
                           ) : (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge>{n.role === 'server_client' ? 'Server + Client' : n.role === 'server' ? 'Server' : 'Client'}</Badge>
-                              <StatusBadge value={n.service_status} />
-                              {(n.role === 'client' || n.role === 'server_client') && (
-                                <Badge tone={n.client_status === 'ready' ? 'green' : n.client_status === 'down' || n.client_status === 'disconnected' ? 'red' : 'amber'}>
-                                  {n.client_status === 'ready' ? tr('Client 就绪', 'Client Ready')
-                                    : n.client_status === 'down' ? tr('Client 失联', 'Client Down')
-                                      : n.client_status === 'disconnected' ? tr('Client 断开连接', 'Client Disconnected')
-                                        : n.client_status === 'initializing' ? tr('Client 初始化中', 'Client Initializing')
-                                          : n.client_status === 'not_registered' ? tr('Client 未注册', 'Client Not Registered')
-                                            : tr('Client 状态未知', 'Client Unknown')}
-                                </Badge>
-                              )}
-                              {nodeConfigs?.[n.node_id]?.cni && <Badge tone="blue">CNI</Badge>}
-                              {nodeConfigs?.[n.node_id]?.raw_exec && <Badge tone="amber">raw_exec</Badge>}
-                              {Array.isArray(nodeConfigs?.[n.node_id]?.host_volumes) && nodeConfigs[n.node_id].host_volumes.length > 0 && (
-                                <Badge tone="green">HV×{nodeConfigs[n.node_id].host_volumes.length}</Badge>
-                              )}
-                              {Array.isArray(nodeConfigs?.[n.node_id]?.host_networks) && nodeConfigs[n.node_id].host_networks.length > 0 && (
-                                <Badge tone="blue">HN×{nodeConfigs[n.node_id].host_networks.length}</Badge>
-                              )}
-                              {Array.isArray(nodeConfigs?.[n.node_id]?.overrides) && nodeConfigs[n.node_id].overrides.length > 0 && (
-                                <span title={tr('该节点覆盖了集群 Client 默认配置中的部分配置组', 'This node overrides some cluster client defaults')}>
-                                  <Badge tone="amber">{tr(`覆盖 ${nodeConfigs[n.node_id].overrides.length} 组`, `${nodeConfigs[n.node_id].overrides.length} overrides`)}</Badge>
-                                </span>
-                              )}
-                              {Boolean(nodeConfigs?.[n.node_id]?.custom_hcl) && (
-                                <Badge tone="blue">{tr('自定义 HCL', 'Custom HCL')}</Badge>
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge>{n.role === 'server_client' ? 'Server + Client' : n.role === 'server' ? 'Server' : 'Client'}</Badge>
+                                <StatusBadge value={n.service_status} />
+                                {(n.role === 'client' || n.role === 'server_client') && (
+                                  <Badge tone={n.client_status === 'ready' ? 'green' : n.client_status === 'down' || n.client_status === 'disconnected' ? 'red' : 'amber'}>
+                                    {n.client_status === 'ready' ? tr('Client 就绪', 'Client Ready')
+                                      : n.client_status === 'down' ? tr('Client 失联', 'Client Down')
+                                        : n.client_status === 'disconnected' ? tr('Client 断开连接', 'Client Disconnected')
+                                          : n.client_status === 'initializing' ? tr('Client 初始化中', 'Client Initializing')
+                                            : n.client_status === 'not_registered' ? tr('Client 未注册', 'Client Not Registered')
+                                              : tr('Client 状态未知', 'Client Unknown')}
+                                  </Badge>
+                                )}
+                              </div>
+                              {hasClientBadges && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {cfg.cni && <Badge tone="blue">CNI</Badge>}
+                                  {cfg.raw_exec && <Badge tone="amber">raw_exec</Badge>}
+                                  {Array.isArray(cfg.host_volumes) && cfg.host_volumes.length > 0 && (
+                                    <Badge tone="green">HV×{cfg.host_volumes.length}</Badge>
+                                  )}
+                                  {Array.isArray(cfg.host_networks) && cfg.host_networks.length > 0 && (
+                                    <Badge tone="blue">HN×{cfg.host_networks.length}</Badge>
+                                  )}
+                                  {Array.isArray(cfg.overrides) && cfg.overrides.length > 0 && (
+                                    <span title={tr('该节点覆盖了集群 Client 默认配置中的部分配置组', 'This node overrides some cluster client defaults')}>
+                                      <Badge tone="amber">{tr(`覆盖 ${cfg.overrides.length} 组`, `${cfg.overrides.length} overrides`)}</Badge>
+                                    </span>
+                                  )}
+                                  {Boolean(cfg.custom_hcl) && (
+                                    <Badge tone="blue">{tr('自定义 HCL', 'Custom HCL')}</Badge>
+                                  )}
+                                </div>
                               )}
                             </div>
                           )}
@@ -723,7 +741,7 @@ export function ClusterOpsSection({
                             <p className="mt-1 text-xs text-slate-500">{tr('最近事件时间：', 'Last event: ')}{fmtTime(n.client_event.Timestamp, locale)}</p>
                           )}
                         </td>
-                        <td className="py-3 pr-4">
+                        <td className="py-3.5 pr-4 align-top whitespace-nowrap text-xs sm:text-[13px] text-slate-800 dark:text-slate-200">
                           {n.raft_role === 'leader' || n.raft_role === 'active'
                             ? tr('主节点', 'Leader')
                             : n.raft_role === 'follower' || n.raft_role === 'standby'
@@ -733,11 +751,13 @@ export function ClusterOpsSection({
                                   ? tr('待初始化', 'Pending Init')
                                   : tr('待加入', 'Not Joined')
                                 : n.raft_role}
-                          {n.is_voter ? tr(' · 投票成员', ' · Voter') : ''}
+                          {n.is_voter ? (
+                            <span className="text-slate-500 dark:text-slate-400">{tr(' · 投票成员', ' · Voter')}</span>
+                          ) : null}
                         </td>
-                        <td className="py-3 pr-4 font-mono text-xs">{n.installed_version || '-'}</td>
-                        <td className="py-3 text-right">
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                        <td className="py-3.5 pr-4 align-top whitespace-nowrap font-mono text-xs text-slate-600 dark:text-slate-300">{n.installed_version || '-'}</td>
+                        <td className="py-3.5 align-top text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             <Button size="sm" onClick={() => onOpenLogs(n)}>
                               <Terminal className="h-3 w-3" /> {tr('日志', 'Logs')}
                             </Button>

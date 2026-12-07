@@ -479,6 +479,9 @@ export function VaultPage() {
                   .then((r) => { if (r.task?.id) openTask(r.task.id, tr(`${force ? '强制移出' : '缩容'}节点: ${n.name}`, `${force ? 'Force Remove' : 'Remove'} Node: ${n.name}`)); })
                   .catch((ex) => setErr(ex.message)),
               onError: setErr,
+              onRenamed: async () => {
+                await Promise.all([loadList(), loadDetail()]);
+              },
             };
             return (
               <div className="space-y-4">

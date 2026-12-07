@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, Circle, Copy, Download, KeyRound, Loader2, Network, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from 'lucide-react';
-import { apiGet, fmtTime } from '../lib/api';
+import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, Circle, Copy, Download, KeyRound, Loader2, Network, Pencil, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from 'lucide-react';
+import { apiGet, apiPut, fmtTime } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
@@ -10,7 +10,9 @@ import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
 import { NodeCredentialsModal } from './NodeCredentialsModal';
 import { ClusterAddrModal } from './ClusterAddrModal';
-import { Badge, Button, Card, ExternalUrlLink, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
+import { Badge, Button, Card, ErrorAlert, ExternalUrlLink, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
+
+const CLUSTER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
 interface ClusterOpsSectionProps {
   product: 'nomad' | 'vault';
@@ -54,6 +56,7 @@ interface ClusterOpsSectionProps {
   onOpsSubTabChange?: (sub: 'actions' | 'config') => void;
   clusterSettingsPanel?: React.ReactNode;
   onOpenConfigTab?: () => void;
+  onRenamed?: (newName: string) => Promise<unknown> | void;
 }
 
 export function ClusterOpsSection({
@@ -98,6 +101,7 @@ export function ClusterOpsSection({
   onOpsSubTabChange,
   clusterSettingsPanel,
   onOpenConfigTab,
+  onRenamed,
 }: ClusterOpsSectionProps) {
   const showStatusSection = section === 'all' || section === 'status';
   const showOpsSection = section === 'all' || section === 'ops';
@@ -115,6 +119,10 @@ export function ClusterOpsSection({
   const [showCACert, setShowCACert] = useState(false);
   const [credentialsClusterID, setCredentialsClusterID] = useState('');
   const [addrOpen, setAddrOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameErr, setRenameErr] = useState('');
   const busyRef = useRef(false);
   const { tasks, openTask } = useOpsDrawer();
   const activeTask = tasks.find((task) => task.target_id === cluster.id && isTaskActiveStatus(task.status));
@@ -133,6 +141,39 @@ export function ClusterOpsSection({
     } finally {
       busyRef.current = false;
       setBusyKey('');
+    }
+  };
+
+  const openRename = () => {
+    if (blocked) return;
+    setRenameValue(cluster?.name || '');
+    setRenameErr('');
+    setRenameOpen(true);
+  };
+
+  const submitRename = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (renameBusy) return;
+    const trimmed = renameValue.trim();
+    if (!CLUSTER_NAME_RE.test(trimmed)) {
+      setRenameErr(tr('集群名称需由字母或数字开头，仅允许字母、数字、.、_、-，长度 1–63', 'Name must start with a letter or digit and use only letters, digits, ., _, - (1–63 chars)'));
+      return;
+    }
+    if (trimmed === cluster?.name) {
+      setRenameOpen(false);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameErr('');
+    try {
+      await apiPut(`/api/v1/clusters/${cluster.id}/name`, { name: trimmed });
+      setRenameOpen(false);
+      toast.success(tr(`集群已重命名为「${trimmed}」`, `Cluster renamed to "${trimmed}"`));
+      await onRenamed?.(trimmed);
+    } catch (ex: any) {
+      setRenameErr(ex?.message || tr('重命名集群失败', 'Failed to rename cluster'));
+    } finally {
+      setRenameBusy(false);
     }
   };
 
@@ -242,6 +283,18 @@ export function ClusterOpsSection({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100 break-all">{cluster.name}</h2>
+                {isAdmin && onRenamed && (
+                  <button
+                    type="button"
+                    disabled={blocked}
+                    onClick={openRename}
+                    title={tr('重命名集群', 'Rename Cluster')}
+                    aria-label={tr('重命名集群', 'Rename Cluster')}
+                    className="inline-flex items-center rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <StatusBadge
                   value={headerStatusValue}
                   label={isVaultAwaitInit ? tr('已安装 · 待初始化', 'Installed · Pending Init') : undefined}
@@ -1113,6 +1166,55 @@ export function ClusterOpsSection({
           onClose={() => setAddrOpen(false)}
           onError={onError}
         />
+      )}
+
+      {isAdmin && onRenamed && (
+        <Modal
+          open={renameOpen}
+          title={tr('重命名集群', 'Rename Cluster')}
+          onClose={() => { if (!renameBusy) setRenameOpen(false); }}
+          busy={renameBusy}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button type="button" disabled={renameBusy} onClick={() => setRenameOpen(false)}>
+                {tr('取消', 'Cancel')}
+              </Button>
+              <Button
+                type="submit"
+                form="cluster-rename-form"
+                variant="primary"
+                loading={renameBusy}
+                disabled={!renameValue.trim() || renameValue.trim() === cluster?.name}
+              >
+                {tr('保存名称', 'Save Name')}
+              </Button>
+            </div>
+          }
+        >
+          <form id="cluster-rename-form" className="space-y-3" onSubmit={(e) => void submitRename(e)}>
+            <ErrorAlert message={renameErr} onClose={() => setRenameErr('')} />
+            <Input
+              label={tr('新集群名称', 'New Cluster Name')}
+              value={renameValue}
+              disabled={renameBusy}
+              autoFocus
+              maxLength={63}
+              onChange={(e) => {
+                setRenameValue(e.target.value);
+                if (renameErr) setRenameErr('');
+              }}
+              hint={tr('字母或数字开头，仅允许字母、数字、.、_、-，长度 1–63', 'Start with a letter or digit; letters, digits, ., _, - allowed (1–63 chars)')}
+            />
+            {isVault && !isNotDeployed && (
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                {tr(
+                  '本次仅更新控制面中的集群名称，不会重启 Vault 节点；Vault 原生界面中的 cluster_name 将在下次配置下发或升级时同步。',
+                  'Updates the control-plane display name only without restarting Vault nodes; cluster_name in the Vault UI syncs on the next config rollout or upgrade.',
+                )}
+              </p>
+            )}
+          </form>
+        </Modal>
       )}
 
       <Modal

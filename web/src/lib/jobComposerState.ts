@@ -85,6 +85,18 @@ export function removeComposerDraft(state: ComposerWorkspace, id: string): Compo
   };
 }
 
+// 集群改名后同步更新本地已打开或最小化的编排草稿展示名。
+export function renameComposerCluster(state: ComposerWorkspace, clusterId: string, clusterName: string): ComposerWorkspace {
+  if (!clusterId || !clusterName) return state;
+  let changed = false;
+  const drafts = state.drafts.map((draft) => {
+    if (draft.clusterId !== clusterId || draft.clusterName === clusterName) return draft;
+    changed = true;
+    return { ...draft, clusterName };
+  });
+  return changed ? { ...state, drafts } : state;
+}
+
 export function composerJobName(draft: ComposerDraft): string {
   if (draft.mode === 'visual' && draft.visualDocument) {
     const job = draft.visualDocument.nodes.find((node) => node.kind === 'block' && node.name === 'job');

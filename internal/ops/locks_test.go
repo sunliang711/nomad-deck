@@ -59,3 +59,30 @@ func TestCrossedSharedAndExclusiveNoDeadlock(t *testing.T) {
 		}
 	}
 }
+
+func TestTryAcquire(t *testing.T) {
+	m := NewLockManager()
+	rel, ok := m.TryAcquire([]LockReq{{Key: "c1", Mode: Exclusive}})
+	if !ok {
+		t.Fatal("expected initial exclusive TryAcquire to succeed")
+	}
+	if _, ok := m.TryAcquire([]LockReq{{Key: "c1", Mode: Exclusive}}); ok {
+		t.Fatal("expected second exclusive TryAcquire to fail while held")
+	}
+	if _, ok := m.TryAcquire([]LockReq{{Key: "c1", Mode: Shared}}); ok {
+		t.Fatal("expected shared TryAcquire to fail while exclusive held")
+	}
+	rel()
+	if m.Busy("c1") {
+		t.Fatal("expected c1 not busy after release")
+	}
+
+	sh, ok := m.TryAcquire([]LockReq{{Key: "c1", Mode: Shared}})
+	if !ok {
+		t.Fatal("expected shared TryAcquire to succeed")
+	}
+	if _, ok := m.TryAcquire([]LockReq{{Key: "c1", Mode: Exclusive}}); ok {
+		t.Fatal("expected exclusive TryAcquire to fail while shared held")
+	}
+	sh()
+}

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { composerDraftColor, composerJobName, composerStorageKey, createComposerDraft, emptyComposerWorkspace, openComposerDraft, removeComposerDraft, restoreComposerWorkspace, serializeComposerWorkspace } from '../src/lib/jobComposerState.ts';
+import { composerDraftColor, composerJobName, composerStorageKey, createComposerDraft, emptyComposerWorkspace, openComposerDraft, removeComposerDraft, renameComposerCluster, restoreComposerWorkspace, serializeComposerWorkspace } from '../src/lib/jobComposerState.ts';
 
 const input = { clusterId: 'cluster-a', clusterName: 'Cluster A', namespace: 'default', selectedJobId: 'api' };
 
@@ -94,5 +94,14 @@ describe('编排草稿工作区', () => {
     assert.equal(state.drafts.length, 3);
     assert.equal(new Set(state.drafts.map(composerDraftColor)).size, 3);
     assert.deepEqual(restoreComposerWorkspace(serializeComposerWorkspace(state)), state);
+  });
+
+  it('集群改名后同步更新匹配草稿的集群展示名，不影响其他集群', () => {
+    let state = openComposerDraft(emptyComposerWorkspace(), input, 'a');
+    state = openComposerDraft(state, { ...input, clusterId: 'cluster-b', clusterName: 'Cluster B' }, 'b');
+    const renamed = renameComposerCluster(state, 'cluster-a', 'Cluster A Renamed');
+    assert.equal(renamed.drafts[0].clusterName, 'Cluster A Renamed');
+    assert.equal(renamed.drafts[1].clusterName, 'Cluster B');
+    assert.equal(renameComposerCluster(renamed, 'cluster-a', 'Cluster A Renamed'), renamed);
   });
 });

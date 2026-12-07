@@ -192,6 +192,18 @@ func UpdateClusterSettings(ctx context.Context, q Querier, c *Cluster, now time.
 	return mapUnique(err)
 }
 
+// RenameCluster updates a cluster's unique name.
+func RenameCluster(ctx context.Context, q Querier, id, name string, now time.Time) error {
+	res, err := q.ExecContext(ctx, `UPDATE clusters SET name = ?, updated_at = ? WHERE id = ?`, name, FormatTime(now), id)
+	if err != nil {
+		return mapUnique(err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetClusterInitState updates the init state.
 func SetClusterInitState(ctx context.Context, q Querier, id, state string, now time.Time) error {
 	_, err := q.ExecContext(ctx, `UPDATE clusters SET init_state = ?, updated_at = ? WHERE id = ?`, state, FormatTime(now), id)

@@ -173,6 +173,53 @@ func (m *LockManager) release(reqs []LockReq) {
 	m.broadcast()
 }
 
+// TryAcquire atomically acquires every lock in reqs when all are immediately
+// grantable without waiting; otherwise it returns (nil, false).
+func (m *LockManager) TryAcquire(reqs []LockReq) (func(), bool) {
+	reqs = normalize(reqs)
+	if len(reqs) == 0 {
+		return func() {}, true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range reqs {
+		s := m.locks[r.Key]
+		if r.Mode == Exclusive {
+			if s != nil && (s.exclusive || s.shared > 0) {
+				return nil, false
+			}
+			for _, w := range m.waiters {
+				for _, wr := range w.reqs {
+					if wr.Key == r.Key {
+						return nil, false
+					}
+				}
+			}
+			continue
+		}
+		if s != nil && s.exclusive {
+			return nil, false
+		}
+		for _, w := range m.waiters {
+			for _, wr := range w.reqs {
+				if wr.Key == r.Key && wr.Mode == Exclusive {
+					return nil, false
+				}
+			}
+		}
+	}
+	for _, r := range reqs {
+		s := m.state(r.Key)
+		if r.Mode == Exclusive {
+			s.exclusive = true
+		} else {
+			s.shared++
+		}
+	}
+	var once sync.Once
+	return func() { once.Do(func() { m.release(reqs) }) }, true
+}
+
 // Busy reports whether key currently has any holder.
 func (m *LockManager) Busy(key string) bool {
 	m.mu.Lock()

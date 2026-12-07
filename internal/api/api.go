@@ -269,6 +269,7 @@ func (a *API) Handler() http.Handler {
 				r.Post("/clusters/{id}/ca/rotate", a.rotateCA)
 				r.Post("/clusters/{id}/gossip/rotate", a.rotateGossip)
 				r.Put("/clusters/{id}", a.updateCluster)
+				r.Put("/clusters/{id}/name", a.renameCluster)
 				r.Put("/clusters/{id}/nodes/{node_id}/config", a.updateNodeConfig)
 				r.Post("/clusters/{id}/nodes/{node_id}/artifact-proxy/test", a.testNomadArtifactProxy)
 				r.Post("/clusters/{id}/proxy/test", a.testNomadClusterProxy)

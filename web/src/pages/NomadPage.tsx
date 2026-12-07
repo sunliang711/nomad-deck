@@ -13,6 +13,7 @@ import {
   writeStoredSelection,
 } from '../lib/selectionMemory';
 import { useOpsDrawer } from '../lib/opsDrawer';
+import { useJobComposer } from '../lib/jobComposer';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import {
@@ -47,6 +48,7 @@ export function NomadPage() {
   const { locale, tr } = useI18n();
   const navigate = useNavigate();
   const { openTask, openNodeLogs, tasks } = useOpsDrawer();
+  const { syncClusterName } = useJobComposer();
   const toast = useToast();
   const askConfirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -550,6 +552,10 @@ export function NomadPage() {
                 </Link>
               ),
               onError: setErr,
+              onRenamed: async (newName: string) => {
+                syncClusterName(selectedId, newName);
+                await Promise.all([loadList(), loadOpsTab()]);
+              },
             };
             const isNotDeployed =
               !clusterNodes.some(

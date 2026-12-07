@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/nomad"
+	"nomad-deck/internal/ops"
 	"nomad-deck/internal/sshx"
 	"nomad-deck/internal/vault"
 	"nomad-deck/internal/vaultbackup"
@@ -290,6 +292,80 @@ func (a *API) createCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"cluster": clusterOf(c)})
+}
+
+var reClusterName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+
+func (a *API) renameCluster(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	newName := strings.TrimSpace(in.Name)
+	if !reClusterName.MatchString(newName) {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "集群名称需由字母或数字开头，仅允许字母、数字、.、_、-，长度 1–63")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if _, err := db.GetCluster(r.Context(), a.DB.Reader, id); errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "集群不存在")
+		return
+	} else if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	release, ok := a.Ops.Locks.TryAcquire([]ops.LockReq{{Key: ops.ClusterLock(id), Mode: ops.Exclusive}})
+	if !ok {
+		writeError(w, http.StatusConflict, "cluster_busy", "集群当前有正在执行的运维任务，请等待任务完成后再改名")
+		return
+	}
+	defer release()
+
+	var updated *db.Cluster
+	err := a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
+		cur, err := db.GetCluster(r.Context(), tx, id)
+		if err != nil {
+			return err
+		}
+		if cur.Name == newName {
+			updated = cur
+			return nil
+		}
+		oldName := cur.Name
+		now := a.DB.Now()
+		if err := db.RenameCluster(r.Context(), tx, id, newName, now); err != nil {
+			return err
+		}
+		cur.Name = newName
+		cur.UpdatedAt = now
+		updated = cur
+		if a.Auth != nil && a.Auth.Audit != nil {
+			return a.Auth.Audit.Record(r.Context(), tx, audit.Event{
+				Actor:        a.actor(r),
+				Action:       "cluster.rename",
+				ResourceType: "cluster",
+				ResourceID:   id,
+				ResourceName: newName,
+				Summary:      map[string]any{"type": cur.Type, "from": oldName, "to": newName},
+			})
+		}
+		return nil
+	})
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "集群不存在")
+		return
+	}
+	if errors.Is(err, db.ErrUnique) {
+		writeError(w, http.StatusConflict, "conflict", "集群名称已被占用")
+		return
+	}
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cluster": clusterOf(updated)})
 }
 
 func (a *API) deleteCluster(w http.ResponseWriter, r *http.Request) {

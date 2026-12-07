@@ -83,6 +83,7 @@ export const ACTION_LABELS_ZH: Record<string, string> = {
 
   // 集群与 Vault
   'cluster.create': '创建集群配置',
+  'cluster.rename': '重命名集群',
   'cluster.update': '更新集群配置',
   'cluster.delete': '删除集群配置',
   'cluster.add_nodes': '扩容集群节点',
@@ -249,6 +250,7 @@ export const ACTION_LABELS_EN: Record<string, string> = {
   'node.firewall_disable': 'Disable Host Firewall',
 
   'cluster.create': 'Create Cluster Config',
+  'cluster.rename': 'Rename Cluster',
   'cluster.update': 'Update Cluster Config',
   'cluster.delete': 'Delete Cluster Config',
   'cluster.add_nodes': 'Add Cluster Nodes',

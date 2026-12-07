@@ -15,6 +15,7 @@ import {
   emptyComposerWorkspace,
   openComposerDraft,
   removeComposerDraft,
+  renameComposerCluster,
   restoreComposerWorkspace,
   serializeComposerWorkspace,
   type ComposerDraft,
@@ -25,10 +26,11 @@ import {
 interface ComposerContext {
   openComposer: (input: OpenComposer) => void;
   isEditingJob: (clusterId: string, namespace: string, jobId: string) => boolean;
+  syncClusterName: (clusterId: string, clusterName: string) => void;
   changeVersion: number;
 }
 
-const Context = createContext<ComposerContext>({ openComposer: () => {}, isEditingJob: () => false, changeVersion: 0 });
+const Context = createContext<ComposerContext>({ openComposer: () => {}, isEditingJob: () => false, syncClusterName: () => {}, changeVersion: 0 });
 
 export function useJobComposer() {
   return useContext(Context);
@@ -90,6 +92,10 @@ function ComposerWorkspaceProvider({ children, userId }: { children: ReactNode; 
   }, [commit]);
 
   const closeDraft = useCallback((id: string) => commit(removeComposerDraft(current.current, id)), [commit]);
+  const syncClusterName = useCallback((clusterId: string, clusterName: string) => {
+    const next = renameComposerCluster(current.current, clusterId, clusterName);
+    if (next !== current.current) commit(next);
+  }, [commit]);
   const minimize = useCallback(() => commit({ ...current.current, activeId: null }), [commit]);
   const onBusyChange = useCallback((id: string, busy: boolean) => {
     setBusyIds((previous) => {
@@ -103,7 +109,7 @@ function ComposerWorkspaceProvider({ children, userId }: { children: ReactNode; 
   const minimized = workspace.drafts.filter((draft) => draft.id !== workspace.activeId);
 
   return (
-    <Context.Provider value={{ openComposer, changeVersion, isEditingJob: (clusterId, namespace, jobId) => workspace.drafts.some((draft) => draft.clusterId === clusterId && draft.namespace === namespace && draft.selectedJobId === jobId) }}>
+    <Context.Provider value={{ openComposer, syncClusterName, changeVersion, isEditingJob: (clusterId, namespace, jobId) => workspace.drafts.some((draft) => draft.clusterId === clusterId && draft.namespace === namespace && draft.selectedJobId === jobId) }}>
       {children}
       {workspace.drafts.map((draft) => {
         const name = composerJobName(draft) || tr('未命名任务', 'Untitled Job');

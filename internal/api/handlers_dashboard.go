@@ -143,15 +143,6 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobAlerts := []cron.JobAlert{}
-	if a.Cron != nil {
-		for _, ja := range a.Cron.JobAlerts() {
-			if cl := clusterByID[ja.ClusterID]; cl != nil && !cl.MaintenanceMode {
-				jobAlerts = append(jobAlerts, ja)
-			}
-		}
-	}
-
 	var backupAlerts *backup.AlertSummary
 	if a.Backup != nil {
 		backupAlerts, err = a.Backup.AlertSummary(ctx)
@@ -197,12 +188,25 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cronEnabled, cronFailed := 0, 0
+	jobHealthEnabled := true
 	for _, j := range cronJobs {
+		if j.JobKey == "job_health_check" {
+			jobHealthEnabled = j.Enabled
+		}
 		if j.Enabled {
 			cronEnabled++
 		}
 		if j.LastStatus == "failed" {
 			cronFailed++
+		}
+	}
+
+	jobAlerts := []cron.JobAlert{}
+	if a.Cron != nil && jobHealthEnabled {
+		for _, ja := range a.Cron.JobAlerts() {
+			if cl := clusterByID[ja.ClusterID]; cl != nil && cl.InitState == db.InitInitialized && !cl.MaintenanceMode {
+				jobAlerts = append(jobAlerts, ja)
+			}
 		}
 	}
 

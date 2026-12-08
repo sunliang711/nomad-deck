@@ -445,6 +445,12 @@ func (s *Scheduler) Update(ctx context.Context, actor audit.Actor, id string, in
 	if err := db.UpdateCronJob(ctx, s.DB.Writer, j); err != nil {
 		return nil, err
 	}
+	if j.JobKey == "job_health_check" && !j.Enabled {
+		s.clearJobAlerts()
+		if s.onJobHealthToggle != nil {
+			s.onJobHealthToggle(false)
+		}
+	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "cron.update", ResourceType: "cron_job", ResourceID: j.ID,
 		ResourceName: j.JobKey, Summary: map[string]any{
 			"schedule_type": j.ScheduleType, "cron_expr": j.CronExpr, "timezone": j.Timezone,

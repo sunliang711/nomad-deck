@@ -117,8 +117,18 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 			},
 			// 2. Stopped service (should be ignored)
 			{ID: "stopped-svc", Namespace: "default", Type: "service", Status: "dead", Stop: true, SubmitTime: oldSubmit},
-			// 3. Scaled-to-zero service (should be ignored as healthy)
-			{ID: "zero-svc", Namespace: "default", Type: "service", Status: "dead", Stop: false, SubmitTime: oldSubmit},
+			// 3. Scaled-to-zero service WITH un-GC'd historical failed count (must NOT alert)
+			{
+				ID: "zero-svc", Namespace: "default", Type: "service", Status: "dead", Stop: false, SubmitTime: oldSubmit,
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"app": {Failed: 2}}},
+			},
 			// 4. Newly submitted pending service within grace period (should not alert)
 			{ID: "new-pending", Namespace: "default", Type: "service", Status: "pending", SubmitTime: recentSubmit},
 			// 5. Stuck pending service past grace period (critical + eval explanation)
@@ -192,9 +202,26 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 		},
 		allocs: []nomadAllocItem{
 			{
+				ID: "alloc-web-ok-old-failed", Namespace: "default", JobID: "web-ok", TaskGroup: "web", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "failed", NextAllocation: "alloc-web-ok-1111", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"web": {State: "dead", Failed: true}},
+			},
+			{
 				ID: "alloc-web-ok-1111", Namespace: "default", JobID: "web-ok", TaskGroup: "web", NodeName: "n1",
 				DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
-				TaskStates: map[string]nomadTaskState{"web": {State: "running", Restarts: 0}},
+				TaskStates: map[string]nomadTaskState{
+					// Cumulative Restarts=2 across 30 days, only 1 restart in last 15m -> NOT CrashLoop.
+					"web": {
+						State:       "running",
+						Restarts:    2,
+						LastRestart: now.Add(-3 * time.Minute).Format(time.RFC3339),
+						Events: []nomadTaskEvent{
+							{Type: "Restarting", Time: now.Add(-25 * 24 * time.Hour).UnixNano(), DisplayMessage: "Task restarting"},
+							{Type: "Terminated", Time: now.Add(-3 * time.Minute).UnixNano(), DisplayMessage: "Exit Code: 1", ExitCode: 1},
+							{Type: "Restarting", Time: now.Add(-3 * time.Minute).UnixNano(), DisplayMessage: "Task restarting"},
+						},
+					},
+				},
 			},
 			{
 				ID: "alloc-gw-bad-2222", Namespace: "default", JobID: "gw-badcheck", TaskGroup: "gw", NodeName: "n1",
@@ -210,7 +237,10 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 						Restarts:    4,
 						LastRestart: now.Add(-3 * time.Minute).Format(time.RFC3339),
 						Events: []nomadTaskEvent{
-							{Type: "Terminated", DisplayMessage: "Exit Code: 137, OOM Killed", ExitCode: 137},
+							{Type: "Terminated", Time: now.Add(-8 * time.Minute).UnixNano(), DisplayMessage: "Exit Code: 137, OOM Killed", ExitCode: 137},
+							{Type: "Restarting", Time: now.Add(-8 * time.Minute).UnixNano(), DisplayMessage: "Task restarting in 15s"},
+							{Type: "Terminated", Time: now.Add(-3 * time.Minute).UnixNano(), DisplayMessage: "Exit Code: 137, OOM Killed", ExitCode: 137},
+							{Type: "Restarting", Time: now.Add(-3 * time.Minute).UnixNano(), DisplayMessage: "Task restarting in 15s"},
 						},
 					},
 				},
@@ -246,10 +276,10 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 		},
 		checks: map[string]map[string]nomadCheckResult{
 			"alloc-web-ok-1111": {
-				"chk1": {Name: "http-alive", Service: "web", Status: "success", Output: "200 OK"},
+				"hash-chk-1": {ID: "hash-chk-1", Check: "http-alive", Service: "web", Status: "success", Output: "200 OK"},
 			},
 			"alloc-gw-bad-2222": {
-				"chk2": {Name: "http-health", Service: "gateway", Status: "failure", Output: "connection refused"},
+				"hash-chk-2": {ID: "hash-chk-2", Check: "http-health", Service: "gateway", Status: "failure", Output: "connection refused"},
 			},
 		},
 		jobDetails: map[string]map[string]any{
@@ -305,7 +335,7 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 	if a, ok := byID["stuck-api"]; !ok || a.Severity != "critical" || !strings.Contains(strings.Join(a.Reasons, "\n"), "没有匹配的可用节点") {
 		t.Fatalf("stuck-api alert mismatch: %+v", a)
 	}
-	if a, ok := byID["gw-badcheck"]; !ok || a.Severity != "critical" || !strings.Contains(strings.Join(a.Reasons, "\n"), "http-health") || !strings.Contains(strings.Join(a.Reasons, "\n"), "connection refused") {
+	if a, ok := byID["gw-badcheck"]; !ok || a.Severity != "critical" || !strings.Contains(strings.Join(a.Reasons, "\n"), "http-health") || strings.Contains(strings.Join(a.Reasons, "\n"), "hash-chk-2") || !strings.Contains(strings.Join(a.Reasons, "\n"), "connection refused") {
 		t.Fatalf("gw-badcheck alert mismatch: %+v", a)
 	}
 	if a, ok := byID["worker-crash"]; !ok || !strings.Contains(strings.Join(a.Reasons, "\n"), "频繁重启") || !strings.Contains(strings.Join(a.Reasons, "\n"), "OOM Killed") {
@@ -507,5 +537,113 @@ func TestJobHealthDeploymentAndTrackerCopy(t *testing.T) {
 	mRec := tr.observeWithOptions(now.Add(20*time.Minute), nil, time.Hour, loc, jobHealthMailCopy, nil)
 	if mRec == nil || !mRec.Recovery || !strings.HasPrefix(mRec.Subject, "Job 中心健康巡检已恢复") || !strings.Contains(mRec.Body, "当前巡检范围内所有 Job 均正常") {
 		t.Fatalf("unexpected recovery mail: %+v", mRec)
+	}
+}
+
+func TestJobHealthReviewRegressions(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.UTC)
+	curNow := now
+
+	s := newScheduler(t, d, engine)
+	s.Now = func() time.Time { return curNow }
+	c := insertTestNomadCluster(t, d, "c-reg", "reg-nomad", "healthy", false)
+	oldSubmit := now.Add(-30 * time.Minute).UnixNano()
+
+	fake := &fakeNomadCluster{
+		jobs: []nomadJobListItem{
+			// Failed deployment whose alloc was healed in place -> must NOT alert
+			{ID: "healed-dep", Namespace: "default", Type: "service", Status: "running", JobModifyIndex: 100, SubmitTime: oldSubmit},
+			// Parameterized job with 4 failed dispatched children -> rolled up into 1 alert
+			{ID: "worker-tpl", Namespace: "default", Type: "batch", Status: "running", ParameterizedJob: true, SubmitTime: oldSubmit},
+			{ID: "worker-tpl/dispatch-1", ParentID: "worker-tpl", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: now.Add(-40 * time.Minute).UnixNano()},
+			{ID: "worker-tpl/dispatch-2", ParentID: "worker-tpl", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: now.Add(-30 * time.Minute).UnixNano()},
+			{ID: "worker-tpl/dispatch-3", ParentID: "worker-tpl", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: now.Add(-20 * time.Minute).UnixNano()},
+			{ID: "worker-tpl/dispatch-4", ParentID: "worker-tpl", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: now.Add(-10 * time.Minute).UnixNano()},
+		},
+		allocs: []nomadAllocItem{
+			{
+				ID: "alloc-healed-1", Namespace: "default", JobID: "healed-dep", TaskGroup: "app", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "running", DeploymentID: "dep-healed", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"app": {State: "running"}},
+			},
+			{ID: "a-d1", Namespace: "default", JobID: "worker-tpl/dispatch-1", TaskGroup: "run", DesiredStatus: "run", ClientStatus: "failed", CreateTime: now.Add(-40 * time.Minute).UnixNano(), ModifyTime: now.Add(-39 * time.Minute).UnixNano()},
+			{ID: "a-d2", Namespace: "default", JobID: "worker-tpl/dispatch-2", TaskGroup: "run", DesiredStatus: "run", ClientStatus: "failed", CreateTime: now.Add(-30 * time.Minute).UnixNano(), ModifyTime: now.Add(-29 * time.Minute).UnixNano()},
+			{ID: "a-d3", Namespace: "default", JobID: "worker-tpl/dispatch-3", TaskGroup: "run", DesiredStatus: "run", ClientStatus: "failed", CreateTime: now.Add(-20 * time.Minute).UnixNano(), ModifyTime: now.Add(-19 * time.Minute).UnixNano()},
+			{ID: "a-d4", Namespace: "default", JobID: "worker-tpl/dispatch-4", TaskGroup: "run", DesiredStatus: "run", ClientStatus: "failed", CreateTime: now.Add(-10 * time.Minute).UnixNano(), ModifyTime: now.Add(-9 * time.Minute).UnixNano()},
+		},
+		deployments: []nomadDeploymentItem{
+			{
+				ID: "dep-healed", Namespace: "default", JobID: "healed-dep", Status: "failed", StatusDescription: "old fail", CreateIndex: 101, ModifyIndex: 102,
+				TaskGroups: map[string]struct {
+					DesiredTotal    int  `json:"DesiredTotal"`
+					HealthyAllocs   int  `json:"HealthyAllocs"`
+					UnhealthyAllocs int  `json:"UnhealthyAllocs"`
+					DesiredCanaries int  `json:"DesiredCanaries"`
+					Promoted        bool `json:"Promoted"`
+				}{"app": {DesiredTotal: 1}},
+			},
+		},
+	}
+	srv := fake.server(t)
+	p := &Platform{
+		NomadAPI: func(ctx context.Context, clusterID string) (*nomad.Client, error) {
+			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
+		},
+	}
+	s.Install(p)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	j := jobByKey(t, s, "job_health_check")
+
+	// Run 1: healed-dep must NOT alert; 4 failed dispatches roll up into 1 parameterized alert.
+	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+		t.Fatal(err)
+	}
+	alerts := s.JobAlerts()
+	if len(alerts) != 1 || alerts[0].JobID != "worker-tpl" || alerts[0].JobType != "parameterized" {
+		t.Fatalf("expected 1 rolled-up parameterized alert, got %+v", alerts)
+	}
+	if !strings.Contains(strings.Join(alerts[0].Reasons, "\n"), "其余还有 1 个异常派发实例") {
+		t.Fatalf("expected truncated summary line, got %+v", alerts[0].Reasons)
+	}
+
+	// Entering maintenance mode must silently forget tracked keys (no recovery mail) and clear dashboard alerts.
+	curNow = now.Add(10 * time.Minute)
+	if err := db.SetClusterMaintenance(ctx, d.Writer, c.ID, true, "planned work", d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.JobAlerts()) != 0 {
+		t.Fatalf("maintenance cluster alerts should clear from dashboard, got %+v", s.JobAlerts())
+	}
+	if since := p.jobAlerts.sinceOf(jobProblemKey(c.ID, "default", "worker-tpl")); !since.IsZero() {
+		t.Fatalf("maintenance cluster tracker key should be forgotten silently, still active since %v", since)
+	}
+
+	// Leave maintenance -> alerts again; then disabling job_health_check must clear dashboard snapshot & tracker.
+	curNow = now.Add(20 * time.Minute)
+	if err := db.SetClusterMaintenance(ctx, d.Writer, c.ID, false, "", d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.JobAlerts()) != 1 {
+		t.Fatalf("expected alert after leaving maintenance, got %+v", s.JobAlerts())
+	}
+	off := false
+	if _, err := s.Update(ctx, admin, j.ID, JobInput{Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.JobAlerts()) != 0 {
+		t.Fatalf("disabling job_health_check must clear dashboard job alerts, got %+v", s.JobAlerts())
+	}
+	if since := p.jobAlerts.sinceOf(jobProblemKey(c.ID, "default", "worker-tpl")); !since.IsZero() {
+		t.Fatalf("disabling job_health_check must reset tracker, still active since %v", since)
 	}
 }

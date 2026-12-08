@@ -137,6 +137,14 @@ type Platform struct {
 func (s *Scheduler) Install(p *Platform) {
 	s.Register("cluster_health_check", p.healthCheck(s))
 	s.Register("job_health_check", p.jobHealthCheck(s))
+	s.onJobHealthToggle = func(enabled bool) {
+		if !enabled {
+			p.jobAlerts.reset()
+			p.jobRestartsMu.Lock()
+			p.jobRestarts = nil
+			p.jobRestartsMu.Unlock()
+		}
+	}
 	s.Register("host_firewall_sync", func(ctx context.Context, r *Run) (string, error) {
 		if p.FirewallSync == nil {
 			return "", Skip("主机防火墙模块未启用")

@@ -202,6 +202,36 @@ func (t *healthTracker) sinceOf(key string) time.Time {
 	return time.Time{}
 }
 
+// forgetMatching silently removes tracked keys for which drop(key) is true
+// without emitting a recovery email (used when a cluster enters maintenance
+// mode or is removed).
+func (t *healthTracker) forgetMatching(drop func(string) bool) {
+	if drop == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k := range t.active {
+		if drop(k) {
+			delete(t.active, k)
+		}
+	}
+	for k := range t.recovered {
+		if drop(k) {
+			delete(t.recovered, k)
+		}
+	}
+}
+
+// reset clears all tracked state (used when the scheduled check is disabled).
+func (t *healthTracker) reset() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.active = nil
+	t.recovered = nil
+	t.lastMail = time.Time{}
+}
+
 func sortTracked(xs []*trackedProblem) {
 	sort.Slice(xs, func(i, j int) bool { return xs[i].Title < xs[j].Title })
 }

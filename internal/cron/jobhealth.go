@@ -179,6 +179,7 @@ type nomadAllocItem struct {
 	DesiredStatus     string                    `json:"DesiredStatus"`
 	ClientStatus      string                    `json:"ClientStatus"`
 	ClientDescription string                    `json:"ClientDescription"`
+	NextAllocation    string                    `json:"NextAllocation"`
 	DeploymentID      string                    `json:"DeploymentID"`
 	CreateTime        int64                     `json:"CreateTime"`
 	ModifyTime        int64                     `json:"ModifyTime"`
@@ -229,7 +230,7 @@ type nomadEvalItem struct {
 
 type nomadCheckResult struct {
 	ID        string `json:"ID"`
-	Name      string `json:"Name"`
+	Check     string `json:"Check"`
 	Mode      string `json:"Mode"`
 	Status    string `json:"Status"`
 	Output    string `json:"Output"`
@@ -287,6 +288,7 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 			unhealthyCount    int
 			problems          []healthProblem
 			alerts            []JobAlert
+			liveClusters      = map[string]bool{}
 			unreachableSet    = map[string]bool{}
 			unreachablePrefix []string
 		)
@@ -296,6 +298,7 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 				skippedClusters++
 				continue
 			}
+			liveClusters[c.ID] = true
 			if c.HealthStatus == "unreachable" {
 				skippedClusters++
 				unreachableSet[c.ID] = true
@@ -346,6 +349,14 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 		p.jobRestartsMu.Lock()
 		p.jobRestarts = nextRestarts
 		p.jobRestartsMu.Unlock()
+
+		// Silently forget tracked alerts belonging to clusters that entered
+		// maintenance mode, are uninitialized, or were deleted, so we do not
+		// send misleading "recovered" emails for them.
+		p.jobAlerts.forgetMatching(func(key string) bool {
+			cid := clusterIDFromJobKey(key)
+			return cid != "" && !liveClusters[cid]
+		})
 
 		var skipKey func(string) bool
 		if len(unreachablePrefix) > 0 {
@@ -516,21 +527,16 @@ func inspectClusterJobs(
 			continue
 		}
 
-		// Periodic child jobs are evaluated via their parent periodic job so
-		// alerts track and recover cleanly on the next scheduled trigger.
+		// Periodic and parameterized child jobs are rolled up under their parent
+		// job so alerts track cleanly and burst dispatches do not spam.
 		if j.ParentID != "" {
-			if parent, ok := jobByKey[jobKey{namespace: ns, jobID: j.ParentID}]; ok && parent.Periodic {
+			if parent, ok := jobByKey[jobKey{namespace: ns, jobID: j.ParentID}]; ok && (parent.Periodic || parent.ParameterizedJob) {
 				continue
 			}
 			// If parent itself is ignored, skip child too.
 			if cfg.isIgnored(ns, j.ParentID) {
 				continue
 			}
-		}
-
-		// Parameterized template job itself does not run allocations; its dispatched children do.
-		if j.ParameterizedJob && !j.Periodic {
-			continue
 		}
 
 		if j.Stop {
@@ -543,6 +549,8 @@ func inspectClusterJobs(
 		switch {
 		case j.Periodic:
 			outcome = evaluatePeriodicJob(ctx, client, c, j, childrenByParent[jobKey{namespace: ns, jobID: j.ID}], allocsByJob, now, prevRestarts)
+		case j.ParameterizedJob:
+			outcome = evaluateParameterizedJob(ctx, client, c, j, childrenByParent[jobKey{namespace: ns, jobID: j.ID}], allocsByJob, now, prevRestarts)
 		case j.Type == "batch" || j.Type == "sysbatch":
 			outcome = evaluateBatchJob(ctx, client, c, j, allocsByJob[jobKey{namespace: ns, jobID: j.ID}], now, prevRestarts)
 		default:
@@ -590,7 +598,9 @@ func evaluateLongRunningJob(
 
 	// 1. Unexpected dead status on a non-stopped service/system job.
 	if j.Status == "dead" {
-		if j.Type == "service" && failed == 0 && lost == 0 && jobDesiredCountZero(ctx, client, ns, j.ID) {
+		// JobSummary retains historical failed/lost counts until GC, so always
+		// verify desired count before flagging a scaled-to-zero service as dead.
+		if j.Type == "service" && jobDesiredCountZero(ctx, client, ns, j.ID) {
 			return nil
 		}
 		critical = true
@@ -630,10 +640,11 @@ func evaluateLongRunningJob(
 		}
 	}
 
-	// 3. Active allocations (DesiredStatus == "run") that failed, lost, crash-loop, or failed service checks.
+	// 3. Active allocations (DesiredStatus == "run" without a rescheduled
+	// replacement) that failed, lost, crash-loop, or failed service checks.
 	var activeAllocs []nomadAllocItem
 	for _, a := range allocs {
-		if a.DesiredStatus == "run" {
+		if a.DesiredStatus == "run" && a.NextAllocation == "" {
 			activeAllocs = append(activeAllocs, a)
 		}
 	}
@@ -685,11 +696,13 @@ func evaluateLongRunningJob(
 	// 4. Latest deployment failed or blocked for the current job revision.
 	if dep != nil && (dep.Status == "failed" || dep.Status == "blocked") {
 		if j.JobModifyIndex == 0 || dep.ModifyIndex >= j.JobModifyIndex {
-			msg := fmt.Sprintf("最近一次部署状态为 %s", dep.Status)
-			if d := strings.TrimSpace(dep.StatusDescription); d != "" {
-				msg += "：" + trimSingleLine(d, 180)
+			if !(dep.Status == "failed" && len(reasons) == 0 && depHealedInPlace(dep, activeAllocs)) {
+				msg := fmt.Sprintf("最近一次部署状态为 %s", dep.Status)
+				if d := strings.TrimSpace(dep.StatusDescription); d != "" {
+					msg += "：" + trimSingleLine(d, 180)
+				}
+				reasons = append(reasons, msg)
 			}
-			reasons = append(reasons, msg)
 		}
 	}
 
@@ -764,6 +777,53 @@ func evaluatePeriodicJob(
 	return buildJobOutcome(c, ns, parent.ID, "periodic", latest.Status, "warning", dedupeLines(reasons))
 }
 
+func evaluateParameterizedJob(
+	ctx context.Context,
+	client *nomad.Client,
+	c *db.Cluster,
+	parent nomadJobListItem,
+	children []nomadJobListItem,
+	allocsByJob map[jobKey][]nomadAllocItem,
+	now time.Time,
+	prevRestarts map[string]uint64,
+) *jobEvalOutcome {
+	if len(children) == 0 {
+		return nil
+	}
+	sorted := append([]nomadJobListItem(nil), children...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].SubmitTime != sorted[j].SubmitTime {
+			return sorted[i].SubmitTime > sorted[j].SubmitTime
+		}
+		return sorted[i].ID > sorted[j].ID
+	})
+	ns := parent.ns()
+	var (
+		failedChildren int
+		reasons        []string
+	)
+	for _, child := range sorted {
+		if child.Stop {
+			continue
+		}
+		out := evaluateBatchJob(ctx, client, c, child, allocsByJob[jobKey{namespace: ns, jobID: child.ID}], now, prevRestarts)
+		if out == nil {
+			continue
+		}
+		failedChildren++
+		if len(reasons) < 3 {
+			reasons = append(reasons, fmt.Sprintf("派发实例 %s：%s", child.ID, out.alert.Summary))
+		}
+	}
+	if failedChildren == 0 {
+		return nil
+	}
+	if failedChildren > len(reasons) {
+		reasons = append(reasons, fmt.Sprintf("其余还有 %d 个异常派发实例未逐条列出", failedChildren-len(reasons)))
+	}
+	return buildJobOutcome(c, ns, parent.ID, "parameterized", fmt.Sprintf("%d 个派发实例异常", failedChildren), "warning", dedupeLines(reasons))
+}
+
 func evaluateBatchJob(
 	ctx context.Context,
 	client *nomad.Client,
@@ -813,7 +873,7 @@ func latestBatchGroupFailures(allocs []nomadAllocItem, now time.Time, window tim
 	latestByGroup := map[string]nomadAllocItem{}
 	for _, a := range allocs {
 		prev, ok := latestByGroup[a.TaskGroup]
-		if !ok || allocTime(a).After(allocTime(prev)) {
+		if !ok || isLaterBatchAlloc(a, prev) {
 			latestByGroup[a.TaskGroup] = a
 		}
 	}
@@ -864,12 +924,7 @@ func inspectRunningAllocTasks(clusterID string, a nomadAllocItem, now time.Time,
 			out = append(out, msg)
 			continue
 		}
-		recentRestart := false
-		if ts.Restarts >= 2 {
-			if lr, ok := parseNomadTime(ts.LastRestart); ok && now.Sub(lr) <= jobHealthCrashLoopWindow {
-				recentRestart = true
-			}
-		}
+		recentRestart := recentRestartEvents(ts.Events, now, jobHealthCrashLoopWindow) >= 2
 		if prev, ok := prevRestarts[restartKey(clusterID, a.ID, name)]; ok && ts.Restarts >= prev+2 {
 			recentRestart = true
 		}
@@ -894,14 +949,14 @@ func failedCheckMessages(shortID, nodeTag string, checks map[string]nomadCheckRe
 	for _, k := range keys {
 		chk := checks[k]
 		st := strings.ToLower(strings.TrimSpace(chk.Status))
-		if st != "failure" && st != "critical" {
+		if st != "failure" {
 			continue
 		}
 		svc := chk.Service
 		if svc == "" {
 			svc = chk.Group
 		}
-		name := chk.Name
+		name := chk.Check
 		if name == "" {
 			name = k
 		}
@@ -1128,24 +1183,74 @@ func latestTaskFailureMessage(ts nomadTaskState) string {
 
 func isBenignEventType(typ string) bool {
 	switch strings.ToLower(strings.TrimSpace(typ)) {
-	case "received", "task setup", "building task directory", "started":
+	case "received", "task setup", "building task directory", "started", "restarting":
 		return true
 	}
 	return false
 }
 
-func parseNomadTime(raw string) (time.Time, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.HasPrefix(s, "0001-01-01") {
-		return time.Time{}, false
+func clusterIDFromJobKey(key string) string {
+	rest, ok := strings.CutPrefix(key, "job:")
+	if !ok {
+		return ""
 	}
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t, true
+	cid, _, ok := strings.Cut(rest, ":")
+	if !ok {
+		return ""
 	}
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, true
+	return cid
+}
+
+func depHealedInPlace(dep *nomadDeploymentItem, activeAllocs []nomadAllocItem) bool {
+	if dep == nil || len(dep.TaskGroups) == 0 {
+		return false
 	}
-	return time.Time{}, false
+	desiredTotal := 0
+	for _, tg := range dep.TaskGroups {
+		if tg.DesiredTotal > 0 {
+			desiredTotal += tg.DesiredTotal
+		}
+	}
+	if desiredTotal == 0 {
+		return false
+	}
+	runningForDep := 0
+	for _, a := range activeAllocs {
+		if a.DeploymentID == dep.ID && a.ClientStatus == "running" {
+			runningForDep++
+		}
+	}
+	return runningForDep >= desiredTotal
+}
+
+func isLaterBatchAlloc(a, prev nomadAllocItem) bool {
+	if a.NextAllocation == "" && prev.NextAllocation != "" {
+		return true
+	}
+	if a.NextAllocation != "" && prev.NextAllocation == "" {
+		return false
+	}
+	return allocTime(a).After(allocTime(prev))
+}
+
+func recentRestartEvents(events []nomadTaskEvent, now time.Time, window time.Duration) int {
+	restarting, terminated := 0, 0
+	for _, ev := range events {
+		at := unixNS(ev.Time)
+		if at.IsZero() || now.Sub(at) > window || at.After(now.Add(time.Minute)) {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(ev.Type)) {
+		case "restarting":
+			restarting++
+		case "terminated":
+			terminated++
+		}
+	}
+	if restarting > 0 {
+		return restarting
+	}
+	return terminated
 }
 
 func unixNS(ns int64) time.Time {

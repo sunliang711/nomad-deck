@@ -65,8 +65,9 @@ type Scheduler struct {
 	started  bool
 	stopping bool
 
-	jobAlertsMu sync.RWMutex
-	jobAlerts   []JobAlert
+	jobAlertsMu       sync.RWMutex
+	jobAlerts         []JobAlert
+	onJobHealthToggle func(enabled bool)
 }
 
 type queuedRun struct {
@@ -663,6 +664,16 @@ var highFreqRoutineJobs = map[string]bool{
 	"host_firewall_sync":      true,
 	"vault_auto_unseal_watch": true,
 	"system_proxy_check":      true,
+}
+
+// clearJobAlerts empties the latest dashboard job health snapshot.
+func (s *Scheduler) clearJobAlerts() {
+	if s == nil {
+		return
+	}
+	s.jobAlertsMu.Lock()
+	s.jobAlerts = nil
+	s.jobAlertsMu.Unlock()
 }
 
 // JobAlerts returns a copy of the latest unhealthy Nomad jobs found by

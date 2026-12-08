@@ -1020,6 +1020,13 @@ EOT
     ],
     notes: [
       {
+        title: 'DNS 服务商配置',
+        titleEn: 'DNS provider configuration',
+        detail: '在 Vault 的 secret/certs/dns 中设置 dns_provider。阿里云填 dns_ali，并填写 ali_key 和 ali_secret。Cloudflare 填 dns_cf，并填写有 Zone:DNS:Edit 权限的 cf_token。留空默认使用 dns_ali。',
+        detailEn: 'Set dns_provider in Vault at secret/certs/dns. For Alibaba Cloud, use dns_ali and set ali_key and ali_secret. For Cloudflare, use dns_cf and set cf_token with Zone:DNS:Edit permission. The default is dns_ali.',
+        optional: false,
+      },
+      {
         title: '外网连通性与持久化建议',
         titleEn: 'Internet access & state persistence',
         detail: '容器需能访问外网 Alpine APK 源、ACME CA（Let\'s Encrypt 等）与 DNS 服务商 API；生产环境建议将 /acme.sh 挂载到 Host Volume，避免重调度重复签发。',
@@ -1099,6 +1106,8 @@ EOT
       # domain = "*.example.com"：主申请域名，覆盖 www.example.com、api.example.com 等一级子域名。
       # alt_domains = "example.com"：追加到同一张证书，补上通配符不覆盖的 example.com。
       # 多个附加域名用英文逗号分隔，如 "example.com,*.api.example.com"；没有则留空。
+      # dns_provider defaults to dns_ali (Alibaba Cloud). Set ali_key and ali_secret for dns_ali.
+      # For Cloudflare, set dns_provider to dns_cf and set cf_token with Zone:DNS:Edit permission.
       template {
         destination = "secrets/acme.env"
         env         = true

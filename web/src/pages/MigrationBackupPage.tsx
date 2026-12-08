@@ -77,13 +77,13 @@ export function MigrationBackupPage() {
       <ErrorAlert message={err} onClose={() => setErr('')} />
 
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-100 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-500/10 p-4 text-xs text-indigo-800 dark:text-indigo-200">
-          <span className="font-semibold">{tr('迁移流程：', 'Workflow: ')}</span>
-          <span>{tr('1. 导出迁移包（.ndbundle）', '1. Export bundle (.ndbundle)')}</span>
-          <span aria-hidden="true">→</span>
-          <span>{tr('2. 在新控制面上传并 Dry-Run 预检', '2. Upload & dry-run preview on target')}</span>
-          <span aria-hidden="true">→</span>
-          <span>{tr('3. 确认还原并激活控制面', '3. Apply restore & activate')}</span>
+        <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-4 text-xs leading-5 text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+          <p className="font-semibold">{tr('迁移流程', 'Workflow')}</p>
+          <ol className="mt-1.5 list-decimal space-y-1 pl-5 lg:grid lg:grid-cols-3 lg:gap-5 lg:space-y-0">
+            <li>{tr('导出迁移包（.ndbundle）', 'Export bundle (.ndbundle)')}</li>
+            <li>{tr('在新控制面上传并 Dry-Run 预检', 'Upload & dry-run preview on target')}</li>
+            <li>{tr('确认还原并激活控制面', 'Apply restore & activate')}</li>
+          </ol>
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

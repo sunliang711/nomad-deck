@@ -75,10 +75,62 @@ func TestSpaced(t *testing.T) {
 
 func TestHumanDuration(t *testing.T) {
 	for d, want := range map[time.Duration]string{
-		20 * time.Second: "不到 1 分钟", 25 * time.Minute: "25 分钟", time.Hour: "1 小时", 95 * time.Minute: "1 小时 35 分钟",
+		20 * time.Second: "不到 1 分钟", 25 * time.Minute: "25 分钟", time.Hour: "1 小时", 95 * time.Minute: "1 小时 35 分钟", 24 * time.Hour: "1 天",
 	} {
 		if got := humanDuration(d); got != want {
 			t.Errorf("humanDuration(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+func TestHealthTrackerReminderModes(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	t0 := time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	item := healthProblem{Key: "job:c1:default:gw", Title: "集群 n-aliyun · Job gw（running）异常", Lines: []string{"健康检查失败"}}
+
+	// 1. reminderInterval = 0 (default: never remind; alert once + recovery).
+	var trOnce healthTracker
+	m := trOnce.observeWithReminder(at(0), []healthProblem{item}, 0, time.Hour, loc, jobHealthMailCopy, nil)
+	if m == nil || !strings.Contains(m.Body, "不再重复提醒，恢复时另行通知") {
+		t.Fatalf("initial alert mismatch: %+v", m)
+	}
+	// Stays quiet even after 3 days of ongoing failure.
+	for _, after := range []time.Duration{time.Hour, 24 * time.Hour, 72 * time.Hour} {
+		if m := trOnce.observeWithReminder(at(after), []healthProblem{item}, 0, time.Hour, loc, jobHealthMailCopy, nil); m != nil {
+			t.Fatalf("reminder=0 must stay quiet after %v, got %+v", after, m)
+		}
+	}
+	// Recovers after 73h -> sends recovery mail.
+	m = trOnce.observeWithReminder(at(73*time.Hour), nil, 0, time.Hour, loc, jobHealthMailCopy, nil)
+	if m == nil || !m.Recovery || !strings.Contains(m.Subject, "已恢复") {
+		t.Fatalf("recovery mail mismatch: %+v", m)
+	}
+	// Flaps back 10m after recovery -> suppressed during 1h flap cooldown.
+	if m := trOnce.observeWithReminder(at(73*time.Hour+10*time.Minute), []healthProblem{item}, 0, time.Hour, loc, jobHealthMailCopy, nil); m != nil {
+		t.Fatalf("flap within cooldown should be suppressed, got %+v", m)
+	}
+	// Still failing after flap cooldown expires (74h+10m) -> promoted and alerts once so it is never lost.
+	m = trOnce.observeWithReminder(at(74*time.Hour+10*time.Minute), []healthProblem{item}, 0, time.Hour, loc, jobHealthMailCopy, nil)
+	if m == nil || m.Recovery || !strings.Contains(m.Subject, "新增 1 项") {
+		t.Fatalf("persisting flap after cooldown must alert once, got %+v", m)
+	}
+	// Then stays quiet again until recovery.
+	if m := trOnce.observeWithReminder(at(100*time.Hour), []healthProblem{item}, 0, time.Hour, loc, jobHealthMailCopy, nil); m != nil {
+		t.Fatalf("promoted flap must stay quiet once notified, got %+v", m)
+	}
+
+	// 2. reminderInterval = 24h (daily).
+	var trDaily healthTracker
+	m = trDaily.observeWithReminder(at(0), []healthProblem{item}, 24*time.Hour, time.Hour, loc, clusterHealthMailCopy, nil)
+	if m == nil || !strings.Contains(m.Body, "最多每 1 天提醒一次") {
+		t.Fatalf("daily initial alert mismatch: %+v", m)
+	}
+	if m := trDaily.observeWithReminder(at(23*time.Hour), []healthProblem{item}, 24*time.Hour, time.Hour, loc, clusterHealthMailCopy, nil); m != nil {
+		t.Fatalf("daily reminder fired too early: %+v", m)
+	}
+	m = trDaily.observeWithReminder(at(24*time.Hour), []healthProblem{item}, 24*time.Hour, time.Hour, loc, clusterHealthMailCopy, nil)
+	if m == nil || !strings.Contains(m.Subject, "提醒：仍有 1 项异常") {
+		t.Fatalf("daily reminder did not fire at 24h: %+v", m)
 	}
 }

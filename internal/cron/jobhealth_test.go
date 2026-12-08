@@ -447,6 +447,33 @@ func TestJobHealthConfigValidation(t *testing.T) {
 	if len(cfg.IgnoreJobPrefixes) != 1 || cfg.IgnoreJobPrefixes[0] != "tmp-" {
 		t.Fatalf("unexpected ignore_job_prefixes: %+v", cfg.IgnoreJobPrefixes)
 	}
+	if parseReminderInterval(updated) != 0 {
+		t.Fatalf("default reminder interval should be 0, got %v", parseReminderInterval(updated))
+	}
+	if _, err := s.Update(ctx, admin, j.ID, JobInput{
+		Config: json.RawMessage(`{"reminder_interval":"weekly"}`),
+	}); err == nil {
+		t.Fatal("expected error for invalid reminder_interval")
+	}
+	updated, err = s.Update(ctx, admin, j.ID, JobInput{
+		Config: json.RawMessage(`{"reminder_interval":"daily"}`),
+	})
+	if err != nil || parseReminderInterval(updated) != 24*time.Hour {
+		t.Fatalf("daily reminder failed: %v %v", err, parseReminderInterval(updated))
+	}
+	clusterJob := jobByKey(t, s, "cluster_health_check")
+	updatedCluster, err := s.Update(ctx, admin, clusterJob.ID, JobInput{
+		Config: json.RawMessage(`{"reminder_interval":"hourly"}`),
+	})
+	if err != nil || parseReminderInterval(updatedCluster) != time.Hour {
+		t.Fatalf("hourly reminder failed: %v %v", err, parseReminderInterval(updatedCluster))
+	}
+	updatedCluster, err = s.Update(ctx, admin, clusterJob.ID, JobInput{
+		Config: json.RawMessage(`{"reminder_interval":"none"}`),
+	})
+	if err != nil || parseReminderInterval(updatedCluster) != 0 {
+		t.Fatalf("none reminder failed: %v %v", err, parseReminderInterval(updatedCluster))
+	}
 }
 
 func TestJobHealthDeploymentAndTrackerCopy(t *testing.T) {

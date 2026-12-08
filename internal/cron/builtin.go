@@ -365,7 +365,8 @@ func (p *Platform) healthCheck(s *Scheduler) Handler {
 			}
 		}
 		if s.Notify != nil {
-			if m := p.healthAlerts.observe(s.now(), problems, time.Hour, s.location(ctx)); m != nil {
+			reminder := parseReminderInterval(r.Job)
+			if m := p.healthAlerts.observeWithReminder(s.now(), problems, reminder, time.Hour, s.location(ctx), clusterHealthMailCopy, nil); m != nil {
 				s.Notify.Dispatch(notify.Event{
 					Key:          notify.EventCronHealthAlert,
 					Succeeded:    m.Recovery,

@@ -371,7 +371,8 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 			}
 		}
 
-		mail := p.jobAlerts.observeWithOptions(now, problems, time.Hour, s.location(ctx), jobHealthMailCopy, skipKey)
+		reminder := parseReminderInterval(r.Job)
+		mail := p.jobAlerts.observeWithReminder(now, problems, reminder, time.Hour, s.location(ctx), jobHealthMailCopy, skipKey)
 		// Populate Since from tracker so Dashboard alerts show accurate first-seen timestamps.
 		for i := range alerts {
 			key := jobProblemKey(alerts[i].ClusterID, alerts[i].Namespace, alerts[i].JobID)

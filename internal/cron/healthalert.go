@@ -1,11 +1,14 @@
 package cron
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"nomad-deck/internal/db"
 )
 
 // healthProblem is one failing item found by the health check: an
@@ -60,19 +63,31 @@ type healthTracker struct {
 }
 
 // observe records the problems of one run and returns the email to send
-// (nil for none). An item that comes back within cooldown of its recovery
-// does not alert again on its own; it shows up in the next reminder.
+// (nil for none), using cooldown for both ongoing reminders and anti-flapping.
 func (t *healthTracker) observe(now time.Time, current []healthProblem, cooldown time.Duration, loc *time.Location) *healthMail {
-	return t.observeWithOptions(now, current, cooldown, loc, clusterHealthMailCopy, nil)
+	return t.observeWithReminder(now, current, cooldown, cooldown, loc, clusterHealthMailCopy, nil)
 }
 
-// observeWithOptions records the problems of one run using custom mail copy.
-// When skipKey returns true for an already-active key (for example a job
-// belonging to a currently unreachable cluster), that key is kept in active
-// state without emitting a false recovery or redundant reminder.
+// observeWithOptions records the problems of one run using custom mail copy
+// and cooldown for both ongoing reminders and anti-flapping.
 func (t *healthTracker) observeWithOptions(now time.Time, current []healthProblem, cooldown time.Duration, loc *time.Location, copyCfg healthMailCopy, skipKey func(string) bool) *healthMail {
+	return t.observeWithReminder(now, current, cooldown, cooldown, loc, copyCfg, skipKey)
+}
+
+// observeWithReminder records the problems of one run using custom mail copy.
+// reminderInterval <= 0 disables periodic ongoing reminders (alert once on
+// failure, notify again on recovery). flapCooldown suppresses immediate
+// re-alerts when an item relapses shortly after recovering; if it stays
+// failing past flapCooldown without having been notified, it is promoted and
+// alerted once. When skipKey returns true for an already-active key (for
+// example a job belonging to a currently unreachable cluster), that key is
+// kept in active state without emitting a false recovery or redundant reminder.
+func (t *healthTracker) observeWithReminder(now time.Time, current []healthProblem, reminderInterval, flapCooldown time.Duration, loc *time.Location, copyCfg healthMailCopy, skipKey func(string) bool) *healthMail {
 	if copyCfg.Prefix == "" {
 		copyCfg = clusterHealthMailCopy
+	}
+	if flapCooldown <= 0 {
+		flapCooldown = time.Hour
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -81,7 +96,7 @@ func (t *healthTracker) observeWithOptions(now time.Time, current []healthProble
 		t.recovered = map[string]time.Time{}
 	}
 	for k, at := range t.recovered {
-		if now.Sub(at) >= cooldown {
+		if now.Sub(at) >= flapCooldown {
 			delete(t.recovered, k)
 		}
 	}
@@ -91,12 +106,19 @@ func (t *healthTracker) observeWithOptions(now time.Time, current []healthProble
 		seen[p.Key] = true
 		if tp, ok := t.active[p.Key]; ok {
 			tp.healthProblem = p
+			// A flapping item suppressed during flapCooldown that is still
+			// failing after flapCooldown expires must still alert once.
+			if !tp.notified {
+				if _, cooling := t.recovered[p.Key]; !cooling {
+					fresh = append(fresh, tp)
+				}
+			}
 			continue
 		}
 		tp := &trackedProblem{healthProblem: p, since: now}
 		t.active[p.Key] = tp
-		if at, ok := t.recovered[p.Key]; ok && now.Sub(at) < cooldown {
-			continue // flapping: wait for the reminder
+		if at, ok := t.recovered[p.Key]; ok && now.Sub(at) < flapCooldown {
+			continue // flapping: suppress until it persists past flapCooldown
 		}
 		fresh = append(fresh, tp)
 	}
@@ -133,7 +155,7 @@ func (t *healthTracker) observeWithOptions(now time.Time, current []healthProble
 	sortTracked(back)
 	sortTracked(ongoing)
 
-	remind := len(fresh) == 0 && len(back) == 0 && visibleActive > 0 && now.Sub(t.lastMail) >= cooldown
+	remind := reminderInterval > 0 && len(fresh) == 0 && len(back) == 0 && visibleActive > 0 && now.Sub(t.lastMail) >= reminderInterval
 	if len(fresh) == 0 && len(back) == 0 && !remind {
 		return nil
 	}
@@ -180,7 +202,11 @@ func (t *healthTracker) observeWithOptions(now time.Time, current []healthProble
 		b.WriteString(copyCfg.AllClear + "\n\n")
 	}
 	fmt.Fprintf(&b, "巡检时间：%s\n", now.In(loc).Format("2006-01-02 15:04:05 MST"))
-	fmt.Fprintf(&b, "同一项异常持续期间最多每%s提醒一次，恢复时另行通知。\n", spaced(humanDuration(cooldown)))
+	if reminderInterval <= 0 {
+		b.WriteString("同一项异常持续期间不再重复提醒，恢复时另行通知。\n")
+	} else {
+		fmt.Fprintf(&b, "同一项异常持续期间最多每%s提醒一次，恢复时另行通知。\n", spaced(humanDuration(reminderInterval)))
+	}
 	m.Body = b.String()
 	t.lastMail = now
 	for k, tp := range t.active {
@@ -253,6 +279,9 @@ func humanDuration(d time.Duration) string {
 	if m < 60 {
 		return fmt.Sprintf("%d 分钟", m)
 	}
+	if m%(24*60) == 0 {
+		return fmt.Sprintf("%d 天", m/(24*60))
+	}
 	if m%60 == 0 {
 		return fmt.Sprintf("%d 小时", m/60)
 	}
@@ -269,4 +298,26 @@ func productName(clusterType string) string {
 		return "Consul"
 	}
 	return clusterType
+}
+
+// parseReminderInterval reads config.reminder_interval from a health check
+// cron job. Defaults to 0 (no repeated reminders; alert once and on recovery).
+func parseReminderInterval(j *db.CronJob) time.Duration {
+	if j == nil || strings.TrimSpace(j.ConfigJSON) == "" || j.ConfigJSON == "{}" {
+		return 0
+	}
+	var cfg struct {
+		ReminderInterval string `json:"reminder_interval"`
+	}
+	if json.Unmarshal([]byte(j.ConfigJSON), &cfg) != nil {
+		return 0
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.ReminderInterval)) {
+	case "hourly":
+		return time.Hour
+	case "daily":
+		return 24 * time.Hour
+	default:
+		return 0
+	}
 }

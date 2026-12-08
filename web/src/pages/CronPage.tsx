@@ -132,6 +132,8 @@ const BUILTIN_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
 
 // Built-in cleanup jobs whose retention can be overridden per job.
 const RETENTION_JOBS = new Set(['cleanup_audit_logs', 'cleanup_operation_logs', 'release_cache_cleanup']);
+// Built-in health check jobs that support configurable ongoing alert reminders.
+const HEALTH_REMINDER_JOBS = new Set(['cluster_health_check', 'job_health_check']);
 
 function parseIgnoreList(raw: string): string[] {
   const parts = String(raw || '')
@@ -219,6 +221,7 @@ export function CronPage() {
     misfire_policy: 'skip',
     enabled: true,
     retention: '',
+    reminder_interval: 'none',
     ignore_namespaces: '',
     ignore_job_prefixes: '',
     payload_type: 'cluster_snapshot',
@@ -398,6 +401,7 @@ export function CronPage() {
       misfire_policy: 'skip',
       enabled: true,
       retention: '',
+      reminder_interval: 'none',
       ignore_namespaces: '',
       ignore_job_prefixes: '',
       payload_type: 'cluster_snapshot',
@@ -428,6 +432,7 @@ export function CronPage() {
       misfire_policy: j.misfire_policy || 'skip',
       enabled: Boolean(j.enabled),
       retention: j.config?.retention || '',
+      reminder_interval: j.config?.reminder_interval === 'hourly' || j.config?.reminder_interval === 'daily' ? j.config.reminder_interval : 'none',
       ignore_namespaces: Array.isArray(j.config?.ignore_namespaces) ? j.config.ignore_namespaces.join(', ') : '',
       ignore_job_prefixes: Array.isArray(j.config?.ignore_job_prefixes) ? j.config.ignore_job_prefixes.join(', ') : '',
       payload_type: j.payload?.type || 'cluster_snapshot',
@@ -528,10 +533,18 @@ export function CronPage() {
         if (RETENTION_JOBS.has(editing.job_key)) {
           body.config = form.retention.trim() ? { retention: form.retention.trim() } : {};
         }
+        if (editing.job_key === 'cluster_health_check') {
+          body.config = form.reminder_interval && form.reminder_interval !== 'none'
+            ? { reminder_interval: form.reminder_interval }
+            : {};
+        }
         if (editing.job_key === 'job_health_check') {
           const ignoreNamespaces = parseIgnoreList(form.ignore_namespaces);
           const ignoreJobPrefixes = parseIgnoreList(form.ignore_job_prefixes);
           const cfg: Record<string, any> = {};
+          if (form.reminder_interval && form.reminder_interval !== 'none') {
+            cfg.reminder_interval = form.reminder_interval;
+          }
           if (ignoreNamespaces.length > 0) cfg.ignore_namespaces = ignoreNamespaces;
           if (ignoreJobPrefixes.length > 0) cfg.ignore_job_prefixes = ignoreJobPrefixes;
           body.config = cfg;
@@ -762,6 +775,7 @@ export function CronPage() {
   };
 
   const isCleanupEditing = RETENTION_JOBS.has(editing?.job_key);
+  const isHealthReminderEditing = HEALTH_REMINDER_JOBS.has(editing?.job_key);
   const isJobHealthEditing = editing?.job_key === 'job_health_check';
   const isBackupEditing = editing?.job_key === 'control_plane_backup';
   const needsBackupSelection = form.payload_type === 'safekeep_backup' && !form.cluster_id;
@@ -1100,6 +1114,26 @@ export function CronPage() {
                     </Button>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {isHealthReminderEditing && (
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <Select
+                  label={tr('持续异常提醒频率', 'Ongoing Alert Reminder')}
+                  value={form.reminder_interval}
+                  onChange={(e) => updateDraft({ reminder_interval: e.target.value })}
+                >
+                  <option value="none">{tr('不重复提醒（仅首次异常与恢复时通知）', 'Do not repeat (alert once & on recovery)')}</option>
+                  <option value="hourly">{tr('每小时提醒一次', 'Remind hourly')}</option>
+                  <option value="daily">{tr('每天提醒一次', 'Remind daily')}</option>
+                </Select>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {tr(
+                    '同一项异常未恢复期间的重复邮件提醒策略；默认仅首次通知，恢复正常后另发恢复邮件。',
+                    'How often to re-send email reminders while an issue remains unresolved. Defaults to initial alert and recovery only.',
+                  )}
+                </p>
               </div>
             )}
 

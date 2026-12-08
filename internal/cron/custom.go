@@ -372,6 +372,22 @@ func (in *JobInput) apply(s *Scheduler, ctx context.Context, j *db.CronJob) erro
 				cfg[listKey] = vals
 			}
 		}
+		if rawRem, ok := cfg["reminder_interval"]; ok {
+			remStr, ok := rawRem.(string)
+			if !ok {
+				return badRequest("持续异常提醒频率 reminder_interval 需为字符串（none、hourly 或 daily）")
+			}
+			switch strings.ToLower(strings.TrimSpace(remStr)) {
+			case "", "none":
+				delete(cfg, "reminder_interval")
+			case "hourly":
+				cfg["reminder_interval"] = "hourly"
+			case "daily":
+				cfg["reminder_interval"] = "daily"
+			default:
+				return badRequest("持续异常提醒频率仅支持 none（不重复）、hourly（每小时）或 daily（每天）")
+			}
+		}
 		b, _ := json.Marshal(cfg)
 		j.ConfigJSON = string(b)
 	}

@@ -18,6 +18,16 @@ import {
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiDelete, apiGet, apiPost, fmtTime, openSSE } from '../lib/api';
 import { INTEGRATION_DRAFT_JOB_STORAGE_KEY } from '../lib/vaultHelpers';
+import {
+  DEFAULT_JOB_STATUS_FILTER,
+  type JobStatusFilter,
+  jobEffectiveStatus,
+  jobSelectionKey,
+  partitionSelectedJobs,
+  pruneSelectedJobKeys,
+  runBatchWithConcurrency,
+  toggleAllVisibleJobs,
+} from '../lib/jobSelection';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import {
@@ -131,8 +141,10 @@ export function JobCenterPage() {
     }
     setSearchParams(next);
   };
-  const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'pending' | 'stopped'>('all');
+  const [statusFilter, setStatusFilter] = useState<JobStatusFilter>(DEFAULT_JOB_STATUS_FILTER);
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedJobKeys, setSelectedJobKeys] = useState<string[]>([]);
+  const [batchPurging, setBatchPurging] = useState(false);
   const [blueprintQuery, setBlueprintQuery] = useState('');
 
   const [previewTarget, setPreviewTarget] = useState<{
@@ -352,8 +364,9 @@ export function JobCenterPage() {
     let pending = 0;
     let stopped = 0;
     for (const j of jobs) {
-      if (j.stop || j.status === 'dead') stopped++;
-      else if (j.status === 'running') running++;
+      const bucket = jobEffectiveStatus(j);
+      if (bucket === 'stopped') stopped++;
+      else if (bucket === 'running') running++;
       else pending++;
     }
     return { total: jobs.length, running, pending, stopped };
@@ -362,7 +375,7 @@ export function JobCenterPage() {
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return jobs.filter((j) => {
-      const effectiveStatus = j.stop || j.status === 'dead' ? 'stopped' : j.status === 'running' ? 'running' : 'pending';
+      const effectiveStatus = jobEffectiveStatus(j);
       if (statusFilter !== 'all' && effectiveStatus !== statusFilter) return false;
       if (!q) return true;
       const drivers: string[] = Array.isArray(j.drivers) ? j.drivers : [];
@@ -374,6 +387,92 @@ export function JobCenterPage() {
       );
     });
   }, [jobs, searchQuery, statusFilter]);
+
+  useEffect(() => {
+    setSelectedJobKeys((prev) => {
+      if (prev.length === 0) return prev;
+      const next = pruneSelectedJobKeys(prev, filteredJobs, effectiveBuilderNamespace);
+      return next.length === prev.length ? prev : next;
+    });
+  }, [filteredJobs, effectiveBuilderNamespace]);
+
+  const selectedKeySet = useMemo(() => new Set(selectedJobKeys), [selectedJobKeys]);
+  const selectedPartitions = useMemo(
+    () => partitionSelectedJobs(selectedJobKeys, filteredJobs, effectiveBuilderNamespace),
+    [selectedJobKeys, filteredJobs, effectiveBuilderNamespace],
+  );
+  const allVisibleSelected =
+    filteredJobs.length > 0 &&
+    filteredJobs.every((j) => selectedKeySet.has(jobSelectionKey(j, effectiveBuilderNamespace)));
+  const someVisibleSelected = !allVisibleSelected && selectedPartitions.selected.length > 0;
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const handleBatchPurge = async () => {
+    const { selected, active } = selectedPartitions;
+    if (!clusterId || selected.length === 0 || batchPurging) return;
+    const previewNames = (list: any[]) => {
+      const shown = list.slice(0, 5).map((item) => {
+        const ns = item.namespace || effectiveBuilderNamespace;
+        return namespace === '*' ? `${ns}/${item.id}` : item.id;
+      });
+      return list.length > 5
+        ? `${shown.join('、')}${tr(` 等共 ${list.length} 个`, ` and ${list.length} total`)}`
+        : shown.join('、');
+    };
+    const msg = active.length > 0
+      ? tr(
+          `确认清理并彻底删除选中的 ${selected.length} 个 Job 吗？其中包含 ${active.length} 个未停止任务（${previewNames(active)}），Purge 会立即中断正在运行的任务并永久删除记录，此操作不可恢复。`,
+          `Purge and permanently delete ${selected.length} selected Job(s)? ${active.length} active job(s) (${previewNames(active)}) will be stopped immediately and cannot be recovered.`,
+        )
+      : tr(
+          `确认清理并彻底删除选中的 ${selected.length} 个 Job（${previewNames(selected)}）吗？此操作不可恢复。`,
+          `Purge and permanently delete ${selected.length} selected Job(s) (${previewNames(selected)})? This cannot be undone.`,
+        );
+    const ok = await askConfirm(msg, {
+      title: tr('批量清理删除 Job', 'Batch Purge Jobs'),
+      confirmText: tr(`确认删除 (${selected.length})`, `Purge (${selected.length})`),
+      danger: true,
+    });
+    if (!ok) return;
+
+    setBatchPurging(true);
+    setErr('');
+    try {
+      const { succeeded, failed } = await runBatchWithConcurrency(selected, 4, async (jobItem) => {
+        const jobNs = jobItem.namespace || effectiveBuilderNamespace;
+        await apiPost(
+          `/api/v1/nomad/${clusterId}/namespaces/${encodeURIComponent(jobNs)}/jobs/${encodeURIComponent(jobItem.id)}/purge`,
+          { confirm_job_id: jobItem.id },
+        );
+      });
+      const succeededSet = new Set(succeeded.map((item) => jobSelectionKey(item, effectiveBuilderNamespace)));
+      setSelectedJobKeys((prev) => prev.filter((key) => !succeededSet.has(key)));
+      if (succeeded.length > 0) {
+        toast.success(
+          failed.length > 0
+            ? tr(`已清理 ${succeeded.length} 个 Job，另有 ${failed.length} 个失败`, `Purged ${succeeded.length} Job(s); ${failed.length} failed`)
+            : tr(`已清理 ${succeeded.length} 个 Job`, `Purged ${succeeded.length} Job(s)`),
+        );
+      }
+      if (failed.length > 0) {
+        setErr(
+          failed
+            .map(({ item, error }) => `${item.namespace || effectiveBuilderNamespace}/${item.id}: ${error}`)
+            .join('；'),
+        );
+      }
+      await loadJobs();
+    } catch (ex: any) {
+      setErr(ex?.message || tr('批量清理 Job 失败', 'Batch purge failed'));
+    } finally {
+      setBatchPurging(false);
+    }
+  };
 
   const filteredTemplates = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -571,6 +670,7 @@ export function JobCenterPage() {
                   { id: 'stopped', label: tr('已停止', 'Stopped'), count: jobStats.stopped },
                 ].map((f) => {
                   const active = statusFilter === f.id;
+                  const pendingAttention = f.id === 'pending' && !active && f.count > 0;
                   return (
                     <button
                       key={f.id}
@@ -579,6 +679,8 @@ export function JobCenterPage() {
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                         active
                           ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-200'
+                          : pendingAttention
+                          ? 'border-amber-200 bg-amber-50/70 text-amber-800 hover:border-amber-300 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200'
                           : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                       }`}
                     >
@@ -604,6 +706,37 @@ export function JobCenterPage() {
             <Card
               title={tr(`运行态 Jobs (${filteredJobs.length})`, `Runtime Jobs (${filteredJobs.length})`)}
               description={tr('点击任意 Job 名称或「运行态」可直接查看副本状态、实时日志、资源监控、文件浏览器与 Web 终端', 'Click any job name or "Runtime" to inspect allocations, live logs, metrics, files, and Web Exec')}
+              actions={
+                isAdmin && selectedPartitions.selected.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {selectedPartitions.active.length > 0
+                        ? tr(
+                            `已选 ${selectedPartitions.selected.length} 项（含 ${selectedPartitions.active.length} 个未停止）`,
+                            `${selectedPartitions.selected.length} selected (${selectedPartitions.active.length} active)`,
+                          )
+                        : tr(`已选 ${selectedPartitions.selected.length} 项`, `${selectedPartitions.selected.length} selected`)}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={batchPurging}
+                      onClick={() => setSelectedJobKeys([])}
+                    >
+                      <span>{tr('取消选择', 'Clear')}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      loading={batchPurging}
+                      onClick={() => void handleBatchPurge()}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{tr(`批量删除 (${selectedPartitions.selected.length})`, `Purge (${selectedPartitions.selected.length})`)}</span>
+                    </Button>
+                  </div>
+                ) : undefined
+              }
             >
               {jobs.length === 0 ? (
                 <EmptyState
@@ -625,12 +758,56 @@ export function JobCenterPage() {
                   }
                 />
               ) : filteredJobs.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">{tr('没有符合筛选条件的任务', 'No jobs match the current filter')}</div>
+                <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {statusFilter === 'running' && !searchQuery.trim()
+                      ? tr(
+                          `当前没有运行中的任务（本命名空间共 ${jobStats.total} 个：${jobStats.pending} 个等待中、${jobStats.stopped} 个已停止）`,
+                          `No running jobs right now (${jobStats.total} total in namespace: ${jobStats.pending} pending, ${jobStats.stopped} stopped)`,
+                        )
+                      : tr('没有符合筛选条件的任务', 'No jobs match the current filter')}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {statusFilter !== 'all' && (
+                      <Button size="sm" onClick={() => setStatusFilter('all')}>
+                        <span>{tr(`查看全部 (${jobStats.total})`, `Show All (${jobStats.total})`)}</span>
+                      </Button>
+                    )}
+                    {statusFilter !== 'pending' && jobStats.pending > 0 && (
+                      <Button size="sm" onClick={() => setStatusFilter('pending')}>
+                        <span>{tr(`查看等待中 (${jobStats.pending})`, `Show Pending (${jobStats.pending})`)}</span>
+                      </Button>
+                    )}
+                    {searchQuery.trim() && (
+                      <Button size="sm" variant="ghost" onClick={() => setSearchQuery('')}>
+                        <span>{tr('清空搜索', 'Clear Search')}</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[700px] text-left text-xs whitespace-nowrap">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        {isAdmin && (
+                          <th className="w-9 py-2.5 pr-3">
+                            <input
+                              ref={selectAllRef}
+                              type="checkbox"
+                              className="block cursor-pointer"
+                              disabled={batchPurging}
+                              aria-label={tr('全选当前筛选结果中的 Job', 'Select all visible jobs')}
+                              title={tr('全选当前筛选结果', 'Select all visible jobs')}
+                              checked={allVisibleSelected}
+                              onChange={(e) =>
+                                setSelectedJobKeys((prev) =>
+                                  toggleAllVisibleJobs(prev, filteredJobs, e.target.checked, effectiveBuilderNamespace),
+                                )
+                              }
+                            />
+                          </th>
+                        )}
                         <th className="py-2.5 pr-4 font-medium">{tr('Job 名称', 'Job Name')}</th>
                         <th className="py-2.5 pr-4 font-medium">{tr('运行状态', 'Status')}</th>
                         <th className="py-2.5 pr-4 font-medium">{tr('类型', 'Type')}</th>
@@ -642,10 +819,38 @@ export function JobCenterPage() {
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {filteredJobs.map((j) => {
                         const jobNs = j.namespace || effectiveBuilderNamespace;
+                        const rowKey = jobSelectionKey(j, effectiveBuilderNamespace);
+                        const isRowSelected = selectedKeySet.has(rowKey);
                         const isEditing = isEditingJob(clusterId, jobNs, j.id);
                         const drivers: string[] = Array.isArray(j.drivers) ? j.drivers : [];
                         return (
-                          <tr key={`${jobNs}:${j.id}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                          <tr
+                            key={rowKey}
+                            className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 ${
+                              isRowSelected ? 'bg-indigo-50/40 dark:bg-indigo-500/10' : ''
+                            }`}
+                          >
+                            {isAdmin && (
+                              <td className="py-3 pr-3">
+                                <input
+                                  type="checkbox"
+                                  className="block cursor-pointer"
+                                  disabled={batchPurging}
+                                  aria-label={tr(`选择 Job ${j.id}`, `Select Job ${j.id}`)}
+                                  checked={isRowSelected}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setSelectedJobKeys((prev) =>
+                                      checked
+                                        ? prev.includes(rowKey)
+                                          ? prev
+                                          : [...prev, rowKey]
+                                        : prev.filter((k) => k !== rowKey),
+                                    );
+                                  }}
+                                />
+                              </td>
+                            )}
                             <td className="py-3 pr-4">
                               <div className="flex items-center gap-2">
                                 <button

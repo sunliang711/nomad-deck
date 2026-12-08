@@ -132,21 +132,23 @@ export function ItemSwitcher({
                       onSelect(item.id);
                       setOpen(false);
                     }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
                       isSelected
                         ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
                         : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
                     }`}
                   >
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+                      {isSelected && <Check className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300" />}
+                    </span>
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">{item.name}</div>
                       {item.subtitle && (
                         <div className="truncate text-[11px] text-slate-400 dark:text-slate-500">{item.subtitle}</div>
                       )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="shrink-0">
                       <StatusBadge value={item.status} label={item.statusLabel} />
-                      {isSelected && <Check className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300" />}
                     </div>
                   </button>
                 );

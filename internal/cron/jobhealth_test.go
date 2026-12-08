@@ -739,3 +739,82 @@ func TestJobHealthStalePendingAllocDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestJobHealthDeploymentHealedByJobVersion(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	now := time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)
+
+	s := newScheduler(t, d, engine)
+	s.Now = func() time.Time { return now }
+	_ = insertTestNomadCluster(t, d, "c-ver", "n-aliyun", "healthy", false)
+	oldSubmit := now.Add(-30 * time.Minute).UnixNano()
+	v6 := uint64(6)
+	v7 := uint64(7)
+
+	fake := &fakeNomadCluster{
+		jobs: []nomadJobListItem{
+			// Rescheduled alloc has empty DeploymentID but runs the exact target JobVersion 7 -> healed, must NOT alert.
+			{ID: "openresty-gateway", Namespace: "default", Type: "service", Status: "running", JobModifyIndex: 340, SubmitTime: oldSubmit},
+			// Deployment for v7 failed while only older v6 alloc is still running -> MUST still alert.
+			{ID: "stuck-on-old-ver", Namespace: "default", Type: "service", Status: "running", JobModifyIndex: 350, SubmitTime: oldSubmit},
+		},
+		allocs: []nomadAllocItem{
+			{
+				ID: "1fc45d5a-0000", Namespace: "default", JobID: "openresty-gateway", JobVersion: &v7, TaskGroup: "gw", NodeName: "aliyun1",
+				DesiredStatus: "run", ClientStatus: "running", DeploymentID: "", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"openresty": {State: "running"}},
+			},
+			{
+				ID: "old-ver-alloc-1", Namespace: "default", JobID: "stuck-on-old-ver", JobVersion: &v6, TaskGroup: "app", NodeName: "aliyun1",
+				DesiredStatus: "run", ClientStatus: "running", DeploymentID: "dep-v6", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"app": {State: "running"}},
+			},
+		},
+		deployments: []nomadDeploymentItem{
+			{
+				ID: "dep-gw-v7", Namespace: "default", JobID: "openresty-gateway", JobVersion: &v7, Status: "failed", StatusDescription: "Failed due to progress deadline", CreateIndex: 341, ModifyIndex: 345,
+				TaskGroups: map[string]struct {
+					DesiredTotal    int  `json:"DesiredTotal"`
+					HealthyAllocs   int  `json:"HealthyAllocs"`
+					UnhealthyAllocs int  `json:"UnhealthyAllocs"`
+					DesiredCanaries int  `json:"DesiredCanaries"`
+					Promoted        bool `json:"Promoted"`
+				}{"gw": {DesiredTotal: 1}},
+			},
+			{
+				ID: "dep-old-v7", Namespace: "default", JobID: "stuck-on-old-ver", JobVersion: &v7, Status: "failed", StatusDescription: "Failed due to unhealthy allocations", CreateIndex: 351, ModifyIndex: 355,
+				TaskGroups: map[string]struct {
+					DesiredTotal    int  `json:"DesiredTotal"`
+					HealthyAllocs   int  `json:"HealthyAllocs"`
+					UnhealthyAllocs int  `json:"UnhealthyAllocs"`
+					DesiredCanaries int  `json:"DesiredCanaries"`
+					Promoted        bool `json:"Promoted"`
+				}{"app": {DesiredTotal: 1}},
+			},
+		},
+		checks: map[string]map[string]nomadCheckResult{
+			"1fc45d5a-0000": {
+				"chk-http": {ID: "chk-http", Check: "http-health", Service: "openresty-gateway", Status: "success", Output: "200 OK"},
+			},
+		},
+	}
+	srv := fake.server(t)
+	p := &Platform{
+		NomadAPI: func(ctx context.Context, clusterID string) (*nomad.Client, error) {
+			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
+		},
+	}
+	s.Install(p)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	j := jobByKey(t, s, "job_health_check")
+	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+		t.Fatal(err)
+	}
+	alerts := s.JobAlerts()
+	if len(alerts) != 1 || alerts[0].JobID != "stuck-on-old-ver" {
+		t.Fatalf("expected only stuck-on-old-ver alert, got %+v", alerts)
+	}
+}

@@ -173,6 +173,7 @@ type nomadAllocItem struct {
 	ID                string                    `json:"ID"`
 	Namespace         string                    `json:"Namespace"`
 	JobID             string                    `json:"JobID"`
+	JobVersion        *uint64                   `json:"JobVersion"`
 	JobType           string                    `json:"JobType"`
 	TaskGroup         string                    `json:"TaskGroup"`
 	NodeName          string                    `json:"NodeName"`
@@ -194,11 +195,11 @@ func (a nomadAllocItem) ns() string {
 }
 
 type nomadDeploymentItem struct {
-	ID                string `json:"ID"`
-	Namespace         string `json:"Namespace"`
-	JobID             string `json:"JobID"`
-	JobVersion        uint64 `json:"JobVersion"`
-	Status            string `json:"Status"`
+	ID                string  `json:"ID"`
+	Namespace         string  `json:"Namespace"`
+	JobID             string  `json:"JobID"`
+	JobVersion        *uint64 `json:"JobVersion"`
+	Status            string  `json:"Status"`
 	StatusDescription string `json:"StatusDescription"`
 	CreateIndex       uint64 `json:"CreateIndex"`
 	ModifyIndex       uint64 `json:"ModifyIndex"`
@@ -514,7 +515,7 @@ func inspectClusterJobs(
 			}
 		}
 	}
-	checksByAlloc := fetchAllocChecksBatch(ctx, client, checkAllocIDs)
+	checksByAlloc, checkErrAllocs := fetchAllocChecksBatch(ctx, client, checkAllocIDs)
 
 	res := &clusterInspectResult{}
 	for _, j := range rawJobs {
@@ -559,7 +560,7 @@ func inspectClusterJobs(
 			if hasDep {
 				depPtr = &dep
 			}
-			outcome = evaluateLongRunningJob(ctx, client, c, j, allocsByJob[jobKey{namespace: ns, jobID: j.ID}], depPtr, checksByAlloc, now, prevRestarts)
+			outcome = evaluateLongRunningJob(ctx, client, c, j, allocsByJob[jobKey{namespace: ns, jobID: j.ID}], depPtr, checksByAlloc, checkErrAllocs, now, prevRestarts)
 		}
 		if outcome != nil {
 			res.outcomes = append(res.outcomes, *outcome)
@@ -584,6 +585,7 @@ func evaluateLongRunningJob(
 	allocs []nomadAllocItem,
 	dep *nomadDeploymentItem,
 	checksByAlloc map[string]map[string]nomadCheckResult,
+	checkErrAllocs map[string]bool,
 	now time.Time,
 	prevRestarts map[string]uint64,
 ) *jobEvalOutcome {
@@ -700,7 +702,7 @@ func evaluateLongRunningJob(
 	// 4. Latest deployment failed or blocked for the current job revision.
 	if dep != nil && (dep.Status == "failed" || dep.Status == "blocked") {
 		if j.JobModifyIndex == 0 || dep.ModifyIndex >= j.JobModifyIndex {
-			if !(dep.Status == "failed" && len(reasons) == 0 && depHealedInPlace(dep, activeAllocs)) {
+			if !(dep.Status == "failed" && len(reasons) == 0 && depHealedInPlace(dep, activeAllocs, checkErrAllocs)) {
 				msg := fmt.Sprintf("最近一次部署状态为 %s", dep.Status)
 				if d := strings.TrimSpace(dep.StatusDescription); d != "" {
 					msg += "：" + trimSingleLine(d, 180)
@@ -973,10 +975,11 @@ func failedCheckMessages(shortID, nodeTag string, checks map[string]nomadCheckRe
 	return out
 }
 
-func fetchAllocChecksBatch(ctx context.Context, client *nomad.Client, allocIDs []string) map[string]map[string]nomadCheckResult {
+func fetchAllocChecksBatch(ctx context.Context, client *nomad.Client, allocIDs []string) (map[string]map[string]nomadCheckResult, map[string]bool) {
 	out := make(map[string]map[string]nomadCheckResult, len(allocIDs))
+	failed := make(map[string]bool)
 	if len(allocIDs) == 0 {
-		return out
+		return out, failed
 	}
 	workers := jobHealthCheckWorkers
 	if len(allocIDs) < workers {
@@ -1001,6 +1004,9 @@ func fetchAllocChecksBatch(ctx context.Context, client *nomad.Client, allocIDs [
 				}
 				var checks map[string]nomadCheckResult
 				if err := client.Request(ctx, http.MethodGet, "client/allocation/"+url.PathEscape(id)+"/checks", nil, &checks); err != nil {
+					mu.Lock()
+					failed[id] = true
+					mu.Unlock()
 					continue
 				}
 				if len(checks) > 0 {
@@ -1012,7 +1018,7 @@ func fetchAllocChecksBatch(ctx context.Context, client *nomad.Client, allocIDs [
 		}()
 	}
 	wg.Wait()
-	return out
+	return out, failed
 }
 
 func fetchEvalFailureReasons(ctx context.Context, client *nomad.Client, namespace, jobID string) []string {
@@ -1261,7 +1267,7 @@ func clusterIDFromJobKey(key string) string {
 	return cid
 }
 
-func depHealedInPlace(dep *nomadDeploymentItem, activeAllocs []nomadAllocItem) bool {
+func depHealedInPlace(dep *nomadDeploymentItem, activeAllocs []nomadAllocItem, checkErrAllocs map[string]bool) bool {
 	if dep == nil || len(dep.TaskGroups) == 0 {
 		return false
 	}
@@ -1276,7 +1282,12 @@ func depHealedInPlace(dep *nomadDeploymentItem, activeAllocs []nomadAllocItem) b
 	}
 	runningForDep := 0
 	for _, a := range activeAllocs {
-		if a.DeploymentID == dep.ID && a.ClientStatus == "running" {
+		if a.ClientStatus != "running" || checkErrAllocs[a.ID] {
+			continue
+		}
+		sameDep := a.DeploymentID != "" && a.DeploymentID == dep.ID
+		sameVer := dep.JobVersion != nil && a.JobVersion != nil && *a.JobVersion == *dep.JobVersion
+		if sameDep || sameVer {
 			runningForDep++
 		}
 	}

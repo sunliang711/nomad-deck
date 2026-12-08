@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, Circle, Copy, Download, KeyRound, Loader2, Network, Pencil, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, Circle, Copy, Database, Download, KeyRound, Loader2, Network, Pencil, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from 'lucide-react';
 import { apiGet, apiPut, fmtTime } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
@@ -9,6 +9,7 @@ import { formatActionLabel, isTaskActiveStatus, isTaskFailureStatus } from '../l
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
 import { NodeCredentialsModal } from './NodeCredentialsModal';
+import { NodeHostVolumesDrawer } from './NodeHostVolumesDrawer';
 import { ClusterAddrModal } from './ClusterAddrModal';
 import { Badge, Button, Card, ErrorAlert, ExternalUrlLink, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
 
@@ -118,6 +119,7 @@ export function ClusterOpsSection({
   const [forceRemove, setForceRemove] = useState(false);
   const [showCACert, setShowCACert] = useState(false);
   const [credentialsClusterID, setCredentialsClusterID] = useState('');
+  const [volumesNode, setVolumesNode] = useState<{ node_id: string; name: string } | null>(null);
   const [addrOpen, setAddrOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
@@ -769,7 +771,14 @@ export function ClusterOpsSection({
                                   {cfg.cni && <Badge tone="blue">CNI</Badge>}
                                   {cfg.raw_exec && <Badge tone="amber">raw_exec</Badge>}
                                   {Array.isArray(cfg.host_volumes) && cfg.host_volumes.length > 0 && (
-                                    <Badge tone="green">HV×{cfg.host_volumes.length}</Badge>
+                                    <button
+                                      type="button"
+                                      onClick={() => setVolumesNode({ node_id: n.node_id, name: n.name })}
+                                      title={tr('打开节点 Host Volumes 数据卷抽屉', 'Open node Host Volumes drawer')}
+                                      className="inline-flex cursor-pointer"
+                                    >
+                                      <Badge tone="green">HV×{cfg.host_volumes.length}</Badge>
+                                    </button>
                                   )}
                                   {Array.isArray(cfg.host_networks) && cfg.host_networks.length > 0 && (
                                     <Badge tone="blue">HN×{cfg.host_networks.length}</Badge>
@@ -814,6 +823,15 @@ export function ClusterOpsSection({
                             <Button size="sm" onClick={() => onOpenLogs(n)}>
                               <Terminal className="h-3 w-3" /> {tr('日志', 'Logs')}
                             </Button>
+                            {!isVault && (n.role === 'client' || n.role === 'server_client') && (
+                              <Button
+                                size="sm"
+                                title={tr('查看该节点 Host Volumes 并导入导出数据', 'Inspect and export/import Host Volumes on this node')}
+                                onClick={() => setVolumesNode({ node_id: n.node_id, name: n.name })}
+                              >
+                                <Database className="h-3 w-3" /> {tr('数据卷', 'Volumes')}
+                              </Button>
+                            )}
                             {onCheckGate && (
                               <Button
                                 size="sm"
@@ -1274,6 +1292,16 @@ export function ClusterOpsSection({
           </pre>
         </div>
       </Modal>
+      {!isVault && cluster?.id && volumesNode && (
+        <NodeHostVolumesDrawer
+          open={Boolean(volumesNode)}
+          clusterId={cluster.id}
+          nodeId={volumesNode.node_id}
+          nodeName={volumesNode.name}
+          isAdmin={isAdmin}
+          onClose={() => setVolumesNode(null)}
+        />
+      )}
     </div>
   );
 }

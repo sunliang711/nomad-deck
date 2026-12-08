@@ -11,6 +11,7 @@ listen = "0.0.0.0:8555"
 
 [tls]
 # 可选值：auto（首次启动自动生成自签名 ECDSA 证书）/ file（外部证书）/ proxy（由前端反代终止 TLS）
+# 使用 proxy 模式并执行大体积数据卷导入导出时，请参考 docs/VOLUME-TRANSFER-PROXY.md 配置反代流式透传与超时。
 mode = "auto"
 # cert_file = "/opt/nomad-deck-control/etc/tls.crt"
 # key_file = "/opt/nomad-deck-control/etc/tls.key"

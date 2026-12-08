@@ -56,7 +56,8 @@ type Service struct {
 	// integrations can push the new trust bundle to their peers.
 	OnCAChange func(ctx context.Context, clusterID string, log func(string, ...any)) error
 
-	trCache transportCache
+	trCache    transportCache
+	volTickets volumeTicketStore
 }
 
 // Settings stored in clusters.config_json for Nomad clusters.

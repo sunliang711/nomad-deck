@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -287,6 +288,22 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 	})
 }
 
+// isVolumeExportFormPost reports whether r is a native browser form POST to one of
+// the two volume streaming export endpoints, where csrf_token is carried in the small
+// urlencoded POST body instead of a custom header (while keeping tickets out of URLs).
+func isVolumeExportFormPost(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+		return false
+	}
+	p := r.URL.Path
+	return strings.HasSuffix(p, "/export") &&
+		(strings.Contains(p, "/docker/volumes/") || strings.Contains(p, "/host-volumes/"))
+}
+
 // requireSession rejects anonymous requests and enforces CSRF on unsafe methods.
 func (a *API) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -298,7 +315,17 @@ func (a *API) requireSession(next http.Handler) http.Handler {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
-			if !auth.VerifyCSRF(p.Session, r.Header.Get("X-CSRF-Token")) {
+			csrfToken := r.Header.Get("X-CSRF-Token")
+			if csrfToken == "" && isVolumeExportFormPost(r) && r.Body != nil {
+				raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<10))
+				if err == nil {
+					r.Body = io.NopCloser(bytes.NewReader(raw))
+					if vals, qerr := url.ParseQuery(string(raw)); qerr == nil {
+						csrfToken = vals.Get("csrf_token")
+					}
+				}
+			}
+			if !auth.VerifyCSRF(p.Session, csrfToken) {
 				writeError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
 				return
 			}

@@ -67,6 +67,10 @@ type API struct {
 	logStreamsGlobal  int
 	logStreamsSession map[string]int
 	logStreamsNode    map[string]int
+
+	volXferMu     sync.Mutex
+	volXferGlobal int
+	volXferNode   map[string]int
 }
 
 func (a *API) acquireLogStream(sessionID, nodeID string) (func(), bool) {
@@ -173,6 +177,7 @@ func (a *API) Handler() http.Handler {
 			r.Get("/clusters/{id}/status", a.clusterStatus)
 			r.Get("/clusters/{id}/gate", a.clusterGate)
 			r.Get("/clusters/{id}/nodes/{node_id}/logs/stream", a.streamNodeLogs)
+			r.Get("/clusters/{id}/nodes/{node_id}/host-volumes", a.inspectNodeHostVolumes)
 			r.Get("/clusters/{id}/snapshots", a.listSnapshots)
 			r.Get("/vault/{id}/key-generations", a.vaultKeyGenerations)
 			r.Get("/vault/{id}/auth", a.vaultListAuth)
@@ -339,6 +344,13 @@ func (a *API) Handler() http.Handler {
 				r.Post("/nodes/{id}/outbound-proxy/sync", a.syncHostProxy)
 				r.Post("/nodes/{id}/docker/proxy-test", a.dockerProxyTest)
 				r.Post("/nodes/{id}/docker/prune", a.pruneDocker)
+				r.Post("/nodes/{id}/docker/volumes/{name}/export-ticket", a.dockerVolumeExportTicket)
+				r.Post("/nodes/{id}/docker/volumes/{name}/export", a.dockerVolumeExport)
+				r.Post("/nodes/{id}/docker/volumes/import", a.dockerVolumeImport)
+				r.Get("/nodes/{id}/fs/browse", a.browseNodeFS)
+				r.Post("/clusters/{id}/nodes/{node_id}/host-volumes/{name}/export-ticket", a.hostVolumeExportTicket)
+				r.Post("/clusters/{id}/nodes/{node_id}/host-volumes/{name}/export", a.hostVolumeExport)
+				r.Post("/clusters/{id}/nodes/{node_id}/host-volumes/{name}/import", a.hostVolumeImport)
 				r.Post("/clusters/{id}/docker/upgrade/plan", a.clusterDockerPlan)
 				r.Post("/clusters/{id}/docker/upgrade", a.clusterDockerUpgrade)
 				r.Put("/clusters/{id}/docker/defaults", a.putDockerDefaults)

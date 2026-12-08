@@ -34,6 +34,9 @@ func SnapshotLock(clusterID string) string { return "snapshots:" + clusterID }
 // HostLock is the lock key of one product on one host.
 func HostLock(nodeID, product string) string { return "host:" + nodeID + ":" + product }
 
+// VolumeLock is the lock key of a single volume transfer target on a host.
+func VolumeLock(kind, nodeID, key string) string { return "vol:" + kind + ":" + nodeID + ":" + key }
+
 type lockState struct {
 	shared    int
 	exclusive bool

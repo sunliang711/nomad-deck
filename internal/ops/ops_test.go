@@ -218,3 +218,44 @@ func TestHubDeliversAndFinishes(t *testing.T) {
 		t.Fatal("subscription after finish must be closed")
 	}
 }
+
+func TestCleanupRunsWhenCancelledWhileQueued(t *testing.T) {
+	e := newEngine(t)
+	ctx := context.Background()
+	release, err := e.Locks.Acquire(ctx, []LockReq{{Key: VolumeLock("docker", "n1", "pgdata"), Mode: Exclusive}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	cleaned := make(chan struct{}, 1)
+	ran := false
+	task, err := e.Submit(ctx, Spec{
+		Action:     "docker.volume_import",
+		TargetType: "node",
+		TargetID:   "n1",
+		Locks:      []LockReq{{Key: VolumeLock("docker", "n1", "pgdata"), Mode: Exclusive}},
+		Cleanup: func() {
+			cleaned <- struct{}{}
+		},
+		Run: func(ctx context.Context, _ *Task) error {
+			ran = true
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.Cancel(task.ID) {
+		t.Fatal("Cancel returned false")
+	}
+	e.Wait()
+	if ran {
+		t.Fatal("cancelled queued task should not have run")
+	}
+	select {
+	case <-cleaned:
+	default:
+		t.Fatal("Cleanup must run when queued task is cancelled before acquiring locks")
+	}
+}

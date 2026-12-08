@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Container,
   Database,
+  Download,
   HardDrive,
   Layers,
   RefreshCw,
@@ -18,8 +19,14 @@ import {
   Server as ServerIcon,
   ShieldAlert,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { apiGet, apiPost, apiPut } from '../lib/api';
+import { apiGet, apiPost, apiPut, openSSE } from '../lib/api';
+import { isTaskActiveStatus } from '../lib/actionLabels';
+import {
+  buildDockerVolumeExportDownloadPath,
+  buildDockerVolumeExportTicketPath,
+} from '../lib/volumeTransfer';
 import {
   formatDockerBytes,
   formatDockerPortMapping,
@@ -58,6 +65,8 @@ import {
   type DockerConfigDraft,
 } from '../components/DockerManageModal';
 import { HostIdentityLink } from '../components/HostIdentityLink';
+import { VolumeExportModal } from '../components/VolumeExportModal';
+import { VolumeImportModal } from '../components/VolumeImportModal';
 import { useToast } from '../components/Toast';
 import {
   Badge,
@@ -179,6 +188,9 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const [pendingPrune, setPendingPrune] = useState<CleanupPlan | null>(null);
   const [pruneTask, setPruneTask] = useState<{ id: string; nodeId: string } | null>(null);
   const [lastCleanup, setLastCleanup] = useState<{ id: string; nodeId: string; status: string; results: CleanupResult[]; error?: string } | null>(null);
+  const [exportVolumeTarget, setExportVolumeTarget] = useState<{ name: string; mountpoint?: string; size?: string; runningContainers: string[] } | null>(null);
+  const [importVolumeTarget, setImportVolumeTarget] = useState<{ name: string; allowEditName: boolean; mountpoint?: string; nonEmpty: boolean; runningContainers: string[] } | null>(null);
+  const [volumeImportTask, setVolumeImportTask] = useState<{ id: string; nodeId: string } | null>(null);
   const activeNodeRef = useRef(nodeId);
   activeNodeRef.current = nodeId;
 
@@ -449,6 +461,61 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
     if (inspectData?.node_id === nodeId) return;
     void runInspect(nodeId);
   }, [tab, nodeId, selectedHost, inspectData?.node_id, runInspect]);
+
+  useEffect(() => {
+    if (!volumeImportTask) return;
+    let active = true;
+    const { id: taskId, nodeId: targetNodeId } = volumeImportTask;
+    const finish = () => {
+      if (!active) return;
+      setVolumeImportTask(null);
+      if (activeNodeRef.current === targetNodeId) {
+        void runInspect(targetNodeId);
+      }
+    };
+    const stop = openSSE(`/api/v1/operations/${taskId}/stream`, {
+      onEvent: (ev, data) => {
+        if (!active) return;
+        if (ev === 'done' && data) {
+          stop();
+          finish();
+        }
+      },
+    });
+    const timer = window.setInterval(() => {
+      void apiGet<{ operation?: { status?: string } }>(`/api/v1/operations/${taskId}`)
+        .then((res) => {
+          const st = res.operation?.status || '';
+          if (st && !isTaskActiveStatus(st)) {
+            window.clearInterval(timer);
+            stop();
+            finish();
+          }
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      stop();
+    };
+  }, [volumeImportTask, runInspect]);
+
+  const runningVolumeContainers = useCallback(
+    (volContainers?: string[]) => {
+      if (!volContainers || volContainers.length === 0) return [];
+      const runningNames = new Set(
+        (inspectData?.containers || [])
+          .filter((c) => {
+            const st = String(c.state || '').toLowerCase();
+            return st === 'running' || st === 'restarting' || st === 'paused';
+          })
+          .map((c) => c.name || c.id),
+      );
+      return volContainers.filter((name) => runningNames.has(name));
+    },
+    [inspectData?.containers],
+  );
 
   const stats = useMemo(() => {
     const total = nodes.length;
@@ -1513,14 +1580,33 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                 {inspectData.total_volumes_size || formatDockerBytes(volumeSummary.totalBytes)}
                               </span>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setDiskDetail(null)}
-                              className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                            >
-                              <span>{tr('收起', 'Collapse')}</span>
-                              <ChevronUp className="h-3 w-3" />
-                            </button>
+                            <div className="flex items-center gap-2">
+                              {isAdmin && (
+                                <Button
+                                  size="sm"
+                                  disabled={cleanupLocked}
+                                  onClick={() =>
+                                    setImportVolumeTarget({
+                                      name: '',
+                                      allowEditName: true,
+                                      nonEmpty: false,
+                                      runningContainers: [],
+                                    })
+                                  }
+                                >
+                                  <Upload className="h-3 w-3" />
+                                  <span>{tr('导入为新卷', 'Import New Volume')}</span>
+                                </Button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDiskDetail(null)}
+                                className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                              >
+                                <span>{tr('收起', 'Collapse')}</span>
+                                <ChevronUp className="h-3 w-3" />
+                              </button>
+                            </div>
                           </div>
 
                           <p className="text-xs text-amber-700 dark:text-amber-300">{tr('未关联的卷仍可能保存业务数据。卷需逐个选择，删除前验证当前账号密码，删除后不可恢复。', 'Unlinked volumes may retain business data. Select volumes individually; deletion requires your current account password and cannot be undone.')}</p>
@@ -1540,45 +1626,91 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                       <th className="px-3 py-2">{tr('容器关联 (Links)', 'Links')}</th>
                                       <th className="px-3 py-2">{tr('是否可清理', 'Cleanable')}</th>
                                       <th className="px-3 py-2 text-right">{tr('大小', 'Size')}</th>
+                                      {isAdmin && <th className="px-3 py-2 text-right">{tr('导入导出', 'Transfer')}</th>}
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                    {inspectVolumes.map((vol) => (
-                                      <tr key={vol.name}>
-                                        {isAdmin && <td className="px-3 py-2"><input type="checkbox" aria-label={tr(`选择数据卷 ${vol.name}`, `Select volume ${vol.name}`)} checked={selectedVolumeNames.has(vol.name)} disabled={cleanupLocked || !isVolumeSelectable(vol)} onChange={(e) => setSelectedVolumeNames((cur) => { const next = new Set(cur); if (e.target.checked) next.add(vol.name); else next.delete(vol.name); return next; })} /></td>}
-                                        <td className="px-3 py-2 font-mono text-slate-800 dark:text-slate-200 break-all max-w-[260px]">
-                                          {vol.name}
-                                        </td>
-                                        <td className="px-3 py-2">
-                                          <div className="flex flex-wrap items-center gap-1.5">
-                                            <Badge tone="neutral">{vol.driver || tr('未知', 'Unknown')}</Badge>
-                                            {vol.mountpoint && (
-                                              <span
-                                                className="truncate max-w-[260px] font-mono text-[11px] text-slate-500"
-                                                title={vol.mountpoint}
-                                              >
-                                                {vol.mountpoint}
-                                              </span>
+                                    {inspectVolumes.map((vol) => {
+                                      const isLocalVol = vol.driver === 'local';
+                                      const activeVolContainers = runningVolumeContainers(vol.linked_containers);
+                                      return (
+                                        <tr key={vol.name}>
+                                          {isAdmin && <td className="px-3 py-2"><input type="checkbox" aria-label={tr(`选择数据卷 ${vol.name}`, `Select volume ${vol.name}`)} checked={selectedVolumeNames.has(vol.name)} disabled={cleanupLocked || !isVolumeSelectable(vol)} onChange={(e) => setSelectedVolumeNames((cur) => { const next = new Set(cur); if (e.target.checked) next.add(vol.name); else next.delete(vol.name); return next; })} /></td>}
+                                          <td className="px-3 py-2 font-mono text-slate-800 dark:text-slate-200 break-all max-w-[260px]">
+                                            {vol.name}
+                                          </td>
+                                          <td className="px-3 py-2">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <Badge tone="neutral">{vol.driver || tr('未知', 'Unknown')}</Badge>
+                                              {vol.mountpoint && (
+                                                <span
+                                                  className="truncate max-w-[260px] font-mono text-[11px] text-slate-500"
+                                                  title={vol.mountpoint}
+                                                >
+                                                  {vol.mountpoint}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </td>
+                                          <td className="px-3 py-2 whitespace-nowrap">
+                                            {!vol.links_known ? <Badge tone="neutral">{tr('未知', 'Unknown')}</Badge> : vol.links > 0 ? (
+                                              <Badge tone="blue">{tr(`已关联 ${vol.links} 个容器`, `${vol.links} linked`)}</Badge>
+                                            ) : (
+                                              <Badge tone="amber">{tr('未关联 (0)', 'Unlinked (0)')}</Badge>
                                             )}
-                                          </div>
-                                        </td>
-                                        <td className="px-3 py-2 whitespace-nowrap">
-                                          {!vol.links_known ? <Badge tone="neutral">{tr('未知', 'Unknown')}</Badge> : vol.links > 0 ? (
-                                            <Badge tone="blue">{tr(`已关联 ${vol.links} 个容器`, `${vol.links} linked`)}</Badge>
-                                          ) : (
-                                            <Badge tone="amber">{tr('未关联 (0)', 'Unlinked (0)')}</Badge>
+                                            <InfoTip text={volumeLinksHint(vol, locale)} multiline />
+                                          </td>
+                                          <td className="px-3 py-2">
+                                            <Badge tone={!inspectData.inspect_error && isVolumeSelectable(vol) ? 'amber' : 'neutral'}>{inspectData.inspect_error || !vol.links_known ? tr('无法判断', 'Unknown') : isVolumeSelectable(vol) ? tr('需密码确认', 'Password required') : tr('不可清理', 'No')}</Badge>
+                                            <div className="mt-1 text-[11px] text-slate-500">{!vol.links_known ? tr('容器引用采集不完整', 'Reference data is incomplete') : vol.links > 0 ? tr('仍被容器引用，含停止容器', 'Referenced by containers, including stopped ones') : vol.driver !== 'local' ? tr('仅支持 local 驱动卷', 'Only local driver volumes are supported') : tr('未关联容器；请确认数据不再需要', 'Unlinked; confirm data is no longer needed')}</div>
+                                          </td>
+                                          <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                            {vol.size || '-'}
+                                          </td>
+                                          {isAdmin && (
+                                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                                              {isLocalVol ? (
+                                                <div className="inline-flex items-center justify-end gap-1">
+                                                  <Button
+                                                    size="sm"
+                                                    disabled={cleanupLocked}
+                                                    onClick={() =>
+                                                      setExportVolumeTarget({
+                                                        name: vol.name,
+                                                        mountpoint: vol.mountpoint,
+                                                        size: vol.size,
+                                                        runningContainers: activeVolContainers,
+                                                      })
+                                                    }
+                                                  >
+                                                    <Download className="h-3 w-3" />
+                                                    <span>{tr('导出', 'Export')}</span>
+                                                  </Button>
+                                                  <Button
+                                                    size="sm"
+                                                    disabled={cleanupLocked}
+                                                    onClick={() =>
+                                                      setImportVolumeTarget({
+                                                        name: vol.name,
+                                                        allowEditName: false,
+                                                        mountpoint: vol.mountpoint,
+                                                        nonEmpty: (vol.size_bytes || 0) > 0,
+                                                        runningContainers: activeVolContainers,
+                                                      })
+                                                    }
+                                                  >
+                                                    <Upload className="h-3 w-3" />
+                                                    <span>{tr('导入', 'Import')}</span>
+                                                  </Button>
+                                                </div>
+                                              ) : (
+                                                <span className="text-[11px] text-slate-400">{tr('仅支持 local', 'local only')}</span>
+                                              )}
+                                            </td>
                                           )}
-                                          <InfoTip text={volumeLinksHint(vol, locale)} multiline />
-                                        </td>
-                                        <td className="px-3 py-2">
-                                          <Badge tone={!inspectData.inspect_error && isVolumeSelectable(vol) ? 'amber' : 'neutral'}>{inspectData.inspect_error || !vol.links_known ? tr('无法判断', 'Unknown') : isVolumeSelectable(vol) ? tr('需密码确认', 'Password required') : tr('不可清理', 'No')}</Badge>
-                                          <div className="mt-1 text-[11px] text-slate-500">{!vol.links_known ? tr('容器引用采集不完整', 'Reference data is incomplete') : vol.links > 0 ? tr('仍被容器引用，含停止容器', 'Referenced by containers, including stopped ones') : vol.driver !== 'local' ? tr('仅支持 local 驱动卷', 'Only local driver volumes are supported') : tr('未关联容器；请确认数据不再需要', 'Unlinked; confirm data is no longer needed')}</div>
-                                        </td>
-                                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                                          {vol.size || '-'}
-                                        </td>
-                                      </tr>
-                                    ))}
+                                        </tr>
+                                      );
+                                    })}
                                   </tbody>
                                   <tfoot className="border-t border-slate-200 bg-slate-50/90 font-medium dark:border-slate-800 dark:bg-slate-900/80">
                                     <tr>
@@ -1588,7 +1720,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                                           ? ` · ${tr('可回收：', 'Reclaimable: ')}${dfLocalVolumesRow.reclaimable}`
                                           : ''}
                                       </td>
-                                      <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                                      <td colSpan={isAdmin ? 2 : 1} className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                                         {tr('总大小：', 'Total: ')}
                                         {inspectData.total_volumes_size || formatDockerBytes(volumeSummary.totalBytes)}
                                       </td>
@@ -1966,6 +2098,45 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
         onClose={() => setPendingPrune(null)}
         onConfirm={async (password) => { if (pendingPrune) await submitPrune(pendingPrune, password); }}
       />
+      {selectedHost && exportVolumeTarget && (
+        <VolumeExportModal
+          open={Boolean(exportVolumeTarget)}
+          title={tr(`导出 Local Volume：${exportVolumeTarget.name}`, `Export Local Volume: ${exportVolumeTarget.name}`)}
+          targetLabel={selectedHost.name}
+          volumeName={exportVolumeTarget.name}
+          volumePath={exportVolumeTarget.mountpoint}
+          sizeLabel={exportVolumeTarget.size}
+          inUseItems={exportVolumeTarget.runningContainers}
+          ticketEndpoint={buildDockerVolumeExportTicketPath(selectedHost.id, exportVolumeTarget.name)}
+          downloadEndpoint={buildDockerVolumeExportDownloadPath(selectedHost.id, exportVolumeTarget.name)}
+          onClose={() => setExportVolumeTarget(null)}
+        />
+      )}
+      {selectedHost && importVolumeTarget && (
+        <VolumeImportModal
+          open={Boolean(importVolumeTarget)}
+          kind="docker_local"
+          title={
+            importVolumeTarget.allowEditName
+              ? tr('导入为新的 Docker Local Volume', 'Import into New Docker Local Volume')
+              : tr(`导入 Local Volume：${importVolumeTarget.name}`, `Import Local Volume: ${importVolumeTarget.name}`)
+          }
+          nodeId={selectedHost.id}
+          targetLabel={selectedHost.name}
+          initialVolumeName={importVolumeTarget.name}
+          allowEditVolumeName={importVolumeTarget.allowEditName}
+          existingVolumes={inspectVolumes.map((v) => ({ name: v.name, nonEmpty: (v.size_bytes || 0) > 0 }))}
+          volumePath={importVolumeTarget.mountpoint}
+          nonEmpty={importVolumeTarget.nonEmpty}
+          inUseItems={importVolumeTarget.runningContainers}
+          buildImportEndpoint={() => `/api/v1/nodes/${encodeURIComponent(selectedHost.id)}/docker/volumes/import`}
+          onClose={() => setImportVolumeTarget(null)}
+          onSubmitted={(taskId, volName) => {
+            setVolumeImportTask({ id: taskId, nodeId: selectedHost.id });
+            openTask(taskId, tr(`导入 Local Volume: ${volName}`, `Import Local Volume: ${volName}`));
+          }}
+        />
+      )}
     </div>
   );
 }

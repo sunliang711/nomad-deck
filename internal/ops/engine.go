@@ -39,6 +39,8 @@ type Spec struct {
 	// Timeout bounds the run; tasks holding only shared locks default to DefaultSharedTimeout.
 	Timeout time.Duration
 	Run     func(ctx context.Context, t *Task) error
+	// Cleanup, if set, always runs when the task terminates, including when cancelled while waiting for locks.
+	Cleanup func()
 }
 
 // Engine executes tasks.
@@ -308,6 +310,12 @@ func (e *Engine) Wait() { e.wg.Wait() }
 func (e *Engine) execute(ctx context.Context, cancel context.CancelFunc, rec *db.OperationTask, s Spec, timeout time.Duration) {
 	defer e.wg.Done()
 	defer func() {
+		if s.Cleanup != nil {
+			func() {
+				defer func() { _ = recover() }()
+				s.Cleanup()
+			}()
+		}
 		cancel()
 		e.mu.Lock()
 		delete(e.cancel, rec.ID)

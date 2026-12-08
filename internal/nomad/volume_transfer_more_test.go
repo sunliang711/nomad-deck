@@ -1,9 +1,30 @@
 package nomad
 
 import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"nomad-deck/internal/cluster"
+	"nomad-deck/internal/crypto"
+	"nomad-deck/internal/db"
+	"nomad-deck/internal/hosts"
+	"nomad-deck/internal/snapstore"
+	"nomad-deck/internal/sshx"
 )
 
 func TestParseNodeFSBrowseOutput(t *testing.T) {
@@ -224,6 +245,275 @@ func TestOverlappingHostVolumeAllocs(t *testing.T) {
 		if a.AllocID == "alloc-3" {
 			t.Fatalf("unrelated volume alloc must not be included: %+v", got)
 		}
+	}
+}
+
+// startFakeSSHServer runs an in-process SSH server for regression tests that need real
+// SSH channel window flow control (e.g., streaming an 8 MiB file and cancelling early).
+func startFakeSSHServer(t *testing.T, onExec func(cmd string, ch ssh.Channel) int) (host string, port int, signer ssh.Signer) {
+	t.Helper()
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, clientPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err = ssh.NewSignerFromKey(clientPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, _ ssh.PublicKey) (*ssh.Permissions, error) {
+			return &ssh.Permissions{}, nil
+		},
+	}
+	cfg.AddHostKey(hostSigner)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				sconn, chans, reqs, err := ssh.NewServerConn(nc, cfg)
+				if err != nil {
+					return
+				}
+				defer sconn.Close()
+				go ssh.DiscardRequests(reqs)
+				for newChan := range chans {
+					if newChan.ChannelType() != "session" {
+						_ = newChan.Reject(ssh.UnknownChannelType, "unsupported")
+						continue
+					}
+					ch, chReqs, err := newChan.Accept()
+					if err != nil {
+						continue
+					}
+					go func(ch ssh.Channel, reqs <-chan *ssh.Request) {
+						defer ch.Close()
+						for req := range reqs {
+							if req.Type == "exec" && len(req.Payload) >= 4 {
+								l := int(req.Payload[0])<<24 | int(req.Payload[1])<<16 | int(req.Payload[2])<<8 | int(req.Payload[3])
+								cmd := ""
+								if 4+l <= len(req.Payload) {
+									cmd = string(req.Payload[4 : 4+l])
+								}
+								_ = req.Reply(true, nil)
+								go func() {
+									code := onExec(cmd, ch)
+									_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, byte(code)})
+									_ = ch.Close()
+								}()
+							} else if req.WantReply {
+								_ = req.Reply(true, nil)
+							}
+						}
+					}(ch, chReqs)
+				}
+			}(conn)
+		}
+	}()
+
+	addr := ln.Addr().(*net.TCPAddr)
+	return addr.IP.String(), addr.Port, signer
+}
+
+func TestPrepareNodeLocalEncryptedArchiveWrongPassphraseDoesNotHang(t *testing.T) {
+	// Build an ~8 MiB encrypted .ndvol (larger than the 2 MiB SSH channel window) to reproduce
+	// the exact deadlock that happened when wrong passphrase aborted reading early.
+	rawPayload := make([]byte, 8<<20)
+	if _, err := rand.Read(rawPayload); err != nil {
+		t.Fatal(err)
+	}
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	if err := tw.WriteHeader(&tar.Header{Name: "./blob.bin", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(rawPayload))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(rawPayload); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var sealed bytes.Buffer
+	if err := snapstore.SealStream(&sealed, bytes.NewReader(tarBuf.Bytes()), VolumeArchiveMagic, VolumeArchiveMeta{
+		Kind:       "docker_local",
+		NodeName:   "vm126",
+		VolumeName: "pgdata",
+		Format:     "tar.gz",
+		CreatedAt:  time.Now().UTC(),
+	}, "correct-passphrase"); err != nil {
+		t.Fatal(err)
+	}
+	ndvol := sealed.Bytes()
+	magicHex := hex.EncodeToString(ndvol[:4])
+
+	host, port, signer := startFakeSSHServer(t, func(cmd string, ch ssh.Channel) int {
+		if strings.Contains(cmd, "od -An -tx1 -N4") {
+			fmt.Fprintf(ch, "/var/backups/big.ndvol\t%d\t%s\t1\n", len(ndvol), magicHex)
+			return 0
+		}
+		if strings.Contains(cmd, "cat -- ") {
+			_, _ = io.Copy(ch, bytes.NewReader(ndvol))
+			return 0
+		}
+		return 0
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := sshx.Dial(ctx, sshx.Target{Host: host, Port: port, User: "root", Signer: signer})
+	if err != nil {
+		t.Fatalf("sshx.Dial: %v", err)
+	}
+	defer c.Close()
+
+	start := time.Now()
+	_, err = prepareNodeLocalArchive(ctx, c, "dv-testwrong", "/var/backups/big.ndvol", "/var/lib/docker/volumes/pgdata/_data", "wrong-passphrase", MaxVolumeUncompressedBytes)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected error for wrong passphrase")
+	}
+	if !strings.Contains(err.Error(), "解密") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if elapsed > 4*time.Second {
+		t.Fatalf("wrong passphrase took too long (%v), possible SSH pipe hang", elapsed)
+	}
+}
+
+func TestPreflightStaticHostVolumeMissingDirectoryBlocks(t *testing.T) {
+	dirExists := false
+	host, port, signer := startFakeSSHServer(t, func(cmd string, ch ssh.Channel) int {
+		if strings.Contains(cmd, "__ND_HV_CHK__") {
+			if dirExists {
+				fmt.Fprint(ch, "__ND_HV_CHK__\thv-newdir\tok\n")
+			} else {
+				fmt.Fprint(ch, "__ND_HV_CHK__\thv-newdir\tmissing\n")
+			}
+			return 0
+		}
+		return 0
+	})
+
+	dir := t.TempDir()
+	d, err := db.Open(context.Background(), filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	keys, err := crypto.LoadKeyring(crypto.LoadOptions{DataDir: dir, AllowGenerate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Persist an OpenSSH Ed25519 private key so hosts.Service can decrypt and dial our fake SSH server.
+	_, clientPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBlock, err := ssh.MarshalPrivateKey(clientPriv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(pemBlock)
+	pub := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	encKey, err := keys.Encrypt(pemBytes, db.SSHKeyAAD("k1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := db.InsertSSHKey(context.Background(), d.Writer, &db.SSHKey{
+		ID: "k1", Name: "default", Algorithm: "ed25519", PublicKey: pub, PrivateKeyEncrypted: encKey, Fingerprint: "fp1", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	probeJSON, _ := json.Marshal(map[string]any{"tools": map[string]bool{"ip": true}})
+	node := &db.Node{
+		ID: "n1", Name: "vm126", Host: host, SSHPort: port, SSHUser: "root", SSHKeyID: "k1",
+		Status: "online", SudoReady: true, OSFamily: "debian", Arch: "amd64",
+		DockerMode: "managed", ProbeJSON: string(probeJSON), CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.InsertNode(context.Background(), d.Writer, node); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateNodeProbe(context.Background(), d.Writer, node, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create Nomad cluster and member with a static (create=false) Host Volume.
+	cfgJSON, _ := json.Marshal(Settings{HTTPPort: 4646, RPCPort: 4647, SerfPort: 4648})
+	cl := &db.Cluster{
+		ID: "c1", Name: "nomad-1", Type: "nomad", Mode: "single", Region: "global", Datacenter: "dc1",
+		ConfigJSON: string(cfgJSON), InitState: db.InitUninitialized, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.InsertCluster(context.Background(), d.Writer, cl); err != nil {
+		t.Fatal(err)
+	}
+	mcJSON, _ := json.Marshal(MemberConfig{
+		NodeName: "vm126",
+		ClientSettings: ClientSettings{
+			HostVolumes: []HostVolume{
+				{Name: "hv-newdir", Path: "/srv/nd-volume-test/hv-newdir", Create: false},
+			},
+		},
+	})
+	if err := db.InsertClusterNode(context.Background(), d.Writer, &db.ClusterNode{
+		ID: "m1", ClusterID: "c1", NodeID: "n1", Role: RoleServerClient,
+		AdvertiseAddr: "127.0.0.1", NodeConfigJSON: string(mcJSON), CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := sshx.NewPool(4)
+	defer pool.Close()
+	hostSvc := &hosts.Service{DB: d, Keys: keys, Pool: pool}
+	svc := &Service{DB: d, Keys: keys, Hosts: hostSvc}
+
+	ctx := context.Background()
+	issues, err := svc.Preflight(ctx, "c1", false)
+	if err != nil {
+		t.Fatalf("Preflight failed: %v", err)
+	}
+	if err := cluster.Blocking(issues); err == nil {
+		t.Fatalf("expected blocking preflight issue for missing create=false Host Volume, got issues=%+v", issues)
+	}
+	found := false
+	for _, iss := range issues {
+		if iss.Severity == "block" && strings.Contains(iss.Message, "hv-newdir") && strings.Contains(iss.Message, "/srv/nd-volume-test/hv-newdir") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected missing host volume block issue, got %+v", issues)
+	}
+
+	// Once directory exists on host, preflight should have no blocking issues.
+	dirExists = true
+	issues, err = svc.Preflight(ctx, "c1", false)
+	if err != nil {
+		t.Fatalf("Preflight after dir created failed: %v", err)
+	}
+	if err := cluster.Blocking(issues); err != nil {
+		t.Fatalf("expected no blocking issues once dir exists, got %v (%+v)", err, issues)
 	}
 }
 

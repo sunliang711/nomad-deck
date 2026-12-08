@@ -22,7 +22,72 @@ import (
 
 // ---- Preflight ----
 
-func (s *Service) preflight(ctx context.Context, members []*db.ClusterNode) ([]cluster.PreflightIssue, error) {
+func buildHostVolumeDirCheckScript(vols []HostVolume) string {
+	var b strings.Builder
+	b.WriteString("set -eu\n")
+	for _, v := range vols {
+		fmt.Fprintf(&b, `name=%[1]s; p=%[2]s
+if [ ! -e "$p" ]; then
+  printf '__ND_HV_CHK__\t%%s\tmissing\n' "$name"
+elif [ ! -d "$p" ]; then
+  printf '__ND_HV_CHK__\t%%s\tnot_dir\n' "$name"
+else
+  printf '__ND_HV_CHK__\t%%s\tok\n' "$name"
+fi
+`, sshx.Quote(v.Name), sshx.Quote(v.Path))
+	}
+	return b.String()
+}
+
+func parseHostVolumeDirCheckOutput(raw string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if !strings.HasPrefix(line, "__ND_HV_CHK__\t") {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) >= 3 {
+			out[parts[1]] = strings.TrimSpace(parts[2])
+		}
+	}
+	return out
+}
+
+func (s *Service) preflightHostVolumes(ctx context.Context, n *db.Node, vols []HostVolume, add func(sev, format string, args ...any)) {
+	var staticVols []HostVolume
+	for _, v := range vols {
+		if !v.Create {
+			staticVols = append(staticVols, v)
+		}
+	}
+	if len(staticVols) == 0 || s.Hosts == nil {
+		return
+	}
+	c, err := s.Hosts.Connect(ctx, n)
+	if err != nil {
+		add("block", "无法连接主机检查静态 Host Volume 目录：%v", err)
+		return
+	}
+	res, err := c.Run(ctx, buildHostVolumeDirCheckScript(staticVols), sshx.RunOptions{Sudo: true})
+	if err != nil {
+		add("block", "检查静态 Host Volume 目录失败：%v", err)
+		return
+	}
+	states := parseHostVolumeDirCheckOutput(string(res.Stdout))
+	for _, v := range staticVols {
+		switch states[v.Name] {
+		case "ok":
+		case "missing":
+			add("block", "Host Volume %q 的宿主机目录 %s 不存在（未开启自动创建目录），请先在宿主机预先创建该目录，或在配置中开启「目录不存在时自动创建」", v.Name, v.Path)
+		case "not_dir":
+			add("block", "Host Volume %q 的宿主机路径 %s 不是目录，Nomad Client 无法启动挂载", v.Name, v.Path)
+		default:
+			add("block", "无法确认 Host Volume %q 的宿主机目录 %s 状态", v.Name, v.Path)
+		}
+	}
+}
+
+func (s *Service) preflight(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode) ([]cluster.PreflightIssue, error) {
 	var out []cluster.PreflightIssue
 	for _, m := range members {
 		n, err := db.GetNode(ctx, s.DB.Reader, m.NodeID)
@@ -51,6 +116,9 @@ func (s *Service) preflight(ctx context.Context, members []*db.ClusterNode) ([]c
 			if n.DockerMode == "absent" || n.DockerMode == "" {
 				add("warn", "主机未安装 Docker，Docker 任务驱动不可用（可在 Docker 管理中由控制面中转安装）")
 			}
+			if cl != nil {
+				s.preflightHostVolumes(ctx, n, cl.client(m).HostVolumes, add)
+			}
 		}
 	}
 	return out, nil
@@ -58,14 +126,15 @@ func (s *Service) preflight(ctx context.Context, members []*db.ClusterNode) ([]c
 
 // Preflight returns the deployment preflight report without changing anything.
 func (s *Service) Preflight(ctx context.Context, clusterID string, _ bool) ([]cluster.PreflightIssue, error) {
-	if _, err := s.loadCluster(ctx, s.DB.Reader, clusterID); err != nil {
+	cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
+	if err != nil {
 		return nil, err
 	}
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
 	if err != nil {
 		return nil, err
 	}
-	return s.preflight(ctx, members)
+	return s.preflight(ctx, cl, members)
 }
 
 func validVersion(v string) error {
@@ -613,7 +682,7 @@ func (s *Service) Deploy(ctx context.Context, actor audit.Actor, clusterID strin
 	if len(servers(members)) == 0 {
 		return nil, badRequest("集群没有 Server 节点")
 	}
-	issues, err := s.preflight(ctx, members)
+	issues, err := s.preflight(ctx, cl, members)
 	if err != nil {
 		return nil, err
 	}

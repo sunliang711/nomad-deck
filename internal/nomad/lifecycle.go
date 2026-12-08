@@ -278,7 +278,7 @@ func (s *Service) NodeJoin(ctx context.Context, actor audit.Actor, clusterID, no
 	if err := validVersion(cl.Settings.Version); err != nil {
 		return nil, conflict("no_version", "集群版本未知，无法扩容")
 	}
-	issues, err := s.preflight(ctx, []*db.ClusterNode{{NodeID: nodeID, Role: in.Role}})
+	issues, err := s.preflight(ctx, cl, []*db.ClusterNode{{NodeID: nodeID, Role: in.Role}})
 	if err != nil {
 		return nil, badRequest("主机不存在")
 	}

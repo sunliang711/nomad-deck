@@ -257,10 +257,12 @@ func streamDirectoryExport(ctx context.Context, c *sshx.Client, targetDir string
 		return cw.n, err
 	}
 
+	exportCtx, cancelExport := context.WithCancel(ctx)
+	defer cancelExport()
 	pr, pw := io.Pipe()
 	runErrCh := make(chan error, 1)
 	go func() {
-		_, err := c.Run(ctx, script, sshx.RunOptions{Sudo: true, Stdout: pw})
+		_, err := c.Run(exportCtx, script, sshx.RunOptions{Sudo: true, Stdout: pw})
 		if err != nil {
 			_ = pw.CloseWithError(err)
 		} else {
@@ -269,6 +271,9 @@ func streamDirectoryExport(ctx context.Context, c *sshx.Client, targetDir string
 		runErrCh <- err
 	}()
 	sealErr := snapstore.SealStream(cw, pr, VolumeArchiveMagic, meta, passphrase)
+	if sealErr != nil {
+		cancelExport()
+	}
 	_ = pr.Close()
 	runErr := <-runErrCh
 	if sealErr != nil {
@@ -950,10 +955,12 @@ printf '%%s\t%%s\t%%s\t%%s\n' "$real" "$sz" "$magic" "$gnu_quote"
 		if isEncrypted && passphrase == "" {
 			return nil, badRequest("该归档已加密，请填写归档解密口令")
 		}
+		readCtx, cancelRead := context.WithCancel(ctx)
+		defer cancelRead()
 		pr, pw := io.Pipe()
 		readErrCh := make(chan error, 1)
 		go func() {
-			_, rerr := c.Run(ctx, "cat -- "+sshx.Quote(realPath), sshx.RunOptions{Sudo: true, Stdout: pw})
+			_, rerr := c.Run(readCtx, "cat -- "+sshx.Quote(realPath), sshx.RunOptions{Sudo: true, Stdout: pw})
 			if rerr != nil {
 				_ = pw.CloseWithError(rerr)
 			} else {
@@ -962,6 +969,11 @@ printf '%%s\t%%s\t%%s\t%%s\n' "$real" "$sz" "$magic" "$gnu_quote"
 			readErrCh <- rerr
 		}()
 		staged, stageErr := stageArchiveStream(ctx, c, opID, pr, passphrase, maxUncompressed, maxUncompressed)
+		if stageErr != nil {
+			// Cancel the remote SSH cat session before waiting on readErrCh; otherwise a large
+			// file blocks on SSH channel flow control after pr is closed and hangs until timeout.
+			cancelRead()
+		}
 		_ = pr.Close()
 		readErr := <-readErrCh
 		if stageErr != nil {

@@ -80,6 +80,10 @@ const BUILTIN_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
     zh: '定时探测纳管主机在线状态、时钟偏差以及 Nomad / Vault 集群健康情况。',
     en: 'Periodically probes managed host reachability, clock skew, and Nomad / Vault cluster health.',
   },
+  job_health_check: {
+    zh: '定时巡检各 Nomad 集群内运行中的 Job 副本、服务健康检查、频繁重启以及周期/批处理任务失败情况。',
+    en: 'Periodically checks Nomad job allocations, service health checks, crash-loops, and periodic/batch failures across clusters.',
+  },
   host_firewall_sync: {
     zh: '定期解析已启用防火墙主机的白名单域名，检测 IP 变动或远端规则缺失时通过 SSH 自动更新。',
     en: 'Periodically resolves allowlist domains for enabled host firewalls and pushes SSH updates on IP change or host reboot.',
@@ -128,6 +132,21 @@ const BUILTIN_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
 
 // Built-in cleanup jobs whose retention can be overridden per job.
 const RETENTION_JOBS = new Set(['cleanup_audit_logs', 'cleanup_operation_logs', 'release_cache_cleanup']);
+
+function parseIgnoreList(raw: string): string[] {
+  const parts = String(raw || '')
+    .split(/[\n,;，；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of parts) {
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
 
 function formatScheduleTime(value: string, timezone?: string, locale: Locale = 'zh'): string {
   if (!value || value.startsWith('0001-01-01')) return '—';
@@ -200,6 +219,8 @@ export function CronPage() {
     misfire_policy: 'skip',
     enabled: true,
     retention: '',
+    ignore_namespaces: '',
+    ignore_job_prefixes: '',
     payload_type: 'cluster_snapshot',
     backup_selection: { items: [] } as BundleSelection,
     cluster_id: '',
@@ -377,6 +398,8 @@ export function CronPage() {
       misfire_policy: 'skip',
       enabled: true,
       retention: '',
+      ignore_namespaces: '',
+      ignore_job_prefixes: '',
       payload_type: 'cluster_snapshot',
       backup_selection: defaultBundleSelection(),
       cluster_id: clusters[0]?.id || '',
@@ -405,6 +428,8 @@ export function CronPage() {
       misfire_policy: j.misfire_policy || 'skip',
       enabled: Boolean(j.enabled),
       retention: j.config?.retention || '',
+      ignore_namespaces: Array.isArray(j.config?.ignore_namespaces) ? j.config.ignore_namespaces.join(', ') : '',
+      ignore_job_prefixes: Array.isArray(j.config?.ignore_job_prefixes) ? j.config.ignore_job_prefixes.join(', ') : '',
       payload_type: j.payload?.type || 'cluster_snapshot',
       backup_selection: {
         items: [
@@ -502,6 +527,14 @@ export function CronPage() {
         }
         if (RETENTION_JOBS.has(editing.job_key)) {
           body.config = form.retention.trim() ? { retention: form.retention.trim() } : {};
+        }
+        if (editing.job_key === 'job_health_check') {
+          const ignoreNamespaces = parseIgnoreList(form.ignore_namespaces);
+          const ignoreJobPrefixes = parseIgnoreList(form.ignore_job_prefixes);
+          const cfg: Record<string, any> = {};
+          if (ignoreNamespaces.length > 0) cfg.ignore_namespaces = ignoreNamespaces;
+          if (ignoreJobPrefixes.length > 0) cfg.ignore_job_prefixes = ignoreJobPrefixes;
+          body.config = cfg;
         }
         await apiPut(`/api/v1/cron-jobs/${editing.id}`, body);
         toast.success(tr('定时任务配置已保存', 'Cron job settings saved'));
@@ -729,6 +762,7 @@ export function CronPage() {
   };
 
   const isCleanupEditing = RETENTION_JOBS.has(editing?.job_key);
+  const isJobHealthEditing = editing?.job_key === 'job_health_check';
   const isBackupEditing = editing?.job_key === 'control_plane_backup';
   const needsBackupSelection = form.payload_type === 'safekeep_backup' && !form.cluster_id;
   const totalPages = Math.max(1, Math.ceil(runsTotal / runsPageSize));
@@ -1066,6 +1100,25 @@ export function CronPage() {
                     </Button>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {isJobHealthEditing && (
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <Input
+                  label={tr('忽略的 Namespace', 'Ignored Namespaces')}
+                  placeholder={tr('例如 test, dev（留空则巡检全部 Namespace）', 'e.g. test, dev (leave blank to inspect all namespaces)')}
+                  hint={tr('精确匹配 Namespace 名称，多个用逗号或分号分隔。', 'Exact namespace match; separate multiple entries with commas or semicolons.')}
+                  value={form.ignore_namespaces}
+                  onChange={(e) => updateDraft({ ignore_namespaces: e.target.value })}
+                />
+                <Input
+                  label={tr('忽略的 Job 前缀', 'Ignored Job Prefixes')}
+                  placeholder={tr('例如 test-, debug-（留空则不排除）', 'e.g. test-, debug- (leave blank to inspect all jobs)')}
+                  hint={tr('按 Job ID 前缀匹配，命中前缀的 Job 及其周期子任务都会跳过巡检。', 'Prefix match against Job ID; matching jobs and their periodic children are skipped.')}
+                  value={form.ignore_job_prefixes}
+                  onChange={(e) => updateDraft({ ignore_job_prefixes: e.target.value })}
+                />
               </div>
             )}
 

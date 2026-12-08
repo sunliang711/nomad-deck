@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
@@ -45,8 +46,9 @@ function AttentionIcon({ kind }: { kind: AttentionKind }) {
     : kind === 'vault' || kind === 'certificate' ? ShieldCheck
       : kind === 'reconcile' ? FileWarning
         : kind === 'cluster' ? Boxes
-          : kind === 'update' ? Info
-            : kind === 'cron' ? Clock : AlertTriangle;
+          : kind === 'job' ? Activity
+            : kind === 'update' ? Info
+              : kind === 'cron' ? Clock : AlertTriangle;
   return <Icon className="h-4 w-4" aria-hidden="true" />;
 }
 

@@ -82,4 +82,41 @@ describe('Dashboard attention queue', () => {
     assert.equal(dashboardAttention({ cert_alerts: [cert] }, 'zh')[0].href, '/nomad');
     assert.equal(dashboardClusterPath(cluster(), true), '/nomad?id=cluster%20%2F%20one&tab=ops');
   });
+
+  it('surfaces unhealthy Nomad job alerts with deep links into Job Center runtime view', () => {
+    const items = dashboardAttention({
+      job_alerts: [
+        {
+          cluster_id: 'c1',
+          cluster_name: 'prod-nomad',
+          namespace: 'default',
+          job_id: 'gateway',
+          job_type: 'service',
+          status: 'running',
+          severity: 'critical',
+          summary: '服务 gateway 健康检查失败',
+          reasons: ['服务 gateway 健康检查 http 失败'],
+        },
+        {
+          cluster_id: 'c1',
+          cluster_name: 'prod-nomad',
+          namespace: 'ops',
+          job_id: 'nightly/sync',
+          job_type: 'periodic',
+          status: 'dead',
+          severity: 'warning',
+          summary: '最近一次周期实例失败',
+          reasons: ['最近一次周期实例失败'],
+        },
+      ],
+    }, 'zh');
+    assert.equal(items.length, 2);
+    assert.equal(items[0].kind, 'job');
+    assert.equal(items[0].severity, 'critical');
+    assert.equal(items[0].title, 'prod-nomad · Job gateway 异常');
+    assert.equal(items[0].href, '/jobs?cluster_id=c1&namespace=default&job=gateway&tab=runtime');
+    assert.equal(items[1].severity, 'warning');
+    assert.equal(items[1].title, 'prod-nomad · Job ops/nightly/sync 异常');
+    assert.equal(items[1].href, '/jobs?cluster_id=c1&namespace=ops&job=nightly%2Fsync&tab=runtime');
+  });
 });

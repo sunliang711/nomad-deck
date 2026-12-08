@@ -64,6 +64,9 @@ type Scheduler struct {
 	wg       sync.WaitGroup
 	started  bool
 	stopping bool
+
+	jobAlertsMu sync.RWMutex
+	jobAlerts   []JobAlert
 }
 
 type queuedRun struct {
@@ -151,6 +154,7 @@ var builtinStaggerOffsets = map[string]time.Duration{
 	"host_firewall_sync":      5 * time.Second,
 	"vault_auto_unseal_watch": 10 * time.Second,
 	"cluster_health_check":    25 * time.Second,
+	"job_health_check":        40 * time.Second,
 }
 
 // staggerOffset returns the sub-minute execution offset for a built-in job.
@@ -655,9 +659,51 @@ func (s *Scheduler) recordExecutionAudit(ctx context.Context, j *db.CronJob, rec
 
 var highFreqRoutineJobs = map[string]bool{
 	"cluster_health_check":    true,
+	"job_health_check":        true,
 	"host_firewall_sync":      true,
 	"vault_auto_unseal_watch": true,
 	"system_proxy_check":      true,
+}
+
+// JobAlerts returns a copy of the latest unhealthy Nomad jobs found by
+// job_health_check for dashboard display.
+func (s *Scheduler) JobAlerts() []JobAlert {
+	if s == nil {
+		return []JobAlert{}
+	}
+	s.jobAlertsMu.RLock()
+	defer s.jobAlertsMu.RUnlock()
+	out := make([]JobAlert, len(s.jobAlerts))
+	for i, a := range s.jobAlerts {
+		cp := a
+		cp.Reasons = append([]string(nil), a.Reasons...)
+		out[i] = cp
+	}
+	return out
+}
+
+// replaceJobAlerts updates the latest job health snapshot while preserving
+// existing alerts for clusters that were temporarily unreachable during this run.
+func (s *Scheduler) replaceJobAlerts(skippedClusterIDs map[string]bool, fresh []JobAlert) {
+	if s == nil {
+		return
+	}
+	s.jobAlertsMu.Lock()
+	defer s.jobAlertsMu.Unlock()
+	merged := make([]JobAlert, 0, len(fresh))
+	for _, prev := range s.jobAlerts {
+		if skippedClusterIDs[prev.ClusterID] {
+			cp := prev
+			cp.Reasons = append([]string(nil), prev.Reasons...)
+			merged = append(merged, cp)
+		}
+	}
+	for _, a := range fresh {
+		cp := a
+		cp.Reasons = append([]string(nil), a.Reasons...)
+		merged = append(merged, cp)
+	}
+	s.jobAlerts = merged
 }
 
 func shouldAuditCronRun(triggerType, jobKey, status string) bool {

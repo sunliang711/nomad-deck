@@ -30,6 +30,25 @@ type healthMail struct {
 	Recovery bool
 }
 
+// healthMailCopy customizes the subject prefix and all-clear copy of a
+// healthTracker so cluster health and job health checks share the same
+// alert/reminder/recovery state machine.
+type healthMailCopy struct {
+	Prefix   string // e.g. "集群健康巡检"
+	AllClear string // e.g. "当前所有主机与集群均正常。"
+}
+
+var (
+	clusterHealthMailCopy = healthMailCopy{
+		Prefix:   "集群健康巡检",
+		AllClear: "当前所有主机与集群均正常。",
+	}
+	jobHealthMailCopy = healthMailCopy{
+		Prefix:   "Job 中心健康巡检",
+		AllClear: "当前巡检范围内所有 Job 均正常。",
+	}
+)
+
 // healthTracker remembers failing items between health check runs so that
 // each item alerts once when it appears, ongoing items are reminded at most
 // once per cooldown, and recovered items are reported.
@@ -44,6 +63,17 @@ type healthTracker struct {
 // (nil for none). An item that comes back within cooldown of its recovery
 // does not alert again on its own; it shows up in the next reminder.
 func (t *healthTracker) observe(now time.Time, current []healthProblem, cooldown time.Duration, loc *time.Location) *healthMail {
+	return t.observeWithOptions(now, current, cooldown, loc, clusterHealthMailCopy, nil)
+}
+
+// observeWithOptions records the problems of one run using custom mail copy.
+// When skipKey returns true for an already-active key (for example a job
+// belonging to a currently unreachable cluster), that key is kept in active
+// state without emitting a false recovery or redundant reminder.
+func (t *healthTracker) observeWithOptions(now time.Time, current []healthProblem, cooldown time.Duration, loc *time.Location, copyCfg healthMailCopy, skipKey func(string) bool) *healthMail {
+	if copyCfg.Prefix == "" {
+		copyCfg = clusterHealthMailCopy
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.active == nil {
@@ -75,6 +105,9 @@ func (t *healthTracker) observe(now time.Time, current []healthProblem, cooldown
 		if seen[k] {
 			continue
 		}
+		if skipKey != nil && skipKey(k) {
+			continue
+		}
 		delete(t.active, k)
 		t.recovered[k] = now
 		if tp.notified {
@@ -86,7 +119,12 @@ func (t *healthTracker) observe(now time.Time, current []healthProblem, cooldown
 		freshSet[tp.Key] = true
 	}
 	var ongoing []*trackedProblem
-	for _, tp := range t.active {
+	visibleActive := 0
+	for k, tp := range t.active {
+		if skipKey != nil && skipKey(k) {
+			continue
+		}
+		visibleActive++
 		if !freshSet[tp.Key] {
 			ongoing = append(ongoing, tp)
 		}
@@ -95,20 +133,20 @@ func (t *healthTracker) observe(now time.Time, current []healthProblem, cooldown
 	sortTracked(back)
 	sortTracked(ongoing)
 
-	remind := len(fresh) == 0 && len(back) == 0 && len(t.active) > 0 && now.Sub(t.lastMail) >= cooldown
+	remind := len(fresh) == 0 && len(back) == 0 && visibleActive > 0 && now.Sub(t.lastMail) >= cooldown
 	if len(fresh) == 0 && len(back) == 0 && !remind {
 		return nil
 	}
 	m := &healthMail{}
 	switch {
 	case len(fresh) > 0:
-		m.Subject = fmt.Sprintf("集群健康巡检异常：新增 %d 项（当前共 %d 项异常）", len(fresh), len(t.active))
+		m.Subject = fmt.Sprintf("%s异常：新增 %d 项（当前共 %d 项异常）", copyCfg.Prefix, len(fresh), visibleActive)
 	case remind:
-		m.Subject = fmt.Sprintf("集群健康巡检提醒：仍有 %d 项异常", len(t.active))
-	case len(t.active) > 0:
-		m.Subject = fmt.Sprintf("集群健康巡检：%d 项已恢复，仍有 %d 项异常", len(back), len(t.active))
+		m.Subject = fmt.Sprintf("%s提醒：仍有 %d 项异常", copyCfg.Prefix, visibleActive)
+	case visibleActive > 0:
+		m.Subject = fmt.Sprintf("%s：%d 项已恢复，仍有 %d 项异常", copyCfg.Prefix, len(back), visibleActive)
 	default:
-		m.Subject = fmt.Sprintf("集群健康巡检已恢复：%d 项恢复正常", len(back))
+		m.Subject = fmt.Sprintf("%s已恢复：%d 项恢复正常", copyCfg.Prefix, len(back))
 		m.Recovery = true
 	}
 	var b strings.Builder
@@ -138,17 +176,30 @@ func (t *healthTracker) observe(now time.Time, current []healthProblem, cooldown
 		}
 		b.WriteString("\n")
 	}
-	if len(t.active) == 0 {
-		b.WriteString("当前所有主机与集群均正常。\n\n")
+	if visibleActive == 0 {
+		b.WriteString(copyCfg.AllClear + "\n\n")
 	}
 	fmt.Fprintf(&b, "巡检时间：%s\n", now.In(loc).Format("2006-01-02 15:04:05 MST"))
 	fmt.Fprintf(&b, "同一项异常持续期间最多每%s提醒一次，恢复时另行通知。\n", spaced(humanDuration(cooldown)))
 	m.Body = b.String()
 	t.lastMail = now
-	for _, tp := range t.active {
+	for k, tp := range t.active {
+		if skipKey != nil && skipKey(k) {
+			continue
+		}
 		tp.notified = true
 	}
 	return m
+}
+
+// sinceOf returns when key was first observed failing (zero if not active).
+func (t *healthTracker) sinceOf(key string) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if tp, ok := t.active[key]; ok {
+		return tp.since
+	}
+	return time.Time{}
 }
 
 func sortTracked(xs []*trackedProblem) {

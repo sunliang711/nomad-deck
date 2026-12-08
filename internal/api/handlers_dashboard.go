@@ -143,6 +143,15 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	jobAlerts := []cron.JobAlert{}
+	if a.Cron != nil {
+		for _, ja := range a.Cron.JobAlerts() {
+			if cl := clusterByID[ja.ClusterID]; cl != nil && !cl.MaintenanceMode {
+				jobAlerts = append(jobAlerts, ja)
+			}
+		}
+	}
+
 	var backupAlerts *backup.AlertSummary
 	if a.Backup != nil {
 		backupAlerts, err = a.Backup.AlertSummary(ctx)
@@ -232,6 +241,7 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		},
 		"vault_alerts":            vaultAlerts,
 		"cert_alerts":             certAlerts,
+		"job_alerts":              jobAlerts,
 		"backup_alerts":           backupAlerts,
 		"pending_reconcile_tasks": reconcileViews,
 		"recent_operations":       recentOpViews,

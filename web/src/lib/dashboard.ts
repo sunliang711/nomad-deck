@@ -22,6 +22,19 @@ export interface DashboardTask {
   error_message?: string;
 }
 
+export interface DashboardJobAlert {
+  cluster_id: string;
+  cluster_name: string;
+  namespace: string;
+  job_id: string;
+  job_type: string;
+  status: string;
+  severity: 'critical' | 'warning' | string;
+  summary: string;
+  reasons?: string[];
+  since?: string;
+}
+
 export interface DashboardSummary {
   control_plane?: {
     version?: string;
@@ -40,6 +53,7 @@ export interface DashboardSummary {
   clusters?: { total?: number; nomad?: number; vault?: number; items?: DashboardCluster[] | null };
   vault_alerts?: Array<{ cluster_id: string; cluster_name: string; kind: string; message: string }> | null;
   cert_alerts?: Array<{ cluster_id: string; cluster_name: string; kind: string; node?: string; expires_at?: string; days_left: number }> | null;
+  job_alerts?: DashboardJobAlert[] | null;
   backup_alerts?: {
     enabled: boolean;
     total_targets: number;
@@ -62,7 +76,7 @@ export interface DashboardSummary {
   cron_summary?: { total: number; enabled: number; failed: number };
 }
 
-export type AttentionKind = 'control' | 'backup' | 'vault' | 'host' | 'clock' | 'certificate' | 'reconcile' | 'cron' | 'update' | 'cluster';
+export type AttentionKind = 'control' | 'backup' | 'vault' | 'host' | 'clock' | 'certificate' | 'reconcile' | 'cron' | 'update' | 'cluster' | 'job';
 export interface DashboardAttention {
   id: string;
   kind: AttentionKind;
@@ -134,6 +148,22 @@ export function dashboardAttention(data: DashboardSummary, locale: Locale, now =
       description: tr('集群健康检查未通过，请核对节点与服务状态。', 'Cluster health checks are failing. Review nodes and services.'),
       nextStep: tr('进入集群管理，检查健康状态、节点和最近运维记录。', 'Open cluster management to inspect health, nodes, and recent operations.'),
       actionLabel: tr('进入集群管理', 'Manage cluster'), href: dashboardClusterPath(cluster),
+    });
+  }
+  for (const job of data.job_alerts || []) {
+    const ns = job.namespace || 'default';
+    const jobLabel = ns === 'default' ? job.job_id : `${ns}/${job.job_id}`;
+    const desc = (job.reasons && job.reasons.length > 0 ? job.reasons.join('；') : job.summary) || tr('Job 运行状态异常，请进入 Job 中心排查。', 'Job health check failed. Inspect runtime state in Job Center.');
+    items.push({
+      id: `job:${job.cluster_id}:${ns}:${job.job_id}`,
+      kind: 'job',
+      severity: job.severity === 'critical' ? 'critical' : 'warning',
+      clusterId: job.cluster_id,
+      title: tr(`${job.cluster_name} · Job ${jobLabel} 异常`, `${job.cluster_name} · Job ${jobLabel} unhealthy`),
+      description: desc,
+      nextStep: tr('进入 Job 中心查看副本状态、事件日志与服务健康检查。', 'Open Job Center to inspect allocations, task events, and service health checks.'),
+      actionLabel: tr('查看 Job 运行态', 'Inspect Job Runtime'),
+      href: `/jobs?cluster_id=${encodeURIComponent(job.cluster_id)}&namespace=${encodeURIComponent(ns)}&job=${encodeURIComponent(job.job_id)}&tab=runtime`,
     });
   }
   if ((data.nodes?.offline || 0) > 0) items.push({

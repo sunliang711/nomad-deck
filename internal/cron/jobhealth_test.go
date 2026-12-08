@@ -1,0 +1,511 @@
+package cron
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"nomad-deck/internal/db"
+	"nomad-deck/internal/nomad"
+)
+
+func insertTestNomadCluster(t *testing.T, d *db.DB, id, name, health string, maintenance bool) *db.Cluster {
+	t.Helper()
+	c := &db.Cluster{
+		ID:              id,
+		Name:            name,
+		Type:            "nomad",
+		Mode:            "single",
+		Region:          "global",
+		Datacenter:      "dc1",
+		InitState:       db.InitInitialized,
+		HealthStatus:    health,
+		MaintenanceMode: maintenance,
+		ConfigJSON:      "{}",
+		CreatedAt:       d.Now(),
+		UpdatedAt:       d.Now(),
+	}
+	if err := db.InsertCluster(context.Background(), d.Writer, c); err != nil {
+		t.Fatalf("insert cluster: %v", err)
+	}
+	return c
+}
+
+type fakeNomadCluster struct {
+	mu          sync.Mutex
+	jobs        []nomadJobListItem
+	allocs      []nomadAllocItem
+	deployments []nomadDeploymentItem
+	evals       map[string][]nomadEvalItem
+	checks      map[string]map[string]nomadCheckResult
+	jobDetails  map[string]map[string]any
+}
+
+func (f *fakeNomadCluster) server(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		p := r.URL.Path
+		switch {
+		case p == "/v1/jobs":
+			_ = json.NewEncoder(w).Encode(f.jobs)
+		case p == "/v1/allocations":
+			_ = json.NewEncoder(w).Encode(f.allocs)
+		case p == "/v1/deployments":
+			_ = json.NewEncoder(w).Encode(f.deployments)
+		case strings.HasPrefix(p, "/v1/client/allocation/") && strings.HasSuffix(p, "/checks"):
+			allocID := strings.TrimSuffix(strings.TrimPrefix(p, "/v1/client/allocation/"), "/checks")
+			if chks, ok := f.checks[allocID]; ok {
+				_ = json.NewEncoder(w).Encode(chks)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		case strings.HasPrefix(p, "/v1/job/") && strings.HasSuffix(p, "/evaluations"):
+			jobID := strings.TrimSuffix(strings.TrimPrefix(p, "/v1/job/"), "/evaluations")
+			_ = json.NewEncoder(w).Encode(f.evals[jobID])
+		case strings.HasPrefix(p, "/v1/job/"):
+			jobID := strings.TrimPrefix(p, "/v1/job/")
+			if detail, ok := f.jobDetails[jobID]; ok {
+				_ = json.NewEncoder(w).Encode(detail)
+				return
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestJobHealthCheckComprehensive(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	curNow := now
+
+	s := newScheduler(t, d, engine)
+	s.Now = func() time.Time { return curNow }
+
+	cProd := insertTestNomadCluster(t, d, "c-prod", "prod-nomad", "healthy", false)
+	_ = insertTestNomadCluster(t, d, "c-down", "down-nomad", "unreachable", false)
+
+	oldSubmit := now.Add(-20 * time.Minute).UnixNano()
+	recentSubmit := now.Add(-30 * time.Second).UnixNano()
+	staleBatchTime := now.Add(-48 * time.Hour).UnixNano()
+	recentBatchTime := now.Add(-2 * time.Hour).UnixNano()
+
+	fake := &fakeNomadCluster{
+		jobs: []nomadJobListItem{
+			// 1. Healthy running service
+			{
+				ID: "web-ok", Namespace: "default", Type: "service", Status: "running", SubmitTime: oldSubmit,
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"web": {Running: 1}}},
+			},
+			// 2. Stopped service (should be ignored)
+			{ID: "stopped-svc", Namespace: "default", Type: "service", Status: "dead", Stop: true, SubmitTime: oldSubmit},
+			// 3. Scaled-to-zero service (should be ignored as healthy)
+			{ID: "zero-svc", Namespace: "default", Type: "service", Status: "dead", Stop: false, SubmitTime: oldSubmit},
+			// 4. Newly submitted pending service within grace period (should not alert)
+			{ID: "new-pending", Namespace: "default", Type: "service", Status: "pending", SubmitTime: recentSubmit},
+			// 5. Stuck pending service past grace period (critical + eval explanation)
+			{
+				ID: "stuck-api", Namespace: "default", Type: "service", Status: "pending", SubmitTime: oldSubmit,
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"api": {Queued: 1}}},
+			},
+			// 6. Service failing Nomad native health check
+			{
+				ID: "gw-badcheck", Namespace: "default", Type: "service", Status: "running", SubmitTime: oldSubmit,
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"gw": {Running: 1}}},
+			},
+			// 7. CrashLooping service
+			{
+				ID: "worker-crash", Namespace: "default", Type: "service", Status: "running", SubmitTime: oldSubmit,
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"worker": {Running: 1}}},
+			},
+			// 8. Periodic job whose latest child failed
+			{ID: "nightly-sync", Namespace: "default", Type: "batch", Status: "running", Periodic: true, SubmitTime: oldSubmit},
+			{
+				ID: "nightly-sync/periodic-100", ParentID: "nightly-sync", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: now.Add(-2 * time.Hour).UnixNano(),
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"sync": {Complete: 1}}},
+			},
+			{
+				ID: "nightly-sync/periodic-200", ParentID: "nightly-sync", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: now.Add(-10 * time.Minute).UnixNano(),
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"sync": {Failed: 1}}},
+			},
+			// 9. One-off batch job failed recently (should alert)
+			{ID: "migrate-recent", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: recentBatchTime},
+			// 10. One-off batch job failed 48h ago (outside 24h window -> should NOT alert)
+			{ID: "migrate-old", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: staleBatchTime},
+			// 11. Ignored by namespace
+			{ID: "broken-in-test", Namespace: "test", Type: "service", Status: "pending", SubmitTime: oldSubmit},
+			// 12. Ignored by job prefix
+			{ID: "debug-broken", Namespace: "default", Type: "service", Status: "pending", SubmitTime: oldSubmit},
+		},
+		allocs: []nomadAllocItem{
+			{
+				ID: "alloc-web-ok-1111", Namespace: "default", JobID: "web-ok", TaskGroup: "web", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"web": {State: "running", Restarts: 0}},
+			},
+			{
+				ID: "alloc-gw-bad-2222", Namespace: "default", JobID: "gw-badcheck", TaskGroup: "gw", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"gw": {State: "running", Restarts: 0}},
+			},
+			{
+				ID: "alloc-crash-3333", Namespace: "default", JobID: "worker-crash", TaskGroup: "worker", NodeName: "n2",
+				DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{
+					"worker": {
+						State:       "running",
+						Restarts:    4,
+						LastRestart: now.Add(-3 * time.Minute).Format(time.RFC3339),
+						Events: []nomadTaskEvent{
+							{Type: "Terminated", DisplayMessage: "Exit Code: 137, OOM Killed", ExitCode: 137},
+						},
+					},
+				},
+			},
+			{
+				ID: "alloc-per-fail-4444", Namespace: "default", JobID: "nightly-sync/periodic-200", TaskGroup: "sync", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "failed", CreateTime: now.Add(-10 * time.Minute).UnixNano(), ModifyTime: now.Add(-9 * time.Minute).UnixNano(),
+				TaskStates: map[string]nomadTaskState{
+					"sync": {State: "dead", Failed: true, Events: []nomadTaskEvent{{Type: "Terminated", DisplayMessage: "Exit Code: 1", ExitCode: 1}}},
+				},
+			},
+			{
+				ID: "alloc-batch-new-5555", Namespace: "default", JobID: "migrate-recent", TaskGroup: "run", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "failed", CreateTime: recentBatchTime, ModifyTime: recentBatchTime,
+				TaskStates: map[string]nomadTaskState{
+					"run": {State: "dead", Failed: true, Events: []nomadTaskEvent{{Type: "Driver Failure", DisplayMessage: "failed to pull image"}}},
+				},
+			},
+			{
+				ID: "alloc-batch-old-6666", Namespace: "default", JobID: "migrate-old", TaskGroup: "run", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "failed", CreateTime: staleBatchTime, ModifyTime: staleBatchTime,
+			},
+		},
+		evals: map[string][]nomadEvalItem{
+			"stuck-api": {
+				{
+					ID: "eval-1", Status: "complete", ModifyIndex: 50,
+					FailedTGAllocs: map[string]any{
+						"api": map[string]any{"NodesEvaluated": 0},
+					},
+				},
+			},
+		},
+		checks: map[string]map[string]nomadCheckResult{
+			"alloc-web-ok-1111": {
+				"chk1": {Name: "http-alive", Service: "web", Status: "success", Output: "200 OK"},
+			},
+			"alloc-gw-bad-2222": {
+				"chk2": {Name: "http-health", Service: "gateway", Status: "failure", Output: "connection refused"},
+			},
+		},
+		jobDetails: map[string]map[string]any{
+			"zero-svc": {
+				"TaskGroups": []map[string]any{{"Name": "app", "Count": 0}},
+			},
+		},
+	}
+
+	srv := fake.server(t)
+	p := &Platform{
+		NomadAPI: func(ctx context.Context, clusterID string) (*nomad.Client, error) {
+			if clusterID == cProd.ID {
+				return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
+			}
+			return nil, context.DeadlineExceeded
+		},
+	}
+	s.Install(p)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Configure ignore_namespaces and ignore_job_prefixes via Scheduler.Update.
+	jobRow := jobByKey(t, s, "job_health_check")
+	if jobRow.ScheduleType != "every_10_minutes" || jobRow.CronExpr != "*/10 * * * *" {
+		t.Fatalf("unexpected default schedule: %s %s", jobRow.ScheduleType, jobRow.CronExpr)
+	}
+	if _, err := s.Update(ctx, admin, jobRow.ID, JobInput{
+		Config: json.RawMessage(`{"ignore_namespaces":["test"," test "],"ignore_job_prefixes":["debug-"]}`),
+	}); err != nil {
+		t.Fatalf("update ignore config: %v", err)
+	}
+	jobRow = jobByKey(t, s, "job_health_check")
+
+	run := &Run{Job: jobRow}
+	summary, err := p.jobHealthCheck(s)(ctx, run)
+	if err != nil {
+		t.Fatalf("jobHealthCheck err: %v", err)
+	}
+	if !strings.Contains(summary, "异常 5") || !strings.Contains(summary, "忽略 2") || !strings.Contains(summary, "跳过集群 1") {
+		t.Fatalf("unexpected summary: %s\nlog:\n%s", summary, run.detail())
+	}
+
+	gotAlerts := s.JobAlerts()
+	if len(gotAlerts) != 5 {
+		t.Fatalf("expected 5 alerts, got %d: %+v", len(gotAlerts), gotAlerts)
+	}
+	byID := map[string]JobAlert{}
+	for _, a := range gotAlerts {
+		byID[a.JobID] = a
+	}
+	if a, ok := byID["stuck-api"]; !ok || a.Severity != "critical" || !strings.Contains(strings.Join(a.Reasons, "\n"), "没有匹配的可用节点") {
+		t.Fatalf("stuck-api alert mismatch: %+v", a)
+	}
+	if a, ok := byID["gw-badcheck"]; !ok || a.Severity != "critical" || !strings.Contains(strings.Join(a.Reasons, "\n"), "http-health") || !strings.Contains(strings.Join(a.Reasons, "\n"), "connection refused") {
+		t.Fatalf("gw-badcheck alert mismatch: %+v", a)
+	}
+	if a, ok := byID["worker-crash"]; !ok || !strings.Contains(strings.Join(a.Reasons, "\n"), "频繁重启") || !strings.Contains(strings.Join(a.Reasons, "\n"), "OOM Killed") {
+		t.Fatalf("worker-crash alert mismatch: %+v", a)
+	}
+	if a, ok := byID["nightly-sync"]; !ok || a.JobType != "periodic" || !strings.Contains(strings.Join(a.Reasons, "\n"), "nightly-sync/periodic-200") {
+		t.Fatalf("nightly-sync alert mismatch: %+v", a)
+	}
+	if a, ok := byID["migrate-recent"]; !ok || !strings.Contains(strings.Join(a.Reasons, "\n"), "failed to pull image") {
+		t.Fatalf("migrate-recent alert mismatch: %+v", a)
+	}
+
+	// Next run: prod cluster temporarily becomes unreachable -> existing alerts must be preserved (no false recovery).
+	curNow = now.Add(10 * time.Minute)
+	cProd.HealthStatus = "unreachable"
+	if err := db.SetClusterHealth(ctx, d.Writer, cProd.ID, "unreachable", d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	run2 := &Run{Job: jobRow}
+	if _, err := p.jobHealthCheck(s)(ctx, run2); err != nil {
+		t.Fatalf("unreachable run err: %v", err)
+	}
+	if len(s.JobAlerts()) != 5 {
+		t.Fatalf("unreachable cluster must preserve existing 5 alerts, got %d", len(s.JobAlerts()))
+	}
+
+	// Cluster recovers and all jobs become healthy -> alerts clear cleanly.
+	curNow = now.Add(20 * time.Minute)
+	if err := db.SetClusterHealth(ctx, d.Writer, cProd.ID, "healthy", d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	fake.jobs = []nomadJobListItem{
+		{
+			ID: "web-ok", Namespace: "default", Type: "service", Status: "running", SubmitTime: oldSubmit,
+			JobSummary: &struct {
+				Summary  map[string]nomadTGSummary `json:"Summary"`
+				Children *struct {
+					Pending int `json:"Pending"`
+					Running int `json:"Running"`
+					Dead    int `json:"Dead"`
+				} `json:"Children"`
+			}{Summary: map[string]nomadTGSummary{"web": {Running: 1}}},
+		},
+		{ID: "nightly-sync", Namespace: "default", Type: "batch", Status: "running", Periodic: true, SubmitTime: oldSubmit},
+		{
+			ID: "nightly-sync/periodic-300", ParentID: "nightly-sync", Namespace: "default", Type: "batch", Status: "dead", SubmitTime: curNow.Add(-2 * time.Minute).UnixNano(),
+			JobSummary: &struct {
+				Summary  map[string]nomadTGSummary `json:"Summary"`
+				Children *struct {
+					Pending int `json:"Pending"`
+					Running int `json:"Running"`
+					Dead    int `json:"Dead"`
+				} `json:"Children"`
+			}{Summary: map[string]nomadTGSummary{"sync": {Complete: 1}}},
+		},
+	}
+	fake.allocs = []nomadAllocItem{
+		{
+			ID: "alloc-web-ok-1111", Namespace: "default", JobID: "web-ok", TaskGroup: "web", NodeName: "n1",
+			DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
+			TaskStates: map[string]nomadTaskState{"web": {State: "running", Restarts: 0}},
+		},
+	}
+	fake.mu.Unlock()
+
+	run3 := &Run{Job: jobRow}
+	sum3, err := p.jobHealthCheck(s)(ctx, run3)
+	if err != nil {
+		t.Fatalf("recovery run err: %v", err)
+	}
+	if !strings.Contains(sum3, "异常 0") {
+		t.Fatalf("expected 0 unhealthy, got %s", sum3)
+	}
+	if len(s.JobAlerts()) != 0 {
+		t.Fatalf("expected 0 alerts after recovery, got %+v", s.JobAlerts())
+	}
+}
+
+func TestJobHealthConfigValidation(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	s := newScheduler(t, d, engine)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	j := jobByKey(t, s, "job_health_check")
+
+	if _, err := s.Update(ctx, admin, j.ID, JobInput{
+		Config: json.RawMessage(`{"ignore_namespaces":"not-a-list"}`),
+	}); err == nil {
+		t.Fatal("expected error for non-array ignore_namespaces")
+	}
+	if _, err := s.Update(ctx, admin, j.ID, JobInput{
+		Config: json.RawMessage(`{"ignore_job_prefixes":[123]}`),
+	}); err == nil {
+		t.Fatal("expected error for non-string element in ignore_job_prefixes")
+	}
+	updated, err := s.Update(ctx, admin, j.ID, JobInput{
+		Config: json.RawMessage(`{"ignore_namespaces":["dev"," ","dev","staging"],"ignore_job_prefixes":["tmp-",""]}`),
+	})
+	if err != nil {
+		t.Fatalf("valid config failed: %v", err)
+	}
+	cfg := parseJobHealthConfig(updated)
+	if len(cfg.IgnoreNamespaces) != 2 || cfg.IgnoreNamespaces[0] != "dev" || cfg.IgnoreNamespaces[1] != "staging" {
+		t.Fatalf("unexpected ignore_namespaces: %+v", cfg.IgnoreNamespaces)
+	}
+	if len(cfg.IgnoreJobPrefixes) != 1 || cfg.IgnoreJobPrefixes[0] != "tmp-" {
+		t.Fatalf("unexpected ignore_job_prefixes: %+v", cfg.IgnoreJobPrefixes)
+	}
+}
+
+func TestJobHealthDeploymentAndTrackerCopy(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	curNow := now
+
+	s := newScheduler(t, d, engine)
+	s.Now = func() time.Time { return curNow }
+	c := insertTestNomadCluster(t, d, "c1", "nomad-1", "healthy", false)
+	oldSubmit := now.Add(-30 * time.Minute).UnixNano()
+
+	fake := &fakeNomadCluster{
+		jobs: []nomadJobListItem{
+			// Current version has failed deployment
+			{ID: "dep-fail", Namespace: "default", Type: "service", Status: "running", JobModifyIndex: 100, SubmitTime: oldSubmit},
+			// Stale failed deployment from earlier JobModifyIndex (must NOT alert)
+			{ID: "dep-stale", Namespace: "default", Type: "service", Status: "running", JobModifyIndex: 200, SubmitTime: oldSubmit},
+			// Active rolling update (suppresses transient pending)
+			{ID: "dep-rolling", Namespace: "default", Type: "service", Status: "pending", JobModifyIndex: 300, SubmitTime: oldSubmit},
+			// Task whose restarts jump between runs
+			{ID: "delta-crash", Namespace: "default", Type: "service", Status: "running", JobModifyIndex: 400, SubmitTime: oldSubmit},
+		},
+		allocs: []nomadAllocItem{
+			{
+				ID: "alloc-delta-1", Namespace: "default", JobID: "delta-crash", TaskGroup: "app", NodeName: "n1",
+				DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"app": {State: "running", Restarts: 1}},
+			},
+		},
+		deployments: []nomadDeploymentItem{
+			{ID: "d1", Namespace: "default", JobID: "dep-fail", Status: "failed", StatusDescription: "Failed due to unhealthy allocations", CreateIndex: 101, ModifyIndex: 102},
+			{ID: "d2", Namespace: "default", JobID: "dep-stale", Status: "failed", StatusDescription: "old error", CreateIndex: 150, ModifyIndex: 155},
+			{ID: "d3", Namespace: "default", JobID: "dep-rolling", Status: "running", CreateIndex: 301, ModifyIndex: 302},
+		},
+	}
+	srv := fake.server(t)
+	p := &Platform{
+		NomadAPI: func(ctx context.Context, clusterID string) (*nomad.Client, error) {
+			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
+		},
+	}
+	s.Install(p)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	j := jobByKey(t, s, "job_health_check")
+
+	// Run 1: only dep-fail alerts (dep-stale ignored, dep-rolling suppressed, delta-crash has 1 restart baseline).
+	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+		t.Fatal(err)
+	}
+	alerts := s.JobAlerts()
+	if len(alerts) != 1 || alerts[0].JobID != "dep-fail" {
+		t.Fatalf("run 1 alerts = %+v, want only dep-fail", alerts)
+	}
+
+	// Run 2: delta-crash jumps from 1 -> 3 restarts without LastRestart -> flagged via restart delta.
+	curNow = now.Add(10 * time.Minute)
+	fake.mu.Lock()
+	fake.allocs[0].TaskStates["app"] = nomadTaskState{State: "running", Restarts: 3}
+	fake.mu.Unlock()
+
+	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+		t.Fatal(err)
+	}
+	alerts = s.JobAlerts()
+	if len(alerts) != 2 {
+		t.Fatalf("run 2 alerts = %+v, want dep-fail + delta-crash", alerts)
+	}
+
+	// Verify jobHealthMailCopy formatting directly on tracker.
+	var tr healthTracker
+	loc := time.FixedZone("CST", 8*3600)
+	prob := healthProblem{Key: jobProblemKey(c.ID, "default", "dep-fail"), Title: "集群 nomad-1 · Job dep-fail（running）异常", Lines: []string{"最近一次部署状态为 failed"}}
+	m1 := tr.observeWithOptions(now, []healthProblem{prob}, time.Hour, loc, jobHealthMailCopy, nil)
+	if m1 == nil || !strings.HasPrefix(m1.Subject, "Job 中心健康巡检异常：新增 1 项") {
+		t.Fatalf("unexpected alert mail: %+v", m1)
+	}
+	// Skip key while cluster unreachable -> must not emit recovery.
+	if mSkip := tr.observeWithOptions(now.Add(10*time.Minute), nil, time.Hour, loc, jobHealthMailCopy, func(k string) bool {
+		return strings.HasPrefix(k, "job:"+c.ID+":")
+	}); mSkip != nil {
+		t.Fatalf("skipped cluster key must not trigger mail: %+v", mSkip)
+	}
+	// Recovery once cluster is reachable again.
+	mRec := tr.observeWithOptions(now.Add(20*time.Minute), nil, time.Hour, loc, jobHealthMailCopy, nil)
+	if mRec == nil || !mRec.Recovery || !strings.HasPrefix(mRec.Subject, "Job 中心健康巡检已恢复") || !strings.Contains(mRec.Body, "当前巡检范围内所有 Job 均正常") {
+		t.Fatalf("unexpected recovery mail: %+v", mRec)
+	}
+}

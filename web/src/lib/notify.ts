@@ -6,6 +6,7 @@ export interface NotifyRules {
   backup_raft_snapshot: NotifyMode;
   migration_ops: boolean;
   cron_health_alert: boolean;
+  job_health_alert: boolean;
   cert_expiry_alert: boolean;
   disk_space_alert: boolean;
   cron_firewall_sync: NotifyMode;
@@ -40,6 +41,7 @@ export function defaultNotifyRules(): NotifyRules {
     backup_raft_snapshot: 'failure',
     migration_ops: true,
     cron_health_alert: true,
+    job_health_alert: true,
     cert_expiry_alert: true,
     disk_space_alert: true,
     cron_firewall_sync: 'failure',
@@ -238,6 +240,14 @@ export const SMTP_RULE_GROUPS: RuleGroupMeta[] = [
         labelEn: 'Cluster Health & Cron Failures',
         descZh: '定时巡检发现主机离线、集群非健康，或任意定时任务执行失败/超时时告警（内置冷却防刷屏）',
         descEn: 'Alert when nodes go offline, clusters become unhealthy, or cron jobs fail/time out',
+      },
+      {
+        key: 'job_health_alert',
+        kind: 'bool',
+        labelZh: 'Job 中心健康巡检告警',
+        labelEn: 'Job Center Health Alerts',
+        descZh: '定时巡检发现 Nomad Job 调度受阻、副本异常、频繁重启、服务健康检查失败或周期/批处理任务失败时发送告警与恢复通知',
+        descEn: 'Alert and notify recovery when Nomad jobs fail scheduling, crash-loop, fail health checks, or periodic/batch runs fail',
       },
       {
         key: 'cert_expiry_alert',

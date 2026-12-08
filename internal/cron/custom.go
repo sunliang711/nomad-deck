@@ -357,6 +357,21 @@ func (in *JobInput) apply(s *Scheduler, ctx context.Context, j *db.CronJob) erro
 				delete(cfg, "retention")
 			}
 		}
+		for _, listKey := range []string{"ignore_namespaces", "ignore_job_prefixes"} {
+			rawVal, ok := cfg[listKey]
+			if !ok {
+				continue
+			}
+			vals, err := parseConfigStringList(rawVal, listKey)
+			if err != nil {
+				return err
+			}
+			if len(vals) == 0 {
+				delete(cfg, listKey)
+			} else {
+				cfg[listKey] = vals
+			}
+		}
 		b, _ := json.Marshal(cfg)
 		j.ConfigJSON = string(b)
 	}
@@ -520,4 +535,35 @@ func (s *Scheduler) RunsPage(ctx context.Context, id string, failedOnly bool, pa
 		return nil, 0, notFound()
 	}
 	return db.ListCronRunsPage(ctx, s.DB.Reader, id, failedOnly, page, pageSize)
+}
+
+func parseConfigStringList(raw any, field string) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, badRequest("任务参数 %s 需为字符串列表", field)
+	}
+	if len(arr) > 100 {
+		return nil, badRequest("任务参数 %s 最多允许 100 项", field)
+	}
+	seen := make(map[string]bool, len(arr))
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		s, ok := item.(string)
+		if !ok {
+			return nil, badRequest("任务参数 %s 中的每一项都需为字符串", field)
+		}
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		if len([]rune(s)) > 128 {
+			return nil, badRequest("任务参数 %s 单项长度不能超过 128 个字符", field)
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out, nil
 }

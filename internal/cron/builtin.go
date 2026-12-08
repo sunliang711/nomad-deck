@@ -20,6 +20,7 @@ import (
 	"nomad-deck/internal/jobs"
 	"nomad-deck/internal/migration"
 	"nomad-deck/internal/netx"
+	"nomad-deck/internal/nomad"
 	"nomad-deck/internal/notify"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/release"
@@ -55,6 +56,7 @@ type BuiltinDef struct {
 // Builtins lists the built-in jobs with their default schedules.
 var Builtins = []BuiltinDef{
 	{"cluster_health_check", "主机与集群健康巡检", "定时探测纳管主机在线状态、时钟偏差以及 Nomad / Vault 集群健康情况。", "cron", "*/5 * * * *", 300},
+	{"job_health_check", "Job 中心健康巡检", "定时巡检各 Nomad 集群内运行中的 Job 副本、服务健康检查、频繁重启以及周期/批处理任务失败情况。", "every_10_minutes", "*/10 * * * *", 300},
 	{"host_firewall_sync", "主机防火墙域名同步", "定期解析已启用防火墙主机的白名单域名，检测 IP 变动或远端规则缺失时通过 SSH 自动更新。", "cron", "*/5 * * * *", 300},
 	{"cert_expiry_check", "证书临期检查", "巡检集群 mTLS CA 与节点证书剩余有效期，触发仪表盘预警。", "cron", "0 8 * * *", 300},
 	{"vault_token_renew", "Vault 运维 Token 续租", "自动续租 Vault 运维 Token，防止托管运维权限过期。", "cron", "0 */6 * * *", 300},
@@ -99,6 +101,8 @@ func (s *Scheduler) seed(ctx context.Context) error {
 type Platform struct {
 	Hosts        *hosts.Service
 	Drivers      map[string]cluster.Driver
+	Nomad        *nomad.Service
+	NomadAPI     func(ctx context.Context, clusterID string) (*nomad.Client, error)
 	Vault        *vault.Service
 	Integrations *integration.Service
 	Jobs         *jobs.Service
@@ -121,6 +125,10 @@ type Platform struct {
 	// healthAlerts tracks failing hosts and clusters between health check
 	// runs (alert once, remind hourly, report recovery).
 	healthAlerts healthTracker
+	// jobAlerts tracks failing Nomad jobs between job health check runs.
+	jobAlerts     healthTracker
+	jobRestartsMu sync.Mutex
+	jobRestarts   map[string]uint64
 	// FirewallSync resolves domain rules and syncs all enabled host firewalls.
 	FirewallSync func(ctx context.Context, logf func(string, ...any)) (updated, unchanged, failed int, err error)
 }
@@ -128,6 +136,7 @@ type Platform struct {
 // Install registers the built-in handlers and custom job types.
 func (s *Scheduler) Install(p *Platform) {
 	s.Register("cluster_health_check", p.healthCheck(s))
+	s.Register("job_health_check", p.jobHealthCheck(s))
 	s.Register("host_firewall_sync", func(ctx context.Context, r *Run) (string, error) {
 		if p.FirewallSync == nil {
 			return "", Skip("主机防火墙模块未启用")

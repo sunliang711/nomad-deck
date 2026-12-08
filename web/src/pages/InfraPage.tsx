@@ -1573,16 +1573,16 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
               {keys.map((k) => (
                 <div
                   key={k.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 p-3 text-xs dark:border-slate-800"
+                  className="flex flex-col gap-3 rounded-md border border-slate-200 p-3 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:border-slate-800"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
-                      <span className="font-semibold text-sm">{k.name}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <KeyRound className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                      <span className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{k.name}</span>
                       <Badge>{k.algorithm}</Badge>
                       {k.is_default && <Badge tone="green">{tr('默认', 'Default')}</Badge>}
                     </div>
-                    <div className="font-mono text-slate-500">
+                    <div className="font-mono text-slate-500 [overflow-wrap:anywhere]">
                       {tr('指纹：', 'Fingerprint: ')}{k.fingerprint} · {tr('创建于 ', 'Created ')}{fmtTime(k.created_at, locale)}
                     </div>
                     <div className="truncate font-mono text-[11px] text-slate-500">{k.public_key}</div>

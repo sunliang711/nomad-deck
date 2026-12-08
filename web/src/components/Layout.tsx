@@ -398,7 +398,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          <div className="grid grid-cols-5 items-center gap-2 max-[480px]:[&>button]:w-full max-[480px]:[&>button]:justify-center min-[480px]:flex min-[480px]:gap-2.5">
+          <div className="grid grid-cols-5 items-center gap-2 max-[480px]:[&>button]:w-full max-[480px]:[&>button]:justify-center max-[480px]:[&>button]:gap-1 max-[480px]:[&>button]:px-1 max-[480px]:[&>button]:whitespace-nowrap min-[480px]:flex min-[480px]:gap-2.5">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}

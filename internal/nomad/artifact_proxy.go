@@ -80,7 +80,18 @@ func (s *Service) effectiveArtifactProxy(ctx context.Context, cl *nomadCluster, 
 }
 
 func (s *Service) artifactNoProxyList(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, extra []string) []string {
-	set := map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
+	// Include loopback and RFC1918 private CIDRs so Nomad's built-in HTTP
+	// service health checks against local/host NIC IPs never detour through an
+	// outbound artifact proxy (especially on cloud hosts whose NodeHost is a
+	// public domain or EIP while allocations bind to a private VPC address).
+	set := map[string]bool{
+		"localhost":      true,
+		"127.0.0.1":      true,
+		"::1":            true,
+		"10.0.0.0/8":     true,
+		"172.16.0.0/12":  true,
+		"192.168.0.0/16": true,
+	}
 	for _, m := range members {
 		if m.AdvertiseAddr != "" {
 			set[m.AdvertiseAddr] = true

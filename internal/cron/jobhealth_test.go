@@ -647,3 +647,95 @@ func TestJobHealthReviewRegressions(t *testing.T) {
 		t.Fatalf("disabling job_health_check must reset tracker, still active since %v", since)
 	}
 }
+
+func TestJobHealthStalePendingAllocDetails(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	now := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+
+	s := newScheduler(t, d, engine)
+	s.Now = func() time.Time { return now }
+	_ = insertTestNomadCluster(t, d, "c-pend", "n1", "healthy", false)
+	oldSubmit := now.Add(-30 * time.Minute).UnixNano()
+
+	fake := &fakeNomadCluster{
+		jobs: []nomadJobListItem{
+			// JobSummary claims Starting=1, but no active pending alloc exists (e.g. stopped/rescheduled) -> must NOT alert.
+			{
+				ID: "phantom-starting", Namespace: "default", Type: "service", Status: "running", SubmitTime: oldSubmit,
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"app": {Running: 1, Starting: 1}}},
+			},
+			// Real stuck pending alloc -> must report alloc ID, node, duration, and latest task event.
+			{
+				ID: "real-starting", Namespace: "default", Type: "service", Status: "running", SubmitTime: oldSubmit,
+				JobSummary: &struct {
+					Summary  map[string]nomadTGSummary `json:"Summary"`
+					Children *struct {
+						Pending int `json:"Pending"`
+						Running int `json:"Running"`
+						Dead    int `json:"Dead"`
+					} `json:"Children"`
+				}{Summary: map[string]nomadTGSummary{"app": {Running: 1, Starting: 1}}},
+			},
+		},
+		allocs: []nomadAllocItem{
+			{
+				ID: "alloc-phantom-run", Namespace: "default", JobID: "phantom-starting", TaskGroup: "app", NodeName: "node1",
+				DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"app": {State: "running"}},
+			},
+			{
+				ID: "alloc-phantom-old-pending", Namespace: "default", JobID: "phantom-starting", TaskGroup: "app", NodeName: "node1",
+				DesiredStatus: "stop", ClientStatus: "pending", CreateTime: oldSubmit,
+			},
+			{
+				ID: "alloc-real-run", Namespace: "default", JobID: "real-starting", TaskGroup: "app", NodeName: "node1",
+				DesiredStatus: "run", ClientStatus: "running", CreateTime: oldSubmit,
+				TaskStates: map[string]nomadTaskState{"app": {State: "running"}},
+			},
+			{
+				ID: "alloc-real-stuck-9999", Namespace: "default", JobID: "real-starting", TaskGroup: "app", NodeName: "node2",
+				DesiredStatus: "run", ClientStatus: "pending", CreateTime: now.Add(-12 * time.Minute).UnixNano(),
+				TaskStates: map[string]nomadTaskState{
+					"qb": {
+						State: "pending",
+						Events: []nomadTaskEvent{
+							{Type: "Task Setup", DisplayMessage: "Downloading image linuxserver/qbittorrent:latest"},
+						},
+					},
+				},
+			},
+		},
+	}
+	srv := fake.server(t)
+	p := &Platform{
+		NomadAPI: func(ctx context.Context, clusterID string) (*nomad.Client, error) {
+			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
+		},
+	}
+	s.Install(p)
+	if err := s.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	j := jobByKey(t, s, "job_health_check")
+	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+		t.Fatal(err)
+	}
+	alerts := s.JobAlerts()
+	if len(alerts) != 1 || alerts[0].JobID != "real-starting" {
+		t.Fatalf("expected only real-starting alert, got %+v", alerts)
+	}
+	joined := strings.Join(alerts[0].Reasons, "\n")
+	for _, want := range []string{"alloc-re", "节点 node2", "已持续 12 分钟", "任务 qb", "Downloading image"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected reason to contain %q, got:\n%s", want, joined)
+		}
+	}
+}

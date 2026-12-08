@@ -616,6 +616,7 @@ func evaluateLongRunningJob(
 
 	// 2. Pending / queued / stuck starting beyond grace period.
 	needsEvalExplain := false
+	stalePending := stalePendingAllocs(allocs, now)
 	if !rolling && !withinGrace {
 		if j.Status == "pending" {
 			needsEvalExplain = true
@@ -623,15 +624,18 @@ func evaluateLongRunningJob(
 				critical = true
 			}
 			reasons = append(reasons, fmt.Sprintf("Job 处于 pending 状态（排队 %d / 启动中 %d / 运行中 %d）", queued, starting, running))
+			reasons = append(reasons, stalePendingReasons(stalePending, now)...)
 		} else if queued > 0 {
 			needsEvalExplain = true
 			if running == 0 {
 				critical = true
 			}
 			reasons = append(reasons, fmt.Sprintf("存在 %d 个排队中的副本未能调度（当前运行 %d）", queued, running))
-		} else if starting > 0 && hasStalePendingAlloc(allocs, now) {
-			needsEvalExplain = true
-			reasons = append(reasons, fmt.Sprintf("存在 %d 个副本长时间处于启动中状态", starting))
+		} else if len(stalePending) > 0 {
+			if running == 0 {
+				critical = true
+			}
+			reasons = append(reasons, stalePendingReasons(stalePending, now)...)
 		}
 	}
 	if needsEvalExplain {
@@ -1089,18 +1093,74 @@ func restartKey(clusterID, allocID, taskName string) string {
 	return clusterID + ":" + allocID + ":" + taskName
 }
 
-func hasStalePendingAlloc(allocs []nomadAllocItem, now time.Time) bool {
-	hasPending := false
+func stalePendingAllocs(allocs []nomadAllocItem, now time.Time) []nomadAllocItem {
+	var stale []nomadAllocItem
 	for _, a := range allocs {
-		if a.DesiredStatus == "run" && a.ClientStatus == "pending" {
-			hasPending = true
-			at := unixNS(a.CreateTime)
-			if at.IsZero() || now.Sub(at) >= jobHealthGracePeriod {
-				return true
+		if a.DesiredStatus != "run" || a.NextAllocation != "" || a.ClientStatus != "pending" {
+			continue
+		}
+		at := unixNS(a.CreateTime)
+		if at.IsZero() || now.Sub(at) >= jobHealthGracePeriod {
+			stale = append(stale, a)
+		}
+	}
+	sort.Slice(stale, func(i, j int) bool { return stale[i].ID < stale[j].ID })
+	return stale
+}
+
+func stalePendingReasons(stale []nomadAllocItem, now time.Time) []string {
+	if len(stale) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(stale))
+	for _, a := range stale {
+		base := fmt.Sprintf("副本 %s%s 长时间处于启动中状态", shortAllocID(a.ID), nodeLabel(a.NodeName))
+		if at := unixNS(a.CreateTime); !at.IsZero() && now.After(at) {
+			base += fmt.Sprintf("（已持续%s）", spaced(humanDuration(now.Sub(at))))
+		}
+		if detail := allocPendingDetail(a); detail != "" {
+			base += "：" + detail
+		}
+		out = append(out, base)
+	}
+	return out
+}
+
+func allocPendingDetail(a nomadAllocItem) string {
+	names := make([]string, 0, len(a.TaskStates))
+	for name := range a.TaskStates {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		ts := a.TaskStates[name]
+		if ts.State != "running" {
+			if msg := latestTaskEventMessage(ts); msg != "" {
+				return fmt.Sprintf("任务 %s：%s", name, msg)
 			}
 		}
 	}
-	return !hasPending
+	for _, name := range names {
+		if msg := latestTaskEventMessage(a.TaskStates[name]); msg != "" {
+			return fmt.Sprintf("任务 %s：%s", name, msg)
+		}
+	}
+	return trimSingleLine(a.ClientDescription, 180)
+}
+
+func latestTaskEventMessage(ts nomadTaskState) string {
+	if msg := latestTaskFailureMessage(ts); msg != "" {
+		return msg
+	}
+	for i := len(ts.Events) - 1; i >= 0; i-- {
+		ev := ts.Events[i]
+		for _, cand := range []string{ev.DisplayMessage, ev.Message, ev.DriverMessage, ev.Type} {
+			if s := strings.TrimSpace(cand); s != "" {
+				return trimSingleLine(s, 180)
+			}
+		}
+	}
+	return ""
 }
 
 func hasHealthyReplacement(dep *nomadDeploymentItem) bool {

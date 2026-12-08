@@ -142,7 +142,7 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 	if err != nil || proxyURL != "http://user:s3cr3t@10.2.1.115:9605" {
 		t.Fatalf("expected system proxy url, got %q err=%v", proxyURL, err)
 	}
-	for _, want := range []string{"127.0.0.1", "localhost", "::1", "10.2.208.39", "10.2.208.40", "10.99.0.0/16"} {
+	for _, want := range []string{"127.0.0.1", "localhost", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "10.2.208.39", "10.2.208.40", "10.99.0.0/16"} {
 		if !slices.Contains(noProxy, want) {
 			t.Fatalf("noProxy missing %q: %v", want, noProxy)
 		}

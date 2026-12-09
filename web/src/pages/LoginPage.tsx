@@ -227,7 +227,7 @@ export function LoginPage() {
               <p className="mt-2 leading-5 text-slate-500 dark:text-slate-400">
                 {tr('可在控制面宿主机执行本机运维命令重置密码：', 'Run this CLI command on the control plane host to reset the password:')}
                 <code className="block mt-1.5 rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 font-mono text-[11px] text-slate-700 dark:text-slate-200">
-                  nomad-deck reset-password --username admin
+                  nomad-deck admin reset-password --username admin
                 </code>
               </p>
             </details>

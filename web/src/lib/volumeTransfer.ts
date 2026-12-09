@@ -34,22 +34,6 @@ export function validateVolumeExportPassphrase(passphrase: string, confirmPassph
   return '';
 }
 
-export function buildDockerVolumeExportTicketPath(nodeId: string, volumeName: string): string {
-  return `/api/v1/nodes/${encodeURIComponent(nodeId)}/docker/volumes/${encodeURIComponent(volumeName)}/export-ticket`;
-}
-
-export function buildDockerVolumeExportDownloadPath(nodeId: string, volumeName: string): string {
-  return `/api/v1/nodes/${encodeURIComponent(nodeId)}/docker/volumes/${encodeURIComponent(volumeName)}/export`;
-}
-
-export function buildHostVolumeExportTicketPath(clusterId: string, nodeId: string, volumeName: string): string {
-  return `/api/v1/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}/host-volumes/${encodeURIComponent(volumeName)}/export-ticket`;
-}
-
-export function buildHostVolumeExportDownloadPath(clusterId: string, nodeId: string, volumeName: string): string {
-  return `/api/v1/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}/host-volumes/${encodeURIComponent(volumeName)}/export`;
-}
-
 export function parseVolumeErrorPayload(status: number, rawText: string): VolumeTransferError {
   try {
     const j = JSON.parse(rawText);

@@ -26,7 +26,7 @@ import { isTaskActiveStatus } from '../lib/actionLabels';
 import {
   buildDockerVolumeExportDownloadPath,
   buildDockerVolumeExportTicketPath,
-} from '../lib/volumeTransfer';
+} from '../api/volumes.ts';
 import {
   formatDockerBytes,
   formatDockerPortMapping,

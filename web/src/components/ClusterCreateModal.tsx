@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check, Info, Server } from 'lucide-react';
-import { apiGet, apiPost } from '../lib/api';
+import { createCluster } from '../api/clusters.ts';
+import { listCNIVersions } from '../api/releases.ts';
 import {
   buildClientSettingsPayload,
   buildTelemetryPayload,
@@ -88,9 +89,9 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
     setSerfPort('4648');
     setErr('');
     if (isNomad) {
-      void apiGet('/api/v1/releases/cni')
+      void listCNIVersions()
         .then((r) => {
-          const vers = (r.versions || []) as string[];
+          const vers = r.versions || [];
           setCniVersions(vers);
           if (vers.length > 0) setCniVersion(vers[0]);
         })
@@ -135,7 +136,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
           ? { node_id: m.node_id, role: m.role, advertise_addr: addr, cluster_addr: clusterAddr }
           : { node_id: m.node_id, advertise_addr: addr, cluster_addr: clusterAddr };
       });
-      const res = await apiPost('/api/v1/clusters', {
+      const res = await createCluster({
         type: product, name: name.trim(), mode, public_api_url: publicURL.trim(),
         ...nomadPayload,
         nodes: normalizedMembers,

@@ -1,7 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, Circle, Copy, Database, Download, KeyRound, Loader2, Network, Pencil, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from 'lucide-react';
-import { apiGet, apiPut, fmtTime } from '../lib/api';
+import { renameCluster } from '../api/clusters.ts';
+import { listProductVersions } from '../api/releases.ts';
+import { fmtTime } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
@@ -174,7 +176,7 @@ export function ClusterOpsSection({
     setRenameBusy(true);
     setRenameErr('');
     try {
-      await apiPut(`/api/v1/clusters/${cluster.id}/name`, { name: trimmed });
+      await renameCluster(cluster.id, trimmed);
       setRenameOpen(false);
       toast.success(tr(`集群已重命名为「${trimmed}」`, `Cluster renamed to "${trimmed}"`));
       await onRenamed?.(trimmed);
@@ -188,7 +190,7 @@ export function ClusterOpsSection({
   const fetchVersions = async () => {
     setLoadingVersions(true);
     try {
-      const res = await apiGet(`/api/v1/releases/${product}`);
+      const res = await listProductVersions(product);
       setAvailableVersions((res.versions || []).slice(0, 25));
     } catch (ex: any) {
       onError(ex?.message || tr(`获取 ${product} 版本列表失败`, `Failed to fetch ${product} versions`));

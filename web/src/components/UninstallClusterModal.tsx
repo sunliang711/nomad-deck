@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { apiPost } from '../lib/api';
+import { uninstallCluster } from '../api/clusters.ts';
 import { useI18n } from '../lib/i18n';
 import { Button, ErrorAlert, Input, Modal, SecretInput } from './UI';
 
@@ -45,7 +45,7 @@ export function UninstallClusterModal({
     setBusy(true);
     setErr('');
     try {
-      const res = await apiPost(`/api/v1/clusters/${cluster.id}/uninstall`, {
+      const res = await uninstallCluster(cluster.id, {
         confirm_name: confirmName.trim(),
         current_password: password,
         force,

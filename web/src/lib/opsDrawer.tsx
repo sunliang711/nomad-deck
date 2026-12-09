@@ -11,6 +11,7 @@ import { Button, EmptyState, StatusBadge } from '../components/UI';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useToast } from '../components/Toast';
 import { formatOperationLogs, type OperationLogChunk } from './operationLogs';
+import { nodeLogStreamURL } from '../api/clusters.ts';
 import { cancelOperation, getOperation, listOperations, streamOperation, type Operation } from '../api/operations.ts';
 
 export type OperationSummary = Operation;
@@ -308,7 +309,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
       };
     } else {
       stop = openSSE(
-        `/api/v1/clusters/${target.clusterId}/nodes/${target.nodeId}/logs/stream?lines=200&follow=true`,
+        nodeLogStreamURL(target.clusterId, target.nodeId, { lines: 200, follow: true }),
         {
           onEvent: (ev, data) => {
             if (ev === 'log' && data?.data) {

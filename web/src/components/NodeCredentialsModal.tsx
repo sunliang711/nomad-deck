@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { apiPost } from '../lib/api';
+import { exportNodeCredentials } from '../api/clusters.ts';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { Button, ErrorAlert, Modal, SecretInput } from './UI';
@@ -34,7 +34,7 @@ export function NodeCredentialsModal({ cluster, product, onClose }: {
     submitting.current = true;
     setBusy(true);
     try {
-      const result = await apiPost(`/api/v1/clusters/${encodeURIComponent(cluster.id)}/credentials/export`, {
+      const result = await exportNodeCredentials(cluster.id, {
         current_password: currentPassword,
         passphrase,
       });

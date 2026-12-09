@@ -1,23 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
-import { apiPost } from '../lib/api';
+import { checkClusterAddr, migrateClusterAddr, type ClusterAddrCheck } from '../api/clusters.ts';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useConfirm } from './ConfirmDialog';
 import { Badge, Button, Modal, Select } from './UI';
-
-export interface ClusterAddrCheck {
-  eligible: boolean;
-  reason?: string;
-  node?: string;
-  node_id?: string;
-  advertise_addr?: string;
-  current: string;
-  target: string;
-  candidates: string[];
-  checks: { name: string; ok: boolean; detail: string }[];
-  ok: boolean;
-}
 
 interface ClusterAddrModalProps {
   open: boolean;
@@ -42,7 +29,7 @@ export function ClusterAddrModal({ open, product, clusterId, clusterName, onClos
   const runCheck = async (t: string) => {
     setChecking(true);
     try {
-      const r = await apiPost<{ check: ClusterAddrCheck }>(`/api/v1/clusters/${clusterId}/cluster-addr/check`, { target: t });
+      const r = await checkClusterAddr(clusterId, t);
       setResult(r.check);
       if (!t && r.check?.target) setTarget(r.check.target);
     } catch (ex: any) {
@@ -95,7 +82,7 @@ export function ClusterAddrModal({ open, product, clusterId, clusterName, onClos
     if (!ok) return;
     setMigrating(true);
     try {
-      const r = await apiPost<{ task: { id: string } }>(`/api/v1/clusters/${clusterId}/cluster-addr/migrate`, { target: result.target });
+      const r = await migrateClusterAddr(clusterId, result.target);
       if (r.task?.id) openTask(r.task.id, tr('迁移集群通信地址', 'Migrate Cluster Address'));
       onClose();
     } catch (ex: any) {

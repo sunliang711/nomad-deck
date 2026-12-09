@@ -5,15 +5,17 @@ import {
   MAX_VOLUME_UPLOAD_BYTES,
   MIN_VOLUME_PASSPHRASE,
   VolumeTransferError,
-  buildDockerVolumeExportDownloadPath,
-  buildDockerVolumeExportTicketPath,
-  buildHostVolumeExportDownloadPath,
-  buildHostVolumeExportTicketPath,
   isEncryptedVolumeArchiveName,
   isSupportedVolumeArchiveName,
   parseVolumeErrorPayload,
   validateVolumeExportPassphrase,
 } from '../src/lib/volumeTransfer.ts';
+import {
+  buildDockerVolumeExportDownloadPath,
+  buildDockerVolumeExportTicketPath,
+  buildHostVolumeExportDownloadPath,
+  buildHostVolumeExportTicketPath,
+} from '../src/api/volumes.ts';
 import { formatActionLabel } from '../src/lib/actionLabels.ts';
 
 describe('volumeTransfer helpers', () => {

@@ -1,43 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FolderPlus, Loader2, Server, Terminal } from 'lucide-react';
-import { apiGet, apiPost } from '../lib/api';
+import { getCluster, type Cluster, type ClusterMember } from '../api/clusters.ts';
+import { addHostVolume } from '../api/nomad.ts';
 import { isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, Modal } from './UI';
 import { getOperation, streamOperation } from '../api/operations.ts';
-
-interface ClusterMemberItem {
-  node_id: string;
-  name: string;
-  host?: string;
-  role: string;
-  advertise_addr?: string;
-  api_addr?: string;
-  install_state?: string;
-  service_status?: string;
-  // 生效配置（集群默认 + 节点自有），用于判断节点上是否已有同名卷。
-  effective_client?: { host_volumes?: Array<{ name: string; path: string; read_only?: boolean; create?: boolean }> };
-  config?: {
-    host_volumes?: Array<{
-      name: string;
-      path: string;
-      read_only?: boolean;
-      create?: boolean;
-    }>;
-  };
-}
-
-interface ClusterDetailResp {
-  cluster: {
-    id: string;
-    name: string;
-    mode: string;
-    init_state: string;
-  };
-  nodes: ClusterMemberItem[];
-}
 
 export function HostVolumeCreateModal({
   open,
@@ -59,8 +29,8 @@ export function HostVolumeCreateModal({
   const { openTask } = useOpsDrawer();
 
   const [loading, setLoading] = useState(false);
-  const [cluster, setCluster] = useState<ClusterDetailResp['cluster'] | null>(null);
-  const [members, setMembers] = useState<ClusterMemberItem[]>([]);
+  const [cluster, setCluster] = useState<Cluster | null>(null);
+  const [members, setMembers] = useState<ClusterMember[]>([]);
   const [hostPath, setHostPath] = useState('');
   const [readOnly, setReadOnly] = useState(false);
   const [createDir, setCreateDir] = useState(true);
@@ -90,7 +60,7 @@ export function HostVolumeCreateModal({
     setStepText('');
     setErr('');
 
-    void apiGet<ClusterDetailResp>(`/api/v1/clusters/${clusterId}`)
+    void getCluster(clusterId)
       .then((res) => {
         if (!active) return;
         setCluster(res.cluster || null);
@@ -209,7 +179,7 @@ export function HostVolumeCreateModal({
     setTaskStatus('');
     setStepText('');
     try {
-      const res = await apiPost<{ task?: { id: string } }>(`/api/v1/nomad/${clusterId}/host-volumes`, {
+      const res = await addHostVolume(clusterId, {
         volume: {
           name: volumeName,
           path: hostPath.trim(),

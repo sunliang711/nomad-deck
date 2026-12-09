@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Boxes, CornerDownLeft, FileText, Layers, Search, Server, Settings } from 'lucide-react';
-import { apiGet } from '../lib/api';
+import { getCluster, listClusters } from '../api/clusters.ts';
+import { listNodes } from '../api/nodes.ts';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import {
@@ -93,7 +94,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     backdropGuardRef.current.reset();
 
     let cancelled = false;
-    void Promise.allSettled([apiGet('/api/v1/nodes'), apiGet('/api/v1/clusters')]).then(([nRes, cRes]) => {
+    void Promise.allSettled([listNodes(), listClusters()]).then(([nRes, cRes]) => {
       if (cancelled) return;
       if (nRes.status === 'fulfilled' && Array.isArray(nRes.value?.nodes)) {
         setNodes(nRes.value.nodes);
@@ -107,7 +108,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             setClusterMembers([]);
           } else {
             void Promise.allSettled(
-              nomadClusters.map((c) => apiGet(`/api/v1/clusters/${encodeURIComponent(c.id)}`)),
+              nomadClusters.map((c) => getCluster(c.id)),
             ).then((details) => {
               if (cancelled) return;
               const nextMembers: SearchableClusterMember[] = [];

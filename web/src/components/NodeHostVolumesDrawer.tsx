@@ -1,52 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Database, Download, Loader2, RefreshCw, Upload } from 'lucide-react';
-import { apiGet } from '../lib/api';
 import { isTaskActiveStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import {
   buildHostVolumeExportDownloadPath,
   buildHostVolumeExportTicketPath,
-} from '../lib/volumeTransfer';
+  buildHostVolumeImportPath,
+  inspectNodeHostVolumes,
+  type HostVolumeAllocRef,
+  type NodeHostVolumeView,
+  type NodeHostVolumesReport,
+} from '../api/volumes.ts';
 import { Drawer } from './Drawer';
 import { Badge, Button, EmptyState, ErrorAlert } from './UI';
 import { VolumeExportModal } from './VolumeExportModal';
 import { VolumeImportModal } from './VolumeImportModal';
 import { getOperation, streamOperation } from '../api/operations.ts';
-
-export interface HostVolumeAllocRef {
-  alloc_id: string;
-  job_id: string;
-  namespace: string;
-  task_group: string;
-  client_status: string;
-}
-
-export interface NodeHostVolumeView {
-  name: string;
-  path: string;
-  read_only: boolean;
-  create: boolean;
-  inherited: boolean;
-  dir_exists: boolean;
-  is_symlink?: boolean;
-  non_empty: boolean;
-  size_bytes: number;
-  size: string;
-  in_use_allocs: HostVolumeAllocRef[];
-}
-
-interface NodeHostVolumesReport {
-  cluster_id: string;
-  cluster_name: string;
-  node_id: string;
-  node_name: string;
-  role: string;
-  nomad_reachable: boolean;
-  nomad_warning?: string;
-  ssh_warning?: string;
-  volumes: NodeHostVolumeView[];
-}
 
 function formatAllocLabel(a: HostVolumeAllocRef): string {
   const shortId = a.alloc_id.slice(0, 8);
@@ -84,9 +54,7 @@ export function NodeHostVolumesDrawer({
     setLoading(true);
     setErr('');
     try {
-      const res = await apiGet<NodeHostVolumesReport>(
-        `/api/v1/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}/host-volumes`,
-      );
+      const res = await inspectNodeHostVolumes(clusterId, nodeId);
       setReport(res);
     } catch (ex: any) {
       setErr(ex?.message || tr('加载节点 Host Volumes 失败', 'Failed to load node Host Volumes'));
@@ -296,9 +264,7 @@ export function NodeHostVolumesDrawer({
           nonEmpty={importTarget.non_empty}
           inUseItems={(importTarget.in_use_allocs || []).map(formatAllocLabel)}
           nomadUnreachableWarning={report && !report.nomad_reachable ? (report.nomad_warning || tr('无法连接 Nomad API 检查占用', 'Nomad API unreachable')) : ''}
-          buildImportEndpoint={(name) =>
-            `/api/v1/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}/host-volumes/${encodeURIComponent(name)}/import`
-          }
+          buildImportEndpoint={(name) => buildHostVolumeImportPath(clusterId, nodeId, name)}
           onClose={() => setImportTarget(null)}
           onSubmitted={(taskId, volName) => {
             setWatchTaskId(taskId);

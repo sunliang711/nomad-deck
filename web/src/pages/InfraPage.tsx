@@ -1776,10 +1776,10 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
           >
             <form id="node-form" onSubmit={saveNode} className="space-y-3.5">
               <ErrorAlert message={nodeModalErr} onClose={() => setNodeModalErr('')} />
-              <Input label={tr('主机名称', 'Host Name')} required placeholder={tr('例如 node-1', 'e.g. node-1')} value={nodeForm.name} onChange={(e) => setNodeForm({ ...nodeForm, name: e.target.value })} />
+              <Input label={tr('主机名称', 'Host Name')} required placeholder={tr('例：node-1', 'e.g. node-1')} value={nodeForm.name} onChange={(e) => setNodeForm({ ...nodeForm, name: e.target.value })} />
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="col-span-2">
-                  <Input label={tr('主机地址 (IP/域名)', 'Host Address (IP / Domain)')} required placeholder={tr('例如 10.0.1.10', 'e.g. 10.0.1.10')} value={nodeForm.host} onChange={(e) => setNodeForm({ ...nodeForm, host: e.target.value })} />
+                  <Input label={tr('主机地址 (IP/域名)', 'Host Address (IP / Domain)')} required placeholder={tr('例：10.0.1.10', 'e.g. 10.0.1.10')} value={nodeForm.host} onChange={(e) => setNodeForm({ ...nodeForm, host: e.target.value })} />
                 </div>
                 <Input
                   label={tr('SSH 端口', 'SSH Port')}
@@ -1801,7 +1801,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                   }
                   autoComplete="off"
                   required
-                  placeholder="root"
+                  placeholder={tr('例：root', 'e.g. root')}
                   value={nodeForm.ssh_user}
                   onChange={(e) => setNodeForm({ ...nodeForm, ssh_user: e.target.value })}
                 />

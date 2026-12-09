@@ -350,7 +350,7 @@ export function TelemetryFields({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Input
           label={tr('指标采集周期 (collection_interval)', 'Collection Interval')}
-          placeholder="10s"
+          placeholder={tr('默认：10s', 'Default: 10s')}
           hint={tr('Go 时长格式，例如 1s、10s、1m', 'Go duration, e.g. 1s, 10s, 1m')}
           value={value.collection_interval}
           onChange={(e) => onChange({ ...value, collection_interval: e.target.value })}
@@ -415,8 +415,8 @@ export function ClientNetworkFields({
           label={tr('默认指纹网卡 (network_interface，可选)', 'Default Interface (network_interface, optional)')}
           placeholder={
             scope === 'node' && clusterNetworkInterface
-              ? tr(`继承集群默认 (${clusterNetworkInterface})`, `Inherit cluster default (${clusterNetworkInterface})`)
-              : tr('留空自动探测（例如 ens18 / eth0 / lo）', 'Blank for auto-detect (e.g. ens18 / eth0 / lo)')
+              ? tr(`继承：${clusterNetworkInterface}`, `Inherited: ${clusterNetworkInterface}`)
+              : tr('自动探测（例：eth0）', 'Auto (e.g. eth0)')
           }
           pattern="[A-Za-z0-9._:-]{1,64}"
           value={networkInterface}
@@ -643,7 +643,7 @@ export function ClientPluginFields({
                   <Input
                     label={tr('卷名称', 'Volume Name')}
                     required
-                    placeholder={tr('例如 data', 'e.g. data')}
+                    placeholder={tr('例：data', 'e.g. data')}
                     pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
                     value={hv.name}
                     onChange={(e) => {
@@ -665,7 +665,7 @@ export function ClientPluginFields({
                   <Input
                     label={tr('宿主机路径', 'Host Path')}
                     required
-                    placeholder="/opt/nomad-deck/nomad/volumes/data"
+                    placeholder={tr('例：/opt/nomad-deck/nomad/volumes/data', 'e.g. /opt/nomad-deck/nomad/volumes/data')}
                     value={hv.path}
                     onChange={(e) => {
                       const nextPath = e.target.value;
@@ -767,7 +767,7 @@ export function ClientPluginFields({
                   <Input
                     label={tr('网络名称', 'Name')}
                     required
-                    placeholder="loopback"
+                    placeholder={tr('例：loopback', 'e.g. loopback')}
                     pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
                     value={hn.name}
                     onChange={(e) =>
@@ -781,7 +781,7 @@ export function ClientPluginFields({
                   />
                   <Input
                     label="CIDR"
-                    placeholder="127.0.0.1/32"
+                    placeholder={tr('例：127.0.0.1/32', 'e.g. 127.0.0.1/32')}
                     value={hn.cidr}
                     onChange={(e) =>
                       onChange({
@@ -794,7 +794,7 @@ export function ClientPluginFields({
                   />
                   <Input
                     label={tr('网卡接口 (interface)', 'Interface')}
-                    placeholder={tr('例如 lo / eth0', 'e.g. lo / eth0')}
+                    placeholder={tr('例：lo / eth0', 'e.g. lo / eth0')}
                     value={hn.interface}
                     onChange={(e) =>
                       onChange({
@@ -807,7 +807,7 @@ export function ClientPluginFields({
                   />
                   <Input
                     label={tr('保留端口 (reserved_ports)', 'Reserved Ports')}
-                    placeholder={tr('例如 22,80-85', 'e.g. 22,80-85')}
+                    placeholder={tr('例：22,80-85', 'e.g. 22,80-85')}
                     value={hn.reserved_ports}
                     onChange={(e) =>
                       onChange({
@@ -900,13 +900,13 @@ export function ClientPluginFields({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input
             label={tr('Docker 镜像 GC 延迟 (gc.image_delay)', 'Docker Image GC Delay')}
-            placeholder="3m"
+            placeholder={tr('默认：3m', 'Default: 3m')}
             value={value.docker.image_gc_delay}
             onChange={(e) => onChange({ ...value, docker: { ...value.docker, image_gc_delay: e.target.value } })}
           />
           <Input
             label={tr('Docker 私有仓库 Auth 文件路径（可选）', 'Docker Registry Auth File (optional)')}
-            placeholder="/root/.docker/config.json"
+            placeholder={tr('例：/root/.docker/config.json', 'e.g. /root/.docker/config.json')}
             value={value.docker.auth_config}
             onChange={(e) => onChange({ ...value, docker: { ...value.docker, auth_config: e.target.value } })}
           />
@@ -925,7 +925,7 @@ export function ClientPluginFields({
             </button>
           </div>
           <Input
-            placeholder="job_name, task_group_name, task_name, namespace, node_name, short_alloc_id"
+            placeholder={tr('例：job_name, task_group_name, task_name', 'e.g. job_name, task_group_name, task_name')}
             value={value.docker.extra_labels}
             onChange={(e) => onChange({ ...value, docker: { ...value.docker, extra_labels: e.target.value } })}
           />
@@ -986,7 +986,7 @@ export function ClientPluginFields({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input
                   label={tr('巡检周期 (period)', 'Period')}
-                  placeholder="10m"
+                  placeholder={tr('例：10m', 'e.g. 10m')}
                   value={value.docker.dangling_containers.period}
                   onChange={(e) =>
                     onChange({
@@ -1000,7 +1000,7 @@ export function ClientPluginFields({
                 />
                 <Input
                   label={tr('创建宽限期 (creation_grace)', 'Creation Grace')}
-                  placeholder="10m"
+                  placeholder={tr('例：10m', 'e.g. 10m')}
                   value={value.docker.dangling_containers.creation_grace}
                   onChange={(e) =>
                     onChange({
@@ -1037,7 +1037,7 @@ export function ClientPluginFields({
           </div>
           <Input
             label={tr('其他禁用驱动（逗号分隔，可选）', 'Additional Denied Drivers (comma-separated)')}
-            placeholder={tr('例如 rkt, singularity', 'e.g. rkt, singularity')}
+            placeholder={tr('例：rkt, singularity', 'e.g. rkt, singularity')}
             value={value.extra_denylist}
             onChange={(e) => onChange({ ...value, extra_denylist: e.target.value })}
           />
@@ -1056,7 +1056,7 @@ export function ClientPluginFields({
             <Input
               label={tr('Node Pool（留空为 default）', 'Node Pool (blank = default)')}
               list="nomad-node-pool-list"
-              placeholder="default"
+              placeholder={tr('默认：default', 'Default: default')}
               value={value.node_pool}
               onChange={(e) => onChange({ ...value, node_pool: e.target.value })}
             />
@@ -1074,7 +1074,7 @@ export function ClientPluginFields({
               label={tr('CPU 总算力覆盖（MHz，0=自动探测）', 'CPU Total Compute Override (MHz, 0=auto)')}
               type="number"
               min={0}
-              placeholder="0"
+              placeholder={tr('默认：0（自动探测）', 'Default: 0 (auto)')}
               value={value.cpu_total_compute}
               onChange={(e) => onChange({ ...value, cpu_total_compute: e.target.value })}
             />
@@ -1096,7 +1096,7 @@ export function ClientPluginFields({
             <div key={idx} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
               <Input
                 aria-label={tr(`Meta 第 ${idx + 1} 行的键`, `Meta row ${idx + 1} key`)}
-                placeholder={tr('键，例如 rack', 'Key, e.g. rack')}
+                placeholder={tr('例：rack', 'e.g. rack')}
                 value={row.key}
                 onChange={(e) =>
                   onChange({
@@ -1107,7 +1107,7 @@ export function ClientPluginFields({
               />
               <Input
                 aria-label={tr(`Meta 第 ${idx + 1} 行的值`, `Meta row ${idx + 1} value`)}
-                placeholder={tr('值，例如 r1', 'Value, e.g. r1')}
+                placeholder={tr('例：r1', 'e.g. r1')}
                 value={row.value}
                 onChange={(e) =>
                   onChange({
@@ -1500,14 +1500,14 @@ export function NomadClusterSettingsPanel({
           </Select>
           <Input
             label={tr('Job GC 回收阈值（例如 4h）', 'Job GC Threshold (e.g. 4h)')}
-            placeholder={tr('留空保持 Nomad 默认', 'Leave blank for Nomad default')}
+            placeholder={tr('默认：Nomad 内置', 'Default: Nomad built-in')}
             value={jobGC}
             onChange={(e) => setJobGC(e.target.value)}
           />
         </div>
         <Input
           label={tr('统一业务入口 URL（Public API URL）', 'Public API URL')}
-          placeholder="https://nomad.example.com"
+          placeholder={tr('例：https://nomad.example.com', 'e.g. https://nomad.example.com')}
           value={publicURL}
           onChange={(e) => setPublicURL(e.target.value)}
         />
@@ -1532,9 +1532,9 @@ export function NomadClusterSettingsPanel({
           {uiEnabled && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <Input label={tr('UI 环境标签文字（例如 prod）', 'UI Environment Label (e.g. prod)')} value={uiLabel} onChange={(e) => setUiLabel(e.target.value)} />
-              <Input label={tr('关联 Vault UI 地址（可选）', 'Linked Vault UI URL (optional)')} placeholder="https://vault.example.com" value={vaultUIURL} onChange={(e) => setVaultUIURL(e.target.value)} />
-              <Input label={tr('标签背景色（可选）', 'Label Background Color (optional)')} placeholder={tr('#dc2626 或 red', '#dc2626 or red')} value={uiLabelBG} onChange={(e) => setUiLabelBG(e.target.value)} />
-              <Input label={tr('标签文字色（可选）', 'Label Text Color (optional)')} placeholder="#ffffff" value={uiLabelFG} onChange={(e) => setUiLabelFG(e.target.value)} />
+              <Input label={tr('关联 Vault UI 地址（可选）', 'Linked Vault UI URL (optional)')} placeholder={tr('例：https://vault.example.com', 'e.g. https://vault.example.com')} value={vaultUIURL} onChange={(e) => setVaultUIURL(e.target.value)} />
+              <Input label={tr('标签背景色（可选）', 'Label Background Color (optional)')} placeholder={tr('例：#dc2626 或 red', 'e.g. #dc2626 or red')} value={uiLabelBG} onChange={(e) => setUiLabelBG(e.target.value)} />
+              <Input label={tr('标签文字色（可选）', 'Label Text Color (optional)')} placeholder={tr('例：#ffffff', 'e.g. #ffffff')} value={uiLabelFG} onChange={(e) => setUiLabelFG(e.target.value)} />
             </div>
           )}
         </div>
@@ -1568,7 +1568,7 @@ export function NomadClusterSettingsPanel({
           testLabel={tr('从所有成员主机测试', 'Test from All Members')}
           testTarget={clusterProxyTarget}
           onTestTargetChange={setClusterProxyTarget}
-          testTargetPlaceholder="https://github.com"
+          testTargetPlaceholder={tr('默认：https://github.com', 'Default: https://github.com')}
           testRows={clusterProxyRows}
           onRevealPassword={
             clusterIsAdmin && cluster
@@ -2063,7 +2063,7 @@ export function NomadNodeConfigModal({
         {cluster?.tls_enabled && (
           <Input
             label={tr('节点 TLS 证书附加 SAN（可选，逗号分隔）', 'Extra Node TLS SANs (optional, comma-separated)')}
-            placeholder={tr('例如 nomad-node.internal, 192.168.10.20', 'e.g. nomad-node.internal, 192.168.10.20')}
+            placeholder={tr('例：nomad-node.internal, 192.168.10.20', 'e.g. nomad-node.internal, 192.168.10.20')}
             value={extraSANs}
             onChange={(e) => setExtraSANs(e.target.value)}
           />

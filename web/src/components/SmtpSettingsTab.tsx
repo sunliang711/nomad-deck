@@ -193,7 +193,7 @@ export function SmtpSettingsTab({
                     label={tr('SMTP 服务器地址', 'SMTP Host')}
                     disabled={!isAdmin}
                     required={smtp.enabled}
-                    placeholder="smtp.example.com"
+                    placeholder={tr('例：smtp.example.com', 'e.g. smtp.example.com')}
                     value={smtp.host}
                     onChange={(e) => onChange((prev) => ({ ...prev, host: e.target.value }))}
                   />
@@ -313,14 +313,14 @@ export function SmtpSettingsTab({
                   label={tr('发件人地址 (From)', 'From Address')}
                   disabled={!isAdmin}
                   required={smtp.enabled}
-                  placeholder="NomadDeck <noreply@example.com>"
+                  placeholder={tr('例：NomadDeck <noreply@example.com>', 'e.g. NomadDeck <noreply@example.com>')}
                   value={smtp.from}
                   onChange={(e) => onChange((prev) => ({ ...prev, from: e.target.value }))}
                 />
                 <Input
                   label={tr('邮件主题前缀', 'Subject Prefix')}
                   disabled={!isAdmin}
-                  placeholder="[NomadDeck]"
+                  placeholder={tr('默认：[NomadDeck]', 'Default: [NomadDeck]')}
                   value={smtp.subject_prefix}
                   onChange={(e) => onChange((prev) => ({ ...prev, subject_prefix: e.target.value }))}
                 />
@@ -333,7 +333,7 @@ export function SmtpSettingsTab({
                 <textarea
                   rows={2}
                   disabled={!isAdmin}
-                  placeholder="ops@example.com, sre@example.com"
+                  placeholder={tr('例：ops@example.com, sre@example.com', 'e.g. ops@example.com, sre@example.com')}
                   value={smtp.to_text}
                   onChange={(e) => onChange((prev) => ({ ...prev, to_text: e.target.value }))}
                   className="w-full rounded-lg border border-[#dce3ee] bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"

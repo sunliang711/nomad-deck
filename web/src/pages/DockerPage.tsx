@@ -1891,7 +1891,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                           <div className="w-56">
                             <Input
                               label={tr('目标 Docker 版本', 'Target Docker Version')}
-                              placeholder="27.5.1"
+                              placeholder={tr('例：27.5.1', 'e.g. 27.5.1')}
                               value={upgradeTargetVer}
                               onChange={(e) => {
                                 setUpgradeTargetVer(e.target.value);
@@ -1990,7 +1990,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                         <div className="grid gap-3 sm:grid-cols-2 items-end">
                           <Input
                             label={tr('集群默认 Docker 版本（可选）', 'Cluster Default Docker Version (optional)')}
-                            placeholder={tr('留空表示安装仓库最新版', 'Blank installs the newest version')}
+                            placeholder={tr('默认：最新版', 'Default: latest')}
                             disabled={!isAdmin || defaultsBusy}
                             value={clusterDefaultVer}
                             onChange={(e) => setClusterDefaultVer(e.target.value)}

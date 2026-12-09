@@ -1091,7 +1091,7 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                         secretPath: matched?.secret_paths?.[0] || prev.secretPath,
                       }));
                     }}
-                    placeholder={tr('例如 postgres', 'e.g. postgres')}
+                    placeholder={tr('例：postgres', 'e.g. postgres')}
                   />
                   <datalist id={vaultRoleListId}>
                     {vaultRoles.map((r) => (
@@ -1111,7 +1111,7 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                   label={tr('Secret 路径（自动补全 /data/）', 'Secret Path (auto /data/)')}
                   value={vaultWizard.secretPath}
                   onChange={(e) => setVaultWizard((prev) => ({ ...prev, secretPath: e.target.value }))}
-                  placeholder={tr('例如 secret/apps/postgres', 'e.g. secret/apps/postgres')}
+                  placeholder={tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
                   hint={tr(`模板读取路径：${parsed.templatePath || 'secret/data/apps/demo'}`, `Template path: ${parsed.templatePath || 'secret/data/apps/demo'}`)}
                 />
               </div>
@@ -1133,7 +1133,7 @@ export function JobComposerPanel({ draft, active, updateDraft, onApplied, onView
                   }
                   value={vaultWizard.keys}
                   onChange={(e) => setVaultWizard((prev) => ({ ...prev, keys: e.target.value }))}
-                  placeholder={vaultWizard.mode === 'file' ? tr('例如 password', 'e.g. password') : tr('例如 username, password', 'e.g. username, password')}
+                  placeholder={vaultWizard.mode === 'file' ? tr('例：password', 'e.g. password') : tr('例：username, password', 'e.g. username, password')}
                 />
               </div>
 

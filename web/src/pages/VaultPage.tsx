@@ -874,7 +874,7 @@ export function VaultPage() {
 
                       <Input
                         label={policyIsNew ? tr('新建 Policy 名称', 'New Policy Name') : tr('Policy 名称', 'Policy Name')}
-                        placeholder={tr('例如 app-readonly', 'e.g. app-readonly')}
+                        placeholder={tr('例：app-readonly', 'e.g. app-readonly')}
                         disabled={!policyIsNew && Boolean(selectedPolicy)}
                         hint={
                           policyIsNew
@@ -1113,7 +1113,7 @@ export function VaultPage() {
             <Input
               label={tr('管理地址 (advertise_addr)', 'Management Address (advertise_addr)')}
               required
-              placeholder={tr('例如 10.0.0.12', 'e.g. 10.0.0.12')}
+              placeholder={tr('例：10.0.0.12', 'e.g. 10.0.0.12')}
               value={joinAdvertiseAddr}
               onChange={(e) => setJoinAdvertiseAddr(e.target.value)}
               hint={tr('控制面访问该节点 API 的地址，默认填入主机 SSH 地址（勿填 127.0.0.1）。', 'Address the control plane uses to reach the node API; prefilled with the SSH host address (not 127.0.0.1).')}
@@ -1126,7 +1126,7 @@ export function VaultPage() {
           </div>
           <Input
             label={tr('集群通信地址（可选）', 'Cluster Address (optional)')}
-            placeholder={tr('留空自动选择', 'Leave empty to choose automatically')}
+            placeholder={tr('自动选择', 'Auto')}
             value={joinClusterAddr}
             onChange={(e) => setJoinClusterAddr(e.target.value)}
             hint={tr('节点之间通信使用的地址。留空时：集群成员使用管理地址通信则沿用管理地址，否则选择与集群成员同网段的本机网卡地址。', 'Address used between nodes. When empty: the management address if members talk over theirs, otherwise a local NIC address in the members\' subnet.')}

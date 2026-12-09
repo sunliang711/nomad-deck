@@ -17,6 +17,7 @@ export interface ControlPlaneProxy {
   configured: boolean;
   type?: string;
   address?: string;
+  no_proxy?: string[];
 }
 
 export interface ProxyDraft {

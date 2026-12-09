@@ -981,7 +981,7 @@ export function CronPage() {
                 required
                 value={form.name}
                 onChange={(e) => updateDraft({ name: e.target.value })}
-                placeholder={tr('例如：每晚 Nomad 快照', 'e.g. Nightly Nomad Snapshot')}
+                placeholder={tr('例：每晚 Nomad 快照', 'e.g. Nightly Nomad Snapshot')}
               />
             )}
 
@@ -1006,7 +1006,7 @@ export function CronPage() {
                   id="cron-expr"
                   required
                   value={form.cron_expr}
-                  placeholder={tr('例如 0 2 * * 1（每周一 02:00）', 'e.g. 0 2 * * 1 (Mondays at 02:00)')}
+                  placeholder={tr('例：0 2 * * 1（每周一 02:00）', 'e.g. 0 2 * * 1 (Mondays at 02:00)')}
                   onChange={(e) => updateDraft({ cron_expr: e.target.value }, true)}
                   className={`w-full rounded-lg border px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 focus:outline-none ${
                     previewError
@@ -1097,7 +1097,7 @@ export function CronPage() {
                         ? tr('安装包未使用保留时长', 'Unused Package Retention')
                         : tr('运维任务日志保留时长', 'Operation Log Retention')
                   }
-                  placeholder={tr('例如 30d、720h（留空沿用系统设置）', 'e.g. 30d, 720h (leave blank for system default)')}
+                  placeholder={tr('默认：沿用系统设置（例：30d）', 'Default: system setting (e.g. 30d)')}
                   hint={tr('支持时长格式如 24h、7d、30d（最小 1m）；留空则沿用系统设置中的保留天数。', 'Supports durations like 24h, 7d, 30d (min 1m); leave blank to inherit System Settings.')}
                   value={form.retention}
                   onChange={(e) => updateDraft({ retention: e.target.value })}
@@ -1141,14 +1141,14 @@ export function CronPage() {
               <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
                 <Input
                   label={tr('忽略的 Namespace', 'Ignored Namespaces')}
-                  placeholder={tr('例如 test, dev（留空则巡检全部 Namespace）', 'e.g. test, dev (leave blank to inspect all namespaces)')}
+                  placeholder={tr('默认：不排除（例：test, dev）', 'Default: none (e.g. test, dev)')}
                   hint={tr('精确匹配 Namespace 名称，多个用逗号或分号分隔。', 'Exact namespace match; separate multiple entries with commas or semicolons.')}
                   value={form.ignore_namespaces}
                   onChange={(e) => updateDraft({ ignore_namespaces: e.target.value })}
                 />
                 <Input
                   label={tr('忽略的 Job 前缀', 'Ignored Job Prefixes')}
-                  placeholder={tr('例如 test-, debug-（留空则不排除）', 'e.g. test-, debug- (leave blank to inspect all jobs)')}
+                  placeholder={tr('默认：不排除（例：test-, debug-）', 'Default: none (e.g. test-, debug-)')}
                   hint={tr('按 Job ID 前缀匹配，命中前缀的 Job 及其周期子任务都会跳过巡检。', 'Prefix match against Job ID; matching jobs and their periodic children are skipped.')}
                   value={form.ignore_job_prefixes}
                   onChange={(e) => updateDraft({ ignore_job_prefixes: e.target.value })}
@@ -1466,13 +1466,13 @@ export function CronPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input
                 label={tr('目标名称', 'Target Name')}
-                placeholder="SafeKeep-DR"
+                placeholder={tr('例：SafeKeep-DR', 'e.g. SafeKeep-DR')}
                 value={skForm.name}
                 onChange={(e) => setSkForm({ ...skForm, name: e.target.value })}
               />
               <Input
                 label={tr('SafeKeep 服务地址', 'SafeKeep Endpoint URL')}
-                placeholder="https://safekeep.example.com:8080"
+                placeholder={tr('例：https://safekeep.example.com:8080', 'e.g. https://safekeep.example.com:8080')}
                 value={skForm.safekeep_url}
                 onChange={(e) => setSkForm({ ...skForm, safekeep_url: e.target.value })}
               />
@@ -1505,7 +1505,7 @@ export function CronPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Input
                 label={tr('上游目标 (X-Backup-Targets)', 'Upstream Targets (X-Backup-Targets)')}
-                placeholder={tr('留空按 SafeKeep 默认', 'Leave blank for SafeKeep default')}
+                placeholder={tr('默认：SafeKeep 默认', 'Default: SafeKeep default')}
                 value={skForm.safekeep_targets || ''}
                 onChange={(e) => setSkForm({ ...skForm, safekeep_targets: e.target.value })}
               />

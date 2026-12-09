@@ -1045,19 +1045,19 @@ EOT
       },
     ],
     secretHints: {
-      domain: { placeholder: '*.example.com', placeholderEn: '*.example.com', hint: '主证书域名', hintEn: 'Primary certificate domain' },
-      vault_addr: { placeholder: 'https://10.0.0.10:8200', placeholderEn: 'https://10.0.0.10:8200', hint: '可在「Vault 集群 → 集群状态详情」查看', hintEn: 'Find under Vault Cluster -> Status' },
-      dns_provider: { defaultValue: 'dns_ali', placeholder: 'dns_ali / dns_cf', placeholderEn: 'dns_ali / dns_cf', hint: '阿里云填 dns_ali，Cloudflare 填 dns_cf', hintEn: 'dns_ali for Aliyun, dns_cf for Cloudflare' },
+      domain: { placeholder: '例：*.example.com', placeholderEn: 'e.g. *.example.com', hint: '主证书域名', hintEn: 'Primary certificate domain' },
+      vault_addr: { placeholder: '例：https://10.0.0.10:8200', placeholderEn: 'e.g. https://10.0.0.10:8200', hint: '可在「Vault 集群 → 集群状态详情」查看', hintEn: 'Find under Vault Cluster -> Status' },
+      dns_provider: { defaultValue: 'dns_ali', placeholder: '例：dns_ali / dns_cf', placeholderEn: 'e.g. dns_ali / dns_cf', hint: '阿里云填 dns_ali，Cloudflare 填 dns_cf', hintEn: 'dns_ali for Aliyun, dns_cf for Cloudflare' },
       ali_key: { secret: true, placeholder: '阿里云 AccessKey ID', placeholderEn: 'Alibaba Cloud AccessKey ID', hint: 'dns_ali 时填写', hintEn: 'Required for dns_ali' },
       ali_secret: { secret: true, placeholder: '阿里云 AccessKey Secret', placeholderEn: 'Alibaba Cloud AccessKey Secret', hint: 'dns_ali 时填写', hintEn: 'Required for dns_ali' },
       cf_token: { secret: true, placeholder: 'Cloudflare DNS API Token', placeholderEn: 'Cloudflare DNS API Token', hint: 'dns_cf 时填写 (Zone:DNS:Edit)', hintEn: 'Required for dns_cf (Zone:DNS:Edit)' },
       cf_account_id: { placeholder: 'Cloudflare Account ID（可选）', placeholderEn: 'Cloudflare Account ID (optional)', hint: '仅单 Zone 窄权限 Token 需要时填写', hintEn: 'Optional for scoped Cloudflare tokens' },
       cf_zone_id: { placeholder: 'Cloudflare Zone ID（可选）', placeholderEn: 'Cloudflare Zone ID (optional)', hint: '仅单 Zone 窄权限 Token 需要时填写', hintEn: 'Optional for scoped Cloudflare tokens' },
-      acme_ca: { defaultValue: 'letsencrypt', placeholder: 'letsencrypt', placeholderEn: 'letsencrypt' },
-      acme_email: { placeholder: 'admin@example.com', placeholderEn: 'admin@example.com' },
-      alt_domains: { placeholder: 'example.com', placeholderEn: 'example.com', hint: '逗号分隔的附加 SAN 域名', hintEn: 'Comma-separated SAN domains' },
-      vault_kv_path: { defaultValue: 'secret/data/certs/tls', placeholder: 'secret/data/certs/tls', placeholderEn: 'secret/data/certs/tls' },
-      vault_skip_verify: { defaultValue: 'false', placeholder: 'false', placeholderEn: 'false' },
+      acme_ca: { defaultValue: 'letsencrypt', placeholder: '默认：letsencrypt', placeholderEn: 'Default: letsencrypt' },
+      acme_email: { placeholder: '例：admin@example.com', placeholderEn: 'e.g. admin@example.com' },
+      alt_domains: { placeholder: '例：example.com', placeholderEn: 'e.g. example.com', hint: '逗号分隔的附加 SAN 域名', hintEn: 'Comma-separated SAN domains' },
+      vault_kv_path: { defaultValue: 'secret/data/certs/tls', placeholder: '默认：secret/data/certs/tls', placeholderEn: 'Default: secret/data/certs/tls' },
+      vault_skip_verify: { defaultValue: 'false', placeholder: '默认：false', placeholderEn: 'Default: false' },
     },
     hcl: `job "acme-cert-sync" {
   datacenters = ["dc1"]
@@ -1250,9 +1250,9 @@ EOT
       },
     ],
     secretHints: {
-      username: { defaultValue: 'postgres', placeholder: 'postgres', placeholderEn: 'postgres' },
+      username: { defaultValue: 'postgres', placeholder: '默认：postgres', placeholderEn: 'Default: postgres' },
       password: { secret: true, placeholder: '强密码（可点右侧随机生成）', placeholderEn: 'Strong password (or click generate)' },
-      database: { defaultValue: 'app', placeholder: 'app', placeholderEn: 'app' },
+      database: { defaultValue: 'app', placeholder: '默认：app', placeholderEn: 'Default: app' },
     },
     hcl: `job "postgres" {
   datacenters = ["dc1"]
@@ -1363,9 +1363,9 @@ EOT
     ],
     secretHints: {
       root_password: { secret: true, placeholder: 'Root 强密码', placeholderEn: 'Strong root password' },
-      username: { defaultValue: 'app', placeholder: 'app', placeholderEn: 'app' },
+      username: { defaultValue: 'app', placeholder: '默认：app', placeholderEn: 'Default: app' },
       password: { secret: true, placeholder: '业务用户强密码', placeholderEn: 'Strong app password' },
-      database: { defaultValue: 'app', placeholder: 'app', placeholderEn: 'app' },
+      database: { defaultValue: 'app', placeholder: '默认：app', placeholderEn: 'Default: app' },
     },
     hcl: `job "mysql" {
   datacenters = ["dc1"]
@@ -1592,7 +1592,7 @@ EOT
       { kind: 'vault', label: 'KV: secret/apps/rabbitmq', labelEn: 'KV: secret/apps/rabbitmq' },
     ],
     secretHints: {
-      username: { defaultValue: 'admin', placeholder: 'admin', placeholderEn: 'admin' },
+      username: { defaultValue: 'admin', placeholder: '默认：admin', placeholderEn: 'Default: admin' },
       password: { secret: true, placeholder: '管理账号强密码', placeholderEn: 'Strong RabbitMQ password' },
     },
     hcl: `job "rabbitmq" {
@@ -2005,7 +2005,7 @@ EOT
       },
     ],
     secretHints: {
-      admin_user: { defaultValue: 'admin', placeholder: 'admin', placeholderEn: 'admin' },
+      admin_user: { defaultValue: 'admin', placeholder: '默认：admin', placeholderEn: 'Default: admin' },
       admin_password: { secret: true, placeholder: '管理员强密码', placeholderEn: 'Strong admin password' },
     },
     hcl: `job "grafana" {

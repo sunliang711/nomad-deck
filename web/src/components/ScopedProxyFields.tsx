@@ -169,7 +169,7 @@ export function ScopedProxyFields({
           <div className="sm:col-span-3">
             <Input
               label={tr('代理 URL（http:// 或 https://主机:端口）', 'Proxy URL (http(s)://host:port)')}
-              placeholder="http://10.0.0.1:3128"
+              placeholder={tr('例：http://10.0.0.1:3128', 'e.g. http://10.0.0.1:3128')}
               disabled={disabled}
               value={value.url}
               onChange={(e) => onChange({ ...value, url: e.target.value })}
@@ -208,7 +208,11 @@ export function ScopedProxyFields({
       {(value.mode === 'system' || value.mode === 'custom') && (
         <Input
           label={noProxyHint || tr('直连例外 no_proxy（逗号分隔）', 'Bypass no_proxy (comma-separated)')}
-          placeholder="registry.internal, 10.0.0.0/8"
+          placeholder={
+            value.mode === 'system' && controlPlane?.no_proxy && controlPlane.no_proxy.length > 0
+              ? tr(`继承：${controlPlane.no_proxy.join(', ')}`, `Inherited: ${controlPlane.no_proxy.join(', ')}`)
+              : tr('例：registry.internal, 10.0.0.0/8', 'e.g. registry.internal, 10.0.0.0/8')
+          }
           disabled={disabled}
           value={value.no_proxy}
           onChange={(e) => onChange({ ...value, no_proxy: e.target.value })}

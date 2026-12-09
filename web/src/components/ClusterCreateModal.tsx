@@ -185,7 +185,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
               autoComplete="off"
               maxLength={63}
               pattern={'[A-Za-z0-9._\\-]+'}
-              placeholder={isNomad ? (mode === 'single' ? tr('例如 nomad-dev', 'e.g. nomad-dev') : tr('例如 nomad-ha', 'e.g. nomad-ha')) : (mode === 'single' ? tr('例如 vault-dev', 'e.g. vault-dev') : tr('例如 vault-ha', 'e.g. vault-ha'))}
+              placeholder={isNomad ? (mode === 'single' ? tr('例：nomad-dev', 'e.g. nomad-dev') : tr('例：nomad-ha', 'e.g. nomad-ha')) : (mode === 'single' ? tr('例：vault-dev', 'e.g. vault-dev') : tr('例：vault-ha', 'e.g. vault-ha'))}
               hint={tr('仅支持字母、数字、点、下划线或连字符，最多 63 位。', 'Letters, digits, dots, underscores, or hyphens only (max 63 chars).')}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -314,7 +314,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                                 label={tr('管理地址 (advertise_addr)', 'Management Address (advertise_addr)')}
                                 required
                                 value={picked.advertise_addr}
-                                placeholder={n.host || tr('例如 10.0.0.11', 'e.g. 10.0.0.11')}
+                                placeholder={n.host ? tr(`默认：${n.host}`, `Default: ${n.host}`) : tr('例：10.0.0.11', 'e.g. 10.0.0.11')}
                                 hint={tr('控制面访问节点 API 的地址，默认填入主机 SSH 地址，并写入节点证书。', 'Address the control plane uses to reach the node API; defaults to the SSH host address and goes into the node certificate.')}
                                 onChange={(e) =>
                                   setMembers((prev) =>
@@ -331,7 +331,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                             <Input
                               label={tr('集群通信地址（可选）', 'Cluster Address (optional)')}
                               value={picked.cluster_addr || ''}
-                              placeholder={tr('留空自动选择本机网卡地址', 'Leave empty to pick a local NIC address')}
+                              placeholder={tr('自动选择', 'Auto')}
                               hint={tr('节点之间通信使用的地址（Nomad RPC/Serf、Vault cluster_addr）。留空时部署会读取网卡：单节点用本机网卡地址，多节点选所有成员共同的网段，找不到时使用管理地址。', 'Address used between nodes (Nomad RPC/Serf, Vault cluster_addr). When empty, deployment reads the NICs: a single node uses its local address, several nodes use a subnet they share, otherwise the management address.')}
                               onChange={(e) =>
                                 setMembers((prev) => prev.map((m) => (m.node_id === n.id ? { ...m, cluster_addr: e.target.value } : m)))
@@ -378,7 +378,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                 <Input
                   label={tr('统一业务入口 URL（可选）', 'Public API URL (optional)')}
                   type="url"
-                  placeholder="https://cluster.example.com"
+                  placeholder={tr('例：https://cluster.example.com', 'e.g. https://cluster.example.com')}
                   value={publicURL}
                   onChange={(e) => setPublicURL(e.target.value)}
                   hint={tr('已有负载均衡或域名时填写；留空直接使用节点地址。', 'Specify if behind a load balancer or domain; leave blank to use node addresses directly.')}
@@ -387,7 +387,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                   <>
                     <Input
                       label={tr('Job GC 回收阈值（可选，例如 4h）', 'Job GC Threshold (optional, e.g. 4h)')}
-                      placeholder={tr('留空保持 Nomad 默认', 'Leave blank for Nomad default')}
+                      placeholder={tr('默认：Nomad 内置', 'Default: Nomad built-in')}
                       value={jobGCThreshold}
                       onChange={(e) => setJobGCThreshold(e.target.value)}
                     />

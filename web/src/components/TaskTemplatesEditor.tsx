@@ -97,7 +97,7 @@ function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTr
               label={tr('渲染目标路径 (destination)', 'Destination (destination)')}
               value={draftDestination}
               disabled={readOnly || (destinationExpression !== undefined && destination === undefined) || (docker && !mounting.editable)}
-              placeholder="local/conf.d/app.conf"
+              placeholder={tr('例：local/conf.d/app.conf', 'e.g. local/conf.d/app.conf')}
               className="font-mono text-xs"
               onChange={(event) => setDraftDestination(event.target.value)}
             />
@@ -106,7 +106,7 @@ function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTr
                 label={tr('容器内路径（可选）', 'Container path (optional)')}
                 value={canMount ? draftTarget : mounting.target}
                 disabled={readOnly || !canMount}
-                placeholder="/etc/nginx/conf.d/app.conf"
+                placeholder={tr('例：/etc/nginx/conf.d/app.conf', 'e.g. /etc/nginx/conf.d/app.conf')}
                 className="font-mono text-xs"
                 onChange={(event) => setDraftTarget(event.target.value)}
               />
@@ -150,11 +150,11 @@ function TemplateEditor({ document, taskPath, path, readOnly, onChange, onEditTr
           <option value="file">{tr('渲染为文件', 'Render as file')}</option>
           <option value="env">{tr('注入环境变量', 'Environment variables')}</option>
         </Select>
-        <Input label={tr('文件权限', 'Permissions')} disabled={readOnly || env} value={parseLiteralString(getAttrExpr(document, path, 'perms')) || ''} placeholder={env ? tr('自动', 'Auto') : '0644'} onChange={(event) => onChange(updateTaskTemplateBlock(document, path, { perms: event.target.value }))} />
+        <Input label={tr('文件权限', 'Permissions')} disabled={readOnly || env} value={parseLiteralString(getAttrExpr(document, path, 'perms')) || ''} placeholder={env ? tr('自动', 'Auto') : tr('默认：0644', 'Default: 0644')} onChange={(event) => onChange(updateTaskTemplateBlock(document, path, { perms: event.target.value }))} />
         <Select label={tr('变更动作', 'Change Mode')} disabled={readOnly} value={mode} onChange={(event) => onChange(updateTaskTemplateBlock(document, path, { changeMode: event.target.value }))}>
           {['restart', 'noop', 'signal', 'script'].map((value) => <option key={value} value={value}>{value}</option>)}
         </Select>
-        {mode === 'signal' && <Input label={tr('变更信号 (change_signal)', 'Change signal (change_signal)')} disabled={readOnly} value={parseLiteralString(getAttrExpr(document, path, 'change_signal')) || ''} placeholder="SIGHUP" onChange={(event) => onChange(updateTaskTemplateBlock(document, path, { changeSignal: event.target.value }))} />}
+        {mode === 'signal' && <Input label={tr('变更信号 (change_signal)', 'Change signal (change_signal)')} disabled={readOnly} value={parseLiteralString(getAttrExpr(document, path, 'change_signal')) || ''} placeholder={tr('例：SIGHUP', 'e.g. SIGHUP')} onChange={(event) => onChange(updateTaskTemplateBlock(document, path, { changeSignal: event.target.value }))} />}
       </div>
       {mode === 'script' && <Button size="sm" variant="ghost" onClick={() => onEditTree(path)}>{tr('在结构树配置变更脚本', 'Configure change script in AST Tree')}</Button>}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-slate-800">
@@ -317,7 +317,7 @@ export function TaskTemplatesEditor(props: Props) {
         }
       }}>
         {creation.kind === 'directory' && (
-          <Input label={tr('目录名', 'Directory name')} className="!px-2 !py-1.5 font-mono !text-xs" autoFocus value={creation.name} placeholder="sites" onChange={(event) => updateCreation({ ...creation, name: event.target.value })} />
+          <Input label={tr('目录名', 'Directory name')} className="!px-2 !py-1.5 font-mono !text-xs" autoFocus value={creation.name} placeholder={tr('例：sites', 'e.g. sites')} onChange={(event) => updateCreation({ ...creation, name: event.target.value })} />
         )}
         <Input label={creation.kind === 'directory' ? tr('首个文件名', 'First filename') : tr('新文件名', 'New filename')} className="!px-2 !py-1.5 font-mono !text-xs" autoFocus={creation.kind === 'file'} value={creation.filename} onChange={(event) => updateCreation({ ...creation, filename: event.target.value })} />
         <div className="flex flex-wrap gap-1">

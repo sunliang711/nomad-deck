@@ -1217,7 +1217,7 @@ export function IntegrationsPage() {
                 </Select>
                 <Input
                   label={tr('顺带测试读取的密钥路径（可选）', 'Secret Path to Read (optional)')}
-                  placeholder={tr('例如 secret/apps/postgres', 'e.g. secret/apps/postgres')}
+                  placeholder={tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
                   value={doctorSecretPath}
                   onChange={(e) => setDoctorSecretPath(e.target.value)}
                 />
@@ -1307,7 +1307,7 @@ export function IntegrationsPage() {
                   label={tr('示例要读取的 Secret 路径（格式 <KV挂载>/<路径>，无需写 data/）', 'Secret Path to Read (<mount>/<path>, without data/)')}
                   value={exampleModal.secretPath}
                   onChange={(e) => setExampleModal({ ...exampleModal, secretPath: e.target.value })}
-                  placeholder={tr('例如 secret/apps/postgres', 'e.g. secret/apps/postgres')}
+                  placeholder={tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
                 />
               </div>
               <Button
@@ -1359,7 +1359,7 @@ export function IntegrationsPage() {
               <Input
                 label={tr('联动名称', 'Integration Name')}
                 required
-                placeholder={tr('例如 nomad-vault', 'e.g. nomad-vault')}
+                placeholder={tr('例：nomad-vault', 'e.g. nomad-vault')}
                 value={createForm.name}
                 onChange={(e) => {
                   setCreateTouched((prev) => ({ ...prev, name: true }));
@@ -1473,7 +1473,7 @@ export function IntegrationsPage() {
                   label={tr('身份令牌 TTL', 'Identity Token TTL')}
                   required
                   hint={tr('Nomad 签发给任务的身份 JWT 有效期，例如 1h。', 'Lifetime of workload identity JWT issued by Nomad, e.g. 1h.')}
-                  placeholder={tr('例如 1h', 'e.g. 1h')}
+                  placeholder={tr('例：1h', 'e.g. 1h')}
                   value={editIntegrationForm.identity_ttl}
                   onChange={(e) => setEditIntegrationForm({ ...editIntegrationForm, identity_ttl: e.target.value })}
                 />
@@ -1481,28 +1481,28 @@ export function IntegrationsPage() {
               <Input
                 label="Audience (aud)"
                 hint={tr('门禁卡上的适用标识，两边对上才认，默认 vault.io。', 'Audience claim expected by Vault; must match on both sides (default: vault.io).')}
-                placeholder={tr('例如 vault.io，多个用逗号分隔', 'e.g. vault.io (comma-separated)')}
+                placeholder={tr('例：vault.io，多个用逗号分隔', 'e.g. vault.io (comma-separated)')}
                 value={editIntegrationForm.aud}
                 onChange={(e) => setEditIntegrationForm({ ...editIntegrationForm, aud: e.target.value })}
               />
               <Input
                 label={tr('自定义 JWKS URL（可选）', 'Custom JWKS URL (optional)')}
                 hint={tr('留空则自动使用 Nomad 统一入口或 Server 地址。', 'Leave blank to derive automatically from Nomad public URL or servers.')}
-                placeholder={tr('留空自动推导', 'Auto-detected if blank')}
+                placeholder={tr('自动推导', 'Auto')}
                 value={editIntegrationForm.jwks_url}
                 onChange={(e) => setEditIntegrationForm({ ...editIntegrationForm, jwks_url: e.target.value })}
               />
               <Input
                 label={tr('自定义 Vault 地址（可选）', 'Custom Vault Address (optional)')}
                 hint={tr('留空则自动使用 Vault 统一入口或节点地址。', 'Leave blank to derive automatically from Vault public URL or nodes.')}
-                placeholder={tr('留空自动推导', 'Auto-detected if blank')}
+                placeholder={tr('自动推导', 'Auto')}
                 value={editIntegrationForm.vault_address}
                 onChange={(e) => setEditIntegrationForm({ ...editIntegrationForm, vault_address: e.target.value })}
               />
               <Input
                 label={tr('默认 Role（可选）', 'Default Role (optional)')}
                 hint={tr('Job 里如果只写了 vault {} 没写 role 名时兜底使用，一般留空更安全。', 'Fallback when a job defines vault {} without a role; safer left blank.')}
-                placeholder={tr('留空则要求 Job 显式指定 role', 'Require explicit role in jobs if blank')}
+                placeholder={tr('默认：需 Job 显式指定 role', 'Default: explicit role required')}
                 value={editIntegrationForm.default_role}
                 onChange={(e) => setEditIntegrationForm({ ...editIntegrationForm, default_role: e.target.value })}
               />
@@ -1527,7 +1527,7 @@ export function IntegrationsPage() {
         <form onSubmit={saveRole} className="space-y-3 text-xs">
           <Input
             label={tr('Role 名称', 'Role Name')}
-            placeholder={tr('例如 postgres，在 Job 的 vault.role 中填写这个名字', 'e.g. postgres (referenced in Job vault.role)')}
+            placeholder={tr('例：postgres（在 Job 的 vault.role 中引用）', 'e.g. postgres (referenced in Job vault.role)')}
             hint={editingRole ? tr('Role 名称创建后不可修改。', 'Role name cannot be changed after creation.') : undefined}
             disabled={Boolean(editingRole)}
             required
@@ -1571,7 +1571,7 @@ export function IntegrationsPage() {
             {roleForm.policy_mode === 'templated' ? (
               <Input
                 label={tr('KV 存储空间名称', 'KV Mount Name')}
-                placeholder={tr('例如 secret', 'e.g. secret')}
+                placeholder={tr('例：secret', 'e.g. secret')}
                 hint={tr('填写 Vault KV v2 挂载名（如 secret），多个用逗号分隔。', 'Vault KV v2 mount name (e.g. secret), comma-separated.')}
                 value={roleForm.secret_paths}
                 onChange={(e) => setRoleForm({ ...roleForm, secret_paths: e.target.value })}
@@ -1584,7 +1584,7 @@ export function IntegrationsPage() {
                     <input
                       aria-label={tr(`Secret 路径 ${index + 1}`, `Secret Path ${index + 1}`)}
                       className="min-w-0 flex-1 rounded-lg border border-[#dce3ee] bg-white px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                      placeholder="secret/apps/postgres"
+                      placeholder={tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
                       required={index === 0 && roleParsedPreviews.length === 0 && !roleForm.custom_policy_hcl.trim()}
                       value={path}
                       onChange={(e) => updateRoleSecretPath(index, e.target.value)}

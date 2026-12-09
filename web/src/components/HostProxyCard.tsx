@@ -205,7 +205,7 @@ export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: 
         testing={testing === 'outbound'}
         testTarget={outTarget}
         onTestTargetChange={setOutTarget}
-        testTargetPlaceholder="https://github.com"
+        testTargetPlaceholder={tr('默认：https://github.com', 'Default: https://github.com')}
         testResult={outTest}
         onRevealPassword={isAdmin ? revealPassword('outbound') : undefined}
       />
@@ -230,7 +230,7 @@ export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: 
         testing={testing === 'pkg_manager'}
         testTarget={pkgTarget}
         onTestTargetChange={setPkgTarget}
-        testTargetPlaceholder={tr('留空测试本机发行版的官方软件源', 'Blank tests the distribution repository')}
+        testTargetPlaceholder={tr('默认：系统官方软件源', 'Default: distro repository')}
         testResult={pkgTest}
         onRevealPassword={isAdmin ? revealPassword('pkg_manager') : undefined}
       />

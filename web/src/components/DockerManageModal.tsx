@@ -82,11 +82,9 @@ export function DockerDaemonConfigFields({
   const inheritedMirrors = Array.isArray(clusterDefaults?.registry_mirrors) ? clusterDefaults.registry_mirrors.join(', ') : '';
   // 占位符说明留空时实际取哪一层的值，避免与预览、主机实际值混淆。
   const inheritPlaceholder = (clusterValue: string | undefined, systemDefault: string) =>
-    clusterDefaults
-      ? clusterValue
-        ? tr(`留空继承集群模板：${clusterValue}`, `Blank inherits cluster: ${clusterValue}`)
-        : tr(`留空使用默认值：${systemDefault}`, `Blank uses default: ${systemDefault}`)
-      : tr(`留空使用默认值：${systemDefault}`, `Blank uses default: ${systemDefault}`);
+    clusterDefaults && clusterValue
+      ? tr(`继承：${clusterValue}`, `Inherited: ${clusterValue}`)
+      : tr(`默认：${systemDefault}`, `Default: ${systemDefault}`);
 
   const preview = useMemo(
     () =>
@@ -135,7 +133,11 @@ export function DockerDaemonConfigFields({
         <>
           <Input
             label={tr('镜像加速源 Registry Mirrors（逗号分隔）', 'Registry Mirrors (comma-separated)')}
-            placeholder={inheritedMirrors ? tr(`留空继承集群模板：${inheritedMirrors}`, `Blank inherits cluster: ${inheritedMirrors}`) : 'https://mirror.example.com'}
+            placeholder={
+              inheritedMirrors
+                ? tr(`继承：${inheritedMirrors}`, `Inherited: ${inheritedMirrors}`)
+                : tr('例：https://mirror.example.com', 'e.g. https://mirror.example.com')
+            }
             disabled={disabled || value.clear_registry_mirrors}
             value={value.registry_mirrors}
             onChange={(e) => onChange({ ...value, registry_mirrors: e.target.value })}
@@ -162,7 +164,7 @@ export function DockerDaemonConfigFields({
                   )}
                 />
               }
-              placeholder="/var/lib/docker"
+              placeholder={tr('默认：/var/lib/docker', 'Default: /var/lib/docker')}
               disabled={disabled || !dataRootEditable}
               value={dataRootEditable ? value.data_root : value.data_root || effectiveDataRoot || '/var/lib/docker'}
               onChange={(e) => onChange({ ...value, data_root: e.target.value })}
@@ -246,7 +248,7 @@ export function DockerDaemonConfigFields({
             <div className="sm:col-span-3">
               <Input
                 label={tr('代理 URL（http:// 或 https://主机:端口）', 'Proxy URL (http(s)://host:port)')}
-                placeholder="http://10.0.0.1:3128"
+                placeholder={tr('例：http://10.0.0.1:3128', 'e.g. http://10.0.0.1:3128')}
                 disabled={disabled}
                 value={value.pull_proxy_url}
                 onChange={(e) => onChange({ ...value, pull_proxy_url: e.target.value })}
@@ -278,7 +280,11 @@ export function DockerDaemonConfigFields({
         {(value.pull_proxy_mode === 'system' || value.pull_proxy_mode === 'custom') && (
           <Input
             label={tr('直连例外 no_proxy（逗号分隔，自动附加回环与集群节点 IP）', 'Bypass no_proxy (comma-separated; loopback & cluster IPs auto-added)')}
-            placeholder="registry.internal, 10.0.0.0/8"
+            placeholder={
+              value.pull_proxy_mode === 'system' && controlPlane?.no_proxy && controlPlane.no_proxy.length > 0
+                ? tr(`继承：${controlPlane.no_proxy.join(', ')}`, `Inherited: ${controlPlane.no_proxy.join(', ')}`)
+                : tr('例：registry.internal, 10.0.0.0/8', 'e.g. registry.internal, 10.0.0.0/8')
+            }
             disabled={disabled}
             value={value.pull_proxy_no_proxy}
             onChange={(e) => onChange({ ...value, pull_proxy_no_proxy: e.target.value })}
@@ -641,8 +647,8 @@ export function DockerManagePanel({
                   placeholder={
                     dockerInfo.mode === 'absent'
                       ? dockerInfo.cluster_defaults?.version
-                        ? tr(`留空使用集群默认版本 ${dockerInfo.cluster_defaults.version}`, `Blank uses cluster default ${dockerInfo.cluster_defaults.version}`)
-                        : tr('留空安装仓库最新版', 'Leave blank for latest')
+                        ? tr(`继承：${dockerInfo.cluster_defaults.version}`, `Inherited: ${dockerInfo.cluster_defaults.version}`)
+                        : tr('默认：最新版', 'Default: latest')
                       : tr('请输入完整版本号', 'Enter full version')
                   }
                   value={dockerVer}

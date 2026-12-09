@@ -321,7 +321,7 @@ export function VolumeImportModal({
             label={tr('目标 Docker Local Volume 名称', 'Target Docker Local Volume Name')}
             required
             disabled={submitting}
-            placeholder={tr('例如 pgdata-restored（不存在时将自动新建）', 'e.g. pgdata-restored (auto-created if missing)')}
+            placeholder={tr('例：pgdata-restored（不存在时自动新建）', 'e.g. pgdata-restored (auto-created if missing)')}
             value={volumeName}
             onChange={(e) => setVolumeName(e.target.value)}
             hint={

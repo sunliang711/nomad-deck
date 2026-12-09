@@ -113,7 +113,7 @@ export function NodeFileBrowser({
               void loadDir(pathInput.trim());
             }
           }}
-          placeholder="/var/backups"
+          placeholder={tr('例：/var/backups', 'e.g. /var/backups')}
           className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
         />
         <Button size="sm" type="button" disabled={disabled || loading} onClick={handleGo}>
@@ -212,7 +212,7 @@ export function NodeFileBrowser({
           value={selectedPath}
           disabled={disabled}
           onChange={(e) => onSelectPath(e.target.value, isEncryptedVolumeArchiveName(e.target.value))}
-          placeholder="/var/backups/pgdata-20261208.tar.gz"
+          placeholder={tr('例：/var/backups/pgdata-20261208.tar.gz', 'e.g. /var/backups/pgdata-20261208.tar.gz')}
           className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
         />
       </div>

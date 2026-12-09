@@ -159,9 +159,10 @@ func (s *Service) effectiveOf(ctx context.Context, l proxyLayer, label string) E
 
 // ControlPlaneProxyView describes the control-plane proxy hosts may reference.
 type ControlPlaneProxyView struct {
-	Configured bool   `json:"configured"`
-	Type       string `json:"type,omitempty"`
-	Address    string `json:"address,omitempty"`
+	Configured bool     `json:"configured"`
+	Type       string   `json:"type,omitempty"`
+	Address    string   `json:"address,omitempty"`
+	NoProxy    []string `json:"no_proxy,omitempty"`
 }
 
 // HostProxyCluster is the Nomad cluster of a host and its proxy.
@@ -204,7 +205,7 @@ func (s *Service) controlPlaneProxyView(ctx context.Context) ControlPlaneProxyVi
 	if err != nil || cfg == nil || cfg.Host == "" {
 		return ControlPlaneProxyView{}
 	}
-	return ControlPlaneProxyView{Configured: true, Type: cfg.Type, Address: cfg.Address()}
+	return ControlPlaneProxyView{Configured: true, Type: cfg.Type, Address: cfg.Address(), NoProxy: cfg.NoProxy}
 }
 
 // HostProxy returns every proxy layer of a host and what each consumer uses.

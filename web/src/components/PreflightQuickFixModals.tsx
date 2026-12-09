@@ -316,14 +316,14 @@ export function VaultRoleQuickFixModal({
                   value={roleName}
                   disabled={Boolean(action.role_id) || busy}
                   onChange={(e) => setRoleName(e.target.value)}
-                  placeholder="postgres"
+                  placeholder={tr('例：postgres', 'e.g. postgres')}
                 />
                 <Input
                   label={tr('允许 Nomad Namespace', 'Allowed Nomad Namespace')}
                   value={namespace}
                   disabled={busy}
                   onChange={(e) => setNamespace(e.target.value)}
-                  placeholder="default"
+                  placeholder={tr('默认：default', 'Default: default')}
                 />
               </div>
 
@@ -332,7 +332,7 @@ export function VaultRoleQuickFixModal({
                 value={secretPathsText}
                 disabled={busy}
                 onChange={(e) => setSecretPathsText(e.target.value)}
-                placeholder="secret/apps/postgres"
+                placeholder={tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
                 hint={tr(
                   '已根据当前模板自动推导所需路径；精确路径不含子路径，如需目录通配可用 /*。',
                   'Automatically inferred from the current template; exact paths do not include subpaths (use /* for wildcards).',

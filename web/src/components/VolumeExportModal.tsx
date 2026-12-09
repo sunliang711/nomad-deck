@@ -181,7 +181,7 @@ export function VolumeExportModal({
             type="password"
             autoComplete="new-password"
             disabled={submitting}
-            placeholder={tr('留空表示不加密', 'Leave blank for unencrypted .tar.gz')}
+            placeholder={tr('默认：不加密', 'Default: unencrypted')}
             value={passphrase}
             onChange={(e) => setPassphrase(e.target.value)}
           />

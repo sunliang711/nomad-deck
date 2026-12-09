@@ -133,7 +133,7 @@ export function ScheduleModal({
               <Input
                 value={version}
                 onChange={(e) => setVersion(e.target.value)}
-                placeholder={tr(`例如 ${versionExample}`, `e.g. ${versionExample}`)}
+                placeholder={tr(`例：${versionExample}`, `e.g. ${versionExample}`)}
                 data-autofocus
               />
               {!versionValid && (

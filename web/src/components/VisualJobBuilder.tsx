@@ -517,7 +517,7 @@ function DockerNetworkModeField({
       {showCustom && (
         <Input
           label={tr('自定义 Docker 网络模式', 'Custom Docker Network Mode')}
-          placeholder={tr('例如 app-network', 'e.g. app-network')}
+          placeholder={tr('例：app-network', 'e.g. app-network')}
           className="font-mono"
           disabled={readOnly}
           autoFocus={draft !== null}
@@ -599,7 +599,7 @@ function DockerImageField({
           className="font-mono"
           disabled={readOnly}
           value={expression ?? ''}
-          placeholder="var.image"
+          placeholder={tr('例：var.image', 'e.g. var.image')}
           onChange={(e) => onChange(e.target.value)}
         />
       ) : (
@@ -608,7 +608,7 @@ function DockerImageField({
           data-builder-field="image"
           disabled={readOnly}
           value={info.literal ?? ''}
-          placeholder={tr('例如 nginx:alpine 或 postgres:17-bookworm', 'e.g. nginx:alpine or postgres:17-bookworm')}
+          placeholder={tr('例：nginx:alpine 或 postgres:17-bookworm', 'e.g. nginx:alpine or postgres:17-bookworm')}
           onChange={(e) => onChange(JSON.stringify(e.target.value))}
         />
       )}
@@ -1253,7 +1253,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 label={tr('变量名称', 'Variable Name')}
                 disabled={readOnly}
                 value={varName}
-                placeholder={tr('例如 image_tag', 'e.g. image_tag')}
+                placeholder={tr('例：image_tag', 'e.g. image_tag')}
                 onChange={(e) => commit(setBlockLabel(document, vPath, e.target.value))}
               />
               {dupVarCount > 1 ? (
@@ -1305,7 +1305,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   label={tr('自定义类型表达式', 'Custom Type Expression')}
                   disabled={readOnly}
                   value={typeExpr || ''}
-                  placeholder="object({ host = string, port = number })"
+                  placeholder={tr('例：object({ host = string, port = number })', 'e.g. object({ host = string, port = number })')}
                   onChange={(e) => commit(setAttrExpr(document, vPath, 'type', e.target.value.trim() ? e.target.value : null))}
                 />
               )}
@@ -1359,7 +1359,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   label={tr('默认字符串值', 'Default String')}
                   disabled={readOnly}
                   value={strDefault}
-                  placeholder={tr('留空表示默认空字符串 ""', 'Leave empty for ""')}
+                  placeholder={tr('默认：""', 'Default: ""')}
                   onChange={(e) => commit(setAttrExpr(document, vPath, 'default', JSON.stringify(e.target.value)))}
                 />
               ) : (
@@ -1408,7 +1408,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               label={tr('变量说明 (description，可选)', 'Description (optional)')}
               disabled={readOnly}
               value={descVal ?? ''}
-              placeholder={tr('例如 容器镜像版本标签', 'e.g. Container image version tag')}
+              placeholder={tr('例：容器镜像版本标签', 'e.g. Container image version tag')}
               onChange={(e) => commit(setAttrExpr(document, vPath, 'description', e.target.value ? JSON.stringify(e.target.value) : null))}
             />
           )}
@@ -1487,7 +1487,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               label={tr('Job 名称', 'Job Name')}
               disabled={readOnly}
               value={jobName}
-              placeholder={tr('例如 web-api', 'e.g. web-api')}
+              placeholder={tr('例：web-api', 'e.g. web-api')}
               onChange={(e) => commit(setBlockLabel(document, jPath, e.target.value))}
             />
             <Input
@@ -1497,7 +1497,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               max={100}
               disabled={readOnly}
               value={priorityVal !== undefined ? String(priorityVal) : ''}
-              placeholder="50"
+              placeholder={tr('默认：50', 'Default: 50')}
               onChange={(e) => {
                 const v = e.target.value.trim();
                 const n = Number(v);
@@ -1770,14 +1770,14 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   label={tr('Cron 表达式', 'Cron Expression')}
                   disabled={readOnly}
                   value={parseLiteralString(getAttrExpr(document, periodicBlk.path, 'cron')) || ''}
-                  placeholder="0 * * * *"
+                  placeholder={tr('例：0 * * * *', 'e.g. 0 * * * *')}
                   onChange={(e) => commit(setJobPeriodic(document, jPath, true, { cron: e.target.value }))}
                 />
                 <Input
                   label={tr('时区 (time_zone，可选)', 'Time Zone (time_zone, optional)')}
                   disabled={readOnly}
                   value={parseLiteralString(getAttrExpr(document, periodicBlk.path, 'time_zone')) || ''}
-                  placeholder="Asia/Shanghai"
+                  placeholder={tr('例：Asia/Shanghai', 'e.g. Asia/Shanghai')}
                   onChange={(e) => commit(setJobPeriodic(document, jPath, true, { timeZone: e.target.value }))}
                 />
               </div>
@@ -1821,7 +1821,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                       aria-label={tr('约束属性', 'Constraint attribute')}
                       disabled={readOnly}
                       value={attr}
-                      placeholder="${attr.kernel.name}"
+                      placeholder={tr('例：${attr.kernel.name}', 'e.g. ${attr.kernel.name}')}
                       onChange={(e) => commit(setAttrExpr(document, c.path, 'attribute', JSON.stringify(e.target.value)))}
                       className="rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                     />
@@ -1842,7 +1842,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                       aria-label={tr('约束目标值', 'Constraint value')}
                       disabled={readOnly}
                       value={val}
-                      placeholder="linux"
+                      placeholder={tr('例：linux', 'e.g. linux')}
                       onChange={(e) => commit(setAttrExpr(document, c.path, 'value', JSON.stringify(e.target.value)))}
                       className="rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                     />
@@ -1969,7 +1969,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               label={tr('任务组名称 (group)', 'Group Name (group)')}
               disabled={readOnly}
               value={grpName}
-              placeholder={tr('例如 app', 'e.g. app')}
+              placeholder={tr('例：app', 'e.g. app')}
               onChange={(e) => commit(setBlockLabel(document, gPath, e.target.value))}
             />
             <div className="space-y-1.5">
@@ -2090,7 +2090,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     aria-label={tr('端口标签', 'Port label')}
                     disabled={readOnly}
                     value={p.label}
-                    placeholder="http / db"
+                    placeholder={tr('例：http / db', 'e.g. http / db')}
                     onChange={(e) => commit(updateGroupPort(document, p.path, { label: e.target.value }))}
                     className="rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                   />
@@ -2101,7 +2101,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     max={65535}
                     disabled={readOnly}
                     value={p.staticPort}
-                    placeholder={tr('动态分配', 'Dynamic')}
+                    placeholder={tr('默认：动态分配', 'Default: Dynamic')}
                     onChange={(e) => commit(updateGroupPort(document, p.path, { staticPort: e.target.value }))}
                     className="rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                   />
@@ -2112,7 +2112,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     max={65535}
                     disabled={readOnly}
                     value={p.toPort}
-                    placeholder={tr('同宿主机', 'Same as host')}
+                    placeholder={tr('默认：同宿主机', 'Default: Same as host')}
                     onChange={(e) => commit(updateGroupPort(document, p.path, { toPort: e.target.value }))}
                     className="rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                   />
@@ -2121,7 +2121,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     list={`${builderId}-host-networks`}
                     disabled={readOnly}
                     value={p.hostNetwork}
-                    placeholder={tr('默认 (留空)', 'Default')}
+                    placeholder={tr('默认', 'Default')}
                     onChange={(e) => commit(updateGroupPort(document, p.path, { hostNetwork: e.target.value }))}
                     className="rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                   />
@@ -2289,7 +2289,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                           aria-label={tr('卷本地名称', 'Volume local name')}
                           disabled={readOnly}
                           value={v.label}
-                          placeholder="data"
+                          placeholder={tr('例：data', 'e.g. data')}
                           onChange={(e) => commit(setBlockLabel(document, v.path, e.target.value))}
                           className="min-w-0 rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                         />
@@ -2646,7 +2646,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   aria-label={tr('服务标签', 'Service tags')}
                   disabled={readOnly}
                   value={tags.join(', ')}
-                  placeholder={tr('例如 prod, traefik.enable=true', 'e.g. prod, traefik.enable=true')}
+                  placeholder={tr('例：prod, traefik.enable=true', 'e.g. prod, traefik.enable=true')}
                   onChange={(e) => {
                     const next = e.target.value
                       .split(',')
@@ -2661,7 +2661,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     <div className="flex-1 min-w-[200px]">
                       <Input
                         label={tr('访问子域名 (Host)', 'Subdomain (Host)')}
-                        placeholder="app.lan.example.com"
+                        placeholder={tr('例：app.lan.example.com', 'e.g. app.lan.example.com')}
                         value={traefikTagDraft.host}
                         onChange={(e) => setTraefikTagDraft({ ...traefikTagDraft, host: e.target.value })}
                       />
@@ -2755,7 +2755,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         aria-label={tr('HTTP 路径', 'HTTP path')}
                         disabled={readOnly || cType !== 'http'}
                         value={cType === 'http' ? cPath : ''}
-                        placeholder={cType === 'http' ? '/health' : tr('无需路径', 'N/A')}
+                        placeholder={cType === 'http' ? tr('例：/health', 'e.g. /health') : tr('无需路径', 'N/A')}
                         onChange={(e) => commit(setAttrExpr(document, chk.path, 'path', JSON.stringify(e.target.value)))}
                         className="min-w-0 rounded-lg border border-[#dce3ee] bg-white px-2 py-1.5 font-mono text-xs disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900"
                       />
@@ -2783,7 +2783,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         aria-label={tr('检查间隔', 'Interval')}
                         disabled={readOnly}
                         value={cInterval}
-                        placeholder="10s"
+                        placeholder={tr('例：10s', 'e.g. 10s')}
                         onChange={(e) => commit(setAttrExpr(document, chk.path, 'interval', JSON.stringify(e.target.value)))}
                         className="min-w-0 rounded-lg border border-[#dce3ee] bg-white px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                       />
@@ -2791,7 +2791,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         aria-label={tr('超时时间', 'Timeout')}
                         disabled={readOnly}
                         value={cTimeout}
-                        placeholder="2s"
+                        placeholder={tr('例：2s', 'e.g. 2s')}
                         onChange={(e) => commit(setAttrExpr(document, chk.path, 'timeout', JSON.stringify(e.target.value)))}
                         className="min-w-0 rounded-lg border border-[#dce3ee] bg-white px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                       />
@@ -2944,7 +2944,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               label={tr('任务名称 (task)', 'Task Name (task)')}
               disabled={readOnly}
               value={taskName}
-              placeholder={tr('例如 server', 'e.g. server')}
+              placeholder={tr('例：server', 'e.g. server')}
               onChange={(e) => commit(setBlockLabel(document, tPath, e.target.value))}
             />
             <div className="space-y-1.5">
@@ -2998,14 +2998,14 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 label={tr('可执行程序路径 (command)', 'Executable Path (command)')}
                 disabled={readOnly}
                 value={dockerCommand}
-                placeholder="/bin/sh"
+                placeholder={tr('例：/bin/sh', 'e.g. /bin/sh')}
                 onChange={(e) =>
                   commit(setTaskConfigAttr(document, tPath, 'command', JSON.stringify(e.target.value)))
                 }
               />
               <StringListEditor
                 label={tr('命令行参数 (args)', 'Command Arguments (args)')}
-                placeholder="-c"
+                placeholder={tr('例：-c', 'e.g. -c')}
                 items={dockerArgs}
                 disabled={readOnly}
                 onChange={(next) =>
@@ -3060,7 +3060,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               step={50}
               disabled={readOnly}
               value={cpu !== undefined ? String(cpu) : ''}
-              placeholder="100"
+              placeholder={tr('例：100', 'e.g. 100')}
               onChange={(e) => commit(setTaskResources(document, tPath, { cpu: e.target.value ? Number(e.target.value) : null }))}
             />
             <Input
@@ -3070,7 +3070,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
               step={32}
               disabled={readOnly}
               value={mem !== undefined ? String(mem) : ''}
-              placeholder="128"
+              placeholder={tr('例：128', 'e.g. 128')}
               onChange={(e) => commit(setTaskResources(document, tPath, { memory: e.target.value ? Number(e.target.value) : null }))}
             />
             <Input
@@ -3186,7 +3186,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
             <StringListEditor
               label={tr('容器目录挂载 (volumes)', 'Container Bind Mounts (volumes)')}
               hint={tr('如 local/pgdata:/var/lib/postgresql/data', 'e.g. local/pgdata:/var/lib/postgresql/data')}
-              placeholder="local/data:/var/lib/data"
+              placeholder={tr('例：local/data:/var/lib/data', 'e.g. local/data:/var/lib/data')}
               items={dockerVolumes}
               disabled={readOnly || !editableDockerVolumes}
               onRemove={async (index) => {
@@ -3416,7 +3416,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 label={tr('Secret 路径（自动补全 /data/）', 'Secret Path (auto /data/)')}
                 value={vaultHelper.secretPath}
                 onChange={(e) => setVaultHelper((prev) => ({ ...prev, secretPath: e.target.value }))}
-                placeholder="secret/apps/postgres"
+                placeholder={tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
               />
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <Select
@@ -3432,7 +3432,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                   label={vaultHelper.mode === 'file' ? tr('提取字段名（留空输出 JSON）', 'Secret key (blank = full JSON)') : tr('提取字段名（逗号分隔，留空全量）', 'Secret keys (comma-separated, blank = all)')}
                   value={vaultHelper.keys}
                   onChange={(e) => setVaultHelper((prev) => ({ ...prev, keys: e.target.value }))}
-                  placeholder={vaultHelper.mode === 'file' ? 'password' : 'username, password'}
+                  placeholder={vaultHelper.mode === 'file' ? tr('例：password', 'e.g. password') : tr('例：username, password', 'e.g. username, password')}
                 />
               </div>
               {vaultHelper.mode === 'file' && (
@@ -3567,7 +3567,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                         aria-label={tr('引用卷名称', 'Volume name')}
                         disabled={readOnly}
                         value={vRef}
-                        placeholder="data"
+                        placeholder={tr('例：data', 'e.g. data')}
                         onChange={(e) => commit(setAttrExpr(document, vm.path, 'volume', JSON.stringify(e.target.value)))}
                         className="min-w-0 rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                       />
@@ -3576,7 +3576,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                       aria-label={tr('容器挂载路径', 'Container mount destination')}
                       disabled={readOnly}
                       value={vDest}
-                      placeholder="/var/lib/data"
+                      placeholder={tr('例：/var/lib/data', 'e.g. /var/lib/data')}
                       onChange={(e) => commit(setAttrExpr(document, vm.path, 'destination', JSON.stringify(e.target.value)))}
                       className="min-w-0 rounded-lg border border-[#dce3ee] bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                     />
@@ -3653,7 +3653,7 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                 <div className="mt-3 space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-950/30">
                   <StringListEditor
                     label={tr('入口点 (entrypoint)', 'Entrypoint (entrypoint)')}
-                    placeholder="/bin/sh"
+                    placeholder={tr('例：/bin/sh', 'e.g. /bin/sh')}
                     items={dockerEntrypoint}
                     disabled={readOnly}
                     onChange={(next) =>
@@ -3664,14 +3664,14 @@ export const VisualJobBuilder = forwardRef<VisualJobBuilderHandle, Props>(functi
                     label={tr('覆盖命令 (command，可选)', 'Command override (command, optional)')}
                     disabled={readOnly}
                     value={dockerCommand}
-                    placeholder={tr('留空则使用镜像默认', 'Leave blank for image default')}
+                    placeholder={tr('默认：镜像内置', 'Default: image entrypoint')}
                     onChange={(e) =>
                       commit(setTaskConfigAttr(document, tPath, 'command', e.target.value ? JSON.stringify(e.target.value) : null))
                     }
                   />
                   <StringListEditor
                     label={tr('启动参数 (args)', 'Arguments (args)')}
-                    placeholder="--port 8080"
+                    placeholder={tr('例：--port 8080', 'e.g. --port 8080')}
                     items={dockerArgs}
                     disabled={readOnly}
                     onChange={(next) =>

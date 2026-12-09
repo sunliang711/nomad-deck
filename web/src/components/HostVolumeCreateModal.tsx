@@ -262,7 +262,7 @@ export function HostVolumeCreateModal({
             label={tr('宿主机目录路径', 'Host Directory Path')}
             required
             disabled={busy}
-            placeholder={`/opt/nomad-deck/nomad/volumes/${volumeName}`}
+            placeholder={tr(`例：/opt/nomad-deck/nomad/volumes/${volumeName}`, `e.g. /opt/nomad-deck/nomad/volumes/${volumeName}`)}
             value={hostPath}
             onChange={(e) => setHostPath(e.target.value)}
             hint={tr('禁止使用 /etc、/usr 等系统目录；在 /opt/nomad-deck/ 下需放在 volumes/ 子目录', 'System dirs like /etc and /usr are disallowed; under /opt/nomad-deck/ it must be inside volumes/')}

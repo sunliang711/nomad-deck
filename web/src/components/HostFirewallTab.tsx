@@ -1493,7 +1493,7 @@ export function HostFirewallTab({
             <Input
               value={ruleForm.src}
               onChange={(e) => setRuleForm((prev) => ({ ...prev, src: e.target.value }))}
-              placeholder="office.example.com / 203.0.113.10 / 172.17.0.0/16"
+              placeholder={tr('例：office.example.com / 203.0.113.10 / 172.17.0.0/16', 'e.g. office.example.com / 203.0.113.10 / 172.17.0.0/16')}
             />
           </div>
 
@@ -1527,7 +1527,7 @@ export function HostFirewallTab({
                 disabled={!ruleForm.proto}
                 value={ruleForm.dport}
                 onChange={(e) => setRuleForm((prev) => ({ ...prev, dport: e.target.value }))}
-                placeholder="22,443 或 8000-8100"
+                placeholder={tr('例：22,443 或 8000-8100', 'e.g. 22,443 or 8000-8100')}
               />
             </div>
           </div>
@@ -1561,7 +1561,7 @@ export function HostFirewallTab({
                   disabled={!isDomainLiteral(ruleForm.src) || ruleForm.family === 'v4only'}
                   value={ruleForm.v6_prefix}
                   onChange={(e) => setRuleForm((prev) => ({ ...prev, v6_prefix: e.target.value }))}
-                  placeholder={tr('留空表示 /128 精确匹配', 'Blank = /128 exact match')}
+                  placeholder={tr('默认：/128 精确匹配', 'Default: /128 exact match')}
                 />
               </div>
             </div>
@@ -1574,7 +1574,7 @@ export function HostFirewallTab({
             <Input
               value={ruleForm.comment}
               onChange={(e) => setRuleForm((prev) => ({ ...prev, comment: e.target.value }))}
-              placeholder={tr('例如：办公网出口 / Docker 容器出网', 'e.g. Office egress / Docker bridge')}
+              placeholder={tr('例：办公网出口 / Docker 容器出网', 'e.g. Office egress / Docker bridge')}
             />
           </div>
 

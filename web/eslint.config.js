@@ -7,11 +7,7 @@ const legacyInlineApiPaths = [
   'src/components/BuilderQuickAddDialog.tsx',
   'src/components/JobComposerPanel.tsx',
   'src/components/JobExportModal.tsx',
-  'src/components/JobRuntimePanel.tsx',
-  'src/components/JobUsagePanel.tsx',
-  'src/components/NomadWorkbench.tsx',
   'src/components/VisualJobBuilder.tsx',
-  'src/pages/JobCenterPage.tsx',
 ];
 
 const inlineApiPathMessage = 'Call an endpoint function from src/api instead of writing /api/v1/ paths here.';

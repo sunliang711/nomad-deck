@@ -16,7 +16,7 @@ const InfraPage = lazy(() => import('./pages/InfraPage').then((module) => ({ def
 const NomadPage = lazy(() => import('./features/nomad/NomadPage').then((module) => ({ default: module.NomadPage })));
 const VaultPage = lazy(() => import('./features/vault/VaultPage').then((module) => ({ default: module.VaultPage })));
 const IntegrationsPage = lazy(() => import('./features/integrations/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })));
-const JobCenterPage = lazy(() => import('./pages/JobCenterPage').then((module) => ({ default: module.JobCenterPage })));
+const JobCenterPage = lazy(() => import('./features/jobs/JobCenterPage').then((module) => ({ default: module.JobCenterPage })));
 const CronPage = lazy(() => import('./pages/CronPage').then((module) => ({ default: module.CronPage })));
 const AuditPage = lazy(() => import('./pages/AuditPage').then((module) => ({ default: module.AuditPage })));
 const MigrationBackupPage = lazy(() => import('./pages/MigrationBackupPage').then((module) => ({ default: module.MigrationBackupPage })));

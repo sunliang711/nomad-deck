@@ -2,8 +2,15 @@
 import { apiDelete, apiGet, apiPost, apiPut } from '../lib/api.ts';
 import type { ProxyTestResult } from '../lib/proxyChain.ts';
 import type { HostVolume } from './clusters.ts';
-import { API, seg } from './path.ts';
+import { API, seg, withQuery } from './path.ts';
 import type { TaskAccepted } from './tasks.ts';
+
+/**
+ * JSON that Nomad returns and the control plane passes through unchanged
+ * (allocations, deployments, evaluations, resource stats and the like). Its
+ * shape follows the Nomad HTTP API, so it is not typed here.
+ */
+export type NomadJSON = ReturnType<typeof JSON.parse>;
 
 /**
  * Adds a host volume to the given client nodes. A task is returned when the
@@ -304,4 +311,109 @@ export function revealManagementToken(clusterId: string, currentPassword: string
 
 export function createNomadUILogin(clusterId: string, input: { current_password: string; target_url: string }) {
   return apiPost<NomadUILoginLink>(`${gov(clusterId)}/ui-login`, input);
+}
+
+function nomadPath(clusterId: string) {
+  return `${API}/nomad/${seg(clusterId)}`;
+}
+
+/**
+ * Path of the server-sent event stream that reports changes on the given
+ * topics (for example "jobs", "allocs/<ns>/<job>").
+ */
+export function nomadWatchPath(clusterId: string, topics: string[]) {
+  return withQuery(`${nomadPath(clusterId)}/watch`, { topics: topics.join(',') });
+}
+
+export function getAllocation(clusterId: string, allocId: string) {
+  return apiGet<NomadJSON>(`${nomadPath(clusterId)}/allocs/${seg(allocId)}`);
+}
+
+export function getAllocationStats(clusterId: string, allocId: string) {
+  return apiGet<NomadJSON>(`${nomadPath(clusterId)}/allocs/${seg(allocId)}/stats`);
+}
+
+/** Lists a directory of an allocation's file system. */
+export function listAllocationFiles(clusterId: string, allocId: string, path: string) {
+  return apiGet<NomadJSON>(`${nomadPath(clusterId)}/allocs/${seg(allocId)}/fs/ls?path=${encodeURIComponent(path)}`);
+}
+
+/** Reads the first bytes of a file in an allocation. */
+export function readAllocationFile(clusterId: string, allocId: string, path: string, limit = 32768) {
+  return apiGet<NomadJSON>(
+    `${nomadPath(clusterId)}/allocs/${seg(allocId)}/fs/content/readat?path=${encodeURIComponent(path)}&offset=0&limit=${limit}`,
+  );
+}
+
+/** Path that downloads a file of an allocation. */
+export function allocationFileDownloadPath(clusterId: string, allocId: string, path: string) {
+  return `${nomadPath(clusterId)}/allocs/${seg(allocId)}/fs/content/download?path=${encodeURIComponent(path)}`;
+}
+
+/** Path of the server-sent event stream that follows a task's stdout or stderr. */
+export function allocationLogStreamPath(clusterId: string, allocId: string, task: string, stream: string) {
+  return `${nomadPath(clusterId)}/allocs/${seg(allocId)}/logs/stream?task=${encodeURIComponent(task)}&type=${stream}&follow=true`;
+}
+
+/** Restarts a task of an allocation, or the whole allocation when task is empty. */
+export function restartAllocation(clusterId: string, allocId: string, task: string) {
+  return apiPost(`${nomadPath(clusterId)}/allocs/${seg(allocId)}/restart`, { task });
+}
+
+export function stopAllocation(clusterId: string, allocId: string) {
+  return apiPost(`${nomadPath(clusterId)}/allocs/${seg(allocId)}/stop`, {});
+}
+
+/** Promotes, pauses, resumes or fails a deployment. */
+export function deploymentAction(clusterId: string, deploymentId: string, action: 'promote' | 'pause' | 'resume' | 'fail') {
+  return apiPost(`${nomadPath(clusterId)}/deployments/${seg(deploymentId)}/${action}`, {});
+}
+
+/** Reads one workbench view of the cluster. */
+export function getNomadView(
+  clusterId: string,
+  view: 'clients' | 'servers' | 'topology' | 'volumes' | 'plugins' | 'variables' | 'evaluations',
+) {
+  return apiGet<NomadJSON>(`${nomadPath(clusterId)}/${view}`);
+}
+
+/** Searches jobs, allocations, nodes and other objects by prefix. */
+export function searchNomad(clusterId: string, query: string) {
+  return apiGet<NomadJSON>(`${nomadPath(clusterId)}/search?q=${encodeURIComponent(query)}`);
+}
+
+export function setClientEligibility(clusterId: string, nodeId: string, eligible: boolean) {
+  return apiPost(`${nomadPath(clusterId)}/clients/${seg(nodeId)}/eligibility`, { eligible });
+}
+
+/** Starts draining a client, or cancels a running drain. */
+export function setClientDrain(clusterId: string, nodeId: string, cancel: boolean) {
+  return apiPost(`${nomadPath(clusterId)}/clients/${seg(nodeId)}/drain`, { cancel });
+}
+
+export function deleteNomadVolume(clusterId: string, volumeId: string, namespace: string) {
+  return apiDelete(`${nomadPath(clusterId)}/volumes/${encodeURIComponent(volumeId)}?namespace=${encodeURIComponent(namespace)}`);
+}
+
+function variableQuery(path: string, namespace: string) {
+  return `path=${encodeURIComponent(path)}&namespace=${encodeURIComponent(namespace)}`;
+}
+
+/** Reads a variable including its values. */
+export function revealNomadVariable(clusterId: string, path: string, namespace: string) {
+  return apiPost<NomadJSON>(`${nomadPath(clusterId)}/variables/item/reveal?${variableQuery(path, namespace)}`, {});
+}
+
+/** Creates or replaces a variable; cas guards against concurrent changes. */
+export function putNomadVariable(
+  clusterId: string,
+  path: string,
+  namespace: string,
+  input: { items: Record<string, string>; cas?: number },
+) {
+  return apiPut(`${nomadPath(clusterId)}/variables/item?${variableQuery(path, namespace)}`, input);
+}
+
+export function deleteNomadVariable(clusterId: string, path: string, namespace: string, cas: number) {
+  return apiDelete(`${nomadPath(clusterId)}/variables/item?${variableQuery(path, namespace)}&cas=${cas}`);
 }

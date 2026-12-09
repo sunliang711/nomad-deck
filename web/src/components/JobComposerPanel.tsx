@@ -17,7 +17,7 @@ import { Badge, Button, Card, ErrorAlert, Input, LoadingState, Modal, SectionTab
 import { CodeEditor } from './CodeEditor';
 import { VisualJobBuilder, type VisualJobBuilderHandle } from './VisualJobBuilder';
 import { JobPreflightPanel } from './JobPreflightPanel';
-import { JobUsagePanel } from './JobUsagePanel';
+import { JobUsagePanel } from '../features/jobs/JobUsagePanel';
 import { VaultKVQuickFixModal, VaultRoleQuickFixModal, type PreflightCheck, type PreflightFixAction } from './PreflightQuickFixModals';
 
 interface Props {

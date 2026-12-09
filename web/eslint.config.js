@@ -1,15 +1,6 @@
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
-// Files that still write API paths inline. Every endpoint belongs in a module
-// under src/api; remove a file from this list once its calls are migrated.
-const legacyInlineApiPaths = [
-  'src/components/BuilderQuickAddDialog.tsx',
-  'src/components/JobComposerPanel.tsx',
-  'src/components/JobExportModal.tsx',
-  'src/components/VisualJobBuilder.tsx',
-];
-
 const inlineApiPathMessage = 'Call an endpoint function from src/api instead of writing /api/v1/ paths here.';
 
 // Conservative baseline: errors are limited to rules whose violations are
@@ -40,7 +31,9 @@ export default tseslint.config(
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/api/**', 'src/lib/api.ts', ...legacyInlineApiPaths],
+    // Every endpoint belongs in a module under src/api; only the request
+    // client itself may write API paths.
+    ignores: ['src/api/**', 'src/lib/api.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',

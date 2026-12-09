@@ -12,9 +12,9 @@ import { buildTabSearchParams, JOB_CENTER_CLUSTER_KEY, type JobCenterTab, readSt
 import { useToast } from '../../components/Toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { useJobComposer } from '../../lib/jobComposer';
-import { type JobExportScope } from '../../components/JobExportModal';
+import { type JobExportScope } from './JobExportModal';
 import type { JobRuntimeRef } from './JobRuntimePanel';
-import { type PreflightCheck, type PreflightFixAction } from '../../components/PreflightQuickFixModals';
+import type { PreflightCheck, PreflightFixAction } from './preflightTypes';
 import { getBlueprintDesc, getBlueprintLabel, getBlueprintTags, STARTER_SAMPLES, type JobBlueprint } from '../../lib/jobBlueprints';
 
 export const sampleHCL = STARTER_SAMPLES[0].hcl;

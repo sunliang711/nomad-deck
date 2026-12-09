@@ -1,6 +1,7 @@
 // Nomad jobs.
-import { apiDelete, apiGet, apiPost } from '../lib/api.ts';
-import type { HCLDocument } from '../lib/hclBuilder.ts';
+import { api, apiDelete, apiDownload, apiGet, apiPost } from '../lib/api.ts';
+import type { BuilderResult, BuilderSchema, HCLDocument } from '../lib/hclBuilder.ts';
+import type { VaultIntegrationOption, VaultRoleOption } from '../lib/vaultHelpers.ts';
 import type { NomadJSON } from './nomad.ts';
 import { API, seg, withQuery } from './path.ts';
 
@@ -112,8 +113,8 @@ export interface JobDetail {
   count_overridden?: Record<string, number>;
 }
 
-export function listJobs(clusterId: string, filter: JobListFilter = {}) {
-  return apiGet<{ jobs: JobStub[] }>(withQuery(`${API}/nomad/${seg(clusterId)}/jobs`, { ...filter }));
+export function listJobs(clusterId: string, filter: JobListFilter = {}, opts: { signal?: AbortSignal } = {}) {
+  return api<{ jobs: JobStub[] }>(withQuery(`${API}/nomad/${seg(clusterId)}/jobs`, { ...filter }), { signal: opts.signal });
 }
 
 export function getJob(clusterId: string, namespace: string, jobId: string) {
@@ -172,25 +173,107 @@ export function dispatchJob(clusterId: string, namespace: string, jobId: string,
   return apiPost(`${jobPath(clusterId, namespace, jobId)}/dispatch`, { meta });
 }
 
-/** Options for the job builder (namespaces, host volumes and other cluster facts). */
+/** Cluster facts offered by the job builder. */
 export interface BuilderOptions {
-  namespaces?: string[];
-  host_volumes?: Record<string, string[]>;
-  [key: string]: unknown;
+  namespaces: string[];
+  node_pools: string[];
+  datacenters: string[];
+  drivers: string[];
+  /** Host volume names mapped to the clients that offer them. */
+  host_volumes: Record<string, string[]>;
+  /** Host network names mapped to the clients that offer them. */
+  host_networks: Record<string, string[]>;
+}
+
+/** Builder options plus the Vault roles and integrations bound to the cluster. */
+export interface BuilderOptionsResponse {
+  options: BuilderOptions;
+  vault_roles?: VaultRoleOption[];
+  vault_integrations?: VaultIntegrationOption[];
+  vault_kv_mounts?: string[];
 }
 
 export function getBuilderOptions(clusterId: string) {
-  return apiGet<{ options?: BuilderOptions }>(`${API}/nomad/${seg(clusterId)}/builder-options`);
+  return apiGet<BuilderOptionsResponse>(`${API}/nomad/${seg(clusterId)}/builder-options`);
 }
 
-/** Validates a job; the result carries the parsed job and preflight checks. */
+/**
+ * Result of a job operation (validate, plan) that carries Nomad's parsed job,
+ * preflight checks and scheduling details. Callers read it defensively, so
+ * it is not typed field by field.
+ */
+export type JobOpResult = ReturnType<typeof JSON.parse>;
+
+function jobOpPath(clusterId: string, op: string) {
+  return `${API}/nomad/${seg(clusterId)}/job-ops/${op}`;
+}
+
+/** Validates a job; the result carries the parsed job, warnings and preflight checks. */
 export function validateJob(clusterId: string, input: Record<string, unknown>) {
-  return apiPost<NomadJSON>(`${API}/nomad/${seg(clusterId)}/job-ops/validate`, input);
+  return apiPost<JobOpResult>(jobOpPath(clusterId, 'validate'), input);
 }
 
-/** Parses HCL into the document tree used by the visual builder. */
+/** Plans a job submission; the plan is kept on the server until applied or expired. */
+export function planJob(clusterId: string, input: Record<string, unknown>) {
+  return apiPost<{ plan: JobOpResult }>(jobOpPath(clusterId, 'plan'), input);
+}
+
+/** Applies a stored plan. */
+export function applyJobPlan(clusterId: string, input: { plan_id: string; ignore_preflight: boolean }) {
+  return apiPost<{ result: JobOpResult }>(jobOpPath(clusterId, 'apply'), input);
+}
+
+/** Parses HCL into the document tree used by the visual builder, with the builder schema. */
 export function parseHCLTree(clusterId: string, hcl: string) {
-  return apiPost<{ document: HCLDocument }>(`${API}/nomad/${seg(clusterId)}/job-ops/hcl-tree`, { hcl });
+  return apiPost<{ document: HCLDocument; schema: BuilderSchema }>(jobOpPath(clusterId, 'hcl-tree'), { hcl });
+}
+
+/** Renders a builder document back to HCL and reports its diagnostics. */
+export function renderHCLTree(clusterId: string, document: HCLDocument) {
+  return apiPost<BuilderResult>(jobOpPath(clusterId, 'hcl-tree-render'), document);
+}
+
+/** Result of converting job JSON or Compose into HCL. */
+export interface JobConversionResult {
+  hcl?: string;
+  /** False when some fields could not be carried over. */
+  lossless?: boolean;
+  blocking?: boolean;
+  issues?: unknown[];
+}
+
+/** Converts Nomad job JSON into HCL. */
+export function jobJSONToHCL(clusterId: string, job: unknown) {
+  return apiPost<JobConversionResult>(jobOpPath(clusterId, 'json-to-visual'), { job_json: job });
+}
+
+/** Converts a Docker Compose file into a Nomad job. */
+export function convertCompose(clusterId: string, compose: string) {
+  return apiPost<JobConversionResult>(jobOpPath(clusterId, 'compose-convert'), { compose });
+}
+
+/** Downloads a zip of job definitions. */
+export function downloadJobsExport(clusterId: string, input: Record<string, unknown>) {
+  return apiDownload(jobOpPath(clusterId, 'export'), input, 'nomad-jobs.zip');
+}
+
+/** Authoritative editable source of a live job. */
+export interface JobEditSource {
+  /** True when the job changed outside the control plane since the last local revision. */
+  drifted: boolean;
+  reason?: string;
+  version: number;
+  job_modify_index: number;
+  edit_mode: string;
+  hcl?: string;
+  variables?: Record<string, string>;
+  count_overridden?: Record<string, number>;
+  job?: unknown;
+  revision_id?: string;
+}
+
+export function getJobEditSource(clusterId: string, namespace: string, jobId: string) {
+  return apiGet<{ source: JobEditSource }>(`${jobPath(clusterId, namespace, jobId)}/edit-source`);
 }
 
 /** A saved job template. */
@@ -210,6 +293,10 @@ export interface JobTemplate {
   description: string;
   created_at: string;
   updated_at: string;
+}
+
+export function createJobTemplate(input: { name: string; description: string; edit_mode: string; hcl: string }) {
+  return apiPost<{ template: JobTemplate }>(`${API}/job-templates`, input);
 }
 
 export function listJobTemplates() {

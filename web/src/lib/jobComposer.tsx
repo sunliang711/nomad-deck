@@ -7,7 +7,7 @@ import { useToast } from '../components/Toast';
 import { Modal } from '../components/UI';
 import { DeferredContent } from '../components/DeferredContent';
 import { DockSection, dockPanelClass } from '../components/MinimizedDock';
-const JobComposerPanel = lazy(() => import('../components/JobComposerPanel').then((module) => ({ default: module.JobComposerPanel })));
+const JobComposerPanel = lazy(() => import('../features/jobs/JobComposerPanel').then((module) => ({ default: module.JobComposerPanel })));
 import {
   composerDraftColor,
   composerJobName,

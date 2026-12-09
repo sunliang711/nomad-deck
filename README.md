@@ -122,4 +122,16 @@ cd web && npm run dev
 # Run backend unit tests and static checks
 make vet
 make test
+
+# Run linters (golangci-lint must be installed, e.g. brew install golangci-lint)
+make lint
+
+# Run every check that CI runs: go vet, golangci-lint, race tests,
+# frontend typecheck, ESLint and frontend unit tests
+make check
 ```
+
+CI runs the same checks on every push to `main` and `dev` and on every pull request.
+
+- The API route table (method, path, access level and handler of every route) is pinned in `internal/api/testdata/routes.golden`. After an intentional API change, regenerate it with `go test ./internal/api -run TestRouteTable -update-routes`.
+- `npm run lint` allows at most the current number of ESLint warnings. When a change removes warnings, lower `--max-warnings` in `web/package.json` to the new count.

@@ -8,7 +8,7 @@ ifdef RELEASE_PUBKEY
 LDFLAGS += -X nomad-deck/internal/version.ReleasePublicKey=$(RELEASE_PUBKEY)
 endif
 
-.PHONY: build build-go web web-install test vet run clean it it-host it-vault-hosts it-vault it-nomad-hosts it-nomad it-integration
+.PHONY: build build-go web web-install test vet lint lint-go lint-web web-check check run clean it it-host it-vault-hosts it-vault it-nomad-hosts it-nomad it-integration
 
 build: web build-go
 
@@ -29,6 +29,20 @@ test:
 
 vet:
 	go vet ./...
+
+lint: lint-go lint-web
+
+lint-go:
+	golangci-lint run ./...
+
+lint-web: web/node_modules/.package-lock.json
+	cd web && npm run lint
+
+web-check: web/node_modules/.package-lock.json
+	cd web && npm run typecheck && npm run lint && npm test
+
+# Everything CI checks, in one command.
+check: vet lint-go test web-check
 
 run: build
 	./bin/nomad-deck serve --config "" --data-dir ./data --listen 127.0.0.1:8555

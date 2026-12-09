@@ -61,6 +61,18 @@ func jobByKey(t *testing.T, s *Scheduler, key string) *db.CronJob {
 	return j
 }
 
+// waitNotRunning waits until the scheduler no longer runs the job.
+func waitNotRunning(t *testing.T, s *Scheduler, jobID string) {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		if !s.Running(jobID) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("job still running")
+}
+
 // waitJobLastStatus waits until the job's last status is want and returns
 // the job (the last read when it never gets there).
 func waitJobLastStatus(t *testing.T, s *Scheduler, key, want string) *db.CronJob {
@@ -159,6 +171,7 @@ func TestSchedulingPolicies(t *testing.T) {
 	at2 := at.Add(24 * time.Hour)
 	first, _ := s.fire(s.base, j, at2, "scheduled", ActorCronForTest())
 	waitRun(t, s, first.ID)
+	waitNotRunning(t, s, j.ID) // the scheduler finishes the run after its record
 	if again, err := s.fire(s.base, j, at2, "scheduled", ActorCronForTest()); err != nil || again != nil {
 		t.Fatalf("duplicate window: %+v %v", again, err)
 	}

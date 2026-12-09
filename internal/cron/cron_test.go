@@ -61,6 +61,20 @@ func jobByKey(t *testing.T, s *Scheduler, key string) *db.CronJob {
 	return j
 }
 
+// waitJobLastStatus waits until the job's last status is want and returns
+// the job (the last read when it never gets there).
+func waitJobLastStatus(t *testing.T, s *Scheduler, key, want string) *db.CronJob {
+	t.Helper()
+	var j *db.CronJob
+	for i := 0; i < 100; i++ {
+		if j = jobByKey(t, s, key); j.LastStatus == want {
+			return j
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return j
+}
+
 func waitRun(t *testing.T, s *Scheduler, id string) *db.CronRun {
 	t.Helper()
 	for i := 0; i < 600; i++ {
@@ -134,7 +148,8 @@ func TestSchedulingPolicies(t *testing.T) {
 	if strings.Contains(got.DetailLog, "abc123") || !strings.Contains(got.DetailLog, "working") {
 		t.Fatalf("detail log must be redacted: %q", got.DetailLog)
 	}
-	if fresh := jobByKey(t, s, "cert_expiry_check"); fresh.LastStatus != db.RunSuccess {
+	// The job's last status is written right after the run record.
+	if fresh := waitJobLastStatus(t, s, "cert_expiry_check", db.RunSuccess); fresh.LastStatus != db.RunSuccess {
 		t.Fatalf("last status: %+v", fresh)
 	}
 

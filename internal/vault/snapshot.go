@@ -7,26 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"nomad-deck/internal/audit"
-	"nomad-deck/internal/auth"
+	ccl "nomad-deck/internal/cluster"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/release"
 	"nomad-deck/internal/snapstore"
 )
 
-func (s *Service) snapshotDir(ctx context.Context, clusterID string) string {
-	var dir string
-	_ = db.GetSettingJSON(ctx, s.DB.Reader, "snapshot.dir", &dir)
-	if dir == "" {
-		dir = filepath.Join(s.DataDir, "snapshots")
-	}
-	return filepath.Join(dir, clusterID)
+// snapshots is the store of the clusters' encrypted Raft snapshots.
+func (s *Service) snapshots() *ccl.SnapshotStore {
+	return &ccl.SnapshotStore{DB: s.DB, Keys: s.Keys, Audit: s.Audit, Ops: s.Ops, DataDir: s.DataDir,
+		Product: "vault", Label: "Vault"}
 }
 
 // takeSnapshot streams a Raft snapshot from the active node into an
@@ -44,8 +39,7 @@ func (s *Service) takeSnapshot(ctx context.Context, cl *cluster, admin *Client, 
 	if info, err := admin.LookupSelf(ctx); err == nil {
 		credGen = "admin-token:" + info.Accessor
 	}
-	id := db.NewID()
-	path := filepath.Join(s.snapshotDir(ctx, cl.ID), id+".snap")
+	id, path := s.snapshots().NewFile(ctx, cl.ID)
 	w, err := snapstore.Create(s.Keys, path, id)
 	if err != nil {
 		return nil, err
@@ -54,11 +48,8 @@ func (s *Service) takeSnapshot(ctx context.Context, cl *cluster, admin *Client, 
 		w.Abort()
 		return nil, fmt.Errorf("导出 Raft 快照失败：%w", err)
 	}
-	if w.Size() == 0 {
-		w.Abort()
-		return nil, errors.New("Raft 快照为空")
-	}
-	sha, err := w.Close()
+	// Verify the stored file decrypts end to end before registering it.
+	sha, err := s.snapshots().Seal(w, path, id)
 	if err != nil {
 		return nil, err
 	}
@@ -66,22 +57,7 @@ func (s *Service) takeSnapshot(ctx context.Context, cl *cluster, admin *Client, 
 	snap := &db.Snapshot{ID: id, ClusterID: cl.ID, ClusterType: "vault", ProductVersion: h.Version, SealGeneration: &gen,
 		CredentialGeneration: credGen, FilePath: path, SizeBytes: w.Size(), SHA256: sha, TriggerType: trigger, TriggeredBy: by,
 		CreatedAt: s.DB.Now()}
-	// Verify the stored file decrypts end to end before registering it.
-	r, err := snapstore.Open(s.Keys, path, id, sha)
-	if err == nil {
-		var n int64
-		n, err = io.Copy(io.Discard, r)
-		r.Close()
-		if err == nil && n != w.Size() {
-			err = errors.New("snapshot length mismatch")
-		}
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("快照回读校验失败：%w", err)
-	}
-	if err := db.InsertSnapshot(ctx, s.DB.Writer, snap); err != nil {
-		_ = os.Remove(path)
+	if err := s.snapshots().Register(ctx, snap); err != nil {
 		return nil, err
 	}
 	return snap, nil
@@ -176,34 +152,10 @@ func (s *Service) ListSnapshots(ctx context.Context, clusterID string) ([]Snapsh
 	return out, nil
 }
 
-func (s *Service) snapshotOf(ctx context.Context, clusterID, snapID string) (*db.Snapshot, error) {
-	sn, err := db.GetSnapshot(ctx, s.DB.Reader, snapID)
-	if err != nil || sn.ClusterID != clusterID {
-		return nil, &auth.Error{Status: 404, Code: "not_found", Message: "快照不存在"}
-	}
-	return sn, nil
-}
-
 // DeleteSnapshot removes a snapshot record and file.
 func (s *Service) DeleteSnapshot(ctx context.Context, actor audit.Actor, clusterID, snapID string) error {
-	sn, err := s.snapshotOf(ctx, clusterID, snapID)
-	if err != nil {
-		return notFound(err)
-	}
-	release, err := s.lockSnapshots(ctx, clusterID, ops.Exclusive)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := db.DeleteSnapshot(ctx, s.DB.Writer, sn.ID); err != nil {
-		return err
-	}
-	_ = os.Remove(sn.FilePath)
-	return s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "cluster.snapshot_delete", ResourceType: "cluster",
-		ResourceID: clusterID, Summary: map[string]any{"snapshot_id": sn.ID}})
+	return s.snapshots().Delete(ctx, actor, clusterID, snapID)
 }
-
-func notFound(err error) error { return err }
 
 // WriteArchive streams a passphrase-encrypted portable archive of a snapshot.
 func (s *Service) WriteArchive(ctx context.Context, actor audit.Actor, clusterID, snapID, passphrase string, w io.Writer) error {
@@ -211,24 +163,7 @@ func (s *Service) WriteArchive(ctx context.Context, actor audit.Actor, clusterID
 	if err != nil {
 		return err
 	}
-	sn, err := s.snapshotOf(ctx, clusterID, snapID)
-	if err != nil {
-		return notFound(err)
-	}
-	release, err := s.lockSnapshots(ctx, clusterID, ops.Shared)
-	if err != nil {
-		return err
-	}
-	defer release()
-	r, err := snapstore.Open(s.Keys, sn.FilePath, sn.ID, sn.SHA256)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "cluster.snapshot_download", ResourceType: "cluster",
-		ResourceID: clusterID, ResourceName: cl.Name, Summary: map[string]any{"snapshot_id": sn.ID}})
-	return snapstore.WriteArchive(w, r, snapstore.ArchiveMeta{ClusterName: cl.Name, ClusterType: "vault", ProductVersion: sn.ProductVersion,
-		SealGeneration: sn.SealGeneration, CreatedAt: sn.CreatedAt}, passphrase)
+	return s.snapshots().WriteArchive(ctx, actor, clusterID, cl.Name, snapID, passphrase, w)
 }
 
 // ImportArchive registers an uploaded portable archive as a snapshot.
@@ -238,39 +173,11 @@ func (s *Service) ImportArchive(ctx context.Context, actor audit.Actor, clusterI
 		src.Close()
 		return nil, err
 	}
-	meta, r, err := snapstore.ReadArchive(src, passphrase)
-	if err != nil {
-		return nil, badRequest("%v", err)
-	}
-	defer r.Close()
-	if meta.ClusterType != "vault" {
-		return nil, badRequest("归档不是 Vault 快照")
-	}
-	id := db.NewID()
-	path := filepath.Join(s.snapshotDir(ctx, cl.ID), id+".snap")
-	w, err := snapstore.Create(s.Keys, path, id)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := io.Copy(w, r); err != nil {
-		w.Abort()
-		return nil, badRequest("归档解密失败（口令错误或文件损坏）：%v", err)
-	}
-	sha, err := w.Close()
-	if err != nil {
-		return nil, err
-	}
-	snap := &db.Snapshot{ID: id, ClusterID: cl.ID, ClusterType: "vault", ProductVersion: meta.ProductVersion,
-		SealGeneration: meta.SealGeneration, CredentialGeneration: "uploaded:" + meta.ArchiveID, FilePath: path, SizeBytes: w.Size(),
-		SHA256: sha, TriggerType: "uploaded", TriggeredBy: actor.Name, CreatedAt: s.DB.Now()}
-	if err := db.InsertSnapshot(ctx, s.DB.Writer, snap); err != nil {
-		_ = os.Remove(path)
-		return nil, err
-	}
-	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "cluster.snapshot_upload", ResourceType: "cluster",
-		ResourceID: clusterID, ResourceName: cl.Name, Summary: map[string]any{"snapshot_id": id, "source_cluster": meta.ClusterName,
-			"seal_generation": meta.SealGeneration}})
-	return snap, nil
+	return s.snapshots().ImportArchive(ctx, actor, cl.ID, cl.Name, src, passphrase,
+		func(snap *db.Snapshot, meta *snapstore.ArchiveMeta, summary map[string]any) {
+			snap.SealGeneration = meta.SealGeneration
+			summary["seal_generation"] = meta.SealGeneration
+		})
 }
 
 // ---- Restore ----
@@ -315,9 +222,9 @@ func (s *Service) Restore(ctx context.Context, actor audit.Actor, clusterID, sna
 		intent = pi
 		snapID = pi.SnapshotID
 	}
-	sn, err := s.snapshotOf(ctx, clusterID, snapID)
+	sn, err := s.snapshots().Get(ctx, clusterID, snapID)
 	if err != nil {
-		return nil, notFound(err)
+		return nil, err
 	}
 	if sn.SealGeneration == nil {
 		return nil, conflict("no_generation", "快照没有记录密钥代际，无法恢复")
@@ -573,16 +480,4 @@ func (s *Service) waitVoters(ctx context.Context, cl *cluster, admin *Client, wa
 		case <-time.After(s.poll()):
 		}
 	}
-}
-
-// lockSnapshots takes the cluster's snapshot-store lock, waiting at most
-// 30 seconds.
-func (s *Service) lockSnapshots(ctx context.Context, clusterID string, mode ops.LockMode) (func(), error) {
-	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	release, err := s.Ops.Locks.Acquire(wctx, []ops.LockReq{{Key: ops.SnapshotLock(clusterID), Mode: mode}})
-	if err != nil {
-		return nil, conflict("snapshots_busy", "该集群的快照正在被轮转、下载或恢复，请稍后再试")
-	}
-	return release, nil
 }

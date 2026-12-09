@@ -658,3 +658,21 @@ func (a *API) getMasterKeyRotation(w http.ResponseWriter, r *http.Request) {
 		"next_steps": st.NextSteps,
 	})
 }
+
+// mountSettings registers the settings routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountSettings(session, admin chi.Router) {
+	session.Get("/settings", a.getSettings)
+	session.Get("/settings/proxy", a.getProxy)
+	session.Get("/releases/{product}", a.listReleases)
+	admin.Put("/settings", a.putSettings)
+	admin.Get("/settings/master-key", a.getMasterKeyStatus)
+	admin.Post("/settings/master-key/rotate", a.rotateMasterKey)
+	admin.Get("/settings/master-key/rotation", a.getMasterKeyRotation)
+	admin.Put("/settings/proxy", a.putProxy)
+	admin.Post("/settings/proxy/test", a.testProxy)
+	admin.Post("/settings/proxy/reveal", a.revealProxyPassword)
+	admin.Post("/settings/proxy/sync-docker", a.syncDockerProxy)
+	admin.Get("/settings/proxy/sync-nomad-artifact/preview", a.previewSyncNomadArtifactProxy)
+	admin.Post("/settings/proxy/sync-nomad-artifact", a.syncNomadArtifactProxy)
+}

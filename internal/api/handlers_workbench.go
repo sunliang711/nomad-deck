@@ -404,3 +404,35 @@ func (a *API) deleteVariable(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// mountWorkbench registers the workbench routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountWorkbench(session, admin chi.Router) {
+	session.Get("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/{view}", a.jobView)
+	session.Get("/nomad/{id}/watch", a.watch)
+	session.Get("/nomad/{id}/search", a.search)
+	session.Get("/nomad/{id}/allocs/{alloc_id}", a.allocDetail)
+	session.Get("/nomad/{id}/allocs/{alloc_id}/stats", a.allocStats)
+	session.Get("/nomad/{id}/allocs/{alloc_id}/checks", a.allocChecks)
+	session.Get("/nomad/{id}/clients", a.listClients)
+	session.Get("/nomad/{id}/clients/{node_id}", a.clientDetail)
+	session.Get("/nomad/{id}/clients/{node_id}/stats", a.clientStats)
+	session.Get("/nomad/{id}/servers", a.nomadServers)
+	session.Get("/nomad/{id}/topology", a.topology)
+	session.Get("/nomad/{id}/evaluations", a.evaluations)
+	session.Get("/nomad/{id}/evaluations/{eval_id}", a.evaluation)
+	session.Get("/nomad/{id}/volumes", a.volumes)
+	session.Get("/nomad/{id}/volumes/{volume_id}", a.volume)
+	session.Get("/nomad/{id}/plugins", a.plugins)
+	session.Get("/nomad/{id}/variables", a.listVariables)
+	session.Get("/nomad/{id}/variables/item", a.getVariable)
+	admin.Post("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/periodic/force", a.forcePeriodic)
+	admin.Post("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/dispatch", a.dispatchJob)
+	admin.Post("/nomad/{id}/deployments/{dep_id}/{action}", a.deploymentAction)
+	admin.Post("/nomad/{id}/allocs/{alloc_id}/{action}", a.allocAction)
+	admin.Post("/nomad/{id}/clients/{node_id}/{action}", a.clientAction)
+	admin.Delete("/nomad/{id}/volumes/{volume_id}", a.deleteVolume)
+	admin.Put("/nomad/{id}/variables/item", a.putVariable)
+	admin.Delete("/nomad/{id}/variables/item", a.deleteVariable)
+	admin.Post("/nomad/{id}/variables/item/reveal", a.revealVariable)
+}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"nomad-deck/internal/volume"
 	"strings"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/nomad"
+	"nomad-deck/internal/volume"
 )
 
 func withRouteParams(req *http.Request, kv ...string) *http.Request {

@@ -126,3 +126,15 @@ func (a *API) previewCronSchedule(w http.ResponseWriter, r *http.Request) {
 		"timezone":  tz,
 	})
 }
+
+// mountCron registers the cron routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountCron(session, admin chi.Router) {
+	session.Get("/cron-jobs", a.listCronJobs)
+	session.Post("/cron-jobs/preview", a.previewCronSchedule)
+	session.Get("/cron-jobs/{id}/runs", a.listCronRuns)
+	admin.Post("/cron-jobs", a.createCronJob)
+	admin.Put("/cron-jobs/{id}", a.updateCronJob)
+	admin.Delete("/cron-jobs/{id}", a.deleteCronJob)
+	admin.Post("/cron-jobs/{id}/run", a.runCronJob)
+}

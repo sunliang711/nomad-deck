@@ -5,12 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"nomad-deck/internal/volume"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
+
+	"nomad-deck/internal/volume"
 )
 
 const (
@@ -551,4 +552,17 @@ func (a *API) hostVolumeImport(w http.ResponseWriter, r *http.Request) {
 	}
 	handedOff = true
 	taskResponse(w, task)
+}
+
+// mountVolumeTransfer registers the volume transfer routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountVolumeTransfer(session, admin chi.Router) {
+	session.Get("/clusters/{id}/nodes/{node_id}/host-volumes", a.inspectNodeHostVolumes)
+	admin.Post("/nodes/{id}/docker/volumes/{name}/export-ticket", a.dockerVolumeExportTicket)
+	admin.Post("/nodes/{id}/docker/volumes/{name}/export", a.dockerVolumeExport)
+	admin.Post("/nodes/{id}/docker/volumes/import", a.dockerVolumeImport)
+	admin.Get("/nodes/{id}/fs/browse", a.browseNodeFS)
+	admin.Post("/clusters/{id}/nodes/{node_id}/host-volumes/{name}/export-ticket", a.hostVolumeExportTicket)
+	admin.Post("/clusters/{id}/nodes/{node_id}/host-volumes/{name}/export", a.hostVolumeExport)
+	admin.Post("/clusters/{id}/nodes/{node_id}/host-volumes/{name}/import", a.hostVolumeImport)
 }

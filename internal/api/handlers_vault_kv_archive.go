@@ -83,3 +83,10 @@ func (a *API) vaultKVImport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, result)
 }
+
+// mountVaultKVArchive registers the vault kv archive routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountVaultKVArchive(_, admin chi.Router) {
+	admin.Post("/vault/{id}/kv/export", a.vaultKVExport)
+	admin.Post("/vault/{id}/kv/import", a.vaultKVImport)
+}

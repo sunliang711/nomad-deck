@@ -122,3 +122,14 @@ func (a *API) disableNodeFirewall(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"firewall": v})
 }
+
+// mountFirewall registers the firewall routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountFirewall(session, admin chi.Router) {
+	session.Get("/nodes/{id}/firewall", a.getNodeFirewall)
+	admin.Post("/nodes/{id}/firewall/inspect", a.inspectNodeFirewall)
+	admin.Post("/nodes/{id}/firewall/preview", a.previewNodeFirewall)
+	admin.Put("/nodes/{id}/firewall", a.saveNodeFirewall)
+	admin.Post("/nodes/{id}/firewall/sync", a.syncNodeFirewall)
+	admin.Post("/nodes/{id}/firewall/disable", a.disableNodeFirewall)
+}

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"nomad-deck/internal/backup"
 	"nomad-deck/internal/cron"
 	"nomad-deck/internal/db"
@@ -272,4 +274,10 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 			"failed":  cronFailed,
 		},
 	})
+}
+
+// mountDashboard registers the dashboard routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountDashboard(session, _ chi.Router) {
+	session.Get("/dashboard/summary", a.dashboardSummary)
 }

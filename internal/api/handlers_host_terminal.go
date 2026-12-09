@@ -90,3 +90,10 @@ func (a *API) hostTerminal(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	a.Workbench.RelayHost(terminalCtx, a.actor(r), ticket, node, browser, revoked, a.Hosts.DialTerminal)
 }
+
+// mountHostTerminal registers the host terminal routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountHostTerminal(_, admin chi.Router) {
+	admin.Post("/nodes/{id}/terminal-ticket", a.hostTerminalTicket)
+	admin.Get("/nodes/{id}/terminal", a.hostTerminal)
+}

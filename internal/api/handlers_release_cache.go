@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/release"
 )
@@ -64,4 +66,12 @@ func (a *API) cleanReleaseCache(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// mountReleaseCache registers the release cache routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountReleaseCache(session, admin chi.Router) {
+	session.Get("/release-cache", a.getReleaseCache)
+	admin.Post("/release-cache/delete", a.deleteReleaseCacheEntry)
+	admin.Post("/release-cache/cleanup", a.cleanReleaseCache)
 }

@@ -1,9 +1,7 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,11 +9,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"nomad-deck/internal/db"
-	"nomad-deck/internal/integration"
 	"nomad-deck/internal/jobs"
 	"nomad-deck/internal/jobspec"
-	"nomad-deck/internal/vault"
 )
 
 // jobRef reads the cluster, namespace and job ID of a job route. The job
@@ -403,103 +398,6 @@ func appendLintWarnings(existing string, extra []string) string {
 	return existing + "\n" + joined
 }
 
-// NewVaultInspector builds a callback used by jobs.Service to inspect live
-// Nomad-Vault integrations, Vault KV v2 mounts, and KV secret keys.
-func NewVaultInspector(d *db.DB, ints *integration.Service, vlt *vault.Service) func(ctx context.Context, clusterID string) ([]jobs.VaultIntegrationRef, jobs.KVSecretChecker) {
-	return func(ctx context.Context, clusterID string) ([]jobs.VaultIntegrationRef, jobs.KVSecretChecker) {
-		if ints == nil {
-			return nil, nil
-		}
-		is, err := ints.List(ctx)
-		if err != nil {
-			return nil, nil
-		}
-		clients := map[string]*vault.Client{}
-		clientFor := func(vaultID string) *vault.Client {
-			if c, ok := clients[vaultID]; ok {
-				return c
-			}
-			if vlt == nil || vaultID == "" {
-				clients[vaultID] = nil
-				return nil
-			}
-			c, err := vlt.AdminClient(ctx, vaultID)
-			if err != nil {
-				clients[vaultID] = nil
-				return nil
-			}
-			clients[vaultID] = c
-			return c
-		}
-		var refs []jobs.VaultIntegrationRef
-		for _, i := range is {
-			if i.SourceClusterID != clusterID {
-				continue
-			}
-			ref := jobs.VaultIntegrationRef{
-				ID:                i.ID,
-				Name:              i.Name,
-				Status:            i.Status,
-				NomadSideEnabled:  i.NomadSideEnabled,
-				TargetClusterID:   i.TargetClusterID,
-				TargetClusterName: i.TargetCluster,
-				ConfigDrifted:     i.ConfigDrifted,
-				DriftReasons:      i.DriftReasons,
-			}
-			if d != nil {
-				if dst, err := db.GetCluster(ctx, d.Reader, i.TargetClusterID); err == nil && dst != nil {
-					ref.VaultTLSEnabled = dst.TLSEnabled
-				}
-			}
-			if vc := clientFor(i.TargetClusterID); vc != nil {
-				if mounts, err := vc.ListMounts(ctx); err == nil {
-					ref.KVMountsQueried = true
-					for p, m := range mounts {
-						if m.Type == "kv" && m.Options["version"] == "2" {
-							ref.KVMounts = append(ref.KVMounts, strings.Trim(p, "/"))
-						}
-					}
-				}
-			}
-			for _, ro := range i.Roles {
-				ref.Roles = append(ref.Roles, jobs.VaultRoleRef{
-					ID:              ro.ID,
-					RoleName:        ro.RoleName,
-					PolicyName:      ro.PolicyName,
-					Status:          ro.Status,
-					BoundNamespace:  ro.BoundClaims["nomad_namespace"],
-					PolicyMode:      ro.PolicyMode,
-					SecretPaths:     ro.SecretPaths,
-					CustomPolicyHCL: ro.CustomPolicy,
-					TokenPeriod:     ro.TokenPeriod,
-				})
-			}
-			refs = append(refs, ref)
-		}
-		checker := func(vaultClusterID, mount, path string) (map[string]bool, bool, error) {
-			vc := clientFor(vaultClusterID)
-			if vc == nil {
-				return nil, false, fmt.Errorf("vault client unavailable")
-			}
-			sec, err := vc.KVRead(ctx, mount, path, true, 0)
-			if err != nil {
-				if vault.StatusOf(err) == http.StatusNotFound {
-					return nil, false, nil
-				}
-				return nil, false, err
-			}
-			keys := map[string]bool{}
-			if sec != nil {
-				for k := range sec.Data {
-					keys[k] = true
-				}
-			}
-			return keys, true, nil
-		}
-		return refs, checker
-	}
-}
-
 func (a *API) builderOptions(w http.ResponseWriter, r *http.Request) {
 	clusterID := chi.URLParam(r, "id")
 	o, err := a.Jobs.Options(r.Context(), clusterID)
@@ -606,4 +504,25 @@ func (a *API) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// mountJobs registers the jobs routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountJobs(session, admin chi.Router) {
+	session.Get("/nomad/{id}/jobs", a.listJobs)
+	session.Get("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}", a.getJob)
+	session.Get("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/versions", a.jobVersions)
+	session.Get("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/revisions", a.jobRevisions)
+	admin.Get("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/definition", a.jobDefinition)
+	admin.Get("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/edit-source", a.jobEditSource)
+	admin.Post("/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/{action}", a.jobAction)
+	admin.Get("/nomad/{id}/revisions/{revision_id}/variables", a.revisionVariables)
+	admin.Post("/nomad/{id}/revisions/{revision_id}/review", a.reviewRevision)
+	admin.Post("/nomad/{id}/job-ops/{op}", a.jobOp)
+	admin.Get("/nomad/{id}/builder-options", a.builderOptions)
+	admin.Get("/job-templates", a.listTemplates)
+	admin.Post("/job-templates", a.putTemplate)
+	admin.Get("/job-templates/{tid}", a.getTemplate)
+	admin.Put("/job-templates/{tid}", a.putTemplate)
+	admin.Delete("/job-templates/{tid}", a.deleteTemplate)
 }

@@ -169,3 +169,11 @@ func (a *API) getAuditLog(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"audit_log": auditOf(l)})
 }
+
+// mountAudit registers the audit routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountAudit(session, _ chi.Router) {
+	session.Get("/audit-logs", a.listAuditLogs)
+	session.Get("/audit-logs/export", a.exportAuditLogs)
+	session.Get("/audit-logs/{id}", a.getAuditLog)
+}

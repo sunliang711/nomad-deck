@@ -150,3 +150,16 @@ func (a *API) revealBackupSecret(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"secret": secret})
 }
+
+// mountBackup registers the backup routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountBackup(_, admin chi.Router) {
+	admin.Get("/backup/config", a.getBackupConfig)
+	admin.Put("/backup/config", a.putBackupConfig)
+	admin.Post("/backup/targets/test", a.testBackupTarget)
+	admin.Post("/backup/secrets/reveal", a.revealBackupSecret)
+	admin.Post("/backup/run", a.runBackup)
+	admin.Get("/backup/history", a.listBackupHistory)
+	admin.Get("/backup/targets/{id}/snapshots", a.listTargetSnapshots)
+	admin.Post("/backup/snapshots/import", a.importTargetSnapshot)
+}

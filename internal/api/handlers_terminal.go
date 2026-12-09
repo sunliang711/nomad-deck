@@ -247,3 +247,14 @@ func (a *API) execTerminal(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	a.Workbench.Relay(r.Context(), a.actor(r), t, conn, revoked)
 }
+
+// mountTerminal registers the terminal routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountTerminal(session, admin chi.Router) {
+	session.Get("/nomad/{id}/allocs/{alloc_id}/fs/{op}", a.allocFiles)
+	session.Get("/nomad/{id}/allocs/{alloc_id}/logs/stream", a.allocLogStream)
+	session.Get("/nomad/{id}/allocs/{alloc_id}/logs/download", a.allocLogDownload)
+	admin.Get("/nomad/{id}/allocs/{alloc_id}/fs/content/{op}", a.allocFileContent)
+	admin.Post("/nomad/{id}/allocs/{alloc_id}/exec-ticket", a.execTicket)
+	admin.Get("/nomad/{id}/allocs/{alloc_id}/exec", a.execTerminal)
+}

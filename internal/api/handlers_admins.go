@@ -123,3 +123,15 @@ func (a *API) setDisabled(w http.ResponseWriter, r *http.Request, disabled bool)
 
 func (a *API) disableAdmin(w http.ResponseWriter, r *http.Request) { a.setDisabled(w, r, true) }
 func (a *API) enableAdmin(w http.ResponseWriter, r *http.Request)  { a.setDisabled(w, r, false) }
+
+// mountAdmins registers the admins routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountAdmins(_, admin chi.Router) {
+	admin.Get("/admins", a.listAdmins)
+	admin.Post("/admins", a.createAdmin)
+	admin.Put("/admins/{id}", a.updateAdmin)
+	admin.Put("/admins/{id}/role", a.changeRole)
+	admin.Post("/admins/{id}/reset-password", a.resetPassword)
+	admin.Post("/admins/{id}/disable", a.disableAdmin)
+	admin.Post("/admins/{id}/enable", a.enableAdmin)
+}

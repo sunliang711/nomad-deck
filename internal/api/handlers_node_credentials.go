@@ -34,3 +34,9 @@ func (a *API) exportNodeCredentials(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	taskResponse(w, task)
 }
+
+// mountNodeCredentials registers the node credentials routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountNodeCredentials(_, admin chi.Router) {
+	admin.Post("/clusters/{id}/credentials/export", a.exportNodeCredentials)
+}

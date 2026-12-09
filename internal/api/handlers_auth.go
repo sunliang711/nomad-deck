@@ -146,3 +146,12 @@ func (a *API) revokeSession(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// mountAuth registers the auth routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountAuth(session, _ chi.Router) {
+	session.Post("/auth/logout", a.authLogout)
+	session.Put("/auth/password", a.authChangePassword)
+	session.Get("/auth/sessions", a.listSessions)
+	session.Delete("/auth/sessions/{id}", a.revokeSession)
+}

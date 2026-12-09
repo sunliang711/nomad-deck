@@ -372,3 +372,25 @@ func (a *API) resetNodeFingerprint(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// mountInfra registers the infra routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountInfra(session, admin chi.Router) {
+	session.Get("/ssh-keys", a.listSSHKeys)
+	session.Get("/nodes", a.listNodes)
+	session.Get("/nodes/{id}", a.getNode)
+	admin.Post("/ssh-keys", a.importSSHKey)
+	admin.Post("/ssh-keys/generate", a.generateSSHKey)
+	admin.Put("/ssh-keys/{id}/default", a.setDefaultSSHKey)
+	admin.Delete("/ssh-keys/{id}", a.deleteSSHKey)
+	admin.Post("/nodes", a.createNode)
+	admin.Put("/nodes/{id}", a.updateNode)
+	admin.Delete("/nodes/{id}", a.deleteNode)
+	admin.Put("/nodes/{id}/aliases", a.setNodeAliases)
+	admin.Post("/nodes/{id}/push-key", a.pushNodeKey)
+	admin.Post("/nodes/{id}/test", a.testNode)
+	admin.Post("/nodes/{id}/metrics", a.refreshNodeMetrics)
+	admin.Post("/nodes/metrics/refresh", a.refreshAllNodeMetrics)
+	admin.Post("/nodes/{id}/reset-fingerprint", a.resetNodeFingerprint)
+	admin.Post("/nodes/{id}/reset-machine-id", a.resetNodeMachineID)
+}

@@ -318,3 +318,12 @@ func (a *API) cancelOperation(w http.ResponseWriter, r *http.Request) {
 		ResourceID: id, ResourceName: t.Action, OperationTaskID: id, Summary: map[string]any{"action": t.Action}})
 	w.WriteHeader(http.StatusAccepted)
 }
+
+// mountOps registers the ops routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountOps(session, admin chi.Router) {
+	session.Get("/operations", a.listOperations)
+	session.Get("/operations/{id}", a.getOperation)
+	session.Get("/operations/{id}/stream", a.streamOperation)
+	admin.Post("/operations/{id}/cancel", a.cancelOperation)
+}

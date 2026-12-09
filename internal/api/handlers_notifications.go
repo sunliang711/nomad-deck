@@ -134,3 +134,11 @@ func (a *API) markAllNotificationsRead(w http.ResponseWriter, r *http.Request) {
 		"unread_alert_count": 0,
 	})
 }
+
+// mountNotifications registers the notifications routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountNotifications(session, admin chi.Router) {
+	session.Get("/notifications", a.listNotifications)
+	admin.Post("/notifications/read", a.markAllNotificationsRead)
+	admin.Post("/notifications/{id}/read", a.markNotificationRead)
+}

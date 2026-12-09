@@ -398,3 +398,37 @@ func (a *API) revealNomadClusterProxyPassword(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"password": pass})
 }
+
+// mountNomad registers the nomad routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountNomad(session, admin chi.Router) {
+	session.Get("/nomad/{id}/namespaces", a.nomadListNamespaces)
+	session.Get("/nomad/{id}/node-pools", a.nomadListNodePools)
+	session.Get("/nomad/{id}/acl/policies", a.nomadListPolicies)
+	session.Get("/nomad/{id}/acl/policies/{name}", a.nomadGetPolicy)
+	session.Get("/nomad/{id}/acl/roles", a.nomadListRoles)
+	session.Get("/nomad/{id}/acl/tokens", a.nomadListTokens)
+	admin.Post("/clusters/{id}/gossip/rotate", a.rotateGossip)
+	admin.Put("/clusters/{id}", a.updateCluster)
+	admin.Put("/clusters/{id}/nodes/{node_id}/config", a.updateNodeConfig)
+	admin.Post("/clusters/{id}/nodes/{node_id}/artifact-proxy/test", a.testNomadArtifactProxy)
+	admin.Post("/clusters/{id}/proxy/test", a.testNomadClusterProxy)
+	admin.Post("/clusters/{id}/proxy/reveal", a.revealNomadClusterProxyPassword)
+	admin.Post("/nomad/{id}/namespaces", a.nomadPutNamespace(true))
+	admin.Put("/nomad/{id}/namespaces/{name}", a.nomadPutNamespace(false))
+	admin.Delete("/nomad/{id}/namespaces/{name}", a.nomadDeleteNamespace)
+	admin.Post("/nomad/{id}/node-pools", a.nomadPutNodePool(true))
+	admin.Put("/nomad/{id}/node-pools/{name}", a.nomadPutNodePool(false))
+	admin.Delete("/nomad/{id}/node-pools/{name}", a.nomadDeleteNodePool)
+	admin.Put("/nomad/{id}/acl/policies/{name}", a.nomadPutPolicy)
+	admin.Delete("/nomad/{id}/acl/policies/{name}", a.nomadDeletePolicy)
+	admin.Post("/nomad/{id}/acl/roles", a.nomadPutRole)
+	admin.Put("/nomad/{id}/acl/roles/{role_id}", a.nomadPutRole)
+	admin.Delete("/nomad/{id}/acl/roles/{role_id}", a.nomadDeleteRole)
+	admin.Post("/nomad/{id}/acl/tokens", a.nomadCreateToken)
+	admin.Post("/nomad/{id}/acl/tokens/{accessor_id}/reveal", a.nomadRevealToken)
+	admin.Delete("/nomad/{id}/acl/tokens/{accessor_id}", a.nomadRevokeToken)
+	admin.Post("/nomad/{id}/management-token/reveal", a.nomadRevealManagementToken)
+	admin.Post("/nomad/{id}/ui-login", a.nomadUILogin)
+	admin.Post("/nomad/{id}/host-volumes", a.addNomadHostVolume)
+}

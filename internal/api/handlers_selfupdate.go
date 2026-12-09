@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"nomad-deck/internal/selfupdate"
 )
 
@@ -115,4 +117,16 @@ func (a *API) rollbackSelfUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	taskResponse(w, task)
+}
+
+// mountSelfUpdate registers the selfupdate routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountSelfUpdate(session, admin chi.Router) {
+	session.Get("/system/version", a.systemVersion)
+	session.Get("/system/self-update/result", a.getSelfUpdateResult)
+	session.Get("/system/self-update/schedule", a.getSelfUpdateSchedule)
+	admin.Post("/system/self-update", a.startSelfUpdate)
+	admin.Post("/system/self-update/schedule", a.createSelfUpdateSchedule)
+	admin.Delete("/system/self-update/schedule", a.cancelSelfUpdateSchedule)
+	admin.Post("/system/self-update/rollback", a.rollbackSelfUpdate)
 }

@@ -2,10 +2,10 @@ package api
 
 import (
 	"net/http"
-	"nomad-deck/internal/docker"
 
 	"github.com/go-chi/chi/v5"
 
+	"nomad-deck/internal/docker"
 	"nomad-deck/internal/nomad"
 )
 
@@ -282,4 +282,27 @@ func (a *API) revealHostProxyPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"password": pass})
+}
+
+// mountDocker registers the docker routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountDocker(session, admin chi.Router) {
+	session.Get("/nodes/{id}/docker", a.getDocker)
+	session.Get("/nodes/{id}/proxy", a.getHostProxy)
+	session.Get("/nodes/{id}/docker/inspect", a.inspectDocker)
+	session.Get("/clusters/{id}/docker/status", a.clusterDockerStatus)
+	admin.Post("/nodes/{id}/docker/{action}", a.dockerAction)
+	admin.Put("/nodes/{id}/docker/config", a.putDockerConfig)
+	admin.Put("/nodes/{id}/proxy", a.putHostProxy)
+	admin.Post("/nodes/{id}/proxy/test", a.testHostProxy)
+	admin.Post("/nodes/{id}/proxy/reveal", a.revealHostProxyPassword)
+	admin.Get("/nodes/{id}/outbound-proxy/sync/preview", a.previewHostProxySync)
+	admin.Post("/nodes/{id}/outbound-proxy/sync", a.syncHostProxy)
+	admin.Post("/nodes/{id}/docker/proxy-test", a.dockerProxyTest)
+	admin.Post("/nodes/{id}/docker/prune", a.pruneDocker)
+	admin.Post("/clusters/{id}/docker/upgrade/plan", a.clusterDockerPlan)
+	admin.Post("/clusters/{id}/docker/upgrade", a.clusterDockerUpgrade)
+	admin.Put("/clusters/{id}/docker/defaults", a.putDockerDefaults)
+	admin.Post("/clusters/{id}/docker/apply", a.clusterDockerApply)
+	admin.Post("/docker/install-batch", a.dockerInstallBatch)
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/migration"
 )
@@ -145,4 +147,13 @@ func (a *API) migrationActivate(w http.ResponseWriter, r *http.Request) {
 		a.Cron.Reschedule(r.Context())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"activated": true, "released_clusters": n})
+}
+
+// mountMigration registers the migration routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountMigration(_, admin chi.Router) {
+	admin.Post("/migration/export", a.migrationExport)
+	admin.Post("/migration/import/preview", a.migrationPreview)
+	admin.Post("/migration/import/apply", a.migrationApply)
+	admin.Post("/migration/activate", a.migrationActivate)
 }

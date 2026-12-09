@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/notify"
 )
@@ -255,4 +257,13 @@ func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		return errors.New("bad json")
 	}
 	return nil
+}
+
+// mountSMTP registers the smtp routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountSMTP(session, admin chi.Router) {
+	session.Get("/settings/smtp", a.getSMTP)
+	admin.Put("/settings/smtp", a.putSMTP)
+	admin.Post("/settings/smtp/test", a.testSMTP)
+	admin.Post("/settings/smtp/reveal", a.revealSMTPPassword)
 }

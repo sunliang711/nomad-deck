@@ -191,7 +191,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	integrations := &integration.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Vault: vaultSvc, Log: log}
 	integrations.Wire()
 	jobSvc := &jobs.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Log: log,
-		VaultInspector: api.NewVaultInspector(d, integrations, vaultSvc)}
+		VaultInspector: jobs.NewVaultInspector(d, integrations, vaultSvc)}
 	jobSvc.Init()
 	wb := &workbench.Service{DB: d, Audit: rec, Nomad: nomadSvc, Log: log}
 	wb.Init()

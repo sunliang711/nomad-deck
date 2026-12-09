@@ -169,3 +169,21 @@ func (a *API) integrationJobExample(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hcl": hcl})
 }
+
+// mountIntegrations registers the integrations routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountIntegrations(session, admin chi.Router) {
+	session.Get("/integrations", a.listIntegrations)
+	session.Get("/integrations/{id}", a.getIntegration)
+	session.Get("/integrations/{id}/roles", a.listIntegrationRoles)
+	admin.Post("/integrations", a.createIntegration)
+	admin.Put("/integrations/{id}", a.updateIntegration)
+	admin.Delete("/integrations/{id}", a.deleteIntegration)
+	admin.Post("/integrations/{id}/roles", a.putIntegrationRole)
+	admin.Put("/integrations/{id}/roles/{role_id}", a.putIntegrationRole)
+	admin.Delete("/integrations/{id}/roles/{role_id}", a.deleteIntegrationRole)
+	admin.Post("/integrations/{id}/plan", a.planIntegration)
+	admin.Post("/integrations/{id}/apply", a.applyIntegration)
+	admin.Post("/integrations/{id}/doctor", a.doctorIntegration)
+	admin.Post("/integrations/{id}/job-example", a.integrationJobExample)
+}

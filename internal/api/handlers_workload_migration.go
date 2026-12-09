@@ -159,3 +159,14 @@ func (a *API) downloadWorkloadHistory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="nomad-workload-history.json"`)
 	_, _ = w.Write(data)
 }
+
+// mountWorkloadMigration registers the workload migration routes: session routes need a signed-in
+// user, admin routes an administrator.
+func (a *API) mountWorkloadMigration(_, admin chi.Router) {
+	admin.Post("/workload-migration/export/preview", a.workloadSourcePreview)
+	admin.Post("/workload-migration/export", a.workloadExport)
+	admin.Post("/workload-migration/import/preview", a.workloadImportPreview)
+	admin.Post("/workload-migration/import/apply", a.workloadImportApply)
+	admin.Get("/workload-migration/history", a.listWorkloadHistory)
+	admin.Post("/workload-migration/history/{id}/download", a.downloadWorkloadHistory)
+}

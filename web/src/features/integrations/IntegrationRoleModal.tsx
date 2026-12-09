@@ -8,7 +8,7 @@ import {
   Input,
   Modal,
   Select,
-} from '../../components/UI';
+} from '../../components/ui';
 import { type CustomPolicyPresetId, parseKVPath } from '../../lib/vaultHelpers';
 import { RoleSecretPathStatus } from './RoleSecretPathStatus';
 import type { IntegrationsPageState } from './useIntegrationsPage';

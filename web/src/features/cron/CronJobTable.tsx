@@ -1,6 +1,6 @@
 import { Loader2, Play, Trash2 } from 'lucide-react';
 import { describeCron } from '../../lib/cron';
-import { Button, EmptyState, LoadingState, StatusBadge, Switch } from '../../components/UI';
+import { Button, EmptyState, LoadingState, StatusBadge, Switch } from '../../components/ui';
 import { BUILTIN_DESCRIPTIONS } from './cronConstants';
 import { formatScheduleTime } from './cronConstants';
 import type { CronPageState } from './useCronPage';

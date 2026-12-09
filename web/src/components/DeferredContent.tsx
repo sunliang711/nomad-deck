@@ -1,6 +1,6 @@
 import { Component, Suspense, type ReactNode } from 'react';
 import { useI18n } from '../lib/i18n';
-import { Button, LoadingState } from './UI';
+import { Button, LoadingState } from './ui';
 
 class LoadBoundary extends Component<{ children: ReactNode; message: string; retry: string }, { failed: boolean }> {
   state = { failed: false };

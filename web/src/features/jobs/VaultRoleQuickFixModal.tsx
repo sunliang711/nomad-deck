@@ -6,7 +6,7 @@ import { useI18n } from '../../lib/i18n';
 import { useOpsDrawer } from '../../lib/opsDrawer';
 import { CodeEditor } from '../../components/CodeEditor';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Badge, Button, ErrorAlert, Input, Modal } from '../../components/ui';
 import { getOperation, streamOperation } from '../../api/operations.ts';
 import type { PreflightFixAction } from './preflightTypes';
 

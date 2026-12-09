@@ -1,4 +1,4 @@
-import { Button, Card, StatusBadge } from '../../components/UI';
+import { Button, Card, StatusBadge } from '../../components/ui';
 import type { SettingsPageState } from './useSettingsPage';
 import { ProxyCustomFields } from './ProxyCustomFields';
 import { ProxyTestReport } from './ProxyTestReport';

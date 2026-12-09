@@ -1,5 +1,5 @@
 import { BookOpen, LayoutGrid, Search, ShieldCheck } from 'lucide-react';
-import { Badge, Button, Card, EmptyState } from '../../components/UI';
+import { Badge, Button, Card, EmptyState } from '../../components/ui';
 import { getBlueprintDesc, getBlueprintLabel, getBlueprintRequires, getBlueprintTags, STARTER_SAMPLES } from '../../lib/jobBlueprints';
 import type { JobCenterPageState } from './useJobCenterPage';
 

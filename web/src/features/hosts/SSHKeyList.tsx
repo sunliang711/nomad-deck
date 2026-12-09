@@ -2,7 +2,7 @@ import { Copy, KeyRound } from 'lucide-react';
 import { deleteSSHKey, setDefaultSSHKey } from '../../api/sshKeys.ts';
 import { fmtTime } from '../../lib/api';
 import { setupCommandForKey } from './format';
-import { Badge, Button, Card, EmptyState } from '../../components/UI';
+import { Badge, Button, Card, EmptyState } from '../../components/ui';
 import type { InfraPageState } from './useInfraPage';
 
 /** SSH key library tab. */

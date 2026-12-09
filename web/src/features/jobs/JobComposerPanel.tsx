@@ -1,6 +1,6 @@
 import { Activity, KeyRound } from 'lucide-react';
 import { getBlueprintDesc } from '../../lib/jobBlueprints';
-import { Badge, Button, Card, ErrorAlert, LoadingState, Modal, Select } from '../../components/UI';
+import { Badge, Button, Card, ErrorAlert, LoadingState, Modal, Select } from '../../components/ui';
 import { JobPreflightPanel } from './JobPreflightPanel';
 import { JobUsagePanel } from './JobUsagePanel';
 import { VaultKVQuickFixModal } from './VaultKVQuickFixModal';

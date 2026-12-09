@@ -1,5 +1,5 @@
 import { Plus, RefreshCw, Shield } from 'lucide-react';
-import { Button, ErrorAlert, PageHeader, PasswordConfirmModal } from '../../components/UI';
+import { Button, ErrorAlert, PageHeader, PasswordConfirmModal } from '../../components/ui';
 import { useCronPage } from './useCronPage';
 import { CronEditDrawer } from './CronEditDrawer';
 import { CronJobTable } from './CronJobTable';

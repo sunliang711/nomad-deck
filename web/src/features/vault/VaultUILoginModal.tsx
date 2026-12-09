@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { Button, Modal } from '../../components/UI';
+import { Button, Modal } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Single-use Vault UI login link. */

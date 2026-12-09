@@ -10,7 +10,7 @@ import {
   EmptyState,
   ErrorAlert,
   PageHeader,
-} from '../../components/UI';
+} from '../../components/ui';
 import { useIntegrationsPage } from './useIntegrationsPage';
 import { IntegrationApplyBanner } from './IntegrationApplyBanner';
 import { IntegrationCreateModal } from './IntegrationCreateModal';

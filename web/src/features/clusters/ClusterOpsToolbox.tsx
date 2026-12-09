@@ -1,5 +1,5 @@
 import { ArrowUpCircle, KeyRound, Network, ShieldAlert, SlidersHorizontal, Wrench } from 'lucide-react';
-import { Badge, Button, Card } from '../../components/UI';
+import { Badge, Button, Card } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Upgrade, certificates, maintenance and uninstall actions. */

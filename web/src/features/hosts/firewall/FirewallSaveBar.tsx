@@ -1,5 +1,5 @@
 import { Eye } from 'lucide-react';
-import { Button } from '../../../components/UI';
+import { Button } from '../../../components/ui';
 import { cloneConfig } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 

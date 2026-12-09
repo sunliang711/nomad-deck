@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { VaultKVWorkbench } from './VaultKVWorkbench';
-import { Button, SectionTabs } from '../../components/UI';
+import { Button, SectionTabs } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 import { VaultAuthCard } from './VaultAuthCard';
 import { VaultPoliciesCard } from './VaultPoliciesCard';

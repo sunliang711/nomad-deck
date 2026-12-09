@@ -3,7 +3,7 @@ import { fmtBytes } from '../../lib/api';
 import { dockerHostPath } from '../docker/navigation';
 import { dockerStatusLabelOf } from '../docker/labels';
 import { formatDiskMountsTooltip } from './diskMetrics';
-import { Badge, Card } from '../../components/UI';
+import { Badge, Card } from '../../components/ui';
 import { HostPreflightBanner } from './HostPreflightBanner';
 import type { HostRecord, InfraPageState } from './useInfraPage';
 import type { HostDetailView } from './detailView';

@@ -8,7 +8,7 @@ import {
   Button,
   Input,
   Modal,
-} from '../../components/UI';
+} from '../../components/ui';
 import { copyText } from '../../lib/clipboard';
 import { EXAMPLE_KINDS } from './constants';
 import type { IntegrationsPageState } from './useIntegrationsPage';

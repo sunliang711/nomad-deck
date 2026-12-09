@@ -16,7 +16,7 @@ import { dockerHostPath } from '../docker/navigation';
 import { infraHostPath } from '../hosts/navigation';
 import { ScopedProxyFields } from '../../components/ScopedProxyFields';
 import { dockerModeLabelOf, dockerStatusLabelOf } from '../docker/labels';
-import { Badge, Button, ErrorAlert, Input, Modal, SectionTabs, StatusBadge, TermLabel } from '../../components/UI';
+import { Badge, Button, ErrorAlert, Input, Modal, SectionTabs, StatusBadge, TermLabel } from '../../components/ui';
 import { NodeConfigTab, ClientPluginFields } from './ClientPluginFields';
 import { CustomHCLSection } from './CustomHCLSection';
 import { buildClientSettingsPayload, HostVolumeDraft, HostNetworkDraft, ClientPluginDraft, defaultClientPluginDraft, clientPluginDraftFromConfig } from './clientConfig';

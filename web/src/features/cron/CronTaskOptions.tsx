@@ -1,4 +1,4 @@
-import { Button, InfoTip, Input, Select } from '../../components/UI';
+import { Button, InfoTip, Input, Select } from '../../components/ui';
 import { RETENTION_CHIPS } from './cronConstants';
 import type { CronPageState } from './useCronPage';
 

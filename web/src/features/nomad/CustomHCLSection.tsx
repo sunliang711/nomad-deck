@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Code2, Plus } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import { formManagedKeysInHCL } from '../../lib/clientInheritance';
 import { CodeEditor } from '../../components/CodeEditor';
-import { Badge, Button } from '../../components/UI';
+import { Badge, Button } from '../../components/ui';
 import { CUSTOM_HCL_PRESETS } from './ClientPluginFields';
 
 export function CustomHCLSection({

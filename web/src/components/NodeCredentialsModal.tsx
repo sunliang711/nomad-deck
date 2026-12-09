@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { exportNodeCredentials } from '../api/clusters.ts';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
-import { Button, ErrorAlert, Modal, SecretInput } from './UI';
+import { Button, ErrorAlert, Modal, SecretInput } from './ui';
 
 export function NodeCredentialsModal({ cluster, product, onClose }: {
   cluster: { id: string; name: string };

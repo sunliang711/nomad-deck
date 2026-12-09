@@ -6,7 +6,7 @@ import { normalizeKVDirectory, parentKVDirectory, parseKVData } from './kvData';
 import { useI18n } from '../../lib/i18n';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState, Modal, Select } from '../../components/UI';
+import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState, Modal, Select } from '../../components/ui';
 import { VaultKVArchiveModal, type VaultKVArchiveTarget } from './VaultKVArchiveModal';
 import { VaultKVReference, VaultKVSecretEditor, type VaultKVItem } from './VaultKVSecretEditor';
 

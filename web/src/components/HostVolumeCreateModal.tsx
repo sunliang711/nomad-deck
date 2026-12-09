@@ -6,7 +6,7 @@ import { isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from './Toast';
-import { Badge, Button, ErrorAlert, Input, Modal } from './UI';
+import { Badge, Button, ErrorAlert, Input, Modal } from './ui';
 import { getOperation, streamOperation } from '../api/operations.ts';
 
 export function HostVolumeCreateModal({

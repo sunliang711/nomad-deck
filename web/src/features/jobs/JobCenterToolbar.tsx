@@ -1,5 +1,5 @@
 import { type JobCenterTab } from '../../lib/selectionMemory';
-import { SectionTabs, Select } from '../../components/UI';
+import { SectionTabs, Select } from '../../components/ui';
 import { ItemSwitcher } from '../../components/ItemSwitcher';
 import { STARTER_SAMPLES } from '../../lib/jobBlueprints';
 import type { JobCenterPageState } from './useJobCenterPage';

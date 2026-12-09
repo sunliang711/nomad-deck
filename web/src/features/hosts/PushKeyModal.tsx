@@ -1,6 +1,6 @@
 import { Copy } from 'lucide-react';
 import { setupCommandForKey } from './format';
-import { Button, ErrorAlert, Modal, SecretInput } from '../../components/UI';
+import { Button, ErrorAlert, Modal, SecretInput } from '../../components/ui';
 import type { InfraPageState } from './useInfraPage';
 
 /** Push the public key to a host with a one-time SSH password. */

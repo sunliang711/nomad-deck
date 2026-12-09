@@ -4,7 +4,7 @@ import { browseNodeFS, type NodeFSBrowseResult } from '../api/nodes.ts';
 import { fmtBytes, fmtTime } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isEncryptedVolumeArchiveName } from '../lib/volumeTransfer';
-import { Badge, Button, ErrorAlert } from './UI';
+import { Badge, Button, ErrorAlert } from './ui';
 
 export function NodeFileBrowser({
   nodeId,

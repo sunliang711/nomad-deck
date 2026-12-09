@@ -1,6 +1,6 @@
 import { settingFocusId } from '../../lib/settingsCatalog';
 import { CodeEditor } from '../../components/CodeEditor';
-import { Button, Card, Input, Select, Switch, TermLabel } from '../../components/UI';
+import { Button, Card, Input, Select, Switch, TermLabel } from '../../components/ui';
 import type { SettingsPageState } from './useSettingsPage';
 
 /** General, release and cluster default settings. */

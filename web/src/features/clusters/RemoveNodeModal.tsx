@@ -1,5 +1,5 @@
 import { AlertTriangle } from 'lucide-react';
-import { Button, Modal } from '../../components/UI';
+import { Button, Modal } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Remove a member, optionally forced. */

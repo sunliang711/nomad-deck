@@ -3,7 +3,7 @@ import {
 } from 'lucide-react';
 import {
   Button,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** Notice that drafts or drift need an apply. */

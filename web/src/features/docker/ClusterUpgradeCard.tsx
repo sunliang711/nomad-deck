@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Input } from '../../components/UI';
+import { Badge, Button, Card, Input } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { dockerModeLabelOf } from './labels';
 import type { ClusterDockerState } from './useClusterDocker';

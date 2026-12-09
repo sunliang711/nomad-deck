@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { revealBackupSecret } from '../../api/backup.ts';
 import { BundleSelectionFields } from '../../components/BundleSelection';
-import { Button, Input, Modal, SecretInput, Select, TermLabel } from '../../components/UI';
+import { Button, Input, Modal, SecretInput, Select, TermLabel } from '../../components/ui';
 import { defaultSafeKeepTarget } from './cronConstants';
 import type { CronPageState } from './useCronPage';
 

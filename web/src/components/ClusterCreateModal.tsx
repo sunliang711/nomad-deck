@@ -8,7 +8,7 @@ import { ClientPluginFields } from '../features/nomad/ClientPluginFields';
 import { TelemetryFields } from '../features/nomad/TelemetryFields';
 import { buildClientSettingsPayload, buildTelemetryPayload, defaultClientPluginDraft, defaultTelemetryDraft, type ClientPluginDraft, type TelemetryDraft } from '../features/nomad/clientConfig';
 import { normalizeClusterPreferredFamily, type ClusterPreferredAddressFamily } from '../lib/nomadClientNetwork';
-import { Badge, Button, EmptyState, ErrorAlert, Input, Modal, Select, StatusBadge } from './UI';
+import { Badge, Button, EmptyState, ErrorAlert, Input, Modal, Select, StatusBadge } from './ui';
 import { useI18n } from '../lib/i18n';
 import { isLoopbackAddress } from '../lib/net';
 

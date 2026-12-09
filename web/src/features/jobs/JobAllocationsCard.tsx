@@ -1,7 +1,7 @@
 import { Copy, Terminal } from 'lucide-react';
 import { fmtTime } from '../../lib/api';
 import { copyText } from '../../lib/clipboard';
-import { Badge, Button, Card, StatusBadge, TermLabel, statusLabelOf } from '../../components/UI';
+import { Badge, Button, Card, StatusBadge, TermLabel, statusLabelOf } from '../../components/ui';
 import { extractAllocPorts } from '../../lib/allocResourceChart';
 import type { JobRuntimeState } from './useJobRuntime';
 

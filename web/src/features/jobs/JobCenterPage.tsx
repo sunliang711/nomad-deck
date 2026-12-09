@@ -1,7 +1,7 @@
 import { lazy } from 'react';
 import { Boxes, Download, FilePlus2, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { Button, Card, EmptyState, ErrorAlert, LoadingState, Modal, PageHeader } from '../../components/UI';
+import { Button, Card, EmptyState, ErrorAlert, LoadingState, Modal, PageHeader } from '../../components/ui';
 import { JobExportModal } from './JobExportModal';
 import { DeferredContent } from '../../components/DeferredContent';
 import { VaultKVQuickFixModal } from './VaultKVQuickFixModal';

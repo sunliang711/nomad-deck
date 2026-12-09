@@ -12,7 +12,7 @@ import {
 import { addTemplateDirectory, addTemplateFileInDirectory, removeTemplateFile, saveTemplateFile, templateFileGroups, templateFileMount, templateFileTree, type TemplateFileDirectory, type TemplateFileEntry } from '../../../lib/templateFiles';
 import { useI18n } from '../../../lib/i18n';
 import { useToast } from '../../../components/Toast';
-import { Badge, Button, ErrorAlert, Input, Select } from '../../../components/UI';
+import { Badge, Button, ErrorAlert, Input, Select } from '../../../components/ui';
 import { CodeEditor } from '../../../components/CodeEditor';
 
 interface Props {

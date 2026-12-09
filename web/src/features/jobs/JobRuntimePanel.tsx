@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Card, ErrorAlert, LoadingState, Modal } from '../../components/UI';
+import { Card, ErrorAlert, LoadingState, Modal } from '../../components/ui';
 import { Drawer } from '../../components/Drawer';
 import { DeferredContent } from '../../components/DeferredContent';
 import { useJobRuntime, type JobRuntimePanelProps } from './useJobRuntime';

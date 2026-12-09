@@ -1,4 +1,4 @@
-import { Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Rename the cluster. */

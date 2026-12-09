@@ -1,5 +1,5 @@
 import { ArrowRight, KeyRound, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { Badge, Button, Card } from '../../components/UI';
+import { Badge, Button, Card } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Guidance before deployment and, for Vault, before initialization. */

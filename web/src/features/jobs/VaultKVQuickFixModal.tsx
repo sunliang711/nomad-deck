@@ -6,7 +6,7 @@ import type { BlueprintSecretFieldHint } from '../../lib/jobBlueprints';
 import { buildKVQuickFixPayload, type ExtraKVRow, findMissingRequiredKeys, hasNonEmptyKVValue, isFlatKVObject, parseKVQuickFixJSON, serializeKVQuickFixToJSON } from '../../lib/vaultKVQuickFix';
 import { CodeEditor } from '../../components/CodeEditor';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, ErrorAlert, Modal, SectionTabs } from '../../components/UI';
+import { Badge, Button, ErrorAlert, Modal, SectionTabs } from '../../components/ui';
 import type { PreflightFixAction } from './preflightTypes';
 
 const PASSWORD_KEY_RE = /(pass|secret|token|key)/i;

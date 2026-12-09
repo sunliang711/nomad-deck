@@ -1,5 +1,5 @@
 import { CodeEditor } from '../../components/CodeEditor';
-import { Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal } from '../../components/ui';
 import type { InfraPageState } from './useInfraPage';
 
 /** Import an existing private key. */

@@ -7,7 +7,7 @@ import {
   InfoTip,
   SectionTabs,
   StatusBadge,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { HostRecord, InfraPageState } from './useInfraPage';
 import type { HostDetailView } from './detailView';
 

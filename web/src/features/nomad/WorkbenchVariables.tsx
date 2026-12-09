@@ -1,5 +1,5 @@
 import { deleteNomadVariable, revealNomadVariable } from '../../api/nomad.ts';
-import { Button, Card, EmptyState, TermLabel } from '../../components/UI';
+import { Button, Card, EmptyState, TermLabel } from '../../components/ui';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 
 /** Nomad variables. */

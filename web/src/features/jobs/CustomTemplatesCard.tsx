@@ -1,6 +1,6 @@
 import { Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { deleteJobTemplate } from '../../api/jobs.ts';
-import { Button, Card, EmptyState } from '../../components/UI';
+import { Button, Card, EmptyState } from '../../components/ui';
 import type { JobCenterPageState } from './useJobCenterPage';
 
 /** Saved custom job templates. */

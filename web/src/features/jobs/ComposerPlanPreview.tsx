@@ -1,5 +1,5 @@
 import { flattenPlanDiff, planUpdateLabel } from '../../lib/planDiff';
-import { Badge } from '../../components/UI';
+import { Badge } from '../../components/ui';
 import type { JobComposerState } from './useJobComposer';
 
 /** Plan preview with diff, blockers and apply confirmation. */

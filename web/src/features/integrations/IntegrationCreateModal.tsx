@@ -4,7 +4,7 @@ import {
   Input,
   Modal,
   Select,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** New integration with suggested clusters, name and auth mount. */

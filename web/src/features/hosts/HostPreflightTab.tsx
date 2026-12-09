@@ -1,5 +1,5 @@
 import { timeSyncLabelOf } from './format';
-import { Card, TermLabel } from '../../components/UI';
+import { Card, TermLabel } from '../../components/ui';
 import { HostPreflightBanner } from './HostPreflightBanner';
 import type { HostRecord, InfraPageState } from './useInfraPage';
 import type { HostDetailView } from './detailView';

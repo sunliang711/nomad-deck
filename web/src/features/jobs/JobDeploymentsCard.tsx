@@ -1,6 +1,6 @@
 import { deploymentDescription, deploymentNeedsPromotion } from '../../lib/deployment';
 import { deploymentAction } from '../../api/nomad.ts';
-import { Button, Card, StatusBadge, TermLabel } from '../../components/UI';
+import { Button, Card, StatusBadge, TermLabel } from '../../components/ui';
 import type { JobRuntimeState } from './useJobRuntime';
 
 /** Active deployments with promote, pause, resume and fail actions. */

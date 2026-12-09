@@ -1,5 +1,5 @@
 import { Trash2 } from 'lucide-react';
-import { Button, InfoTip } from '../../components/UI';
+import { Button, InfoTip } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { formatDockerBytes, type InspectResult } from './inspect';
 import type { HostInspectState } from './useHostInspect';

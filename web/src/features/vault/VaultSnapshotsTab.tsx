@@ -1,5 +1,5 @@
 import { createClusterSnapshot, uploadClusterSnapshot, downloadClusterSnapshot, restoreClusterSnapshot, deleteClusterSnapshot } from '../../api/clusters.ts';
-import { Button, Card, SecretInput } from '../../components/UI';
+import { Button, Card, SecretInput } from '../../components/ui';
 import { fmtBytes, fmtTime } from '../../lib/api';
 import type { VaultPageState } from './useVaultPage';
 

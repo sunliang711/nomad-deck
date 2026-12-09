@@ -1,4 +1,4 @@
-import { Badge, Button, ErrorAlert } from '../../components/UI';
+import { Badge, Button, ErrorAlert } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { useOpsDrawer } from '../../lib/opsDrawer';
 import type { HostInspectState } from './useHostInspect';

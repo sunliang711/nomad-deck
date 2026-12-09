@@ -1,5 +1,5 @@
 import { type EditorTabMode } from '../../lib/editorIndentation';
-import { Badge, Card, Select, Switch } from '../../components/UI';
+import { Badge, Card, Select, Switch } from '../../components/ui';
 import type { SettingsPageState } from './useSettingsPage';
 
 /** Editor preferences stored in this browser. */

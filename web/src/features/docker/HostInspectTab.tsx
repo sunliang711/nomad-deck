@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import type { Node } from '../../api/nodes.ts';
-import { Button, Card, EmptyState, ErrorAlert, LoadingState } from '../../components/UI';
+import { Button, Card, EmptyState, ErrorAlert, LoadingState } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { InspectBuildCache } from './InspectBuildCache';
 import { InspectCleanupBar } from './InspectCleanupBar';

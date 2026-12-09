@@ -1,5 +1,5 @@
 import { fmtTime } from '../../lib/api';
-import { Badge, Button, MaskedSecret, Modal } from '../../components/UI';
+import { Badge, Button, MaskedSecret, Modal } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** A revealed or newly issued ACL token secret. */

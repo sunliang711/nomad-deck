@@ -1,6 +1,6 @@
 import { Download, KeyRound, Server, ShieldCheck } from 'lucide-react';
 import { fmtTime } from '../../lib/api';
-import { Card, ExternalUrlLink, StatusBadge, TermLabel } from '../../components/UI';
+import { Card, ExternalUrlLink, StatusBadge, TermLabel } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Connection details and quorum health of a deployed cluster. */

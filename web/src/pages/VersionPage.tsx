@@ -18,7 +18,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { ScheduleModal } from '../components/ScheduleModal';
 import { useToast } from '../components/Toast';
 import { UpgradeProgress } from '../components/UpgradeProgress';
-import { Badge, Button, Card, ErrorAlert, Modal, PageHeader, StatusBadge } from '../components/UI';
+import { Badge, Button, Card, ErrorAlert, Modal, PageHeader, StatusBadge } from '../components/ui';
 import { getSettings } from '../api/settings.ts';
 import { cancelUpgradeSchedule, createUpgradeSchedule, getSystemVersion, getUpgradeSchedule, probeSystemVersion, rollbackSelfUpdate, startSelfUpdate, type SystemVersion, type UpgradeSchedule } from '../api/system.ts';
 

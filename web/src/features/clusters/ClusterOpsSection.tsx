@@ -3,7 +3,7 @@ import { formatActionLabel } from '../../lib/actionLabels';
 import { NodeCredentialsModal } from '../../components/NodeCredentialsModal';
 import { NodeHostVolumesDrawer } from '../../components/NodeHostVolumesDrawer';
 import { ClusterAddrModal } from '../../components/ClusterAddrModal';
-import { Button, SectionTabs } from '../../components/UI';
+import { Button, SectionTabs } from '../../components/ui';
 import { useClusterOps, type ClusterOpsSectionProps } from './useClusterOps';
 import { CACertModal } from './CACertModal';
 import { ClusterIdentityCard } from './ClusterIdentityCard';

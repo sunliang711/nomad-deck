@@ -1,5 +1,5 @@
 import { deleteNomadTenant, putNomadTenant } from '../../api/nomad.ts';
-import { Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Create or edit a namespace or node pool. */

@@ -13,7 +13,7 @@ import {
   type NodeHostVolumesReport,
 } from '../api/volumes.ts';
 import { Drawer } from './Drawer';
-import { Badge, Button, EmptyState, ErrorAlert } from './UI';
+import { Badge, Button, EmptyState, ErrorAlert } from './ui';
 import { VolumeExportModal } from './VolumeExportModal';
 import { VolumeImportModal } from './VolumeImportModal';
 import { getOperation, streamOperation } from '../api/operations.ts';

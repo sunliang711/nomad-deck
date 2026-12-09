@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { Badge } from '../../components/UI';
+import { Badge } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { formatDockerBytes, imageTargetRef, imageUsageStatus, isImageCleanupSelectable, type InspectResult, type ImageUsageKind } from './inspect';
 import type { HostInspectState } from './useHostInspect';

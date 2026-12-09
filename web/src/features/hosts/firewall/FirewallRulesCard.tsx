@@ -1,5 +1,5 @@
 import { AlertTriangle, Plus } from 'lucide-react';
-import { Button, Card } from '../../../components/UI';
+import { Button, Card } from '../../../components/ui';
 import { FirewallChainNotice } from './FirewallChainNotice';
 import { FirewallChainToggles } from './FirewallChainToggles';
 import { FirewallRuleTable } from './FirewallRuleTable';

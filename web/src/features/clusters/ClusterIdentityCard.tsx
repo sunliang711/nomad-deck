@@ -1,5 +1,5 @@
 import { CheckCircle2, Circle, Pencil, Server, ShieldCheck } from 'lucide-react';
-import { Badge, StatusBadge } from '../../components/UI';
+import { Badge, StatusBadge } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Cluster identity, health and setup progress. */

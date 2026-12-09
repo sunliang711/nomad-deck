@@ -8,7 +8,7 @@ import {
   SecretInput,
   Select,
   TermLabel,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { InfraPageState } from './useInfraPage';
 
 /** Add or edit a host, with optional key push and probe. */

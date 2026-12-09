@@ -1,6 +1,6 @@
 import { KeyRound, Plus } from 'lucide-react';
 import { revokeACLToken } from '../../api/nomad.ts';
-import { Badge, Button, Card, EmptyState } from '../../components/UI';
+import { Badge, Button, Card, EmptyState } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** ACL tokens and roles. */

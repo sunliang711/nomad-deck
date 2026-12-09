@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, Search } from 'lucide-react';
 import { searchNomad } from '../../api/nomad.ts';
-import { Button, SectionTabs, Select } from '../../components/UI';
+import { Button, SectionTabs, Select } from '../../components/ui';
 import { NAMESPACE_SCOPED_TABS } from './useNomadWorkbench';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 

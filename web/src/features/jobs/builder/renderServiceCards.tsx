@@ -1,6 +1,6 @@
 import { Check, Plus, Trash2 } from 'lucide-react';
 import { addServiceCheck, getAttrExpr, listChildBlocks, listGroupPorts, parseLiteralString, parseLiteralStringList, removeNodeAtPath, setAttrExpr } from '../../../lib/hclVisualModel';
-import { Button, Input, Select } from '../../../components/UI';
+import { Button, Input, Select } from '../../../components/ui';
 import { ENUM_VALUES } from './builderConstants';
 import type { ReactNode } from 'react';
 import { type BuilderContext } from './builderContext';

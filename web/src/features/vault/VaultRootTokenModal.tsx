@@ -1,5 +1,5 @@
 import { revokeVaultToken } from '../../api/vault.ts';
-import { Button, MaskedSecret, Modal } from '../../components/UI';
+import { Button, MaskedSecret, Modal } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Temporary root token with revoke. */

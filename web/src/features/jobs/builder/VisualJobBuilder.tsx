@@ -2,7 +2,7 @@ import { forwardRef } from 'react';
 import { Boxes, Code2, Container, Eye, EyeOff, Layers, LayoutGrid, Plus, SlidersHorizontal, SquareTerminal, TreePine, Undo2, Redo2 } from 'lucide-react';
 import { nodeAt, type NodePath } from '../../../lib/hclBuilder';
 import { addReadyGroup, addTopLevelVariable, findChildBlock, getAttrExpr, listChildBlocks, listGroupPorts, parseLiteralNumber, parseLiteralString } from '../../../lib/hclVisualModel';
-import { Button, ErrorAlert, Modal, Switch } from '../../../components/UI';
+import { Button, ErrorAlert, Modal, Switch } from '../../../components/ui';
 import { CodeEditor } from '../../../components/CodeEditor';
 import { HostVolumeCreateModal } from '../../../components/HostVolumeCreateModal';
 import { BuilderQuickAddDialog } from './BuilderQuickAddDialog';

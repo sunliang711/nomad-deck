@@ -9,7 +9,7 @@ import { createHostTerminalTicket, hostTerminalPath } from '../api/nodes.ts';
 import { ApiError, wsURL } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import type { HostTerminalStatus } from '../lib/hostTerminalState';
-import { Button, ErrorAlert, Input, Modal } from './UI';
+import { Button, ErrorAlert, Input, Modal } from './ui';
 
 const utf8Encoder = new TextEncoder();
 

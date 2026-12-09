@@ -1,5 +1,5 @@
 import { Minus, Plus } from 'lucide-react';
-import { Button, Card } from '../../components/UI';
+import { Button, Card } from '../../components/ui';
 import type { JobRuntimeState } from './useJobRuntime';
 
 /** Task group summary cards with inline scaling. */

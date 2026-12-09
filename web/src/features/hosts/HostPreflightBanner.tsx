@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { HostProxyCard } from './HostProxyCard';
-import { Button, Card } from '../../components/UI';
+import { Button, Card } from '../../components/ui';
 import type { HostRecord, InfraPageState } from './useInfraPage';
 import type { HostDetailView } from './detailView';
 

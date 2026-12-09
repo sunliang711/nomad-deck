@@ -8,7 +8,7 @@ import { JobComposerProvider } from './lib/jobComposer';
 import { HostTerminalProvider } from './lib/hostTerminals';
 import { MinimizedDockProvider } from './components/MinimizedDock';
 import { Layout } from './components/Layout';
-import { LoadingState } from './components/UI';
+import { LoadingState } from './components/ui';
 import { LoginPage, SessionExpiredModal } from './pages/LoginPage';
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })));
 const DockerPage = lazy(() => import('./features/docker/DockerPage').then((module) => ({ default: module.DockerPage })));

@@ -1,5 +1,5 @@
 import { CheckCircle2, Info, Plus, Shield } from 'lucide-react';
-import { Button } from '../../../components/UI';
+import { Button } from '../../../components/ui';
 import { isLoopbackAddr } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 

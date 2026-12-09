@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { Button, Modal } from '../../components/UI';
+import { Button, Modal } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Single-use Nomad UI login link. */

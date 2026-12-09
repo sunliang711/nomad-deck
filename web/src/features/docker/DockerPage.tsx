@@ -7,7 +7,7 @@ import { getSettings, syncDockerProxy } from '../../api/settings.ts';
 import { buildDockerVolumeExportDownloadPath, buildDockerVolumeExportTicketPath, buildDockerVolumeImportPath } from '../../api/volumes.ts';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
-import { Button, Card, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal, SectionTabs } from '../../components/UI';
+import { Button, Card, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal, SectionTabs } from '../../components/ui';
 import { VolumeExportModal } from '../../components/VolumeExportModal';
 import { VolumeImportModal } from '../../components/VolumeImportModal';
 import { useAuth } from '../../lib/auth';

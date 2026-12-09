@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
-import { Badge, StatusBadge } from '../../components/UI';
+import { Badge, StatusBadge } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { formatDockerPortMapping, isContainerSelectable, type InspectResult } from './inspect';
 import type { HostInspectState } from './useHostInspect';

@@ -3,7 +3,7 @@ import { getClientDetail } from '../../api/nomad.ts';
 import { fmtBytes } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { Drawer } from '../../components/Drawer';
-import { Badge, ErrorAlert, StatusBadge } from '../../components/UI';
+import { Badge, ErrorAlert, StatusBadge } from '../../components/ui';
 
 // NomadClientDetailDrawer 展示 Nomad 实际注册的 Client 节点信息：Meta、驱动健康、
 // Host Volume、资源与运行实例。这里是 Nomad 的“生效结果”，可用来核对节点配置是否如期生效。

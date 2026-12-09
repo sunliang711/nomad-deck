@@ -1,4 +1,4 @@
-import { Button, MaskedSecret, Modal } from '../../components/UI';
+import { Button, MaskedSecret, Modal } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Management (root) token. */

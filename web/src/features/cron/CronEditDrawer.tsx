@@ -1,7 +1,7 @@
 import { Loader2 } from 'lucide-react';
 import { Drawer } from '../../components/Drawer';
 import { BundleSelectionFields } from '../../components/BundleSelection';
-import { Button, ErrorAlert, Input, Select, TermLabel } from '../../components/UI';
+import { Button, ErrorAlert, Input, Select, TermLabel } from '../../components/ui';
 import { SCHEDULE_OPTIONS } from './cronConstants';
 import { COMMON_TIMEZONES } from './cronConstants';
 import { BUILTIN_DESCRIPTIONS } from './cronConstants';

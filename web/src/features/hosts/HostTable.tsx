@@ -4,7 +4,7 @@ import { formatDiskCompactBytes, formatDiskMountsTooltip, normalizeDiskSummary }
 import { infraHostPath } from './navigation';
 import { formatCompactBytes, formatHostOS } from './format';
 import { HostIdentityLink } from '../../components/HostIdentityLink';
-import { Badge, Button, StatusBadge } from '../../components/UI';
+import { Badge, Button, StatusBadge } from '../../components/ui';
 import { HostRowMenu } from './HostRowMenu';
 import type { InfraPageState } from './useInfraPage';
 

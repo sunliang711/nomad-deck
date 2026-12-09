@@ -1,5 +1,5 @@
 import { getBlueprintLabel, STARTER_SAMPLES } from '../../lib/jobBlueprints';
-import { SectionTabs, Select } from '../../components/UI';
+import { SectionTabs, Select } from '../../components/ui';
 import type { JobComposerState } from './useJobComposer';
 
 /** Editor mode switch, samples and import actions. */

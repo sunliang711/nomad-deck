@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Search } from 'lucide-react';
 import type { Node } from '../../api/nodes.ts';
 import { HostIdentityLink } from '../../components/HostIdentityLink';
-import { Badge, Button, Card, EmptyState, Select, StatusBadge } from '../../components/UI';
+import { Badge, Button, Card, EmptyState, Select, StatusBadge } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { dockerModeLabelOf, dockerStatusLabelOf } from './labels';
 import { dockerHostPath } from './navigation';

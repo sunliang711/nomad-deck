@@ -9,7 +9,7 @@ import {
   validateVolumeExportPassphrase,
 } from '../lib/volumeTransfer';
 import { useToast } from './Toast';
-import { Badge, Button, ErrorAlert, Input, Modal } from './UI';
+import { Badge, Button, ErrorAlert, Input, Modal } from './ui';
 
 export function VolumeExportModal({
   open,

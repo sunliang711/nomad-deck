@@ -1,5 +1,5 @@
 import { enableKVMount } from '../../api/vault.ts';
-import { Button, Input, Modal } from '../../components/UI';
+import { Button, Input, Modal } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Enable a KV v2 mount. */

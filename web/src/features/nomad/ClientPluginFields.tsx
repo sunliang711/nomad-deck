@@ -2,7 +2,7 @@ import { Container, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
 import { normalizeNodePreferredFamily, type ClusterPreferredAddressFamily } from '../../lib/nomadClientNetwork';
 import { type OverrideGroup } from '../../lib/clientInheritance';
-import { Badge, Button, Input, Select, TermLabel } from '../../components/UI';
+import { Badge, Button, Input, Select, TermLabel } from '../../components/ui';
 import { ClientNetworkFields } from './ClientNetworkFields';
 import { ClientPluginDraft, COMMON_DRIVERS, COMMON_DOCKER_EXTRA_LABELS } from './clientConfig';
 

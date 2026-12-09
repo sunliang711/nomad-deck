@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { uninstallCluster } from '../api/clusters.ts';
 import { useI18n } from '../lib/i18n';
-import { Button, ErrorAlert, Input, Modal, SecretInput } from './UI';
+import { Button, ErrorAlert, Input, Modal, SecretInput } from './ui';
 
 export interface UninstallPlan {
   nodes?: string[];

@@ -9,7 +9,7 @@ import {
   ShieldOff,
 } from 'lucide-react';
 import { fmtTime } from '../../../lib/api';
-import { Badge, Button, Card } from '../../../components/UI';
+import { Badge, Button, Card } from '../../../components/ui';
 import { backendLabel } from './rules';
 import { FirewallPortGuard } from './FirewallPortGuard';
 import type { HostFirewallState } from './useHostFirewall';

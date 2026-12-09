@@ -1,5 +1,5 @@
 import { useI18n } from '../../lib/i18n';
-import { Input } from '../../components/UI';
+import { Input } from '../../components/ui';
 import { TelemetryDraft } from './clientConfig';
 
 export function TelemetryFields({

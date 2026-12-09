@@ -2,7 +2,7 @@ import {
   Badge,
   Button,
   Modal,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** Plan preview: summary first, raw JSON below. */

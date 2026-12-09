@@ -2,7 +2,7 @@ import { RefreshCw } from 'lucide-react';
 import { rotateMasterKey } from '../../api/settings.ts';
 import { SmtpSettingsTab } from './SmtpSettingsTab';
 import { ReleaseCacheTab } from './ReleaseCacheTab';
-import { Button, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal } from '../../components/UI';
+import { Button, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal } from '../../components/ui';
 import { useSettingsPage } from './useSettingsPage';
 import { EditorPreferencesCard } from './EditorPreferencesCard';
 import { MasterKeyCard } from './MasterKeyCard';

@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { Badge, Button, Card, EmptyState, StatusBadge } from '../../components/UI';
+import { Badge, Button, Card, EmptyState, StatusBadge } from '../../components/ui';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 
 /** Server members and Raft state. */

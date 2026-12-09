@@ -21,7 +21,7 @@ import { getDashboardSummary } from '../api/dashboard.ts';
 import { fmtTime } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
-import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState, PageHeader, StatusBadge } from '../components/UI';
+import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState, PageHeader, StatusBadge } from '../components/ui';
 import { Drawer } from '../components/Drawer';
 import { GettingStarted } from '../components/GettingStarted';
 import { formatActionLabel, formatResourceLabel } from '../lib/actionLabels';

@@ -4,7 +4,7 @@ import {
   Input,
   Modal,
   Select,
-} from '../../../components/UI';
+} from '../../../components/ui';
 import { isDomainLiteral } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 

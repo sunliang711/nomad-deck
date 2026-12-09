@@ -7,7 +7,7 @@ import { copyText } from './clipboard';
 import { useI18n } from './i18n';
 import { formatActionLabel, formatTaskDuration, isTaskActiveStatus, isTaskFailureStatus } from './actionLabels';
 import { Drawer } from '../components/Drawer';
-import { Button, EmptyState, StatusBadge } from '../components/UI';
+import { Button, EmptyState, StatusBadge } from '../components/ui';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useToast } from '../components/Toast';
 import { formatOperationLogs, type OperationLogChunk } from './operationLogs';

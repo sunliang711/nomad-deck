@@ -4,7 +4,7 @@ import { revealSMTPPassword, testSMTP } from '../../api/settings.ts';
 import { copyText } from '../../lib/clipboard';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Input, SecretInput, Switch } from '../../components/UI';
+import { Badge, Button, Card, Input, SecretInput, Switch } from '../../components/ui';
 import {
   buildSMTPPayload,
   SMTP_RULE_GROUPS,

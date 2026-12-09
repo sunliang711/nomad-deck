@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
-import { StatusBadge } from './UI';
+import { StatusBadge } from './ui';
 
 export interface SwitcherItem {
   id: string;

@@ -1,4 +1,4 @@
-import { Badge } from '../../../components/UI';
+import { Badge } from '../../../components/ui';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Independent INPUT and FORWARD switches with the FORWARD container options. */

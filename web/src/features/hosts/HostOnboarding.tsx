@@ -1,6 +1,6 @@
 import { Copy, Plus } from 'lucide-react';
 import { setupCommandForKey } from './format';
-import { Button } from '../../components/UI';
+import { Button } from '../../components/ui';
 import type { InfraPageState } from './useInfraPage';
 
 /** First-host onboarding steps shown when no host is registered. */

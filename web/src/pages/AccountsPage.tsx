@@ -19,7 +19,7 @@ import {
   SecretInput,
   Select,
   StatusBadge,
-} from '../components/UI';
+} from '../components/ui';
 import { changeAdminRole, changePassword, createAdmin, listAdmins, listSessions, resetAdminPassword, revokeSession, setAdminDisabled, type Admin, type Role, type Session } from '../api/auth.ts';
 
 export function AccountsPage() {

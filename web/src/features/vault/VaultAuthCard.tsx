@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { disableVaultAuth } from '../../api/vault.ts';
-import { Badge, Button, Card, EmptyState } from '../../components/UI';
+import { Badge, Button, Card, EmptyState } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Enabled auth methods. */

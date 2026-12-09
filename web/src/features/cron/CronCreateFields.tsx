@@ -1,5 +1,5 @@
 import { BundleSelectionFields } from '../../components/BundleSelection';
-import { Input, Select } from '../../components/UI';
+import { Input, Select } from '../../components/ui';
 import type { CronPageState } from './useCronPage';
 
 /** Fields shown only when creating a custom task. */

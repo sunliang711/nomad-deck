@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Copy, Sparkles } from 'lucide-react';
 import { CodeEditor } from '../../components/CodeEditor';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Input, SecretInput, Select, TermLabel } from '../../components/UI';
+import { Badge, Button, Input, SecretInput, Select, TermLabel } from '../../components/ui';
 import { copyText } from '../../lib/clipboard';
 import { useI18n } from '../../lib/i18n';
 import { controlPlaneProxyWarning, effectiveProxyText, type ControlPlaneProxy, type EffectiveProxy } from '../../lib/proxyChain';

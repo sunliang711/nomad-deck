@@ -13,7 +13,7 @@ import {
   type ProxyMode,
   type ProxyTestResult,
 } from '../lib/proxyChain';
-import { Button, Input, SecretInput, Select, TermLabel } from './UI';
+import { Button, Input, SecretInput, Select, TermLabel } from './ui';
 
 export interface ClusterProxyTestRow {
   node_id: string;

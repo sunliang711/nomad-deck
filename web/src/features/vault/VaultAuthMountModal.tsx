@@ -1,5 +1,5 @@
 import { enableVaultAuth } from '../../api/vault.ts';
-import { Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Enable an auth method. */

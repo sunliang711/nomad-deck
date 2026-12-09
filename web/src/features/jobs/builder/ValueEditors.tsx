@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../../../lib/i18n';
 import { type AttributeRule, type HCLNode } from '../../../lib/hclBuilder';
-import { Button, Input, Select, Switch } from '../../../components/UI';
+import { Button, Input, Select, Switch } from '../../../components/ui';
 import { CodeEditor } from '../../../components/CodeEditor';
 import { literalValue } from './builderConstants';
 

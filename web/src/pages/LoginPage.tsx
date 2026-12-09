@@ -2,7 +2,7 @@ import React, { useId, useState } from 'react';
 import { ArrowRight, Boxes, Eye, EyeOff, Loader2, LockKeyhole } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
-import { LocaleToggleButton, Modal, ThemeToggleButton } from '../components/UI';
+import { LocaleToggleButton, Modal, ThemeToggleButton } from '../components/ui';
 import { useToast } from '../components/Toast';
 import { login, setup } from '../api/auth.ts';
 

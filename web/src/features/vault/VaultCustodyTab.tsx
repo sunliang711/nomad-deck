@@ -1,6 +1,6 @@
 import { Lock, Unlock } from 'lucide-react';
 import { initVault, unsealVault, sealVault, updateVaultCustody, rekeyVault, recoverVaultAdminToken, downloadVaultCustodyBackup } from '../../api/vault.ts';
-import { Badge, Button, Card, EmptyState, Switch, TermLabel, statusTone } from '../../components/UI';
+import { Badge, Button, Card, EmptyState, Switch, TermLabel, statusTone } from '../../components/ui';
 import { fmtTime } from '../../lib/api';
 import type { VaultPageState } from './useVaultPage';
 

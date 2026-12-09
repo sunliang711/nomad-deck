@@ -1,5 +1,5 @@
 import { RefreshCw, RotateCw } from 'lucide-react';
-import { Button, Card, StatusBadge, TermLabel } from '../../components/UI';
+import { Button, Card, StatusBadge, TermLabel } from '../../components/ui';
 import type { SettingsPageState } from './useSettingsPage';
 
 /** Master key status and rotation (administrators). */

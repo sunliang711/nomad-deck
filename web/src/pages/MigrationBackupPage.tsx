@@ -12,7 +12,7 @@ import {
   PasswordConfirmModal,
   SecretInput,
   Select,
-} from '../components/UI';
+} from '../components/ui';
 import { BundleSelectionFields, defaultBundleSelection, type BundleSelection } from '../components/BundleSelection';
 import { WorkloadMigrationPanel } from './WorkloadMigrationPanel';
 

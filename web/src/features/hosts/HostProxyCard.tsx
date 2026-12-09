@@ -29,7 +29,7 @@ import {
 import { useConfirm } from '../../components/ConfirmDialog';
 import { ScopedProxyFields } from '../../components/ScopedProxyFields';
 import { useToast } from '../../components/Toast';
-import { Button } from '../../components/UI';
+import { Button } from '../../components/ui';
 
 /**
  * Host detail card for the host proxy chain: the host default outbound

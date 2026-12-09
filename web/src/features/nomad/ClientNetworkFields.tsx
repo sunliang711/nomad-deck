@@ -1,6 +1,6 @@
 import { useI18n } from '../../lib/i18n';
 import { hasCustomHCLClientNetworkOverride, preferredAddressFamilyLabel, type ClusterPreferredAddressFamily } from '../../lib/nomadClientNetwork';
-import { Input, Select, TermLabel } from '../../components/UI';
+import { Input, Select, TermLabel } from '../../components/ui';
 
 export function ClientNetworkFields({
   scope,

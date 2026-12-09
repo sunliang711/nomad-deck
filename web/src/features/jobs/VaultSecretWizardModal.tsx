@@ -2,7 +2,7 @@ import { Copy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { copyText } from '../../lib/clipboard';
 import { buildTaskVaultSnippet, parseKVPath } from '../../lib/vaultHelpers';
-import { Button, Input, Modal, Select } from '../../components/UI';
+import { Button, Input, Modal, Select } from '../../components/ui';
 import { CodeEditor } from '../../components/CodeEditor';
 import type { JobComposerState } from './useJobComposer';
 

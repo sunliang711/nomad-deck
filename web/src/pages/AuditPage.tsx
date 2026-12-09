@@ -3,7 +3,7 @@ import { Download, Mail, Search, Terminal } from 'lucide-react';
 import { fmtTime } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
-import { Button, EmptyState, ErrorAlert, Modal, PageHeader, StatusBadge } from '../components/UI';
+import { Button, EmptyState, ErrorAlert, Modal, PageHeader, StatusBadge } from '../components/ui';
 import { FilterDateTime, FilterSelect, type FilterOption } from '../components/FilterControls';
 import { formatActionLabel, formatResourceLabel, getActionLabels } from '../lib/actionLabels';
 import { auditExportURL, listAuditLogs, type AuditLog } from '../api/audit.ts';

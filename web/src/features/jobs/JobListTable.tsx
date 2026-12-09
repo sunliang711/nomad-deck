@@ -1,7 +1,7 @@
 import { Activity, CircleStop, FilePlus2, Pencil, Play, Search, Sparkles, Trash2 } from 'lucide-react';
 import { jobLifecycle } from '../../api/jobs.ts';
 import { jobSelectionKey, toggleAllVisibleJobs } from '../../lib/jobSelection';
-import { Badge, Button, Card, EmptyState, Select, StatusBadge } from '../../components/UI';
+import { Badge, Button, Card, EmptyState, Select, StatusBadge } from '../../components/ui';
 import { driverTone } from './useJobCenterPage';
 import type { JobCenterPageState } from './useJobCenterPage';
 

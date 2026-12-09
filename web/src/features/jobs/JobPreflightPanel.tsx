@@ -16,7 +16,7 @@ import {
 import { Link } from 'react-router-dom';
 import { useI18n } from '../../lib/i18n';
 import { getBlueprintNotes, type JobBlueprint } from '../../lib/jobBlueprints';
-import { Badge, Button } from '../../components/UI';
+import { Badge, Button } from '../../components/ui';
 import type { PreflightCheck, PreflightFixAction } from './preflightTypes';
 
 export function JobPreflightPanel({

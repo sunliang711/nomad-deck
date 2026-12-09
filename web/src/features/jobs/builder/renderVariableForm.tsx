@@ -1,7 +1,7 @@
 import { Container, Copy, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { duplicateBlock, nodeAt, type NodePath } from '../../../lib/hclBuilder';
 import { defaultExprForVariableType, findJobPath, getAttrExpr, parseLiteralBool, parseLiteralNumber, parseLiteralString, removeNodeAtPath, setAttrExpr, setBlockLabel, VARIABLE_TYPE_PRESETS } from '../../../lib/hclVisualModel';
-import { Button, Input, Select } from '../../../components/UI';
+import { Button, Input, Select } from '../../../components/ui';
 import { DraftNumberInput } from './ValueEditors';
 import { SectionBox } from './SectionBox';
 import type { ReactNode } from 'react';

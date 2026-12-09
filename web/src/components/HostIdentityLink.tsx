@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Server as ServerIcon } from 'lucide-react';
-import { Badge, InfoTip } from './UI';
+import { Badge, InfoTip } from './ui';
 
 export interface HostIdentityLinkProps {
   to: string;

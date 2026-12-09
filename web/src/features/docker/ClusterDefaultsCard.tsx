@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Badge, Button, Card, Input, Switch } from '../../components/UI';
+import { Badge, Button, Card, Input, Switch } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { DockerDaemonConfigFields } from './DockerConfigFields';
 import type { ClusterDockerState } from './useClusterDocker';

@@ -19,7 +19,7 @@ import {
   type WorkloadOrigin,
   type WorkloadPreview,
 } from '../lib/workloadMigration';
-import { Badge, Button, ErrorAlert, PasswordConfirmModal, Select } from '../components/UI';
+import { Badge, Button, ErrorAlert, PasswordConfirmModal, Select } from '../components/ui';
 
 type TargetLink = { id: string; name: string; type?: 'nomad' | 'vault' };
 

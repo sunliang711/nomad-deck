@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Card, EmptyState, Select } from '../../components/UI';
+import { Card, EmptyState, Select } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { ClusterDefaultsCard } from './ClusterDefaultsCard';
 import { ClusterUpgradeCard } from './ClusterUpgradeCard';

@@ -28,7 +28,7 @@ import {
   vimModeBadgeMeta,
   type VimModeState,
 } from '../lib/vimMode';
-import { Badge } from './UI';
+import { Badge } from './ui';
 
 const vimSaveHandlers = new WeakMap<EditorView, () => void>();
 const externalValueChange = Annotation.define<boolean>();

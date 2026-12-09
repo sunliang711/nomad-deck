@@ -1,4 +1,4 @@
-import { ErrorAlert, LoadingState } from '../../../components/UI';
+import { ErrorAlert, LoadingState } from '../../../components/ui';
 import { useHostFirewall, type FirewallHost } from './useHostFirewall';
 import { FirewallAdvancedCard } from './FirewallAdvancedCard';
 import { FirewallPreviewModal } from './FirewallPreviewModal';

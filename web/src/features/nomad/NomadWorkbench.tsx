@@ -1,4 +1,4 @@
-import { ErrorAlert } from '../../components/UI';
+import { ErrorAlert } from '../../components/ui';
 import { NomadClientDetailDrawer } from './NomadClientDetailDrawer';
 import { useNomadWorkbench, type NomadWorkbenchProps } from './useNomadWorkbench';
 import { WorkbenchClients } from './WorkbenchClients';

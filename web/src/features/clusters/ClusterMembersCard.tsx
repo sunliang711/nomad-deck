@@ -1,6 +1,6 @@
 import { Database, KeyRound, Server, SlidersHorizontal, Terminal } from 'lucide-react';
 import { fmtTime } from '../../lib/api';
-import { Badge, Button, Card, ExternalUrlLink, StatusBadge, TermLabel } from '../../components/UI';
+import { Badge, Button, Card, ExternalUrlLink, StatusBadge, TermLabel } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Member table with per-node actions. */

@@ -2,7 +2,7 @@ import { Plus, RefreshCw, Shield } from 'lucide-react';
 import { ClusterCreateModal } from '../../components/ClusterCreateModal';
 import { ItemSwitcher } from '../../components/ItemSwitcher';
 import { UninstallClusterModal } from '../../components/UninstallClusterModal';
-import { Button, Card, EmptyState, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal, SectionTabs } from '../../components/UI';
+import { Button, Card, EmptyState, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal, SectionTabs } from '../../components/ui';
 import { useVaultPage } from './useVaultPage';
 import { VaultAuthMountModal } from './VaultAuthMountModal';
 import { VaultCustodyTab } from './VaultCustodyTab';

@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { FirewallConfig } from '../../../api/firewall.ts';
-import { Card, Select } from '../../../components/UI';
+import { Card, Select } from '../../../components/ui';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Collapsible backend, IPv6 and ICMPv6 settings. */

@@ -3,7 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import type { HCLDocument, NodePath } from '../../../lib/hclBuilder';
 import { templateDiagnostics } from '../../../lib/templateDiagnostics';
 import { useI18n } from '../../../lib/i18n';
-import { Badge } from '../../../components/UI';
+import { Badge } from '../../../components/ui';
 
 export function TemplateDiagnostics({ document, taskPath }: { document: HCLDocument; taskPath: NodePath }) {
   const { tr, locale } = useI18n();

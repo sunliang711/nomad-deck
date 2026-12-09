@@ -4,7 +4,7 @@ import { checkClusterAddr, migrateClusterAddr, type ClusterAddrCheck } from '../
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useConfirm } from './ConfirmDialog';
-import { Badge, Button, Modal, Select } from './UI';
+import { Badge, Button, Modal, Select } from './ui';
 
 interface ClusterAddrModalProps {
   open: boolean;

@@ -15,7 +15,7 @@ import {
   EmptyState,
   StatusBadge,
   TermLabel,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** Selected integration: settings, roles and actions. */

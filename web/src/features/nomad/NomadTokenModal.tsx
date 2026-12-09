@@ -1,5 +1,5 @@
 import { createACLToken } from '../../api/nomad.ts';
-import { Button, ErrorAlert, Input, Modal, Select } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal, Select } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Issue a client token. */

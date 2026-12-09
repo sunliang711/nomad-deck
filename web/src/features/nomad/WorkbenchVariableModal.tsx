@@ -1,5 +1,5 @@
 import { putNomadVariable } from '../../api/nomad.ts';
-import { Button, Input, Modal } from '../../components/UI';
+import { Button, Input, Modal } from '../../components/ui';
 import { CodeEditor } from '../../components/CodeEditor';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 

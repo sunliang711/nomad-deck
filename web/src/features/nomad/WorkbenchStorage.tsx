@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { deleteNomadVolume } from '../../api/nomad.ts';
-import { Button, Card, EmptyState, TermLabel } from '../../components/UI';
+import { Button, Card, EmptyState, TermLabel } from '../../components/ui';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 
 /** CSI volumes and plugins. */

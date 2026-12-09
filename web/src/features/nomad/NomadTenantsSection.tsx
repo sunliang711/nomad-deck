@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { Button, Card } from '../../components/UI';
+import { Button, Card } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Namespaces and node pools. */

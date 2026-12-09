@@ -1,4 +1,4 @@
-import { Button, ErrorAlert, Modal, SecretInput } from '../../components/UI';
+import { Button, ErrorAlert, Modal, SecretInput } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Password and passphrase prompt for archive downloads. */

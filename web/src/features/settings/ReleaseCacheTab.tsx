@@ -7,7 +7,7 @@ import { useI18n } from '../../lib/i18n';
 import { cleanupEligibleAt, groupCacheEntries, keepReasonText, type CacheEntry, type CacheReport } from '../../lib/releaseCache';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState } from '../../components/UI';
+import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState } from '../../components/ui';
 import { cleanReleaseCache, deleteReleaseCacheEntry, getReleaseCache } from '../../api/releaseCache.ts';
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {

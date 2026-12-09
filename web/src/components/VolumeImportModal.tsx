@@ -13,7 +13,7 @@ import {
   type UploadProgressInfo,
 } from '../lib/volumeTransfer';
 import { NodeFileBrowser } from './NodeFileBrowser';
-import { Badge, Button, ErrorAlert, Input, Modal } from './UI';
+import { Badge, Button, ErrorAlert, Input, Modal } from './ui';
 
 export function VolumeImportModal({
   open,

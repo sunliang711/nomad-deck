@@ -4,7 +4,7 @@ import {
   Modal,
   Select,
   StatusBadge,
-} from '../../components/UI';
+} from '../../components/ui';
 import { STAGE_LABELS } from './constants';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 

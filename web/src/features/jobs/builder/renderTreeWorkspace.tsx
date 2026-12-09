@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { bodyAt, canInsert, contextAt, createBlock, defaultExpression, duplicateBlock, editDocument, moveNode, nodeAt, nodeTitle, ruleAt, type AttributeRule, type HCLDocument, type HCLNode, type NodePath } from '../../../lib/hclBuilder';
-import { Button, Input, Select } from '../../../components/UI';
+import { Button, Input, Select } from '../../../components/ui';
 import { LABELS, LABELS_EN, ENUM_VALUES, samePath } from './builderConstants';
 import { ValueEditor } from './ValueEditors';
 import type { ReactNode } from 'react';

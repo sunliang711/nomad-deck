@@ -32,7 +32,7 @@ import { allowNavigation } from './ConfirmDialog';
 import { CommandPalette } from './CommandPalette';
 import { useToast } from './Toast';
 import { NotificationDrawer } from './NotificationDrawer';
-import { LocaleToggleButton, ThemeToggleButton } from './UI';
+import { LocaleToggleButton, ThemeToggleButton } from './ui';
 import { listNotifications } from '../api/notifications.ts';
 
 function DockerIcon({ className }: { className?: string }) {

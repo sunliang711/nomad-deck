@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getBuilderOptions } from '../../../api/jobs.ts';
 import { useI18n } from '../../../lib/i18n';
-import { Button, ErrorAlert, Input, Modal, Select } from '../../../components/UI';
+import { Button, ErrorAlert, Input, Modal, Select } from '../../../components/ui';
 
 export type QuickAddForm =
   | { kind: 'port'; label: string; labels: string[] }

@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { infraListPath } from './navigation';
 import { HostFirewallTab } from './firewall/HostFirewallTab';
 import { HostProxyCard } from './HostProxyCard';
-import { Button, Card, EmptyState, ErrorAlert } from '../../components/UI';
+import { Button, Card, EmptyState, ErrorAlert } from '../../components/ui';
 import { hostDetailView } from './detailView';
 import { HostDetailHeader } from './HostDetailHeader';
 import { HostIdentityTab } from './HostIdentityTab';

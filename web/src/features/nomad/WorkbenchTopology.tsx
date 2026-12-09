@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { Button, Card, StatusBadge } from '../../components/UI';
+import { Button, Card, StatusBadge } from '../../components/ui';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 
 /** Cluster topology by datacenter and node. */

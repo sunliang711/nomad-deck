@@ -4,7 +4,7 @@ import { Minus, X } from 'lucide-react';
 import { useAuth } from './auth';
 import { useI18n } from './i18n';
 import { useToast } from '../components/Toast';
-import { Modal } from '../components/UI';
+import { Modal } from '../components/ui';
 import { DeferredContent } from '../components/DeferredContent';
 import { DockSection, dockPanelClass } from '../components/MinimizedDock';
 const JobComposerPanel = lazy(() => import('../features/jobs/JobComposerPanel').then((module) => ({ default: module.JobComposerPanel })));

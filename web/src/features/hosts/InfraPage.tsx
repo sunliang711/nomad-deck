@@ -11,7 +11,7 @@ import {
   PageHeader,
   PasswordConfirmModal,
   SectionTabs,
-} from '../../components/UI';
+} from '../../components/ui';
 import { useInfraPage } from './useInfraPage';
 import { GenerateKeyModal } from './GenerateKeyModal';
 import { HostDetail } from './HostDetail';

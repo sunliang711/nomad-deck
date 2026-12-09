@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronRight, Code2, Container, Copy, Cpu, Database
 import { applyVaultToTask, duplicateBlock, nodeAt, type NodePath } from '../../../lib/hclBuilder';
 import { addTaskEnvRow, findChildBlock, getAttrExpr, getAttrNode, listChildBlocks, listGroupPorts, listTaskEnvRows, listUnhandledBlocks, parseLiteralBool, parseLiteralNumber, parseLiteralString, parseLiteralStringList, removeNodeAtPath, setAttrExpr, setBlockLabel, setTaskConfigAttr, setTaskDockerLogging, setTaskDriver, setTaskResources, setTaskVault, toggleTaskDockerPort, updateTaskEnvRow } from '../../../lib/hclVisualModel';
 import { buildTemplateData, parseKVPath } from '../../../lib/vaultHelpers';
-import { Badge, Button, Input, Select, Switch } from '../../../components/UI';
+import { Badge, Button, Input, Select, Switch } from '../../../components/ui';
 import { TaskTemplatesEditor } from './TaskTemplatesEditor';
 import { TemplateDiagnostics } from './TemplateDiagnostics';
 import { templateMountRemovalImpact } from '../../../lib/templateDiagnostics';

@@ -6,7 +6,7 @@ import { KVDataError, kvDataToRows, kvRowsToData, maskKVData, parseKVData, type 
 import { copyText } from '../../lib/clipboard';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, ErrorAlert, Input, SectionTabs } from '../../components/UI';
+import { Badge, Button, ErrorAlert, Input, SectionTabs } from '../../components/ui';
 import { CodeEditor } from '../../components/CodeEditor';
 
 export interface VaultKVItem {

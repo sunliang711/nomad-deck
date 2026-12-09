@@ -6,7 +6,7 @@ import type { HCLDocument } from '../../lib/hclBuilder';
 import { buildConnectionSnippet, connectionDocumentFromJSON, getJobConnections } from '../../lib/jobConnections';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../components/Toast';
-import { Badge, Button } from '../../components/UI';
+import { Badge, Button } from '../../components/ui';
 
 export function JobUsagePanel({ source, clusterId, namespace, inputType = 'hcl', isAdmin, defaultExpanded = false }: {
   source: string;

@@ -1,6 +1,6 @@
 import { Copy, Download } from 'lucide-react';
 import { copyText } from '../../lib/clipboard';
-import { Button, Modal } from '../../components/UI';
+import { Button, Modal } from '../../components/ui';
 import type { ClusterOpsState } from './useClusterOps';
 
 /** Root CA certificate of the cluster. */

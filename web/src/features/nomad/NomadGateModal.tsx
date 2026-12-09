@@ -1,4 +1,4 @@
-import { Badge, Button, Modal } from '../../components/UI';
+import { Badge, Button, Modal } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Quorum safety gate preview of a member. */

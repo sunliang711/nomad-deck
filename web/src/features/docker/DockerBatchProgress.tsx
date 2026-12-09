@@ -3,7 +3,7 @@ import { installDockerBatch } from '../../api/docker.ts';
 import { dockerBatchCounts, type DockerBatchItem } from './batch';
 import { useOpsDrawer } from '../../lib/opsDrawer';
 import { useI18n } from '../../lib/i18n';
-import { Button, Card, ErrorAlert, StatusBadge } from '../../components/UI';
+import { Button, Card, ErrorAlert, StatusBadge } from '../../components/ui';
 import { getOperation } from '../../api/operations.ts';
 
 export interface DockerBatch { items: DockerBatchItem[]; version?: string }

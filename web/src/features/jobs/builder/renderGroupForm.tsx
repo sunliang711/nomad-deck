@@ -1,7 +1,7 @@
 import { Boxes, Check, ChevronRight, Container, Copy, HardDrive, Minus, Network, Plus, RefreshCw, Server, Shield, Trash2 } from 'lucide-react';
 import { duplicateBlock, nodeAt, type NodePath } from '../../../lib/hclBuilder';
 import { addGroupPort, addGroupVolume, addReadyTask, findChildBlock, getAttrExpr, inspectTaskImage, listChildBlocks, listGroupPorts, listUnhandledBlocks, parseLiteralBool, parseLiteralNumber, parseLiteralString, removeNodeAtPath, setAttrExpr, setBlockLabel, setGroupEphemeralDisk, setGroupRestart, updateGroupPort } from '../../../lib/hclVisualModel';
-import { Badge, Button, Input, Select, Switch } from '../../../components/UI';
+import { Badge, Button, Input, Select, Switch } from '../../../components/ui';
 import { GROUP_HANDLED_BLOCKS } from './builderConstants';
 import { SectionBox } from './SectionBox';
 import type { ReactNode } from 'react';

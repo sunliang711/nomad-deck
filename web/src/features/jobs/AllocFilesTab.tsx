@@ -1,7 +1,7 @@
 import { ChevronRight, FileText, Folder } from 'lucide-react';
 import { apiDownload, fmtBytes } from '../../lib/api';
 import { allocationFileDownloadPath } from '../../api/nomad.ts';
-import { Button } from '../../components/UI';
+import { Button } from '../../components/ui';
 import type { JobRuntimeState } from './useJobRuntime';
 
 /** File browser of the selected allocation. */

@@ -1,7 +1,7 @@
 import { RotateCcw } from 'lucide-react';
 import { fmtTime } from '../../lib/api';
 import { revertJob } from '../../api/jobs.ts';
-import { Badge, Button, Card, StatusBadge } from '../../components/UI';
+import { Badge, Button, Card, StatusBadge } from '../../components/ui';
 import type { JobRuntimeState } from './useJobRuntime';
 
 /** Evaluations and stored revisions of the job. */

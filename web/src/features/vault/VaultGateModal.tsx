@@ -1,4 +1,4 @@
-import { Badge, Button, Modal } from '../../components/UI';
+import { Badge, Button, Modal } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Quorum safety gate preview of a member. */

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { exportKV, importKV, type VaultKVImportResult } from '../../api/vault.ts';
 import { useI18n } from '../../lib/i18n';
-import { Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal } from '../../components/ui';
 
 export interface VaultKVArchiveTarget {
   operation: 'export' | 'import';

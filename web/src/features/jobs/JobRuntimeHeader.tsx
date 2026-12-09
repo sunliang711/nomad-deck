@@ -1,6 +1,6 @@
 import { ArrowLeft, ChevronRight, CircleStop, Pencil, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { dispatchJob, forcePeriodicJob } from '../../api/jobs.ts';
-import { Badge, Button, StatusBadge } from '../../components/UI';
+import { Badge, Button, StatusBadge } from '../../components/ui';
 import type { JobRuntimeState } from './useJobRuntime';
 
 /** Breadcrumb, job status and lifecycle actions. */

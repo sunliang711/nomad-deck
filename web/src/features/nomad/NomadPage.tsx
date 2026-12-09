@@ -1,5 +1,5 @@
 import { Boxes, Plus, RefreshCw } from 'lucide-react';
-import { Button, Card, EmptyState, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal, SectionTabs } from '../../components/UI';
+import { Button, Card, EmptyState, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal, SectionTabs } from '../../components/ui';
 import { NomadWorkbench } from './NomadWorkbench';
 import { ItemSwitcher } from '../../components/ItemSwitcher';
 import { UninstallClusterModal } from '../../components/UninstallClusterModal';

@@ -3,7 +3,7 @@ import {
   Input,
   Modal,
   Select,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** Edit integration settings. */

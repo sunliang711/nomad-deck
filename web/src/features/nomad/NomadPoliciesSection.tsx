@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { deleteACLPolicy, getACLPolicy, putACLPolicy } from '../../api/nomad.ts';
-import { Button, Card, Input } from '../../components/UI';
+import { Button, Card, Input } from '../../components/ui';
 import { CodeEditor } from '../../components/CodeEditor';
 import type { NomadPageState } from './useNomadPage';
 

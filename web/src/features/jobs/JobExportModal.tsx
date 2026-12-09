@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { downloadJobsExport, listJobs } from '../../api/jobs.ts';
 import { useI18n } from '../../lib/i18n';
-import { Button, ErrorAlert, Input, LoadingState, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, LoadingState, Modal } from '../../components/ui';
 
 export type JobExportScope = {
   clusterId: string;

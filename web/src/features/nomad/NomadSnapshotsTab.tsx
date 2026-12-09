@@ -1,6 +1,6 @@
 import { createClusterSnapshot, deleteClusterSnapshot, downloadClusterSnapshot, restoreClusterSnapshot, uploadClusterSnapshot } from '../../api/clusters.ts';
 import { fmtBytes, fmtTime } from '../../lib/api';
-import { Button, Card, SecretInput } from '../../components/UI';
+import { Button, Card, SecretInput } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Raft snapshots tab. */

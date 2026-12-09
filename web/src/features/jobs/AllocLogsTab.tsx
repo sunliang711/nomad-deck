@@ -1,6 +1,6 @@
 import { Copy } from 'lucide-react';
 import { copyText } from '../../lib/clipboard';
-import { Button } from '../../components/UI';
+import { Button } from '../../components/ui';
 import { logModes } from './useJobRuntime';
 import type { JobRuntimeState } from './useJobRuntime';
 

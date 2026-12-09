@@ -1,5 +1,5 @@
 import { revealProxyPassword } from '../../api/settings.ts';
-import { Input, SecretInput, Select, Switch, TermLabel } from '../../components/UI';
+import { Input, SecretInput, Select, Switch, TermLabel } from '../../components/ui';
 import type { SettingsPageState } from './useSettingsPage';
 
 /** Custom outbound proxy chain fields. */

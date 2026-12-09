@@ -9,7 +9,7 @@ import { useToast } from '../../components/Toast';
 import { useOpsDrawer } from '../../lib/opsDrawer';
 import { buildProxyPayload, emptyProxyDraft, isProxyDraftEqual, proxyDraftFrom, proxyPayloadPassword, proxyPayloadValue, type ProxyDraft } from '../../lib/proxyChain';
 import { ScopedProxyFields, type ClusterProxyTestRow } from '../../components/ScopedProxyFields';
-import { Badge, Button, Card, ErrorAlert } from '../../components/UI';
+import { Badge, Button, Card, ErrorAlert } from '../../components/ui';
 
 export function NomadClusterProxyPanel({
   cluster,

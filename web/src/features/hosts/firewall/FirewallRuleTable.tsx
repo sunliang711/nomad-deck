@@ -1,5 +1,5 @@
 import { Pencil, Trash2 } from 'lucide-react';
-import { Badge } from '../../../components/UI';
+import { Badge } from '../../../components/ui';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Rules of the selected chain, or the empty-list explanation. */

@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { setClientDrain, setClientEligibility } from '../../api/nomad.ts';
-import { Button, Card, EmptyState, StatusBadge, TermLabel } from '../../components/UI';
+import { Button, Card, EmptyState, StatusBadge, TermLabel } from '../../components/ui';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 
 /** Client nodes with eligibility and drain actions. */

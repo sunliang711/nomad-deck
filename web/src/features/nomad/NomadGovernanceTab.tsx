@@ -1,4 +1,4 @@
-import { Button, SectionTabs } from '../../components/UI';
+import { Button, SectionTabs } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 import { NomadPoliciesSection } from './NomadPoliciesSection';
 import { NomadTenantsSection } from './NomadTenantsSection';

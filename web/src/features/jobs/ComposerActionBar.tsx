@@ -1,7 +1,7 @@
 import { Play } from 'lucide-react';
 import { fmtTime } from '../../lib/api';
 import { createJobTemplate } from '../../api/jobs.ts';
-import { Badge, Button, Input, Select } from '../../components/UI';
+import { Badge, Button, Input, Select } from '../../components/ui';
 import type { JobComposerState } from './useJobComposer';
 
 /** Validate, plan and apply actions. */

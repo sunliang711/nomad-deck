@@ -1,7 +1,7 @@
 import { RotateCcw } from 'lucide-react';
 import { fmtTime } from '../../lib/api';
 import { revertJob } from '../../api/jobs.ts';
-import { Button } from '../../components/UI';
+import { Button } from '../../components/ui';
 import type { JobComposerState } from './useJobComposer';
 
 /** Stored revisions of the job being edited. */

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { formatDuration, UPGRADE_VERSION_PATTERN } from '../lib/selfUpdate';
-import { Button, ErrorAlert, Input, Modal } from './UI';
+import { Button, ErrorAlert, Input, Modal } from './ui';
 
 export function ScheduleModal({
   open,

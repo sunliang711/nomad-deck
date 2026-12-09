@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { joinClusterNode } from '../../api/clusters.ts';
-import { Button, ErrorAlert, Input, Modal, Select } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal, Select } from '../../components/ui';
 import { isLoopbackAddress } from '../../lib/net';
 import type { NomadPageState } from './useNomadPage';
 

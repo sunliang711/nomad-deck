@@ -4,7 +4,7 @@ import { getDocker, putDockerConfig, runDockerAction as submitDockerAction, test
 import { revealHostProxyPassword } from '../../api/nodes.ts';
 import { getSettings } from '../../api/settings.ts';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, ErrorAlert, Input, StatusBadge } from '../../components/UI';
+import { Badge, Button, ErrorAlert, Input, StatusBadge } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { infraHostPath } from '../hosts/navigation';
 import { useOpsDrawer } from '../../lib/opsDrawer';

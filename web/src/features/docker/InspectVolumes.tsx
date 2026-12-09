@@ -1,5 +1,5 @@
 import { ChevronUp, Database, Download, Upload } from 'lucide-react';
-import { Badge, Button, InfoTip } from '../../components/UI';
+import { Badge, Button, InfoTip } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { formatDockerBytes, isVolumeSelectable, volumeLinksHint, type InspectResult } from './inspect';
 import type { HostInspectState } from './useHostInspect';

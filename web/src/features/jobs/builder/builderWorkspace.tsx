@@ -2,7 +2,7 @@ import { Check, Copy } from 'lucide-react';
 import { copyText } from '../../../lib/clipboard';
 import { bodyAt, nodeAt, type BuilderDiagnostic, type HCLDocument, type NodePath } from '../../../lib/hclBuilder';
 import { addGroupService, addServiceCheck, addTaskVolumeMount, declareAndBindTaskPort, declareAndMountTaskVolume, findChildBlock, getAttrExpr, getAttrNode, listChildBlocks, listGroupPorts, parseLiteralString, parseLiteralStringList } from '../../../lib/hclVisualModel';
-import { Button, SectionTabs } from '../../../components/UI';
+import { Button, SectionTabs } from '../../../components/ui';
 import { type QuickAddValue } from './BuilderQuickAddDialog';
 import { samePath, type FormSection } from './builderConstants';
 import { type ReadyBuilderState } from './builderContext';

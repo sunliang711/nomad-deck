@@ -1,4 +1,4 @@
-import { Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal } from '../../components/ui';
 import type { InfraPageState } from './useInfraPage';
 
 /** Generate an Ed25519 key pair. */

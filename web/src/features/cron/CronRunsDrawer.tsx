@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { Drawer } from '../../components/Drawer';
-import { Button, EmptyState, ErrorAlert, LoadingState, StatusBadge } from '../../components/UI';
+import { Button, EmptyState, ErrorAlert, LoadingState, StatusBadge } from '../../components/ui';
 import { BUILTIN_DESCRIPTIONS } from './cronConstants';
 import { formatScheduleTime } from './cronConstants';
 import { formatDurationMs } from './cronConstants';

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { joinClusterNode } from '../../api/clusters.ts';
 import { isLoopbackAddress } from '../../lib/net';
-import { Button, ErrorAlert, Input, Modal, Select } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal, Select } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** Add a node to the cluster. */

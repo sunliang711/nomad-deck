@@ -6,7 +6,7 @@ import { getSettings } from '../../api/settings.ts';
 import { useI18n } from '../../lib/i18n';
 import { normalizeClusterPreferredFamily, type ClusterPreferredAddressFamily } from '../../lib/nomadClientNetwork';
 import { countOverrides } from '../../lib/clientInheritance';
-import { Badge, Button, Card, ErrorAlert, Input, Select } from '../../components/UI';
+import { Badge, Button, Card, ErrorAlert, Input, Select } from '../../components/ui';
 import { ClientNetworkFields } from './ClientNetworkFields';
 import { ClientPluginFields } from './ClientPluginFields';
 import { CustomHCLSection } from './CustomHCLSection';

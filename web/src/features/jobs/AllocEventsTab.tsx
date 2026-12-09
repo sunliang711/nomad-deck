@@ -1,6 +1,6 @@
 import { Copy, ExternalLink } from 'lucide-react';
 import { copyText } from '../../lib/clipboard';
-import { StatusBadge } from '../../components/UI';
+import { StatusBadge } from '../../components/ui';
 import { ResourceUtilizationPanel } from './ResourceUtilizationPanel';
 import { extractAllocPorts } from '../../lib/allocResourceChart';
 import type { JobRuntimeState } from './useJobRuntime';

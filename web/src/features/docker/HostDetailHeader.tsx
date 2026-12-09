@@ -1,7 +1,7 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Server as ServerIcon } from 'lucide-react';
 import type { Node } from '../../api/nodes.ts';
-import { Badge, Button, Card, EmptyState, SectionTabs, StatusBadge } from '../../components/UI';
+import { Badge, Button, Card, EmptyState, SectionTabs, StatusBadge } from '../../components/ui';
 import { useI18n } from '../../lib/i18n';
 import { dockerModeLabelOf, dockerStatusLabelOf } from './labels';
 import { dockerMatrixPath, type DockerHostTab } from './navigation';

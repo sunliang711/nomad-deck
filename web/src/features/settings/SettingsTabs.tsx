@@ -1,5 +1,5 @@
 import { type SettingsTabId } from '../../lib/settingsCatalog';
-import { SectionTabs } from '../../components/UI';
+import { SectionTabs } from '../../components/ui';
 import type { SettingsPageState } from './useSettingsPage';
 
 /** Settings section tabs. */

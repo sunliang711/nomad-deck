@@ -1,5 +1,5 @@
 import { convertCompose } from '../../api/jobs.ts';
-import { Button, Modal } from '../../components/UI';
+import { Button, Modal } from '../../components/ui';
 import { CodeEditor } from '../../components/CodeEditor';
 import type { JobComposerState } from './useJobComposer';
 

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { createNode, testNode } from '../../api/nodes.ts';
 import { useI18n } from '../../lib/i18n';
 import { hostBatchErrorText, parseHostBatch } from './batch';
-import { Badge, Button, ErrorAlert, Modal, Select } from '../../components/UI';
+import { Badge, Button, ErrorAlert, Modal, Select } from '../../components/ui';
 
 type RowResult = { line: number; name: string; status: 'pending' | 'saving' | 'online' | 'saved' | 'failed'; message?: string };
 

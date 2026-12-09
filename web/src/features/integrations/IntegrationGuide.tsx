@@ -10,7 +10,7 @@ import {
 import {
   Badge,
   Button,
-} from '../../components/UI';
+} from '../../components/ui';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** Six-step onboarding guide; collapses to a status line once the integration is applied. */

@@ -1,4 +1,4 @@
-import { Badge, Modal } from '../../../components/UI';
+import { Badge, Modal } from '../../../components/ui';
 import { backendLabel } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 

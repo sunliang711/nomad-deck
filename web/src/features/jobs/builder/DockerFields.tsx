@@ -3,7 +3,7 @@ import { Container, Network } from 'lucide-react';
 import { useI18n } from '../../../lib/i18n';
 import { type HCLDocument, type NodePath } from '../../../lib/hclBuilder';
 import { getAttrExpr, inspectTaskImage, listTopLevelVariables } from '../../../lib/hclVisualModel';
-import { Input, Select, Switch } from '../../../components/UI';
+import { Input, Select, Switch } from '../../../components/ui';
 import { QUICK_DOCKER_IMAGES, DOCKER_NETWORK_MODES } from './builderConstants';
 
 export function DockerNetworkModeField({

@@ -19,7 +19,7 @@ import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { type Locale } from '../lib/locale';
 import { Drawer } from './Drawer';
-import { Badge, Button, EmptyState, ErrorAlert, LoadingState } from './UI';
+import { Badge, Button, EmptyState, ErrorAlert, LoadingState } from './ui';
 import { allowNavigation } from './ConfirmDialog';
 import { useToast, type ToastHistoryItem } from './Toast';
 import { listNotifications, markAllNotificationsRead, markNotificationRead, type ServerNotification } from '../api/notifications.ts';

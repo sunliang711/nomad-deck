@@ -1,5 +1,5 @@
 import { LayoutGrid } from 'lucide-react';
-import { Button, Modal } from '../../components/UI';
+import { Button, Modal } from '../../components/ui';
 import { JobPreflightPanel } from './JobPreflightPanel';
 import { JobUsagePanel } from './JobUsagePanel';
 import { getBlueprintDesc } from '../../lib/jobBlueprints';

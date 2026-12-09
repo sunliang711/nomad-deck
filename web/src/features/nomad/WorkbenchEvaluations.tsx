@@ -1,5 +1,5 @@
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
-import { Button, Card, EmptyState, StatusBadge } from '../../components/UI';
+import { Button, Card, EmptyState, StatusBadge } from '../../components/ui';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 
 /** Recent evaluations. */

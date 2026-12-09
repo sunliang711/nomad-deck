@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { putVaultPolicy, deleteVaultPolicy } from '../../api/vault.ts';
 import { CodeEditor } from '../../components/CodeEditor';
-import { Button, Card, Input, Select } from '../../components/UI';
+import { Button, Card, Input, Select } from '../../components/ui';
 import type { VaultPageState } from './useVaultPage';
 
 /** ACL policy list and HCL editor. */

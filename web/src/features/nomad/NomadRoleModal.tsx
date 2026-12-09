@@ -1,5 +1,5 @@
 import { deleteACLRole, putACLRole } from '../../api/nomad.ts';
-import { Button, ErrorAlert, Input, Modal } from '../../components/UI';
+import { Button, ErrorAlert, Input, Modal } from '../../components/ui';
 import type { NomadPageState } from './useNomadPage';
 
 /** Create or edit an ACL role. */

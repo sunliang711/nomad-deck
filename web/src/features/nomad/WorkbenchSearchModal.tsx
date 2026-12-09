@@ -1,5 +1,5 @@
 import { ArrowUpRight, Search } from 'lucide-react';
-import { Modal } from '../../components/UI';
+import { Modal } from '../../components/ui';
 import type { NomadWorkbenchState } from './useNomadWorkbench';
 
 /** Global search results. */

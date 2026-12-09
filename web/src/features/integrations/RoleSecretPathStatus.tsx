@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getKVMetadata } from '../../api/vault.ts';
-import { Badge } from '../../components/UI';
+import { Badge } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { parseKVPath } from '../../lib/vaultHelpers';

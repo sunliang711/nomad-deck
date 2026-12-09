@@ -1,7 +1,7 @@
 import { Boxes, Check, ChevronRight, Layers, Plus, RefreshCw, Settings2, Shield, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { nodeAt, type NodePath } from '../../../lib/hclBuilder';
 import { addJobConstraint, addReadyGroup, findChildBlock, getAttrExpr, listChildBlocks, listGroupPorts, listUnhandledBlocks, parseLiteralBool, parseLiteralNumber, parseLiteralString, parseLiteralStringList, removeNodeAtPath, setAttrExpr, setBlockLabel, setJobPeriodic, setJobUpdateStrategy } from '../../../lib/hclVisualModel';
-import { Badge, Button, Input, Select, Switch } from '../../../components/UI';
+import { Badge, Button, Input, Select, Switch } from '../../../components/ui';
 import { JOB_TYPES, CRON_PRESETS, JOB_HANDLED_BLOCKS } from './builderConstants';
 import { SectionBox } from './SectionBox';
 import type { ReactNode } from 'react';

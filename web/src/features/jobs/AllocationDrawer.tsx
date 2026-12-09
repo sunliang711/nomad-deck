@@ -1,7 +1,7 @@
 import { Copy, RefreshCw, Terminal } from 'lucide-react';
 import { restartAllocation, stopAllocation } from '../../api/nomad.ts';
 import { copyText } from '../../lib/clipboard';
-import { Button, SectionTabs, Select, StatusBadge } from '../../components/UI';
+import { Button, SectionTabs, Select, StatusBadge } from '../../components/ui';
 import { Drawer } from '../../components/Drawer';
 import { extractAllocPorts } from '../../lib/allocResourceChart';
 import type { JobRuntimeState } from './useJobRuntime';

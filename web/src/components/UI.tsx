@@ -6,7 +6,11 @@ import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
 import { useToast } from './Toast';
 import { createBackdropClickGuard, handlesDialogKey, isTopDialog, registerDialog } from './dialogLayers';
-import { SidePanelResizeHandle } from './SidePanelResizeHandle';
+import {
+  SidePanelQuickResizeButtons,
+  SidePanelResizeHandle,
+  type SidePanelWidthValue,
+} from './SidePanelResizeHandle';
 
 export function LocaleToggleButton() {
   const { locale, toggleLocale, tr } = useI18n();
@@ -1131,7 +1135,7 @@ function ModalDialog({
   const { tr } = useI18n();
   const root = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
-  const [resizedWidth, setResizedWidth] = useState<number>();
+  const [resizedWidth, setResizedWidth] = useState<SidePanelWidthValue>();
   const resizeDrag = useRef<{ pointerId: number; x: number; y: number; width: number; height: number } | null>(null);
   const backdropGuard = useMemo(() => createBackdropClickGuard(), []);
   const escapeRef = useRef(onEscape || onClose);
@@ -1221,13 +1225,28 @@ function ModalDialog({
         aria-label={typeof title === 'string' ? title : tr('对话窗口', 'Dialog')}
         aria-busy={busy}
         tabIndex={-1}
-        style={placement === 'right' ? { maxWidth: resizedWidth } : resizable ? dimensions : undefined}
-        className={`modal-container ${widthClass} ${placement === 'right' ? 'h-dvh rounded-none sm:rounded-l-2xl' : heightClass} flex flex-col overflow-hidden border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900`}
+        style={
+          placement === 'right'
+            ? { maxWidth: resizedWidth === 'full' ? '100%' : resizedWidth }
+            : resizable
+              ? dimensions
+              : undefined
+        }
+        className={`modal-container ${widthClass} ${
+          placement === 'right'
+            ? resizedWidth === 'full'
+              ? 'h-dvh rounded-none'
+              : 'h-dvh rounded-none sm:rounded-l-2xl'
+            : heightClass
+        } flex flex-col overflow-hidden border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900`}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4 shrink-0 dark:border-slate-800">
           <h3 className="font-semibold text-base text-slate-900 dark:text-slate-100 truncate">{title}</h3>
           <div className="flex shrink-0 items-center gap-1">
             {headerActions}
+            {placement === 'right' && (
+              <SidePanelQuickResizeButtons width={resizedWidth} onChange={setResizedWidth} />
+            )}
             {dismissible && (
               <button
                 type="button"

@@ -3,7 +3,11 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { createBackdropClickGuard, handlesDialogKey, isTopDialog, registerDialog } from './dialogLayers';
-import { SidePanelResizeHandle } from './SidePanelResizeHandle';
+import {
+  SidePanelQuickResizeButtons,
+  SidePanelResizeHandle,
+  type SidePanelWidthValue,
+} from './SidePanelResizeHandle';
 
 interface DrawerProps {
   title: React.ReactNode;
@@ -41,7 +45,7 @@ export function Drawer({
 }: DrawerProps) {
   const { tr } = useI18n();
   const root = useRef<HTMLDivElement>(null);
-  const [resizedWidth, setResizedWidth] = useState<number>();
+  const [resizedWidth, setResizedWidth] = useState<SidePanelWidthValue>();
   const backdropGuard = useMemo(() => createBackdropClickGuard(), []);
   const close = useRef(onClose);
   const blocked = useRef(false);
@@ -118,7 +122,7 @@ export function Drawer({
         aria-label={typeof title === 'string' ? title : tr('详情抽屉', 'Details drawer')}
         aria-busy={busy}
         tabIndex={-1}
-        style={{ maxWidth: resizedWidth }}
+        style={{ maxWidth: resizedWidth === 'full' ? '100%' : resizedWidth }}
         className={`drawer-panel relative ${widthClasses[width]}`}
       >
         <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-start justify-between gap-3 shrink-0 bg-white dark:bg-slate-900">
@@ -130,8 +134,9 @@ export function Drawer({
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">{subtitle}</p>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {headerExtra}
+            <SidePanelQuickResizeButtons width={resizedWidth} onChange={setResizedWidth} />
             <button
               type="button"
               onClick={onClose}

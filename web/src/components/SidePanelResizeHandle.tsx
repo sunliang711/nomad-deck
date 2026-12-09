@@ -1,8 +1,49 @@
 import { useRef } from 'react';
+import { Maximize2, RotateCcw } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 
 const minWidth = 320;
 const keyboardStep = 32;
+
+export type SidePanelWidthValue = number | 'full' | undefined;
+
+export function SidePanelQuickResizeButtons({
+  width,
+  onChange,
+  buttonClassName = 'p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none transition',
+}: {
+  width: SidePanelWidthValue;
+  onChange: (next: SidePanelWidthValue) => void;
+  buttonClassName?: string;
+}) {
+  const { tr } = useI18n();
+  const isFull = width === 'full';
+  const isDefault = width === undefined;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => onChange('full')}
+        disabled={isFull}
+        aria-label={tr('拉伸到全屏', 'Expand to full screen')}
+        title={tr('拉伸到最左（覆盖全屏）', 'Expand to full screen')}
+        className={buttonClassName}
+      >
+        <Maximize2 className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange(undefined)}
+        disabled={isDefault}
+        aria-label={tr('恢复初始大小', 'Restore default size')}
+        title={tr('恢复初始大小', 'Restore default size')}
+        className={buttonClassName}
+      >
+        <RotateCcw className="w-3.5 h-3.5" />
+      </button>
+    </>
+  );
+}
 
 export function SidePanelResizeHandle({ onResize }: { onResize: (width: number) => void }) {
   const { tr } = useI18n();

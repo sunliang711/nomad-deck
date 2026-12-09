@@ -125,6 +125,8 @@ export function JobRuntimePanel({
   const [fsLoading, setFsLoading] = useState(false);
   const [filePreview, setFilePreview] = useState<{ path: string; text: string } | null>(null);
   const [allocLogs, setAllocLogs] = useState('');
+  const [autoScrollLogs, setAutoScrollLogs] = useState(true);
+  const allocLogRef = useRef<HTMLPreElement>(null);
   const [logTask, setLogTask] = useState('');
   const [logType, setLogType] = useState<LogMode>('stdout');
   const [logRevision, setLogRevision] = useState(0);
@@ -424,6 +426,12 @@ export function JobRuntimePanel({
     });
     return () => stopStreams.forEach((stop) => stop());
   }, [clusterId, selectedAlloc?.ID, logTask, logType, logRevision]);
+
+  useEffect(() => {
+    if (allocTab === 'logs' && autoScrollLogs && allocLogRef.current) {
+      allocLogRef.current.scrollTop = allocLogRef.current.scrollHeight;
+    }
+  }, [allocLogs, autoScrollLogs, allocTab]);
 
   const handleLifecycle = async (action: 'start' | 'stop' | 'purge') => {
     const nsEnc = encodeURIComponent(selectedJob.namespace || 'default');
@@ -1219,6 +1227,14 @@ export function JobRuntimePanel({
                         </Button>
                       ))}
                     </div>
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 cursor-pointer select-none mx-1">
+                      <input
+                        type="checkbox"
+                        checked={autoScrollLogs}
+                        onChange={(e) => setAutoScrollLogs(e.target.checked)}
+                      />
+                      <span>{tr('自动滚动', 'Auto-scroll')}</span>
+                    </label>
                     <Button
                       size="sm"
                       disabled={!allocLogs}
@@ -1233,7 +1249,10 @@ export function JobRuntimePanel({
                     </Button>
                   </div>
                 </div>
-                <pre className="h-[440px] overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap">
+                <pre
+                  ref={allocLogRef}
+                  className="h-[clamp(440px,calc(100dvh-380px),78dvh)] overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap"
+                >
                   {allocLogs || tr('等待日志…', 'Waiting for logs...')}
                 </pre>
               </div>

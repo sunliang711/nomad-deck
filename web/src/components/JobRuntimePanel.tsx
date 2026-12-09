@@ -5,6 +5,7 @@ import { desiredGroupCounts } from '../lib/jobRuntimeCounts';
 import {
   ArrowLeft,
   ChevronRight,
+  CircleStop,
   Copy,
   ExternalLink,
   FileText,
@@ -15,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Square,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -584,7 +584,7 @@ export function JobRuntimePanel({
                 </Button>
               ) : (
                 <Button size="sm" loading={busyAction === 'stop'} onClick={() => void handleLifecycle('stop')}>
-                  <Square className="h-3.5 w-3.5" />
+                  <CircleStop className="h-3.5 w-3.5" />
                   <span>{tr('停止', 'Stop')}</span>
                 </Button>
               )}

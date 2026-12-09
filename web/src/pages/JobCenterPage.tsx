@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   Boxes,
+  CircleStop,
   Download,
   FilePlus2,
   LayoutGrid,
@@ -12,7 +13,6 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  Square,
   Trash2,
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -947,7 +947,7 @@ export function JobCenterPage() {
                                       }}
                                       className="rounded-lg p-1.5 text-slate-400 transition hover:bg-amber-50 hover:text-amber-600 disabled:opacity-35 disabled:pointer-events-none dark:hover:bg-amber-500/15 dark:hover:text-amber-400"
                                     >
-                                      <Square className="h-3.5 w-3.5" />
+                                      <CircleStop className="h-3.5 w-3.5" />
                                     </button>
                                     <button
                                       type="button"

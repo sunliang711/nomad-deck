@@ -71,6 +71,7 @@ type Config struct {
 	InputEnabled                  bool   `json:"input_enabled"`
 	ForwardEnabled                bool   `json:"forward_enabled"`
 	ForwardAllowContainerOutbound *bool  `json:"forward_allow_container_outbound,omitempty"`
+	ForwardAllowSameBridge        *bool  `json:"forward_allow_same_bridge,omitempty"`
 	Backend                       string `json:"backend"`   // auto | nft | iptables
 	IPv6Mode                      string `json:"ipv6_mode"` // on | off
 	ICMPv6AcceptRA                bool   `json:"icmpv6_accept_ra"`
@@ -91,10 +92,17 @@ func (c Config) AllowContainerOutbound() bool {
 	return c.ForwardAllowContainerOutbound != nil && *c.ForwardAllowContainerOutbound
 }
 
+// AllowSameBridge reports whether containers on the same confirmed container bridge
+// may communicate with each other through the FORWARD gate.
+func (c Config) AllowSameBridge() bool {
+	return c.ForwardAllowSameBridge != nil && *c.ForwardAllowSameBridge
+}
+
 // DefaultConfig returns the default disabled firewall policy for newly configured hosts.
 func DefaultConfig() Config {
 	return Config{
 		ForwardAllowContainerOutbound: BoolPtr(true),
+		ForwardAllowSameBridge:        BoolPtr(true),
 		Backend:                       BackendAuto,
 		IPv6Mode:                      IPv6ModeOn,
 		ICMPv6AcceptRA:                true,
@@ -185,6 +193,11 @@ type ContainerOutboundPlan struct {
 // Active reports whether confirmed container bridges and egress interfaces are available to allowlist.
 func (p ContainerOutboundPlan) Active() bool {
 	return len(p.Targets) > 0 && len(p.EgressIfaces) > 0
+}
+
+// HasTargets reports whether at least one confirmed container bridge target is available.
+func (p ContainerOutboundPlan) HasTargets() bool {
+	return len(p.Targets) > 0
 }
 
 // ResolvedPlan is the complete compiled firewall state ready to render or compare.

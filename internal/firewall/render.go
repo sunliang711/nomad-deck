@@ -113,6 +113,24 @@ func emitNFTChain(b *strings.Builder, chainName, hook, prefix string, cfg Config
 			}
 		}
 	}
+	if hook == "forward" && cfg.AllowSameBridge() && ctr.HasTargets() {
+		for _, t := range ctr.Targets {
+			for _, src4 := range t.SubnetsV4 {
+				for _, dst4 := range t.SubnetsV4 {
+					fmt.Fprintf(b, "        iifname %q oifname %q ip saddr %s ip daddr %s return\n",
+						t.Interface, t.Interface, FormatPrefix(src4), FormatPrefix(dst4))
+				}
+			}
+			if cfg.IPv6Mode != IPv6ModeOff {
+				for _, src6 := range t.SubnetsV6 {
+					for _, dst6 := range t.SubnetsV6 {
+						fmt.Fprintf(b, "        iifname %q oifname %q ip6 saddr %s ip6 daddr %s return\n",
+							t.Interface, t.Interface, FormatPrefix(src6), FormatPrefix(dst6))
+					}
+				}
+			}
+		}
+	}
 
 	fmt.Fprintf(b, "        tcp dport @%s_pub_tcp return\n", prefix)
 	fmt.Fprintf(b, "        udp dport @%s_pub_udp return\n", prefix)
@@ -489,6 +507,25 @@ func buildIPTablesRuleLines(family, srcSet, portSet string, c ResolvedChain, cfg
 					for _, s6 := range t.SubnetsV6 {
 						lines = append(lines, fmt.Sprintf("-i %s -o %s -s %s -m set ! --match-set %s dst -j RETURN",
 							t.Interface, egress, FormatPrefix(s6), IPSetFwdPrivV6))
+					}
+				}
+			}
+		}
+	}
+	if isForward && cfg.AllowSameBridge() && ctr.HasTargets() {
+		for _, t := range ctr.Targets {
+			if family == "inet" {
+				for _, src4 := range t.SubnetsV4 {
+					for _, dst4 := range t.SubnetsV4 {
+						lines = append(lines, fmt.Sprintf("-i %s -o %s -s %s -d %s -j RETURN",
+							t.Interface, t.Interface, FormatPrefix(src4), FormatPrefix(dst4)))
+					}
+				}
+			} else {
+				for _, src6 := range t.SubnetsV6 {
+					for _, dst6 := range t.SubnetsV6 {
+						lines = append(lines, fmt.Sprintf("-i %s -o %s -s %s -d %s -j RETURN",
+							t.Interface, t.Interface, FormatPrefix(src6), FormatPrefix(dst6)))
 					}
 				}
 			}

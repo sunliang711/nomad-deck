@@ -380,7 +380,7 @@ func BindContainerOutbound(plan *ResolvedPlan, bridges []ContainerBridge, egress
 		return
 	}
 	plan.ContainerOutbound = ContainerOutboundPlan{}
-	if plan.Config.ForwardEnabled && plan.Config.AllowContainerOutbound() {
+	if plan.Config.ForwardEnabled && (plan.Config.AllowContainerOutbound() || plan.Config.AllowSameBridge()) {
 		bridgeSet := map[string]bool{}
 		var targets []ContainerOutboundTarget
 		seenTarget := map[string]int{}
@@ -420,17 +420,19 @@ func BindContainerOutbound(plan *ResolvedPlan, bridges []ContainerBridge, egress
 		}
 		sort.Slice(targets, func(i, j int) bool { return targets[i].Interface < targets[j].Interface })
 
-		egressSet := map[string]bool{}
 		var egress []string
-		for _, raw := range egressIfaces {
-			iface := strings.TrimSpace(raw)
-			if bridgeSet[iface] || !isAllowedEgressIface(iface) || egressSet[iface] {
-				continue
+		if plan.Config.AllowContainerOutbound() {
+			egressSet := map[string]bool{}
+			for _, raw := range egressIfaces {
+				iface := strings.TrimSpace(raw)
+				if bridgeSet[iface] || !isAllowedEgressIface(iface) || egressSet[iface] {
+					continue
+				}
+				egressSet[iface] = true
+				egress = append(egress, iface)
 			}
-			egressSet[iface] = true
-			egress = append(egress, iface)
+			sort.Strings(egress)
 		}
-		sort.Strings(egress)
 		plan.ContainerOutbound = ContainerOutboundPlan{
 			Targets:      targets,
 			EgressIfaces: egress,
@@ -459,6 +461,18 @@ func computePlanFingerprint(plan *ResolvedPlan) string {
 			}
 			for _, t := range plan.ContainerOutbound.Targets {
 				b.WriteString("br:" + t.Interface + "\n")
+				for _, p := range t.SubnetsV4 {
+					b.WriteString("s4:" + FormatPrefix(p) + "\n")
+				}
+				for _, p := range t.SubnetsV6 {
+					b.WriteString("s6:" + FormatPrefix(p) + "\n")
+				}
+			}
+		}
+		if plan.Config.AllowSameBridge() {
+			b.WriteString("fwd_same_br=1\n")
+			for _, t := range plan.ContainerOutbound.Targets {
+				b.WriteString("sbr:" + t.Interface + "\n")
 				for _, p := range t.SubnetsV4 {
 					b.WriteString("s4:" + FormatPrefix(p) + "\n")
 				}

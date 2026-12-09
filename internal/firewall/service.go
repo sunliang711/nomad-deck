@@ -225,6 +225,9 @@ func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshCli
 	if cfg.ForwardAllowContainerOutbound == nil {
 		cfg.ForwardAllowContainerOutbound = BoolPtr(rec.ForwardAllowContainerOutbound)
 	}
+	if cfg.ForwardAllowSameBridge == nil {
+		cfg.ForwardAllowSameBridge = BoolPtr(rec.ForwardAllowSameBridge)
+	}
 	cache := parseResolveCache(rec.ResolveCacheJSON)
 	plan, _, err := ResolveConfig(ctx, cfg, cache, s.Resolver, s.DB.Now())
 	if err != nil {
@@ -296,9 +299,12 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 		return nil, err
 	}
 
-	// Preserve existing (or default for new host) container outbound policy when older callers omit the field.
+	// Preserve existing (or default for new host) container forwarding policies when older callers omit the fields.
 	if req.Config.ForwardAllowContainerOutbound == nil {
 		req.Config.ForwardAllowContainerOutbound = BoolPtr(rec.ForwardAllowContainerOutbound)
+	}
+	if req.Config.ForwardAllowSameBridge == nil {
+		req.Config.ForwardAllowSameBridge = BoolPtr(rec.ForwardAllowSameBridge)
 	}
 
 	normCfg, err := ValidateAndNormalizeConfig(req.Config)
@@ -850,6 +856,7 @@ func applyConfigToRecord(rec *db.NodeFirewall, cfg Config) {
 	rec.InputEnabled = cfg.InputEnabled
 	rec.ForwardEnabled = cfg.ForwardEnabled
 	rec.ForwardAllowContainerOutbound = cfg.AllowContainerOutbound()
+	rec.ForwardAllowSameBridge = cfg.AllowSameBridge()
 	rec.Backend = cfg.Backend
 	rec.IPv6Mode = cfg.IPv6Mode
 	rec.ICMPv6AcceptRA = cfg.ICMPv6AcceptRA
@@ -867,6 +874,7 @@ func configFromRecord(rec *db.NodeFirewall) Config {
 	cfg.InputEnabled = rec.InputEnabled
 	cfg.ForwardEnabled = rec.ForwardEnabled
 	cfg.ForwardAllowContainerOutbound = BoolPtr(rec.ForwardAllowContainerOutbound)
+	cfg.ForwardAllowSameBridge = BoolPtr(rec.ForwardAllowSameBridge)
 	if rec.Backend != "" {
 		cfg.Backend = rec.Backend
 	}

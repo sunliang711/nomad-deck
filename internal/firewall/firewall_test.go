@@ -872,14 +872,14 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 
 	actor := audit.Actor{Name: "admin"}
 
-	// 0a. New host defaults ForwardAllowContainerOutbound=true; legacy migrated row keeps false.
+	// 0a. New host defaults ForwardAllowContainerOutbound=true & ForwardAllowSameBridge=true; legacy migrated row keeps both false.
 	newView, err := svc.Get(ctx, node.ID, "")
-	if err != nil || !newView.Config.AllowContainerOutbound() {
-		t.Fatalf("expected new host default AllowContainerOutbound=true, got %+v err=%v", newView, err)
+	if err != nil || !newView.Config.AllowContainerOutbound() || !newView.Config.AllowSameBridge() {
+		t.Fatalf("expected new host default AllowContainerOutbound=true & AllowSameBridge=true, got %+v err=%v", newView, err)
 	}
 	legacyView, err := svc.Get(ctx, legacyNode.ID, "")
-	if err != nil || legacyView.Config.AllowContainerOutbound() {
-		t.Fatalf("expected legacy host AllowContainerOutbound=false after migration, got %+v err=%v", legacyView, err)
+	if err != nil || legacyView.Config.AllowContainerOutbound() || legacyView.Config.AllowSameBridge() {
+		t.Fatalf("expected legacy host AllowContainerOutbound=false & AllowSameBridge=false after migration, got %+v err=%v", legacyView, err)
 	}
 
 	// 1. INPUT empty still requires confirm_empty.
@@ -896,11 +896,12 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 		t.Fatalf("expected empty_allowlist for empty INPUT, got %v", err)
 	}
 
-	// 2. FORWARD empty + ForwardAllowContainerOutbound=true succeeds without confirm_empty and restricts to confirmed bridges + egress + public dst.
+	// 2. FORWARD empty + ForwardAllowContainerOutbound=true + ForwardAllowSameBridge=true succeeds without confirm_empty.
 	cfg := Config{
 		InputEnabled:                  true,
 		ForwardEnabled:                true,
 		ForwardAllowContainerOutbound: BoolPtr(true),
+		ForwardAllowSameBridge:        BoolPtr(true),
 		Backend:                       BackendAuto,
 		IPv6Mode:                      IPv6ModeOn,
 		ICMPv6AcceptRA:                true,
@@ -913,7 +914,7 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save with empty FORWARD failed: %v", err)
 	}
-	if view.Status != StatusActive || !view.Config.AllowContainerOutbound() {
+	if view.Status != StatusActive || !view.Config.AllowContainerOutbound() || !view.Config.AllowSameBridge() {
 		t.Fatalf("unexpected view: %+v", view)
 	}
 	if len(applyScripts) != 1 {
@@ -951,12 +952,16 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 		`iifname "br-abcdef123456" oifname "eth0" ip saddr 172.18.0.0/16 ip daddr != @fwd_priv_v4 return`,
 		`iifname "br-abcdef123456" oifname "eth0" ip6 saddr fd00:18::/64 ip6 daddr != @fwd_priv_v6 return`,
 		`iifname "nomad" oifname "eth0" ip saddr 172.26.64.0/20 ip daddr != @fwd_priv_v4 return`,
+		`iifname "docker0" oifname "docker0" ip saddr 172.17.0.0/16 ip daddr 172.17.0.0/16 return`,
+		`iifname "br-abcdef123456" oifname "br-abcdef123456" ip saddr 172.18.0.0/16 ip daddr 172.18.0.0/16 return`,
+		`iifname "br-abcdef123456" oifname "br-abcdef123456" ip6 saddr fd00:18::/64 ip6 daddr fd00:18::/64 return`,
+		`iifname "nomad" oifname "nomad" ip saddr 172.26.64.0/20 ip daddr 172.26.64.0/20 return`,
 	} {
 		if !strings.Contains(fwdSection, rule) {
 			t.Fatalf("expected %s in forward_gate:\n%s", rule, fwdSection)
 		}
 		if strings.Contains(inSection, rule) {
-			t.Fatalf("did not expect container outbound rule %s in input_gate", rule)
+			t.Fatalf("did not expect container rule %s in input_gate", rule)
 		}
 	}
 
@@ -966,35 +971,55 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 		t.Fatalf("expected empty FORWARD SyncNode no-op, got changed=%v err=%v", sr, err)
 	}
 
-	// 3. Omitting ForwardAllowContainerOutbound (nil) on Save preserves existing stored value (true).
+	// 3. Omitting ForwardAllowContainerOutbound and ForwardAllowSameBridge (nil) on Save preserves existing stored values (true).
 	omittedCfg := cfg
 	omittedCfg.ForwardAllowContainerOutbound = nil
+	omittedCfg.ForwardAllowSameBridge = nil
 	viewPreserved, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: omittedCfg})
-	if err != nil || !viewPreserved.Config.AllowContainerOutbound() {
-		t.Fatalf("expected omitted ForwardAllowContainerOutbound to preserve true, got %+v err=%v", viewPreserved, err)
+	if err != nil || !viewPreserved.Config.AllowContainerOutbound() || !viewPreserved.Config.AllowSameBridge() {
+		t.Fatalf("expected omitted flags to preserve true, got %+v err=%v", viewPreserved, err)
 	}
 
-	// 4. Disabling ForwardAllowContainerOutbound changes fingerprint and removes container rules.
+	// 4a. Disabling ForwardAllowContainerOutbound while keeping ForwardAllowSameBridge=true removes outbound rules but keeps same-bridge rules.
 	cfg.ForwardAllowContainerOutbound = BoolPtr(false)
-	view2, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: cfg})
+	cfg.ForwardAllowSameBridge = BoolPtr(true)
+	viewSameBridgeOnly, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: cfg})
 	if err != nil {
-		t.Fatalf("Save with ForwardAllowContainerOutbound=false failed: %v", err)
+		t.Fatalf("Save with SameBridge only failed: %v", err)
 	}
-	if view2.AppliedSnapshot.Fingerprint == view.AppliedSnapshot.Fingerprint {
-		t.Fatalf("expected fingerprint to change when toggling forward_allow_container_outbound")
+	if viewSameBridgeOnly.AppliedSnapshot.Fingerprint == view.AppliedSnapshot.Fingerprint {
+		t.Fatalf("expected fingerprint to change when disabling forward_allow_container_outbound")
 	}
 	lastApply := applyScripts[len(applyScripts)-1]
-	if strings.Contains(lastApply, `iifname "docker0"`) || strings.Contains(lastApply, `fwd_priv_v4`) {
+	if strings.Contains(lastApply, `fwd_priv_v4`) || strings.Contains(lastApply, `oifname "eth0"`) {
 		t.Fatalf("did not expect container outbound rule when disabled:\n%s", lastApply)
 	}
-	// Omitting on Save while stored value is false preserves false.
-	viewPreservedFalse, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: omittedCfg})
-	if err != nil || viewPreservedFalse.Config.AllowContainerOutbound() {
-		t.Fatalf("expected omitted ForwardAllowContainerOutbound to preserve false, got %+v err=%v", viewPreservedFalse, err)
+	if !strings.Contains(lastApply, `iifname "docker0" oifname "docker0" ip saddr 172.17.0.0/16 ip daddr 172.17.0.0/16 return`) {
+		t.Fatalf("expected same-bridge rule when ForwardAllowSameBridge=true:\n%s", lastApply)
 	}
 
-	// 5. Verify iptables preview includes confirmed container bridges + egress + !priv_dst only for FORWARD when enabled.
+	// 4b. Disabling both removes all container rules and updates fingerprint again.
+	cfg.ForwardAllowSameBridge = BoolPtr(false)
+	view2, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: cfg})
+	if err != nil {
+		t.Fatalf("Save with both container toggles false failed: %v", err)
+	}
+	if view2.AppliedSnapshot.Fingerprint == viewSameBridgeOnly.AppliedSnapshot.Fingerprint {
+		t.Fatalf("expected fingerprint to change when disabling forward_allow_same_bridge")
+	}
+	lastApply = applyScripts[len(applyScripts)-1]
+	if strings.Contains(lastApply, `iifname "docker0"`) || strings.Contains(lastApply, `fwd_priv_v4`) {
+		t.Fatalf("did not expect any container rule when both disabled:\n%s", lastApply)
+	}
+	// Omitting on Save while stored values are false preserves false.
+	viewPreservedFalse, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: omittedCfg})
+	if err != nil || viewPreservedFalse.Config.AllowContainerOutbound() || viewPreservedFalse.Config.AllowSameBridge() {
+		t.Fatalf("expected omitted flags to preserve false, got %+v err=%v", viewPreservedFalse, err)
+	}
+
+	// 5. Verify iptables preview includes confirmed container outbound & same-bridge rules only for FORWARD when enabled.
 	cfg.ForwardAllowContainerOutbound = BoolPtr(true)
+	cfg.ForwardAllowSameBridge = BoolPtr(true)
 	cfg.Backend = BackendIPTables
 	prev, err := svc.Preview(ctx, node.ID, cfg, "10.1.1.5", 22, BackendIPTables, "", &InspectResult{
 		ContainerBridges: view.Inspect.ContainerBridges,
@@ -1014,6 +1039,10 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 		"-i br-abcdef123456 -o eth0 -s 172.18.0.0/16 -m set ! --match-set ndfw_fwd_priv_v4 dst -j RETURN",
 		"-i br-abcdef123456 -o eth0 -s fd00:18::/64 -m set ! --match-set ndfw_fwd_priv_v6 dst -j RETURN",
 		"-i nomad -o eth0 -s 172.26.64.0/20 -m set ! --match-set ndfw_fwd_priv_v4 dst -j RETURN",
+		"-i docker0 -o docker0 -s 172.17.0.0/16 -d 172.17.0.0/16 -j RETURN",
+		"-i br-abcdef123456 -o br-abcdef123456 -s 172.18.0.0/16 -d 172.18.0.0/16 -j RETURN",
+		"-i br-abcdef123456 -o br-abcdef123456 -s fd00:18::/64 -d fd00:18::/64 -j RETURN",
+		"-i nomad -o nomad -s 172.26.64.0/20 -d 172.26.64.0/20 -j RETURN",
 	} {
 		if !strings.Contains(iptFwd, pat) {
 			t.Fatalf("expected %q in iptables FORWARD preview:\n%s", pat, iptFwd)
@@ -1021,6 +1050,24 @@ func TestForwardEmptyAllowlistAndContainerOutbound(t *testing.T) {
 		if strings.Contains(iptIn, pat) {
 			t.Fatalf("did not expect %q in iptables INPUT preview", pat)
 		}
+	}
+
+	// 5b. Verify IPv6 off omits IPv6 same-bridge rules in nft preview.
+	cfgV6Off := cfg
+	cfgV6Off.Backend = BackendNFT
+	cfgV6Off.IPv6Mode = IPv6ModeOff
+	prevV6Off, err := svc.Preview(ctx, node.ID, cfgV6Off, "10.1.1.5", 22, BackendNFT, "", &InspectResult{
+		ContainerBridges: view.Inspect.ContainerBridges,
+		EgressIfaces:     view.Inspect.EgressIfaces,
+	})
+	if err != nil {
+		t.Fatalf("Preview nft ipv6_mode=off failed: %v", err)
+	}
+	if strings.Contains(prevV6Off.Ruleset, `fd00:18::/64`) {
+		t.Fatalf("did not expect ipv6 same-bridge/outbound rule when ipv6_mode=off:\n%s", prevV6Off.Ruleset)
+	}
+	if !strings.Contains(prevV6Off.Ruleset, `iifname "docker0" oifname "docker0" ip saddr 172.17.0.0/16 ip daddr 172.17.0.0/16 return`) {
+		t.Fatalf("expected ipv4 same-bridge rule when ipv6_mode=off:\n%s", prevV6Off.Ruleset)
 	}
 
 	// 6. Fail-closed when no container bridges/egress interfaces exist on host.

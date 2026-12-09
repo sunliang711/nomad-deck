@@ -50,6 +50,7 @@ export interface FirewallConfig {
   input_enabled: boolean;
   forward_enabled: boolean;
   forward_allow_container_outbound: boolean;
+  forward_allow_same_bridge: boolean;
   backend: 'auto' | 'nft' | 'iptables';
   ipv6_mode: 'on' | 'off';
   icmpv6_accept_ra: boolean;
@@ -148,6 +149,7 @@ const DEFAULT_CONFIG: FirewallConfig = {
   input_enabled: false,
   forward_enabled: false,
   forward_allow_container_outbound: true,
+  forward_allow_same_bridge: true,
   backend: 'auto',
   ipv6_mode: 'on',
   icmpv6_accept_ra: true,
@@ -201,6 +203,10 @@ function cloneConfig(cfg?: FirewallConfig | null): FirewallConfig {
       typeof src.forward_allow_container_outbound === 'boolean'
         ? src.forward_allow_container_outbound
         : DEFAULT_CONFIG.forward_allow_container_outbound,
+    forward_allow_same_bridge:
+      typeof src.forward_allow_same_bridge === 'boolean'
+        ? src.forward_allow_same_bridge
+        : DEFAULT_CONFIG.forward_allow_same_bridge,
     backend: src.backend || 'auto',
     ipv6_mode: src.ipv6_mode || 'on',
     icmpv6_accept_ra: src.icmpv6_accept_ra !== false,
@@ -1073,29 +1079,54 @@ export function HostFirewallTab({
                   <span>{tr('启用', 'Enable')}</span>
                 </label>
               </div>
-              <label
-                className={`flex items-start gap-2 border-t border-slate-200/70 pt-2 text-xs dark:border-slate-800 ${
-                  draft.forward_enabled
-                    ? 'text-slate-700 dark:text-slate-200 cursor-pointer'
-                    : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  disabled={!isAdmin || !draft.forward_enabled}
-                  checked={draft.forward_allow_container_outbound}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, forward_allow_container_outbound: e.target.checked }))
-                  }
-                  className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                />
-                <span>
-                  {tr(
-                    '允许容器主动访问公网（仅放行已确认容器网桥经默认出口网卡访问公网，拦截内网与跨网桥及外部入站转发）',
-                    'Allow container public outbound (only permit confirmed container bridges out via default egress interface to public destinations)',
-                  )}
-                </span>
-              </label>
+              <div className="border-t border-slate-200/70 pt-2 space-y-2 dark:border-slate-800">
+                <label
+                  className={`flex items-start gap-2 text-xs ${
+                    draft.forward_enabled
+                      ? 'text-slate-700 dark:text-slate-200 cursor-pointer'
+                      : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin || !draft.forward_enabled}
+                    checked={draft.forward_allow_container_outbound}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, forward_allow_container_outbound: e.target.checked }))
+                    }
+                    className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    {tr(
+                      '允许容器主动访问公网（仅放行已确认容器网桥经默认出口网卡访问公网，拦截内网与跨网桥及外部入站转发）',
+                      'Allow container public outbound (only permit confirmed container bridges out via default egress interface to public destinations)',
+                    )}
+                  </span>
+                </label>
+                <label
+                  className={`flex items-start gap-2 text-xs ${
+                    draft.forward_enabled
+                      ? 'text-slate-700 dark:text-slate-200 cursor-pointer'
+                      : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin || !draft.forward_enabled}
+                    checked={draft.forward_allow_same_bridge}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, forward_allow_same_bridge: e.target.checked }))
+                    }
+                    className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    {tr(
+                      '允许同网桥容器互访（放行同一已确认容器网桥及同子网内的容器通信，如 docker0 内服务访问 Redis；跨网桥与外部入站仍拦截）',
+                      'Allow same-bridge container traffic (permit container-to-container traffic within the same confirmed bridge and subnet, e.g. services accessing Redis on docker0; cross-bridge and unsolicited inbound remain blocked)',
+                    )}
+                  </span>
+                </label>
+              </div>
             </div>
           </div>
 
@@ -1148,15 +1179,25 @@ export function HostFirewallTab({
           ) : (
             <div className="rounded-xl border border-sky-200/90 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200 leading-5">
               <div className="font-semibold mb-0.5">{tr('Docker 与容器转发流量提示', 'Docker & Container Forwarding Notice')}</div>
-              {draft.forward_allow_container_outbound
+              {draft.forward_allow_container_outbound && draft.forward_allow_same_bridge
                 ? tr(
-                    '已开启「允许容器主动访问公网」：仅放行主机已确认的容器网桥（Docker bridge / Nomad CNI）经默认出口网卡访问公网；发往私有内网/链路本地/元数据的流量、跨网桥流量及外部入站流量仍默认拦截（无需假规则占位）。如需放行外部访问或内网目标，请在下方添加规则（目的端口填容器内实际监听端口）。',
-                    'Container public outbound is enabled: only confirmed container bridges (Docker bridge / Nomad CNI) exiting via default-route interfaces to public destinations are permitted. Private/link-local/metadata destinations, cross-bridge traffic, and unsolicited inbound forwarding remain dropped.',
+                    '已开启「允许容器主动访问公网」与「允许同网桥容器互访」：放行已确认容器网桥（Docker bridge / Nomad CNI）经默认出口网卡访问公网，以及同一网桥内同子网容器互访；跨网桥流量、发往其他内网/链路本地/元数据的流量及外部入站流量仍默认拦截。如需放行外部访问或特定内网目标，请在下方添加规则（目的端口填容器内实际监听端口）。',
+                    'Both container public outbound and same-bridge traffic are enabled: confirmed container bridges (Docker bridge / Nomad CNI) may reach public destinations via default-route interfaces and communicate within the same bridge/subnet. Cross-bridge traffic, other private/link-local/metadata destinations, and unsolicited inbound forwarding remain dropped.',
                   )
-                : tr(
-                    '未开启「允许容器主动访问公网」：外部进入容器与容器主动出网均受 FORWARD 链拦截。如需允许容器访问公网，可勾选上方「允许容器主动访问公网」或手动添加容器网段规则；如需放行外部访问容器映射端口，请填写容器内实际监听端口（例如 -p 8080:80 应填 80）。',
-                    'Container public outbound is NOT exempted: both inbound and container-initiated forwarded traffic are gated by FORWARD. Enable the option above or add container subnet rules if containers need internet access.',
-                  )}
+                : draft.forward_allow_container_outbound
+                  ? tr(
+                      '已开启「允许容器主动访问公网」（未开启同网桥容器互访）：仅放行主机已确认的容器网桥经默认出口网卡访问公网；同网桥容器互访、发往私有内网/链路本地/元数据的流量、跨网桥流量及外部入站流量均默认拦截。如需同网桥容器互相访问（如连同网桥 Redis），请勾选上方「允许同网桥容器互访」或在下方添加白名单规则。',
+                      'Container public outbound is enabled (same-bridge traffic is disabled): only confirmed container bridges exiting via default-route interfaces to public destinations are permitted. Same-bridge container traffic, private/link-local/metadata destinations, cross-bridge traffic, and unsolicited inbound forwarding remain dropped.',
+                    )
+                  : draft.forward_allow_same_bridge
+                    ? tr(
+                        '已开启「允许同网桥容器互访」（未开启容器访问公网）：仅放行同一已确认容器网桥内同子网容器互相通信；容器访问公网及外部入站转发仍受 FORWARD 链拦截。如需容器访问公网，请勾选上方「允许容器主动访问公网」或在下方添加规则。',
+                        'Same-bridge container traffic is enabled (public outbound is disabled): containers on the same confirmed bridge and subnet may communicate, while internet egress and unsolicited inbound forwarding remain blocked by FORWARD.',
+                      )
+                    : tr(
+                        '未开启容器公网出站与同网桥互访：外部进入容器、容器主动出网及同网桥容器互访均受 FORWARD 链拦截。可按需勾选上方开关或手动添加容器网段规则；如需放行外部访问容器映射端口，请填写容器内实际监听端口（例如 -p 8080:80 应填 80）。',
+                        'Neither container public outbound nor same-bridge traffic is exempted: inbound, container-initiated outbound, and same-bridge container traffic are all gated by FORWARD. Enable the options above or add container subnet rules as needed.',
+                      )}
             </div>
           )}
 
@@ -1180,9 +1221,13 @@ export function HostFirewallTab({
               {activeChainTab === 'input'
                 ? tr('暂未配置 INPUT 白名单规则。可点击右上角添加域名、IP/CIDR 或公开端口。', 'No INPUT rules yet. Add a domain, IP/CIDR, or public port.')
                 : draft.forward_enabled
-                  ? draft.forward_allow_container_outbound
-                    ? tr('当前 FORWARD 白名单规则为空：已默认拦截所有外部入站转发流量，并自动放行容器主动出站。', 'FORWARD allowlist is empty: all unsolicited inbound forwarding is blocked while container outbound remains allowed.')
-                    : tr('当前 FORWARD 白名单规则为空：已默认拦截所有转发流量（含容器出站）。', 'FORWARD allowlist is empty: all forwarded traffic is blocked (including container outbound).')
+                  ? draft.forward_allow_container_outbound && draft.forward_allow_same_bridge
+                    ? tr('当前 FORWARD 白名单规则为空：已默认拦截所有外部入站与跨网桥转发流量，并自动放行容器公网出站及同网桥容器互访。', 'FORWARD allowlist is empty: unsolicited inbound and cross-bridge forwarding are blocked while container public outbound and same-bridge traffic remain allowed.')
+                    : draft.forward_allow_container_outbound
+                      ? tr('当前 FORWARD 白名单规则为空：已默认拦截所有外部入站与同网桥/内网转发流量，并自动放行容器主动访问公网。', 'FORWARD allowlist is empty: unsolicited inbound and internal/same-bridge forwarding are blocked while container public outbound remains allowed.')
+                      : draft.forward_allow_same_bridge
+                        ? tr('当前 FORWARD 白名单规则为空：已默认拦截所有外部入站与容器公网出站流量，仅放行同网桥容器互访。', 'FORWARD allowlist is empty: unsolicited inbound and container internet egress are blocked while same-bridge container traffic remains allowed.')
+                        : tr('当前 FORWARD 白名单规则为空：已默认拦截所有转发流量（含容器出站与容器互访）。', 'FORWARD allowlist is empty: all forwarded traffic is blocked (including container outbound and container-to-container traffic).')
                   : tr('暂未配置 FORWARD 白名单规则。开启 FORWARD 链后即使规则为空也会生效，默认拦截未授权转发流量。', 'No FORWARD rules yet. Enabling FORWARD works even with an empty list to drop unsolicited forwarded traffic.')}
             </div>
           ) : (

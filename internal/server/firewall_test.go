@@ -133,21 +133,23 @@ func TestHostFirewallAPIAndRBAC(t *testing.T) {
 		t.Fatalf("expected 409 on custom firewall, got %d %v", code, errBody)
 	}
 
-	// Clearing custom firewall allows save & apply (omitted forward_allow_container_outbound defaults true on new host).
+	// Clearing custom firewall allows save & apply (omitted container forwarding toggles default true on new host).
 	remoteCustom = false
 	code, saved := root.do("PUT", "/api/v1/nodes/"+nodeID+"/firewall", map[string]any{"config": cfg}, nil)
 	if code != 200 || saved["firewall"].(map[string]any)["status"] != "active" {
 		t.Fatalf("save & apply failed: %d %v", code, saved)
 	}
-	if saved["firewall"].(map[string]any)["config"].(map[string]any)["forward_allow_container_outbound"] != true {
-		t.Fatalf("expected default forward_allow_container_outbound=true on new host, got %v", saved["firewall"])
+	savedCfg := saved["firewall"].(map[string]any)["config"].(map[string]any)
+	if savedCfg["forward_allow_container_outbound"] != true || savedCfg["forward_allow_same_bridge"] != true {
+		t.Fatalf("expected default container outbound & same-bridge toggles true on new host, got %v", saved["firewall"])
 	}
 
-	// Explicit false disables it, and subsequent omitted save preserves false.
+	// Explicit false disables both, and subsequent omitted save preserves false.
 	cfgExplicitFalse := map[string]any{
 		"input_enabled":                    true,
 		"forward_enabled":                  true,
 		"forward_allow_container_outbound": false,
+		"forward_allow_same_bridge":        false,
 		"backend":                          "auto",
 		"ipv6_mode":                        "on",
 		"icmpv6_accept_ra":                 true,
@@ -157,12 +159,14 @@ func TestHostFirewallAPIAndRBAC(t *testing.T) {
 		"rules":                            cfg["rules"],
 	}
 	code, savedFalse := root.do("PUT", "/api/v1/nodes/"+nodeID+"/firewall", map[string]any{"config": cfgExplicitFalse}, nil)
-	if code != 200 || savedFalse["firewall"].(map[string]any)["config"].(map[string]any)["forward_allow_container_outbound"] != false {
-		t.Fatalf("expected explicit forward_allow_container_outbound=false, got %d %v", code, savedFalse)
+	savedFalseCfg := savedFalse["firewall"].(map[string]any)["config"].(map[string]any)
+	if code != 200 || savedFalseCfg["forward_allow_container_outbound"] != false || savedFalseCfg["forward_allow_same_bridge"] != false {
+		t.Fatalf("expected explicit container toggles false, got %d %v", code, savedFalse)
 	}
 	code, savedPreserved := root.do("PUT", "/api/v1/nodes/"+nodeID+"/firewall", map[string]any{"config": cfg}, nil)
-	if code != 200 || savedPreserved["firewall"].(map[string]any)["config"].(map[string]any)["forward_allow_container_outbound"] != false {
-		t.Fatalf("expected omitted forward_allow_container_outbound to preserve false, got %d %v", code, savedPreserved)
+	savedPreservedCfg := savedPreserved["firewall"].(map[string]any)["config"].(map[string]any)
+	if code != 200 || savedPreservedCfg["forward_allow_container_outbound"] != false || savedPreservedCfg["forward_allow_same_bridge"] != false {
+		t.Fatalf("expected omitted container toggles to preserve false, got %d %v", code, savedPreserved)
 	}
 
 	// Sync detects DNS change and updates remote rules.

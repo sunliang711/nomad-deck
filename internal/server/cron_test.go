@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"nomad-deck/internal/cron"
 )
 
 func TestCronRoutes(t *testing.T) {
@@ -19,8 +21,8 @@ func TestCronRoutes(t *testing.T) {
 		t.Fatalf("list: %d %v", code, b)
 	}
 	jobs := b["cron_jobs"].([]any)
-	if len(jobs) != 12 {
-		t.Fatalf("twelve built-in jobs, got %d", len(jobs))
+	if len(jobs) != len(cron.Builtins) {
+		t.Fatalf("expected %d built-in jobs, got %d", len(cron.Builtins), len(jobs))
 	}
 	var cleanupID string
 	for _, j := range jobs {

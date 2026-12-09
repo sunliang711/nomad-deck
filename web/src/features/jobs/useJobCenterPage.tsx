@@ -110,6 +110,10 @@ export function useJobCenterPage() {
   const [clusterNamespaces, setClusterNamespaces] = useState<string[]>(['default']);
   const selectedCluster = clusters.find((c) => c.id === clusterId);
   const needsDeployment = selectedCluster?.init_state === 'uninitialized';
+  // Query Nomad only once the selected cluster's record is loaded: a cluster
+  // ID remembered from an earlier visit is known before the list arrives, and
+  // an undeployed cluster would answer with an error.
+  const canQueryCluster = Boolean(selectedCluster) && !needsDeployment;
   const effectiveBuilderNamespace = namespace === '*' ? 'default' : namespace || 'default';
 
   const loadClusters = useCallback(async () => {
@@ -135,7 +139,7 @@ export function useJobCenterPage() {
   }, [isAdmin, queryClusterId]);
 
   const loadBuilderContext = useCallback(async () => {
-    if (!clusterId || needsDeployment) {
+    if (!canQueryCluster) {
       setClusterNamespaces(['default']);
       return;
     }
@@ -146,10 +150,10 @@ export function useJobCenterPage() {
     } catch {
       // Non-blocking
     }
-  }, [clusterId, needsDeployment]);
+  }, [clusterId, canQueryCluster]);
 
   const loadJobs = useCallback(async () => {
-    if (!clusterId || needsDeployment) {
+    if (!canQueryCluster) {
       setJobs([]);
       return;
     }
@@ -160,7 +164,7 @@ export function useJobCenterPage() {
     } catch (ex: any) {
       setErr(ex?.message || tr('加载 Job 列表失败', 'Failed to load jobs'));
     }
-  }, [clusterId, namespace, needsDeployment]);
+  }, [clusterId, namespace, canQueryCluster]);
 
   useEffect(() => {
     if (queryClusterId && clusters.some((c: any) => c.id === queryClusterId)) {
@@ -190,17 +194,17 @@ export function useJobCenterPage() {
   }, [loadJobs, loadBuilderContext, changeVersion]);
 
   useEffect(() => {
-    if (!clusterId || needsDeployment) return;
+    if (!canQueryCluster) return;
     return openSSE(nomadWatchPath(clusterId, ['jobs']), {
       onEvent: (ev) => {
         if (ev === 'change') void loadJobs();
       },
     });
-  }, [clusterId, loadJobs, needsDeployment]);
+  }, [clusterId, loadJobs, canQueryCluster]);
 
   const runPreviewPreflight = useCallback(
     async (target: { hcl: string } | null) => {
-      if (!target || !clusterId || needsDeployment || !target.hcl.trim()) {
+      if (!target || !canQueryCluster || !target.hcl.trim()) {
         setPreviewChecks([]);
         setPreviewErr('');
         return;
@@ -225,7 +229,7 @@ export function useJobCenterPage() {
         if (req === previewReqRef.current) setPreviewLoading(false);
       }
     },
-    [clusterId, needsDeployment, effectiveBuilderNamespace, tr],
+    [clusterId, canQueryCluster, effectiveBuilderNamespace, tr],
   );
 
   useEffect(() => {

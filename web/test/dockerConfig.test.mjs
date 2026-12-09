@@ -8,7 +8,7 @@ import {
   emptyDockerConfigDraft,
   mergeExtraDaemonJSONSnippet,
   parseExtraDaemonJSON,
-} from '../src/lib/dockerConfig.ts';
+} from '../src/features/docker/config.ts';
 
 describe('dockerConfig helpers', () => {
   it('hydrates draft from cluster/host config with encrypted password flag and extra_daemon_json', () => {

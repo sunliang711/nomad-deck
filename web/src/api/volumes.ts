@@ -12,6 +12,10 @@ export function buildDockerVolumeExportDownloadPath(nodeId: string, volumeName: 
   return `${API}/nodes/${seg(nodeId)}/docker/volumes/${seg(volumeName)}/export`;
 }
 
+export function buildDockerVolumeImportPath(nodeId: string): string {
+  return `${API}/nodes/${seg(nodeId)}/docker/volumes/import`;
+}
+
 function hostVolumePath(clusterId: string, nodeId: string, volumeName: string): string {
   return `${API}/clusters/${seg(clusterId)}/nodes/${seg(nodeId)}/host-volumes/${seg(volumeName)}`;
 }

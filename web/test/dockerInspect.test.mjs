@@ -14,7 +14,7 @@ import {
   summarizeSelectedImages,
   summarizeVolumes,
   volumeLinksHint,
-} from '../src/lib/dockerInspect.ts';
+} from '../src/features/docker/inspect.ts';
 
 describe('dockerInspect helpers', () => {
   it('formats byte counts using 1000-based SI units', () => {

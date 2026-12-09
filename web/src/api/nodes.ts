@@ -245,7 +245,8 @@ export function testHostProxy(id: string, input: HostProxyTestInput) {
   return apiPost<{ result: ProxyTestResult }>(`${API}/nodes/${seg(id)}/proxy/test`, input);
 }
 
-export function revealHostProxyPassword(id: string, scope: HostProxyScope) {
+/** Reveals the password of a host proxy layer; docker_pull and artifact are the consumer-level settings. */
+export function revealHostProxyPassword(id: string, scope: HostProxyScope | 'docker_pull' | 'artifact') {
   return apiPost<{ password: string }>(`${API}/nodes/${seg(id)}/proxy/reveal`, { scope });
 }
 

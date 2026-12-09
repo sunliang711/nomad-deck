@@ -8,7 +8,7 @@ import { fmtBytes, fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { copyText as copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
-import { dockerHostPath } from '../lib/dockerNavigation';
+import { dockerHostPath } from '../features/docker/navigation';
 import { formatDiskCompactBytes, formatDiskMountsTooltip, normalizeDiskSummary } from '../lib/diskMetrics';
 import { infraHostPath, infraListPath, type InfraHostTab, type InfraTab } from '../lib/infraNavigation';
 import { resolveTabParam } from '../lib/selectionMemory';
@@ -25,7 +25,7 @@ import { HostBatchAddModal } from '../components/HostBatchAddModal';
 import {
   dockerModeLabelOf,
   dockerStatusLabelOf,
-} from '../components/DockerManageModal';
+} from '../features/docker/labels';
 import {
   Badge,
   Button,

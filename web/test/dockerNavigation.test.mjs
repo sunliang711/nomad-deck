@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { dockerHostPath, dockerMatrixPath, legacyDockerHostPath } from '../src/lib/dockerNavigation.ts';
+import { dockerHostPath, dockerMatrixPath, legacyDockerHostPath } from '../src/features/docker/navigation.ts';
 
 describe('Docker host navigation', () => {
   it('opens a specific host overview and encodes the host ID', () => {

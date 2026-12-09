@@ -14,7 +14,7 @@ import {
   type HostProxyView,
 } from '../api/nodes.ts';
 import { useAuth } from '../lib/auth';
-import { dockerHostPath } from '../lib/dockerNavigation';
+import { dockerHostPath } from '../features/docker/navigation';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import {

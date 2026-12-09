@@ -1,6 +1,6 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { dockerBatchCounts } from '../src/lib/dockerBatch.ts';
+import { dockerBatchCounts } from '../src/features/docker/batch.ts';
 
 it('keeps a mixed batch active until every task has a terminal status', () => {
   const items = [{ node_id: 'a', task_id: '1' }, { node_id: 'b', task_id: '2' }, { node_id: 'c', task_id: '3' }];

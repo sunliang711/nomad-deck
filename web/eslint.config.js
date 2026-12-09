@@ -5,8 +5,6 @@ import reactHooks from 'eslint-plugin-react-hooks';
 // under src/api; remove a file from this list once its calls are migrated.
 const legacyInlineApiPaths = [
   'src/components/BuilderQuickAddDialog.tsx',
-  'src/components/DockerBatchProgress.tsx',
-  'src/components/DockerManageModal.tsx',
   'src/components/JobComposerPanel.tsx',
   'src/components/JobExportModal.tsx',
   'src/components/JobRuntimePanel.tsx',
@@ -19,7 +17,6 @@ const legacyInlineApiPaths = [
   'src/components/VaultKVArchiveModal.tsx',
   'src/components/VaultKVWorkbench.tsx',
   'src/components/VisualJobBuilder.tsx',
-  'src/pages/DockerPage.tsx',
   'src/pages/IntegrationsPage.tsx',
   'src/pages/JobCenterPage.tsx',
   'src/pages/NomadPage.tsx',

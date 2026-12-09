@@ -11,7 +11,7 @@ import { Layout } from './components/Layout';
 import { LoadingState } from './components/UI';
 import { LoginPage, SessionExpiredModal } from './pages/LoginPage';
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })));
-const DockerPage = lazy(() => import('./pages/DockerPage').then((module) => ({ default: module.DockerPage })));
+const DockerPage = lazy(() => import('./features/docker/DockerPage').then((module) => ({ default: module.DockerPage })));
 const InfraPage = lazy(() => import('./pages/InfraPage').then((module) => ({ default: module.InfraPage })));
 const NomadPage = lazy(() => import('./pages/NomadPage').then((module) => ({ default: module.NomadPage })));
 const VaultPage = lazy(() => import('./pages/VaultPage').then((module) => ({ default: module.VaultPage })));

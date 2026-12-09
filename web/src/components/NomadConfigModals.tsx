@@ -34,11 +34,11 @@ import {
   toggleOverride,
   type OverrideGroup,
 } from '../lib/clientInheritance';
-import { dockerHostPath } from '../lib/dockerNavigation';
+import { dockerHostPath } from '../features/docker/navigation';
 import { infraHostPath } from '../lib/infraNavigation';
 import { ScopedProxyFields, type ClusterProxyTestRow } from './ScopedProxyFields';
 import { CodeEditor } from './CodeEditor';
-import { dockerModeLabelOf, dockerStatusLabelOf } from './DockerManageModal';
+import { dockerModeLabelOf, dockerStatusLabelOf } from '../features/docker/labels';
 import { Badge, Button, Card, ErrorAlert, Input, Modal, SectionTabs, Select, StatusBadge, TermLabel } from './UI';
 
 export interface HostVolumeDraft {

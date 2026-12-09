@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"nomad-deck/internal/docker"
 	"strings"
 	"sync"
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/docker"
 	"nomad-deck/internal/netx"
 )
 

@@ -3,10 +3,10 @@ package nomad
 import (
 	"context"
 	"fmt"
-	"nomad-deck/internal/docker"
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/docker"
 )
 
 // HostProxySyncPreview reports which services on a host need to be

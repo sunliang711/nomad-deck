@@ -1,12 +1,13 @@
 package docker
 
 import (
-	"nomad-deck/internal/sshx"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"nomad-deck/internal/sshx"
 )
 
 // TestDockerPackagePolicy verifies runtime restart suppression and cleanup after installer failure.

@@ -5,12 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"nomad-deck/internal/docker"
 	"strings"
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/docker"
 	"nomad-deck/internal/ops"
 )
 

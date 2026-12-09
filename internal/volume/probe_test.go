@@ -8,15 +8,16 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"nomad-deck/internal/nomad"
-	"nomad-deck/internal/snapstore"
-	"nomad-deck/internal/sshx"
-	"nomad-deck/internal/sshx/sshxtest"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"nomad-deck/internal/nomad"
+	"nomad-deck/internal/snapstore"
+	"nomad-deck/internal/sshx"
+	"nomad-deck/internal/sshx/sshxtest"
 )
 
 func TestParseNodeFSBrowseOutput(t *testing.T) {

@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"nomad-deck/internal/auth"
-	"nomad-deck/internal/db"
-	"nomad-deck/internal/sshx"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"nomad-deck/internal/auth"
+	"nomad-deck/internal/db"
+	"nomad-deck/internal/sshx"
 )
 
 const maxNodeFSBrowseEntries = 500

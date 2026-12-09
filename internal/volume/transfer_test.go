@@ -5,10 +5,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
-	"nomad-deck/internal/snapstore"
 	"strings"
 	"testing"
 	"time"
+
+	"nomad-deck/internal/snapstore"
 )
 
 type tarSpecEntry struct {

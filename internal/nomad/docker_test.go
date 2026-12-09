@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"nomad-deck/internal/docker"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/docker"
 	"nomad-deck/internal/netx"
 )
 

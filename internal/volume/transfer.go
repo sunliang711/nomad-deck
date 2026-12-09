@@ -11,16 +11,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"nomad-deck/internal/auth"
-	"nomad-deck/internal/docker"
-	"nomad-deck/internal/snapstore"
-	"nomad-deck/internal/sshx"
-	"nomad-deck/internal/vaultbackup"
 	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"nomad-deck/internal/auth"
+	"nomad-deck/internal/docker"
+	"nomad-deck/internal/snapstore"
+	"nomad-deck/internal/sshx"
+	"nomad-deck/internal/vaultbackup"
 )
 
 const (

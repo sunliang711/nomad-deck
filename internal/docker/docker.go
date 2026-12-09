@@ -10,15 +10,16 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/release"
 	"nomad-deck/internal/sshx"
-	"regexp"
-	"sort"
-	"strconv"
-	"strings"
 )
 
 // Docker host layout.

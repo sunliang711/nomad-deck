@@ -4,6 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/db"
@@ -11,11 +17,6 @@ import (
 	"nomad-deck/internal/nomad"
 	"nomad-deck/internal/ops"
 	"nomad-deck/internal/sshx"
-	"path"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
 )
 
 // NodeHostVolumeView combines effective Nomad host volume config, live disk usage, and running allocation usage.

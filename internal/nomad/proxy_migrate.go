@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"nomad-deck/internal/docker"
 	"strings"
 
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/docker"
 	"nomad-deck/internal/netx"
 )
 

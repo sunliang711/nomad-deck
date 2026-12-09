@@ -48,6 +48,15 @@ func jobByKey(t *testing.T, s *Scheduler, key string) *db.CronJob {
 	return j
 }
 
+// waitFinished waits until a run is recorded as finished and the scheduler
+// has completed its bookkeeping (job status, audit event).
+func waitFinished(t *testing.T, s *Scheduler, id string) *db.CronRun {
+	t.Helper()
+	r := waitRun(t, s, id)
+	waitNotRunning(t, s, r.CronJobID)
+	return r
+}
+
 // waitNotRunning waits until the scheduler no longer runs the job.
 func waitNotRunning(t *testing.T, s *Scheduler, jobID string) {
 	t.Helper()
@@ -433,7 +442,7 @@ func TestCronExecutionAuditLogging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := waitRun(t, s, run.ID); r.Status != db.RunFailed {
+	if r := waitFinished(t, s, run.ID); r.Status != db.RunFailed {
 		t.Fatalf("expected failed run, got %+v", r)
 	}
 
@@ -454,7 +463,7 @@ func TestCronExecutionAuditLogging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := waitRun(t, s, schedRun.ID); r.Status != db.RunSuccess {
+	if r := waitFinished(t, s, schedRun.ID); r.Status != db.RunSuccess {
 		t.Fatalf("expected success scheduled run, got %+v", r)
 	}
 	logs, err = db.ListAuditLogs(ctx, d.Reader, db.AuditFilter{Action: "cron.run", Limit: 10})
@@ -471,7 +480,7 @@ func TestCronExecutionAuditLogging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := waitRun(t, s, hRunOK.ID); r.Status != db.RunSuccess {
+	if r := waitFinished(t, s, hRunOK.ID); r.Status != db.RunSuccess {
 		t.Fatalf("expected success health run, got %+v", r)
 	}
 	logs, _ = db.ListAuditLogs(ctx, d.Reader, db.AuditFilter{Action: "cron.run", Limit: 10})
@@ -484,7 +493,7 @@ func TestCronExecutionAuditLogging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := waitRun(t, s, hRunFail.ID); r.Status != db.RunFailed {
+	if r := waitFinished(t, s, hRunFail.ID); r.Status != db.RunFailed {
 		t.Fatalf("expected failed health run, got %+v", r)
 	}
 	logs, _ = db.ListAuditLogs(ctx, d.Reader, db.AuditFilter{Action: "cron.run", Limit: 10})

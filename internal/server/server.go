@@ -24,6 +24,7 @@ import (
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/config"
 	"nomad-deck/internal/cron"
+	"nomad-deck/internal/cronjobs"
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/firewall"
@@ -215,7 +216,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		CronIdle: sched.Idle, CronResume: sched.Reschedule, ExtraBusy: rotSvc.IsRunning,
 	}
 	selfUpdateSvc.PrepareBarrierOnOpen(ctx)
-	sched.Install(&cron.Platform{Hosts: hostSvc, Drivers: drivers, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations, Jobs: jobSvc,
+	cronjobs.Install(sched, &cronjobs.Platform{Hosts: hostSvc, Drivers: drivers, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations, Jobs: jobSvc,
 		Proxy: proxy, Releases: releases, DataDir: cfg.DataDir, Backup: backupSvc.CronBackup, BackupTarget: backupSvc.CronBackupTarget,
 		ValidateBackupTarget: backupSvc.ValidateTarget, ValidateBackupSelection: mig.ValidateSelection, SelfUpdateCheck: selfUpdateSvc.CronCheck,
 		FirewallSync: fwSvc.SyncAllEnabled})

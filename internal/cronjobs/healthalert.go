@@ -1,14 +1,13 @@
-package cron
+package cronjobs
 
 import (
 	"encoding/json"
 	"fmt"
+	"nomad-deck/internal/db"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"nomad-deck/internal/db"
 )
 
 // healthProblem is one failing item found by the health check: an

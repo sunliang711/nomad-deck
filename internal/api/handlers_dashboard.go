@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"nomad-deck/internal/cronjobs"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -154,7 +155,7 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	certAlerts, err := cron.CertAlerts(ctx, a.DB)
+	certAlerts, err := cronjobs.CertAlerts(ctx, a.DB)
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

@@ -1,4 +1,4 @@
-package cron
+package cronjobs
 
 import (
 	"context"
@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
-	"strings"
-	"sync"
-	"time"
-
+	"nomad-deck/internal/cron"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/jobs"
 	"nomad-deck/internal/nomad"
 	"nomad-deck/internal/notify"
+	"sort"
+	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -23,21 +23,6 @@ const (
 	jobHealthBatchWindow     = 24 * time.Hour
 	jobHealthCheckWorkers    = 8
 )
-
-// JobAlert is one unhealthy Nomad job recorded by the latest job health check,
-// surfaced on the dashboard summary.
-type JobAlert struct {
-	ClusterID   string    `json:"cluster_id"`
-	ClusterName string    `json:"cluster_name"`
-	Namespace   string    `json:"namespace"`
-	JobID       string    `json:"job_id"`
-	JobType     string    `json:"job_type"`
-	Status      string    `json:"status"`
-	Severity    string    `json:"severity"` // "critical" | "warning"
-	Summary     string    `json:"summary"`
-	Reasons     []string  `json:"reasons"`
-	Since       time.Time `json:"since"`
-}
 
 type jobHealthConfig struct {
 	IgnoreNamespaces  []string `json:"ignore_namespaces,omitempty"`
@@ -88,8 +73,6 @@ func (c jobHealthConfig) isIgnored(namespace, jobID string) bool {
 	}
 	return false
 }
-
-// ---- Nomad API response projections ----
 
 type nomadTGSummary struct {
 	Queued   int `json:"Queued"`
@@ -247,7 +230,7 @@ type jobKey struct {
 }
 
 type jobEvalOutcome struct {
-	alert   JobAlert
+	alert   cron.JobAlert
 	problem healthProblem
 }
 
@@ -261,17 +244,17 @@ func (p *Platform) nomadClient(ctx context.Context, clusterID string) (*nomad.Cl
 	return nil, fmt.Errorf("Nomad 服务未启用")
 }
 
-func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
-	return func(ctx context.Context, r *Run) (string, error) {
+func (p *Platform) jobHealthCheck(s *cron.Scheduler) cron.Handler {
+	return func(ctx context.Context, r *cron.Run) (string, error) {
 		if p.Nomad == nil && p.NomadAPI == nil {
-			return "", Skip("Nomad 模块未启用")
+			return "", cron.Skip("Nomad 模块未启用")
 		}
 		clusters, err := db.ListClusters(ctx, s.DB.Reader, "nomad")
 		if err != nil {
 			return "", err
 		}
 		cfg := parseJobHealthConfig(r.Job)
-		now := s.now()
+		now := s.CurrentTime()
 
 		p.jobRestartsMu.Lock()
 		prevRestarts := make(map[string]uint64, len(p.jobRestarts))
@@ -288,7 +271,7 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 			ignoredJobs       int
 			unhealthyCount    int
 			problems          []healthProblem
-			alerts            []JobAlert
+			alerts            []cron.JobAlert
 			liveClusters      = map[string]bool{}
 			unreachableSet    = map[string]bool{}
 			unreachablePrefix []string
@@ -372,7 +355,7 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 		}
 
 		reminder := parseReminderInterval(r.Job)
-		mail := p.jobAlerts.observeWithReminder(now, problems, reminder, time.Hour, s.location(ctx), jobHealthMailCopy, skipKey)
+		mail := p.jobAlerts.observeWithReminder(now, problems, reminder, time.Hour, s.Location(ctx), jobHealthMailCopy, skipKey)
 		// Populate Since from tracker so Dashboard alerts show accurate first-seen timestamps.
 		for i := range alerts {
 			key := jobProblemKey(alerts[i].ClusterID, alerts[i].Namespace, alerts[i].JobID)
@@ -382,7 +365,7 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 				alerts[i].Since = now
 			}
 		}
-		s.replaceJobAlerts(unreachableSet, alerts)
+		s.ReplaceJobAlerts(unreachableSet, alerts)
 
 		if s.Notify != nil && mail != nil {
 			s.Notify.Dispatch(notify.Event{
@@ -396,7 +379,7 @@ func (p *Platform) jobHealthCheck(s *Scheduler) Handler {
 		}
 
 		if checkedClusters == 0 && len(clusters) == 0 {
-			return "", Skip("尚无受管 Nomad 集群")
+			return "", cron.Skip("尚无受管 Nomad 集群")
 		}
 		if checkedClusters == 0 {
 			return fmt.Sprintf("跳过 %d 个不可达、未初始化或维护中的 Nomad 集群", skippedClusters), nil
@@ -1073,7 +1056,7 @@ func buildJobOutcome(c *db.Cluster, ns, jobID, jobType, status, severity string,
 	title := fmt.Sprintf("集群 %s · Job %s（%s）异常", c.Name, jobRef, status)
 	summary := reasons[0]
 	return &jobEvalOutcome{
-		alert: JobAlert{
+		alert: cron.JobAlert{
 			ClusterID:   c.ID,
 			ClusterName: c.Name,
 			Namespace:   ns,

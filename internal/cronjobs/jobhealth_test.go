@@ -1,17 +1,17 @@
-package cron
+package cronjobs
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"nomad-deck/internal/cron"
+	"nomad-deck/internal/db"
+	"nomad-deck/internal/nomad"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"nomad-deck/internal/db"
-	"nomad-deck/internal/nomad"
 )
 
 func insertTestNomadCluster(t *testing.T, d *db.DB, id, name, health string, maintenance bool) *db.Cluster {
@@ -298,8 +298,8 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 			return nil, context.DeadlineExceeded
 		},
 	}
-	s.Install(p)
-	if err := s.seed(ctx); err != nil {
+	Install(s, p)
+	if err := s.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -308,27 +308,27 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 	if jobRow.ScheduleType != "every_10_minutes" || jobRow.CronExpr != "*/10 * * * *" {
 		t.Fatalf("unexpected default schedule: %s %s", jobRow.ScheduleType, jobRow.CronExpr)
 	}
-	if _, err := s.Update(ctx, admin, jobRow.ID, JobInput{
+	if _, err := s.Update(ctx, admin, jobRow.ID, cron.JobInput{
 		Config: json.RawMessage(`{"ignore_namespaces":["test"," test "],"ignore_job_prefixes":["debug-"]}`),
 	}); err != nil {
 		t.Fatalf("update ignore config: %v", err)
 	}
 	jobRow = jobByKey(t, s, "job_health_check")
 
-	run := &Run{Job: jobRow}
+	run := &cron.Run{Job: jobRow}
 	summary, err := p.jobHealthCheck(s)(ctx, run)
 	if err != nil {
 		t.Fatalf("jobHealthCheck err: %v", err)
 	}
 	if !strings.Contains(summary, "异常 5") || !strings.Contains(summary, "忽略 2") || !strings.Contains(summary, "跳过集群 1") {
-		t.Fatalf("unexpected summary: %s\nlog:\n%s", summary, run.detail())
+		t.Fatalf("unexpected summary: %s\nlog:\n%s", summary, run.Detail())
 	}
 
 	gotAlerts := s.JobAlerts()
 	if len(gotAlerts) != 5 {
 		t.Fatalf("expected 5 alerts, got %d: %+v", len(gotAlerts), gotAlerts)
 	}
-	byID := map[string]JobAlert{}
+	byID := map[string]cron.JobAlert{}
 	for _, a := range gotAlerts {
 		byID[a.JobID] = a
 	}
@@ -354,7 +354,7 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 	if err := db.SetClusterHealth(ctx, d.Writer, cProd.ID, "unreachable", d.Now()); err != nil {
 		t.Fatal(err)
 	}
-	run2 := &Run{Job: jobRow}
+	run2 := &cron.Run{Job: jobRow}
 	if _, err := p.jobHealthCheck(s)(ctx, run2); err != nil {
 		t.Fatalf("unreachable run err: %v", err)
 	}
@@ -402,7 +402,7 @@ func TestJobHealthCheckComprehensive(t *testing.T) {
 	}
 	fake.mu.Unlock()
 
-	run3 := &Run{Job: jobRow}
+	run3 := &cron.Run{Job: jobRow}
 	sum3, err := p.jobHealthCheck(s)(ctx, run3)
 	if err != nil {
 		t.Fatalf("recovery run err: %v", err)
@@ -419,22 +419,22 @@ func TestJobHealthConfigValidation(t *testing.T) {
 	ctx := context.Background()
 	d, engine := testDB(t)
 	s := newScheduler(t, d, engine)
-	if err := s.seed(ctx); err != nil {
+	if err := s.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
 	j := jobByKey(t, s, "job_health_check")
 
-	if _, err := s.Update(ctx, admin, j.ID, JobInput{
+	if _, err := s.Update(ctx, admin, j.ID, cron.JobInput{
 		Config: json.RawMessage(`{"ignore_namespaces":"not-a-list"}`),
 	}); err == nil {
 		t.Fatal("expected error for non-array ignore_namespaces")
 	}
-	if _, err := s.Update(ctx, admin, j.ID, JobInput{
+	if _, err := s.Update(ctx, admin, j.ID, cron.JobInput{
 		Config: json.RawMessage(`{"ignore_job_prefixes":[123]}`),
 	}); err == nil {
 		t.Fatal("expected error for non-string element in ignore_job_prefixes")
 	}
-	updated, err := s.Update(ctx, admin, j.ID, JobInput{
+	updated, err := s.Update(ctx, admin, j.ID, cron.JobInput{
 		Config: json.RawMessage(`{"ignore_namespaces":["dev"," ","dev","staging"],"ignore_job_prefixes":["tmp-",""]}`),
 	})
 	if err != nil {
@@ -450,25 +450,25 @@ func TestJobHealthConfigValidation(t *testing.T) {
 	if parseReminderInterval(updated) != 0 {
 		t.Fatalf("default reminder interval should be 0, got %v", parseReminderInterval(updated))
 	}
-	if _, err := s.Update(ctx, admin, j.ID, JobInput{
+	if _, err := s.Update(ctx, admin, j.ID, cron.JobInput{
 		Config: json.RawMessage(`{"reminder_interval":"weekly"}`),
 	}); err == nil {
 		t.Fatal("expected error for invalid reminder_interval")
 	}
-	updated, err = s.Update(ctx, admin, j.ID, JobInput{
+	updated, err = s.Update(ctx, admin, j.ID, cron.JobInput{
 		Config: json.RawMessage(`{"reminder_interval":"daily"}`),
 	})
 	if err != nil || parseReminderInterval(updated) != 24*time.Hour {
 		t.Fatalf("daily reminder failed: %v %v", err, parseReminderInterval(updated))
 	}
 	clusterJob := jobByKey(t, s, "cluster_health_check")
-	updatedCluster, err := s.Update(ctx, admin, clusterJob.ID, JobInput{
+	updatedCluster, err := s.Update(ctx, admin, clusterJob.ID, cron.JobInput{
 		Config: json.RawMessage(`{"reminder_interval":"hourly"}`),
 	})
 	if err != nil || parseReminderInterval(updatedCluster) != time.Hour {
 		t.Fatalf("hourly reminder failed: %v %v", err, parseReminderInterval(updatedCluster))
 	}
-	updatedCluster, err = s.Update(ctx, admin, clusterJob.ID, JobInput{
+	updatedCluster, err = s.Update(ctx, admin, clusterJob.ID, cron.JobInput{
 		Config: json.RawMessage(`{"reminder_interval":"none"}`),
 	})
 	if err != nil || parseReminderInterval(updatedCluster) != 0 {
@@ -517,14 +517,14 @@ func TestJobHealthDeploymentAndTrackerCopy(t *testing.T) {
 			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
 		},
 	}
-	s.Install(p)
-	if err := s.seed(ctx); err != nil {
+	Install(s, p)
+	if err := s.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
 	j := jobByKey(t, s, "job_health_check")
 
 	// Run 1: only dep-fail alerts (dep-stale ignored, dep-rolling suppressed, delta-crash has 1 restart baseline).
-	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+	if _, err := p.jobHealthCheck(s)(ctx, &cron.Run{Job: j}); err != nil {
 		t.Fatal(err)
 	}
 	alerts := s.JobAlerts()
@@ -538,7 +538,7 @@ func TestJobHealthDeploymentAndTrackerCopy(t *testing.T) {
 	fake.allocs[0].TaskStates["app"] = nomadTaskState{State: "running", Restarts: 3}
 	fake.mu.Unlock()
 
-	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+	if _, err := p.jobHealthCheck(s)(ctx, &cron.Run{Job: j}); err != nil {
 		t.Fatal(err)
 	}
 	alerts = s.JobAlerts()
@@ -619,14 +619,14 @@ func TestJobHealthReviewRegressions(t *testing.T) {
 			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
 		},
 	}
-	s.Install(p)
-	if err := s.seed(ctx); err != nil {
+	Install(s, p)
+	if err := s.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
 	j := jobByKey(t, s, "job_health_check")
 
 	// Run 1: healed-dep must NOT alert; 4 failed dispatches roll up into 1 parameterized alert.
-	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+	if _, err := p.jobHealthCheck(s)(ctx, &cron.Run{Job: j}); err != nil {
 		t.Fatal(err)
 	}
 	alerts := s.JobAlerts()
@@ -642,7 +642,7 @@ func TestJobHealthReviewRegressions(t *testing.T) {
 	if err := db.SetClusterMaintenance(ctx, d.Writer, c.ID, true, "planned work", d.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+	if _, err := p.jobHealthCheck(s)(ctx, &cron.Run{Job: j}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.JobAlerts()) != 0 {
@@ -657,14 +657,14 @@ func TestJobHealthReviewRegressions(t *testing.T) {
 	if err := db.SetClusterMaintenance(ctx, d.Writer, c.ID, false, "", d.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+	if _, err := p.jobHealthCheck(s)(ctx, &cron.Run{Job: j}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.JobAlerts()) != 1 {
 		t.Fatalf("expected alert after leaving maintenance, got %+v", s.JobAlerts())
 	}
 	off := false
-	if _, err := s.Update(ctx, admin, j.ID, JobInput{Enabled: &off}); err != nil {
+	if _, err := s.Update(ctx, admin, j.ID, cron.JobInput{Enabled: &off}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.JobAlerts()) != 0 {
@@ -747,12 +747,12 @@ func TestJobHealthStalePendingAllocDetails(t *testing.T) {
 			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
 		},
 	}
-	s.Install(p)
-	if err := s.seed(ctx); err != nil {
+	Install(s, p)
+	if err := s.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
 	j := jobByKey(t, s, "job_health_check")
-	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+	if _, err := p.jobHealthCheck(s)(ctx, &cron.Run{Job: j}); err != nil {
 		t.Fatal(err)
 	}
 	alerts := s.JobAlerts()
@@ -832,12 +832,12 @@ func TestJobHealthDeploymentHealedByJobVersion(t *testing.T) {
 			return &nomad.Client{Addr: srv.URL, HTTP: srv.Client()}, nil
 		},
 	}
-	s.Install(p)
-	if err := s.seed(ctx); err != nil {
+	Install(s, p)
+	if err := s.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
 	j := jobByKey(t, s, "job_health_check")
-	if _, err := p.jobHealthCheck(s)(ctx, &Run{Job: j}); err != nil {
+	if _, err := p.jobHealthCheck(s)(ctx, &cron.Run{Job: j}); err != nil {
 		t.Fatal(err)
 	}
 	alerts := s.JobAlerts()

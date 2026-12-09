@@ -53,7 +53,7 @@ type Scheduler struct {
 	Now func() time.Time
 
 	handlers map[string]Handler // built-in job_key or custom payload type
-	customs  map[string]customType
+	customs  map[string]CustomType
 
 	mu       sync.Mutex
 	running  map[string]bool
@@ -67,7 +67,7 @@ type Scheduler struct {
 
 	jobAlertsMu       sync.RWMutex
 	jobAlerts         []JobAlert
-	onJobHealthToggle func(enabled bool)
+	OnJobHealthToggle func(enabled bool)
 }
 
 type queuedRun struct {
@@ -76,7 +76,7 @@ type queuedRun struct {
 	actor   audit.Actor
 }
 
-func (s *Scheduler) now() time.Time {
+func (s *Scheduler) CurrentTime() time.Time {
 	if s.Now != nil {
 		return s.Now()
 	}
@@ -89,7 +89,7 @@ func (s *Scheduler) init() {
 		s.wake = make(chan struct{}, 1)
 	}
 	if s.handlers == nil {
-		s.handlers, s.customs = map[string]Handler{}, map[string]customType{}
+		s.handlers, s.customs = map[string]Handler{}, map[string]CustomType{}
 	}
 }
 
@@ -110,8 +110,8 @@ func Activated(ctx context.Context, d *db.DB) bool {
 	return v
 }
 
-// location returns the configured scheduling time zone.
-func (s *Scheduler) location(ctx context.Context) *time.Location {
+// Location returns the configured scheduling time zone.
+func (s *Scheduler) Location(ctx context.Context) *time.Location {
 	var tz string
 	_ = db.GetSettingJSON(ctx, s.DB.Reader, "cron.timezone", &tz)
 	if tz == "" {
@@ -145,7 +145,7 @@ func (s *Scheduler) jobLocation(ctx context.Context, j *db.CronJob) *time.Locati
 			return loc
 		}
 	}
-	return s.location(ctx)
+	return s.Location(ctx)
 }
 
 // builtinStaggerOffsets spreads high-frequency built-in jobs across distinct
@@ -184,7 +184,7 @@ func (s *Scheduler) next(ctx context.Context, j *db.CronJob, after time.Time) ti
 
 // Timezone returns the configured scheduling timezone name.
 func (s *Scheduler) Timezone(ctx context.Context) string {
-	return s.location(ctx).String()
+	return s.Location(ctx).String()
 }
 
 // Preview validates expr and returns the next count scheduled timestamps in UTC.
@@ -199,8 +199,8 @@ func (s *Scheduler) Preview(ctx context.Context, expr string, count int) ([]time
 	if count > 20 {
 		count = 20
 	}
-	loc := s.location(ctx)
-	cur := s.now().In(loc)
+	loc := s.Location(ctx)
+	cur := s.CurrentTime().In(loc)
 	out := make([]time.Time, 0, count)
 	for i := 0; i < count; i++ {
 		next := sch.Next(cur)
@@ -224,7 +224,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	s.stopping = false
 	s.mu.Unlock()
-	if err := s.seed(ctx); err != nil {
+	if err := s.Seed(ctx); err != nil {
 		return err
 	}
 	if err := db.FailRunningCronRuns(ctx, s.DB.Writer, s.DB.Now()); err != nil {
@@ -245,7 +245,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	s.started = true
 	s.wg.Add(1)
 	s.mu.Unlock()
-	now := s.now()
+	now := s.CurrentTime()
 	for _, j := range jobs {
 		if !j.Enabled {
 			continue
@@ -278,7 +278,7 @@ func (s *Scheduler) Reschedule(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	now := s.now()
+	now := s.CurrentTime()
 	for _, j := range jobs {
 		next := time.Time{}
 		if j.Enabled {
@@ -323,7 +323,7 @@ func (s *Scheduler) tick(ctx context.Context) time.Duration {
 	if err != nil {
 		return wait
 	}
-	now := s.now()
+	now := s.CurrentTime()
 	for _, j := range jobs {
 		if !j.Enabled {
 			continue
@@ -463,15 +463,15 @@ func (s *Scheduler) execute(parent context.Context, j *db.CronJob, rec *db.CronR
 	}
 	cleanSummary := audit.RedactString(summary)
 	bg := context.Background()
-	if dbErr := db.FinishCronRun(bg, s.DB.Writer, rec.ID, status, cleanSummary, r.detail(), durationMS, now); dbErr != nil {
+	if dbErr := db.FinishCronRun(bg, s.DB.Writer, rec.ID, status, cleanSummary, r.Detail(), durationMS, now); dbErr != nil {
 		s.Log.Error("finish cron run", "job", j.JobKey, "err", dbErr)
 	}
 	_ = db.SetCronLast(bg, s.DB.Writer, j.ID, status, cleanSummary, now)
 	if status == db.RunFailed || status == db.RunTimeout {
 		s.Log.Warn("scheduled job failed", "job", j.JobKey, "status", status, "err", cleanSummary)
 	}
-	s.recordExecutionAudit(bg, j, rec, actor, status, cleanSummary, r.detail())
-	s.notifyRunOutcome(j, rec, status, cleanSummary, r.detail())
+	s.recordExecutionAudit(bg, j, rec, actor, status, cleanSummary, r.Detail())
+	s.notifyRunOutcome(j, rec, status, cleanSummary, r.Detail())
 	s.mu.Lock()
 	delete(s.running, j.ID)
 	q, again := s.queued[j.ID]
@@ -502,7 +502,7 @@ func (s *Scheduler) Trigger(ctx context.Context, actor audit.Actor, jobID string
 	if err != nil {
 		return nil, notFound()
 	}
-	return s.fire(base, j, s.now(), "manual", actor)
+	return s.fire(base, j, s.CurrentTime(), "manual", actor)
 }
 
 // Running reports whether a job currently runs.
@@ -543,7 +543,7 @@ func (s *Scheduler) handlerOf(j *db.CronJob) (Handler, error) {
 	}
 	_ = json.Unmarshal([]byte(j.PayloadJSON), &p)
 	if ct, ok := s.customs[p.Type]; ok {
-		return ct.run, nil
+		return ct.Run, nil
 	}
 	return nil, fmt.Errorf("未知的自定义任务类型 %q", p.Type)
 }
@@ -574,7 +574,7 @@ func (r *Run) Logf(format string, args ...any) {
 	}
 }
 
-func (r *Run) detail() string {
+func (r *Run) Detail() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.buf.String()
@@ -693,9 +693,9 @@ func (s *Scheduler) JobAlerts() []JobAlert {
 	return out
 }
 
-// replaceJobAlerts updates the latest job health snapshot while preserving
+// ReplaceJobAlerts updates the latest job health snapshot while preserving
 // existing alerts for clusters that were temporarily unreachable during this run.
-func (s *Scheduler) replaceJobAlerts(skippedClusterIDs map[string]bool, fresh []JobAlert) {
+func (s *Scheduler) ReplaceJobAlerts(skippedClusterIDs map[string]bool, fresh []JobAlert) {
 	if s == nil {
 		return
 	}

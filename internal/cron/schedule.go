@@ -138,7 +138,7 @@ func (s *Scheduler) PreviewSchedule(ctx context.Context, req SchedulePreviewRequ
 	if count > 20 {
 		count = 20
 	}
-	cur := s.now().In(loc)
+	cur := s.CurrentTime().In(loc)
 	out := make([]time.Time, 0, count)
 	for i := 0; i < count; i++ {
 		next := sch.Next(cur)

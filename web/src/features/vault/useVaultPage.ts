@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { listClusters, getCluster, deleteCluster, planClusterUninstall } from '../../api/clusters.ts';
+import { listClusters, getCluster, deleteCluster, planClusterUninstall, type ClusterMember } from '../../api/clusters.ts';
 import { listNodes } from '../../api/nodes.ts';
 import { getSettings } from '../../api/settings.ts';
 import { getVaultStatus, listVaultSnapshots, listKeyGenerations, generateVaultRootToken, createVaultUILogin, listVaultAuth, listVaultPolicies, getVaultPolicy, listKVMounts } from '../../api/vault.ts';
@@ -69,6 +69,8 @@ export function useVaultPage() {
   }, [selectedId, clusters]);
   const [status, setStatus] = useState<any>(null);
   const [custodyData, setCustodyData] = useState<any>(null);
+  // Members as stored by the control plane; unlike the live status they carry the install state.
+  const [members, setMembers] = useState<ClusterMember[]>([]);
   const [snapshots, setSnapshots] = useState<any[]>([]);
   const [gens, setGens] = useState<any[]>([]);
   const [auths, setAuths] = useState<any[]>([]);
@@ -140,6 +142,7 @@ export function useVaultPage() {
       ]);
       if (selectionRef.current !== selectedId) return;
       setCustodyData(clRes.custody || null);
+      setMembers(clRes.nodes || []);
       setStatus(stRes.status);
       // Keep the summary in sync with live status after initialization and maintenance.
       setClusters((prev) => prev.map((c) => c.id === selectedId ? {
@@ -245,6 +248,7 @@ export function useVaultPage() {
     setPolicies([]);
     setMounts([]);
     setCustodyData(null);
+    setMembers([]);
   }, [selectedId]);
 
   useEffect(() => {
@@ -293,7 +297,7 @@ export function useVaultPage() {
   const handleUninstall = async () => {
     if (!cluster) return;
     const canDeleteUndeployed =
-      cluster.init_state === 'uninitialized' && clusterNodes.every((n: any) => n.install_state === 'pending');
+      cluster.init_state === 'uninitialized' && members.every((m) => m.install_state === 'pending');
     if (canDeleteUndeployed) {
       if (
         !(await askConfirm(tr(`确认删除未部署集群「${cluster.name}」吗？仅清除控制面记录，不会改动主机。`, `Delete undeployed cluster "${cluster.name}"? Only the control-plane record is removed; hosts are untouched.`), {
@@ -339,6 +343,8 @@ export function useVaultPage() {
     setStatus,
     custodyData,
     setCustodyData,
+    members,
+    setMembers,
     snapshots,
     setSnapshots,
     gens,

@@ -395,7 +395,7 @@ export function NomadPage() {
   const handleUninstall = async () => {
     if (!cluster) return;
     const canDeleteUndeployed =
-      cluster.init_state === 'uninitialized' && clusterNodes.every((n: any) => n.install_state === 'pending');
+      cluster.init_state === 'uninitialized' && memberRecords.every((m: any) => m.install_state === 'pending');
     if (canDeleteUndeployed) {
       if (
         !(await askConfirm(tr(`确认删除未部署集群「${cluster.name}」吗？仅清除控制面记录，不会改动主机。`, `Delete undeployed cluster "${cluster.name}"? Only the control-plane record is removed; hosts are untouched.`), {

@@ -16,7 +16,20 @@ import {
   ShieldOff,
   Trash2,
 } from 'lucide-react';
-import { apiGet, apiPost, apiPut, fmtTime } from '../lib/api';
+import {
+  disableFirewall,
+  getFirewall,
+  inspectFirewall,
+  previewFirewall,
+  saveFirewall,
+  syncFirewall,
+  type FirewallChain,
+  type FirewallConfig,
+  type FirewallPreview,
+  type FirewallRule,
+  type FirewallView,
+} from '../api/firewall.ts';
+import { fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useToast } from './Toast';
@@ -32,120 +45,13 @@ import {
   Select,
 } from './UI';
 
-export type FirewallChain = 'input' | 'forward';
-
-export interface FirewallRule {
-  id: string;
-  chain: FirewallChain;
-  src: string;
-  proto?: string;
-  dport?: string;
-  family?: 'both' | 'v4only' | 'v6only';
-  v6_prefix?: number;
-  comment?: string;
-  enabled: boolean;
-}
-
-export interface FirewallConfig {
-  input_enabled: boolean;
-  forward_enabled: boolean;
+/** Edit state of the firewall form: the stored policy with its optional switches resolved. */
+type FirewallDraft = FirewallConfig & {
   forward_allow_container_outbound: boolean;
   forward_allow_same_bridge: boolean;
-  backend: 'auto' | 'nft' | 'iptables';
-  ipv6_mode: 'on' | 'off';
-  icmpv6_accept_ra: boolean;
-  icmpv6_accept_mld: boolean;
-  icmpv6_accept_echo: boolean;
-  icmpv6_accept_redirect: boolean;
-  rules: FirewallRule[];
-}
+};
 
-interface ResolvedDomainEntry {
-  v4?: string[];
-  v6?: string[];
-  updated_at?: string;
-}
-
-interface DomainResolutionInfo {
-  domain: string;
-  v4?: string[];
-  v6?: string[];
-  used_cache?: boolean;
-  error?: string;
-  updated_at?: string;
-}
-
-interface ShadowWarning {
-  chain: string;
-  src: string;
-  message: string;
-}
-
-interface CustomFirewallConflict {
-  kind: string;
-  source: string;
-  summary: string;
-}
-
-interface InspectResult {
-  supported_backends?: string[];
-  recommended_backend?: string;
-  has_nft?: boolean;
-  has_iptables?: boolean;
-  has_ip6tables?: boolean;
-  has_ipset?: boolean;
-  docker_present?: boolean;
-  docker_only?: boolean;
-  custom_detected?: boolean;
-  conflicts?: CustomFirewallConflict[];
-  runtime_backend?: string;
-  runtime_input?: boolean;
-  runtime_forward?: boolean;
-  runtime_fingerprint?: string;
-  ssh_client_ip?: string;
-  ssh_server_port?: number;
-  container_bridges?: Array<{ interface: string; subnets_v4?: string[]; subnets_v6?: string[] }>;
-  egress_ifaces?: string[];
-  inspected_at?: string;
-}
-
-interface AppliedSnapshot {
-  backend: string;
-  fingerprint: string;
-  domains?: Record<string, DomainResolutionInfo>;
-}
-
-interface FirewallView {
-  node_id: string;
-  is_control_plane_host?: boolean;
-  ssh_port?: number;
-  control_plane_port?: number;
-  client_ip?: string;
-  config: FirewallConfig;
-  active_backend: string;
-  status: string;
-  last_error: string;
-  conflicts: CustomFirewallConflict[];
-  resolve_cache: Record<string, ResolvedDomainEntry>;
-  applied_snapshot?: AppliedSnapshot;
-  warnings: ShadowWarning[];
-  last_sync_at?: string;
-  last_applied_at?: string;
-  updated_at?: string;
-  inspect?: InspectResult;
-}
-
-interface PreviewResult {
-  backend: string;
-  fingerprint: string;
-  ruleset: string;
-  domains: Record<string, DomainResolutionInfo>;
-  degraded: boolean;
-  warnings: ShadowWarning[];
-  lockout_risk?: string;
-}
-
-const DEFAULT_CONFIG: FirewallConfig = {
+const DEFAULT_CONFIG: FirewallDraft = {
   input_enabled: false,
   forward_enabled: false,
   forward_allow_container_outbound: true,
@@ -194,7 +100,7 @@ function makeClientRuleId(): string {
   return `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function cloneConfig(cfg?: FirewallConfig | null): FirewallConfig {
+function cloneConfig(cfg?: FirewallConfig | null): FirewallDraft {
   const src = cfg || DEFAULT_CONFIG;
   return {
     input_enabled: Boolean(src.input_enabled),
@@ -255,7 +161,7 @@ export function HostFirewallTab({
   const askConfirm = useConfirm();
 
   const [view, setView] = useState<FirewallView | null>(null);
-  const [draft, setDraft] = useState<FirewallConfig>(DEFAULT_CONFIG);
+  const [draft, setDraft] = useState<FirewallDraft>(DEFAULT_CONFIG);
   const [loading, setLoading] = useState(true);
   const [inspecting, setInspecting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -267,7 +173,7 @@ export function HostFirewallTab({
 
   const [activeChainTab, setActiveChainTab] = useState<FirewallChain>('input');
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [previewResult, setPreviewResult] = useState<PreviewResult | null>(null);
+  const [previewResult, setPreviewResult] = useState<FirewallPreview | null>(null);
 
   // Rule add/edit modal state
   const [ruleModalOpen, setRuleModalOpen] = useState(false);
@@ -318,7 +224,7 @@ export function HostFirewallTab({
       setInspecting(true);
       setInspectErr('');
       try {
-        const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/inspect`, {});
+        const res = await inspectFirewall(node.id);
         if (res.firewall) {
           applyView(res.firewall, Boolean(opts?.resetDraft));
         }
@@ -350,7 +256,7 @@ export function HostFirewallTab({
     setErr('');
     setInspectErr('');
     try {
-      const res = await apiGet(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall`);
+      const res = await getFirewall(node.id);
       if (res.firewall) {
         applyView(res.firewall, true);
       }
@@ -573,7 +479,7 @@ export function HostFirewallTab({
     setSaving(true);
     setErr('');
     try {
-      const res = await apiPut(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall`, {
+      const res = await saveFirewall(node.id, {
         config: draft,
         confirm_empty: confirmEmpty,
       });
@@ -618,7 +524,7 @@ export function HostFirewallTab({
     setPreviewing(true);
     setErr('');
     try {
-      const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/preview`, {
+      const res = await previewFirewall(node.id, {
         config: draft,
         ssh_client_ip: sshClientIP,
         ssh_server_port: sshServerPort,
@@ -638,7 +544,7 @@ export function HostFirewallTab({
     setSyncing(true);
     setErr('');
     try {
-      const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/sync`, { force: false });
+      const res = await syncFirewall(node.id, false);
       if (res.firewall) {
         applyView(res.firewall, false);
       }
@@ -669,7 +575,7 @@ export function HostFirewallTab({
     setDisabling(true);
     setErr('');
     try {
-      const res = await apiPost(`/api/v1/nodes/${encodeURIComponent(node.id)}/firewall/disable`, {});
+      const res = await disableFirewall(node.id);
       if (res.firewall) {
         applyView(res.firewall, true);
       }

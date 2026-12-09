@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Server as ServerIcon, Terminal, Trash2 } from 'lucide-react';
-import { apiDelete, apiGet, apiPost, apiPut, fmtBytes, fmtTime } from '../lib/api';
+import * as nodesApi from '../api/nodes.ts';
+import { deleteSSHKey, generateSSHKey, importSSHKey, listSSHKeys, setDefaultSSHKey } from '../api/sshKeys.ts';
+import { fmtBytes, fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { copyText as copyToClipboard } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
@@ -169,7 +171,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setDetailErr('');
     setDetailNotFound(false);
     try {
-      const res = await apiGet(`/api/v1/nodes/${encodeURIComponent(targetId)}`);
+      const res = await nodesApi.getNode(targetId);
       if (activeNodeRef.current !== targetId) return;
       if (res.node) setDetailNode(res.node);
       setDetailProbe(res.probe || null);
@@ -191,8 +193,8 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setErr('');
     try {
       const [kRes, nRes] = await Promise.all([
-        apiGet('/api/v1/ssh-keys'),
-        apiGet('/api/v1/nodes'),
+        listSSHKeys(),
+        nodesApi.listNodes(),
         nodeId ? loadNodeDetail(nodeId) : Promise.resolve(),
       ]);
       setKeys(kRes.ssh_keys || []);
@@ -229,7 +231,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setFormBusy(true);
     setErr('');
     try {
-      await apiPost('/api/v1/ssh-keys/generate', { name: keyName.trim() });
+      await generateSSHKey(keyName.trim());
       setKeyName('');
       setShowGenKey(false);
       await load();
@@ -249,7 +251,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setFormBusy(true);
     setErr('');
     try {
-      await apiPost('/api/v1/ssh-keys', { name: keyName.trim(), private_key: privPEM });
+      await importSSHKey({ name: keyName.trim(), private_key: privPEM });
       setKeyName('');
       setPrivPEM('');
       setShowImportKey(false);
@@ -388,7 +390,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setResettingMidId(node.id);
     if (nodeId === node.id) setDetailTesting(true);
     try {
-      const res = await apiPost(`/api/v1/nodes/${node.id}/reset-machine-id`, {});
+      const res = await nodesApi.resetNodeMachineID(node.id);
       const updated = res.node || node;
       const warnings = Array.isArray(res.warnings) ? res.warnings : [];
       const nextPeers = Array.isArray(res.clone_peers) ? res.clone_peers : [];
@@ -419,7 +421,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setFormBusy(true);
     setNodeModalErr('');
     try {
-      const nodePayload: Record<string, any> = {
+      const nodePayload: nodesApi.NodeInput = {
         name: nodeForm.name,
         host: nodeForm.host,
         ssh_port: nodeForm.ssh_port,
@@ -430,10 +432,10 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       };
       let savedNode: any = editingNode;
       if (editingNode) {
-        const res = await apiPut(`/api/v1/nodes/${editingNode.id}`, nodePayload);
+        const res = await nodesApi.updateNode(editingNode.id, nodePayload);
         savedNode = res.node || editingNode;
       } else {
-        const res = await apiPost('/api/v1/nodes', nodePayload);
+        const res = await nodesApi.createNode(nodePayload);
         savedNode = res.node;
         if (savedNode) {
           setEditingNode(savedNode);
@@ -443,7 +445,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       let pushed = false;
       if (oneTimePassword !== '' && savedNode?.id) {
         try {
-          await apiPost(`/api/v1/nodes/${savedNode.id}/push-key`, { password: oneTimePassword });
+          await nodesApi.pushNodeKey(savedNode.id, oneTimePassword);
           setOneTimePassword('');
           pushed = true;
         } catch (pushEx: any) {
@@ -464,7 +466,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       let detectedCloneNode: any = null;
       if (saveAndTest && savedNode?.id) {
         try {
-          const testRes = await apiPost(`/api/v1/nodes/${savedNode.id}/test`);
+          const testRes = await nodesApi.testNode(savedNode.id);
           const testedNode = testRes.node || savedNode;
           const warnings = testRes.warnings || [];
           const clonePeers: string[] = Array.isArray(testRes.clone_peers) ? testRes.clone_peers : [];
@@ -508,7 +510,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setErr('');
     if (nodeId === n.id) setDetailTesting(true);
     try {
-      const res = await apiPost(`/api/v1/nodes/${n.id}/test`);
+      const res = await nodesApi.testNode(n.id);
       const testedNode = res.node || n;
       const warnings = res.warnings || [];
       const clonePeers: string[] = Array.isArray(res.clone_peers) ? res.clone_peers : [];
@@ -541,13 +543,13 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setFormBusy(true);
     setPushModalErr('');
     try {
-      await apiPost(`/api/v1/nodes/${targetNode.id}/push-key`, { password: pushPassword });
+      await nodesApi.pushNodeKey(targetNode.id, pushPassword);
       closePushModal();
       let detectedClonePeers: string[] = [];
       let detectedCloneNode: any = null;
       if (pushAndTest) {
         try {
-          const testRes = await apiPost(`/api/v1/nodes/${targetNode.id}/test`);
+          const testRes = await nodesApi.testNode(targetNode.id);
           const testedNode = testRes.node || targetNode;
           const warnings = testRes.warnings || [];
           const clonePeers: string[] = Array.isArray(testRes.clone_peers) ? testRes.clone_peers : [];
@@ -597,7 +599,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
       return;
     }
     try {
-      await apiDelete(`/api/v1/nodes/${n.id}`);
+      await nodesApi.deleteNode(n.id);
       toast.success(tr(`已删除主机 ${n.name}`, `Deleted host ${n.name}`));
       if (options?.redirectToList || nodeId === n.id) {
         navigate(infraListPath('nodes'), { replace: true });
@@ -619,7 +621,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
     setMetricsBusy(true);
     setErr('');
     try {
-      const res = await apiPost('/api/v1/nodes/metrics/refresh', {});
+      const res = await nodesApi.refreshAllNodeMetrics();
       if (Array.isArray(res.nodes)) setNodes(res.nodes);
       toast.success(tr(`主机实时负载采集完成：成功 ${res.ok ?? 0}，失败 ${res.failed ?? 0}`, `Host metrics refreshed: ${res.ok ?? 0} ok, ${res.failed ?? 0} failed`));
     } catch (ex: any) {
@@ -632,7 +634,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   const refreshNodeMetrics = async (node: any) => {
     setErr('');
     try {
-      const res = await apiPost(`/api/v1/nodes/${node.id}/metrics`, {});
+      const res = await nodesApi.refreshNodeMetrics(node.id);
       if (res.node) {
         setNodes((prev) => prev.map((x) => (x.id === node.id ? res.node : x)));
         if (activeNodeRef.current === node.id) {
@@ -1638,7 +1640,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                       <Button
                         size="sm"
                         onClick={() =>
-                          void apiPut(`/api/v1/ssh-keys/${k.id}/default`)
+                          void setDefaultSSHKey(k.id)
                             .then(() => load())
                             .catch((ex) => setErr(ex.message))
                         }
@@ -1660,7 +1662,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                           ) {
                             return;
                           }
-                          void apiDelete(`/api/v1/ssh-keys/${k.id}`)
+                          void deleteSSHKey(k.id)
                             .then(() => {
                               toast.success(tr(`已删除 SSH 密钥 ${k.name}`, `Deleted SSH key ${k.name}`));
                               return load();
@@ -1928,7 +1930,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
         onConfirm={async (pw) => {
           if (!pwResetNode) return;
           const target = pwResetNode;
-          await apiPost(`/api/v1/nodes/${target.id}/reset-fingerprint`, { current_password: pw });
+          await nodesApi.resetNodeFingerprint(target.id, pw);
           toast.success(tr(`已重置 ${target.name} 主机指纹`, `Reset host fingerprint for ${target.name}`), { position: 'top-right' });
           await load();
         }}

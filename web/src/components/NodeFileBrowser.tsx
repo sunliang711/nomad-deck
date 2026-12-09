@@ -1,29 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUp, Check, FileArchive, Folder, Loader2, Lock, RefreshCw } from 'lucide-react';
-import { apiGet, fmtBytes, fmtTime } from '../lib/api';
+import { browseNodeFS, type NodeFSBrowseResult } from '../api/nodes.ts';
+import { fmtBytes, fmtTime } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { isEncryptedVolumeArchiveName } from '../lib/volumeTransfer';
 import { Badge, Button, ErrorAlert } from './UI';
-
-export interface NodeFSEntry {
-  name: string;
-  path: string;
-  is_dir: boolean;
-  is_symlink: boolean;
-  size: number;
-  mod_time?: string;
-  is_archive: boolean;
-}
-
-interface NodeFSBrowseResult {
-  node_id: string;
-  node_name: string;
-  path: string;
-  parent: string;
-  shortcuts: string[];
-  truncated: boolean;
-  entries: NodeFSEntry[];
-}
 
 export function NodeFileBrowser({
   nodeId,
@@ -48,8 +29,7 @@ export function NodeFileBrowser({
     setLoading(true);
     setErr('');
     try {
-      const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : '';
-      const res = await apiGet<NodeFSBrowseResult>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/fs/browse${q}`);
+      const res = await browseNodeFS(nodeId, targetPath);
       setData(res);
       setCurrentPath(res.path);
       setPathInput(res.path);

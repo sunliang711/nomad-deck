@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { apiPost } from '../lib/api';
+import { createNode, testNode } from '../api/nodes.ts';
 import { useI18n } from '../lib/i18n';
 import { hostBatchErrorText, parseHostBatch } from '../lib/hostBatch';
 import { Badge, Button, ErrorAlert, Modal, Select } from './UI';
@@ -39,7 +39,7 @@ export function HostBatchAddModal({
       rows[idx] = { ...rows[idx], status: 'saving' };
       setResults([...rows]);
       try {
-        const res = await apiPost('/api/v1/nodes', {
+        const res = await createNode({
           name: it.name,
           host: it.host,
           ssh_port: it.ssh_port,
@@ -50,7 +50,7 @@ export function HostBatchAddModal({
         });
         if (test && res?.node?.id) {
           try {
-            await apiPost(`/api/v1/nodes/${res.node.id}/test`);
+            await testNode(res.node.id);
             rows[idx] = { ...rows[idx], status: 'online' };
           } catch (ex: any) {
             rows[idx] = { ...rows[idx], status: 'saved', message: ex?.message || tr('连接测试未通过', 'Connection test failed') };

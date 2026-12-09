@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Globe } from 'lucide-react';
-import { apiGet, apiPost, apiPut } from '../lib/api';
+import {
+  getHostProxy,
+  previewHostProxySync,
+  putHostProxy,
+  revealHostProxyPassword,
+  syncHostProxy,
+  testHostProxy,
+  type HostProxyInput,
+  type HostProxyScope,
+  type HostProxyTestInput,
+  type HostProxyView,
+} from '../api/nodes.ts';
 import { useAuth } from '../lib/auth';
 import { dockerHostPath } from '../lib/dockerNavigation';
 import { useI18n } from '../lib/i18n';
@@ -31,7 +42,7 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
   const toast = useToast();
   const askConfirm = useConfirm();
   const { openTask, openTaskList } = useOpsDrawer();
-  const [view, setView] = useState<any>(null);
+  const [view, setView] = useState<HostProxyView | null>(null);
   const [loadErr, setLoadErr] = useState('');
   const [outDraft, setOutDraft] = useState<ProxyDraft>(proxyDraftFrom(null, 'host'));
   const [pkgDraft, setPkgDraft] = useState<ProxyDraft>(proxyDraftFrom(null));
@@ -43,7 +54,7 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
   const [outTarget, setOutTarget] = useState('');
   const [pkgTarget, setPkgTarget] = useState('');
 
-  const applyView = useCallback((v: any) => {
+  const applyView = useCallback((v: HostProxyView | null) => {
     setView(v);
     setOutDraft(proxyDraftFrom(v?.outbound_proxy, 'host'));
     setPkgDraft(proxyDraftFrom(v?.pkg_proxy));
@@ -52,7 +63,7 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
 
   const load = useCallback(async () => {
     try {
-      const r = await apiGet(`/api/v1/nodes/${nodeId}/proxy`);
+      const r = await getHostProxy(nodeId);
       applyView(r.proxy || null);
       setLoadErr('');
     } catch (ex: any) {
@@ -72,8 +83,8 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
 
   const patchValue = (d: ProxyDraft) => (d.mode ? proxyPayloadValue(d) : null);
 
-  const revealPassword = (scope: 'outbound' | 'pkg_manager') => async () => {
-    const r = await apiPost(`/api/v1/nodes/${nodeId}/proxy/reveal`, { scope });
+  const revealPassword = (scope: HostProxyScope) => async () => {
+    const r = await revealHostProxyPassword(nodeId, scope);
     return r.password || '';
   };
 
@@ -81,7 +92,7 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
   // re-apply, which restarts their service.
   const offerSync = async () => {
     try {
-      const pv = await apiGet(`/api/v1/nodes/${nodeId}/outbound-proxy/sync/preview`);
+      const pv = await previewHostProxySync(nodeId);
       const parts: string[] = [];
       if (pv?.docker) parts.push(tr('Docker 守护进程（将重启 Docker）', 'Docker daemon (restarts Docker)'));
       if (pv?.nomad_cluster) {
@@ -105,7 +116,7 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
         );
         return;
       }
-      const res = await apiPost(`/api/v1/nodes/${nodeId}/outbound-proxy/sync`, { confirm_single_node: Boolean(pv?.requires_single_confirm) });
+      const res = await syncHostProxy(nodeId, Boolean(pv?.requires_single_confirm));
       const tasks: string[] = Array.isArray(res?.task_ids) ? res.task_ids : [];
       if (tasks.length === 1) openTask(tasks[0], tr('同步主机出站代理', 'Apply Host Outbound Proxy'));
       else if (tasks.length > 1) openTaskList();
@@ -117,7 +128,7 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
   const save = async () => {
     setSaving(true);
     try {
-      const payload: Record<string, any> = {};
+      const payload: HostProxyInput = {};
       if (outDirty) {
         payload.outbound_proxy = patchValue(outDraft);
         const pw = proxyPayloadPassword(outDraft);
@@ -128,7 +139,7 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
         const pw = proxyPayloadPassword(pkgDraft);
         if (pw !== undefined) payload.pkg_proxy_password = pw;
       }
-      const res = await apiPut(`/api/v1/nodes/${nodeId}/proxy`, payload);
+      const res = await putHostProxy(nodeId, payload);
       applyView(res.proxy || null);
       setOutTest(null);
       setPkgTest(null);
@@ -145,14 +156,14 @@ export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId
     const draft = scope === 'outbound' ? outDraft : pkgDraft;
     setTesting(scope);
     try {
-      const body: Record<string, any> = {
+      const body: HostProxyTestInput = {
         scope,
         proxy: draft.mode ? proxyPayloadValue(draft) : null,
         target_url: (scope === 'outbound' ? outTarget : pkgTarget).trim(),
       };
       const pw = proxyPayloadPassword(draft);
       if (pw !== undefined) body.password = pw;
-      const res = await apiPost(`/api/v1/nodes/${nodeId}/proxy/test`, body);
+      const res = await testHostProxy(nodeId, body);
       if (scope === 'outbound') setOutTest(res.result || null);
       else setPkgTest(res.result || null);
     } catch (ex: any) {

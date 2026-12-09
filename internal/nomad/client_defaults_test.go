@@ -21,8 +21,8 @@ func TestEffectiveClientInheritance(t *testing.T) {
 	// Overrides apply per group; lists and meta merge with the member winning.
 	mc := MemberConfig{Overrides: []string{OverrideRawExec, OverrideNodePool}, ClientSettings: ClientSettings{
 		RawExec: false, NodePool: "edge", CNI: false, // CNI is not overridden: ignored
-		Meta:        map[string]string{"env": "staging", "zone": "z1"},
-		HostVolumes: []HostVolume{{Name: "data", Path: "/opt/nomad-deck/volumes/other"}, {Name: "logs", Path: "/srv/logs"}},
+		Meta:             map[string]string{"env": "staging", "zone": "z1"},
+		HostVolumes:      []HostVolume{{Name: "data", Path: "/opt/nomad-deck/volumes/other"}, {Name: "logs", Path: "/srv/logs"}},
 		NetworkInterface: "eth1",
 	}}
 	eff = EffectiveClient(st, mc)

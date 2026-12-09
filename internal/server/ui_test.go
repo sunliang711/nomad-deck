@@ -123,11 +123,11 @@ func TestUIServingAndSPAFallback(t *testing.T) {
 		t.Fatalf("reveal target_secret = %d %+v", code, body)
 	}
 	if code, body := adm.do("POST", "/api/v1/cron-jobs", map[string]any{
-		"name":            "SafeKeep Offsite DR",
-		"cron_expr":       "0 2 * * *",
-		"overlap_policy":  "skip_if_running",
-		"misfire_policy":  "skip",
-		"enabled":         true,
+		"name":           "SafeKeep Offsite DR",
+		"cron_expr":      "0 2 * * *",
+		"overlap_policy": "skip_if_running",
+		"misfire_policy": "skip",
+		"enabled":        true,
 		"payload": map[string]any{
 			"type":      "safekeep_backup",
 			"target_id": "tgt_sk",

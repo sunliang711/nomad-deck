@@ -200,9 +200,9 @@ type nomadDeploymentItem struct {
 	JobID             string  `json:"JobID"`
 	JobVersion        *uint64 `json:"JobVersion"`
 	Status            string  `json:"Status"`
-	StatusDescription string `json:"StatusDescription"`
-	CreateIndex       uint64 `json:"CreateIndex"`
-	ModifyIndex       uint64 `json:"ModifyIndex"`
+	StatusDescription string  `json:"StatusDescription"`
+	CreateIndex       uint64  `json:"CreateIndex"`
+	ModifyIndex       uint64  `json:"ModifyIndex"`
 	TaskGroups        map[string]struct {
 		DesiredTotal    int  `json:"DesiredTotal"`
 		HealthyAllocs   int  `json:"HealthyAllocs"`

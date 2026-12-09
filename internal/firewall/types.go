@@ -301,16 +301,16 @@ type FirewallView struct {
 
 // SyncResult describes the outcome of syncing one host's firewall.
 type SyncResult struct {
-	NodeID       string
-	NodeName     string
-	Changed      bool
-	Recovered    bool
-	Degraded     bool
-	Blocked      bool
-	Summary      string
-	AddedV4      []string
-	RemovedV4    []string
-	AddedV6      []string
-	RemovedV6    []string
-	View         *FirewallView
+	NodeID    string
+	NodeName  string
+	Changed   bool
+	Recovered bool
+	Degraded  bool
+	Blocked   bool
+	Summary   string
+	AddedV4   []string
+	RemovedV4 []string
+	AddedV6   []string
+	RemovedV6 []string
+	View      *FirewallView
 }

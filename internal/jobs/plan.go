@@ -114,23 +114,23 @@ type PlanInput struct {
 
 // PlanResult is what the reviewer sees.
 type PlanResult struct {
-	PlanID           string         `json:"plan_id"`
-	PlanHash         string         `json:"plan_hash"`
-	ExpiresAt        time.Time      `json:"expires_at"`
-	JobID            string         `json:"job_id"`
-	Namespace        string         `json:"namespace"`
-	JobModifyIndex   uint64         `json:"job_modify_index"`
-	Diff             any            `json:"diff"`
-	Annotations      any            `json:"annotations"`
+	PlanID           string           `json:"plan_id"`
+	PlanHash         string           `json:"plan_hash"`
+	ExpiresAt        time.Time        `json:"expires_at"`
+	JobID            string           `json:"job_id"`
+	Namespace        string           `json:"namespace"`
+	JobModifyIndex   uint64           `json:"job_modify_index"`
+	Diff             any              `json:"diff"`
+	Annotations      any              `json:"annotations"`
 	FailedTGAllocs   any              `json:"failed_tg_allocs"`
 	PreflightErrors  []string         `json:"preflight_errors,omitempty"`
 	PreflightChecks  []PreflightCheck `json:"preflight_checks,omitempty"`
 	SchedulingErrors []string         `json:"scheduling_errors,omitempty"`
-	CanApply         bool           `json:"can_apply"`
-	Warnings         string         `json:"warnings"`
-	ValidationWarns  string         `json:"validation_warnings,omitempty"`
-	Job              Job            `json:"job"`
-	CountOverridden  map[string]int `json:"count_overridden,omitempty"`
+	CanApply         bool             `json:"can_apply"`
+	Warnings         string           `json:"warnings"`
+	ValidationWarns  string           `json:"validation_warnings,omitempty"`
+	Job              Job              `json:"job"`
+	CountOverridden  map[string]int   `json:"count_overridden,omitempty"`
 }
 
 var reVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,127}$`)

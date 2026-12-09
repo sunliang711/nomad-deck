@@ -15,22 +15,22 @@ type NodeFirewall struct {
 	ForwardAllowContainerOutbound bool
 	ForwardAllowSameBridge        bool
 	Backend                       string
-	ActiveBackend       string
-	IPv6Mode            string
-	ICMPv6AcceptRA      bool
-	ICMPv6AcceptMLD     bool
-	ICMPv6AcceptEcho    bool
-	ICMPv6AcceptRedir   bool
-	RulesJSON           string
-	ResolveCacheJSON    string
-	AppliedSnapshotJSON string
-	AppliedFingerprint  string
-	LastStatus          string
-	LastError           string
-	ConflictDetailsJSON string
-	LastSyncAt          time.Time
-	LastAppliedAt       time.Time
-	UpdatedAt           time.Time
+	ActiveBackend                 string
+	IPv6Mode                      string
+	ICMPv6AcceptRA                bool
+	ICMPv6AcceptMLD               bool
+	ICMPv6AcceptEcho              bool
+	ICMPv6AcceptRedir             bool
+	RulesJSON                     string
+	ResolveCacheJSON              string
+	AppliedSnapshotJSON           string
+	AppliedFingerprint            string
+	LastStatus                    string
+	LastError                     string
+	ConflictDetailsJSON           string
+	LastSyncAt                    time.Time
+	LastAppliedAt                 time.Time
+	UpdatedAt                     time.Time
 }
 
 // Enabled reports whether either INPUT or FORWARD firewall chain is enabled.

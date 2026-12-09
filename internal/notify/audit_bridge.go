@@ -30,21 +30,21 @@ var auditEventMap = map[string]auditMapping{
 	"cluster.snapshot_delete": {EventDestructiveAction, "删除 Raft 快照"},
 
 	// Secret access
-	"nomad.management_token_reveal": {EventSecretAccess, "查看 Nomad 管理密钥"},
-	"nomad.acl_token_reveal":        {EventSecretAccess, "查看 Nomad ACL Token"},
-	"vault.root_token":              {EventSecretAccess, "查看或操作 Vault 根密钥"},
-	"backup.secret_reveal":          {EventSecretAccess, "查看 SafeKeep 备份凭据"},
+	"nomad.management_token_reveal":  {EventSecretAccess, "查看 Nomad 管理密钥"},
+	"nomad.acl_token_reveal":         {EventSecretAccess, "查看 Nomad ACL Token"},
+	"vault.root_token":               {EventSecretAccess, "查看或操作 Vault 根密钥"},
+	"backup.secret_reveal":           {EventSecretAccess, "查看 SafeKeep 备份凭据"},
 	"settings.proxy_password_reveal": {EventSecretAccess, "查看系统代理密码"},
 	"settings.smtp_password_reveal":  {EventSecretAccess, "查看 SMTP 邮件密码"},
 
 	// Admin & core security
-	"auth.password_change":      {EventAdminSecurity, "修改管理员登录密码"},
-	"admin.create":              {EventAdminSecurity, "新增控制台账号"},
-	"admin.role_change":         {EventAdminSecurity, "变更账号角色"},
-	"admin.reset_password":      {EventAdminSecurity, "重置账号密码"},
+	"auth.password_change":       {EventAdminSecurity, "修改管理员登录密码"},
+	"admin.create":               {EventAdminSecurity, "新增控制台账号"},
+	"admin.role_change":          {EventAdminSecurity, "变更账号角色"},
+	"admin.reset_password":       {EventAdminSecurity, "重置账号密码"},
 	"admin.reset_password_local": {EventAdminSecurity, "本地 CLI 重置密码"},
-	"admin.disable":             {EventAdminSecurity, "停用控制台账号"},
-	"system.master_key_rotate":  {EventAdminSecurity, "轮换控制面主密钥"},
+	"admin.disable":              {EventAdminSecurity, "停用控制台账号"},
+	"system.master_key_rotate":   {EventAdminSecurity, "轮换控制面主密钥"},
 	"settings.master_key_rotate": {EventAdminSecurity, "轮换控制面主密钥"},
 
 	// Self-update

@@ -71,21 +71,21 @@ func (e *VolumeInUseError) Error() string { return e.Message }
 
 // VolumeExportTicket describes a prepared one-time download.
 type VolumeExportTicket struct {
-	ID         string    `json:"ticket"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Filename   string    `json:"filename"`
-	Encrypted  bool      `json:"encrypted"`
-	SizeBytes  int64     `json:"size_bytes,omitempty"`
-	InUse      []string  `json:"in_use,omitempty"`
-	SessionID  string    `json:"-"`
-	AdminID    string    `json:"-"`
-	Kind       string    `json:"-"` // docker_local | nomad_host
-	ClusterID  string    `json:"-"`
-	NodeID     string    `json:"-"`
-	VolumeName string    `json:"-"`
-	TargetDir  string    `json:"-"`
-	NodeName   string    `json:"-"`
-	Cluster    string    `json:"-"`
+	ID         string      `json:"ticket"`
+	ExpiresAt  time.Time   `json:"expires_at"`
+	Filename   string      `json:"filename"`
+	Encrypted  bool        `json:"encrypted"`
+	SizeBytes  int64       `json:"size_bytes,omitempty"`
+	InUse      []string    `json:"in_use,omitempty"`
+	SessionID  string      `json:"-"`
+	AdminID    string      `json:"-"`
+	Kind       string      `json:"-"` // docker_local | nomad_host
+	ClusterID  string      `json:"-"`
+	NodeID     string      `json:"-"`
+	VolumeName string      `json:"-"`
+	TargetDir  string      `json:"-"`
+	NodeName   string      `json:"-"`
+	Cluster    string      `json:"-"`
 	Passphrase string      `json:"-"`
 	AllowInUse bool        `json:"-"`
 	timer      *time.Timer `json:"-"`

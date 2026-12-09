@@ -21,8 +21,8 @@ func sampleConfig(role string) NodeConfig {
 			PublishAllocationMetrics: boolPtr(true),
 			PublishNodeMetrics:       boolPtr(true),
 		},
-		JobGC:    "4h",
-		UI:       UISettings{Label: "prod", LabelBG: "red"}, NodePool: "default", Meta: map[string]string{"rack": "r1"},
+		JobGC: "4h",
+		UI:    UISettings{Label: "prod", LabelBG: "red"}, NodePool: "default", Meta: map[string]string{"rack": "r1"},
 		HostVolumes: []HostVolume{{Name: "data", Path: "/srv/data"}},
 		HostNetworks: []HostNetwork{
 			{Name: "loopback", CIDR: "127.0.0.1/32"},

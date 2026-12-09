@@ -516,4 +516,3 @@ func TestPreflightStaticHostVolumeMissingDirectoryBlocks(t *testing.T) {
 		t.Fatalf("expected no blocking issues once dir exists, got %v (%+v)", err, issues)
 	}
 }
-

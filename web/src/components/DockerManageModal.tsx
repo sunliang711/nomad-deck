@@ -161,7 +161,7 @@ export function DockerPullProxyFields({
           placeholder={
             value.pull_proxy_mode === 'system' && controlPlane?.no_proxy && controlPlane.no_proxy.length > 0
               ? tr(`继承：${controlPlane.no_proxy.join(', ')}`, `Inherited: ${controlPlane.no_proxy.join(', ')}`)
-              : tr('例：registry.internal, 10.0.0.0/8', 'e.g. registry.internal, 10.0.0.0/8')
+              : tr('例：10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, registry.internal', 'e.g. 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, registry.internal')
           }
           disabled={disabled}
           value={value.pull_proxy_no_proxy}

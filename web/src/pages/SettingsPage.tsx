@@ -1070,7 +1070,7 @@ export function SettingsPage() {
                         <Input
                           label={<TermLabel term={tr('直连例外（no_proxy）', 'Bypass List (no_proxy)')} tip={tr('不经过代理直连的主机名、IP 或 CIDR，多个值用英文逗号分隔。', 'Comma-separated hostnames, IPs, or CIDRs to bypass the proxy.')} />}
                           disabled={!isAdmin}
-                          placeholder={tr('例：localhost,127.0.0.1,10.0.0.0/8,.corp.local', 'e.g. localhost,127.0.0.1,10.0.0.0/8,.corp.local')}
+                          placeholder={tr('例：localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.corp.local', 'e.g. localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.corp.local')}
                           value={proxy.no_proxy}
                           onChange={(e) => setProxy({ ...proxy, no_proxy: e.target.value })}
                         />

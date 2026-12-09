@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Boxes, CornerDownLeft, FileText, Search, Server, Settings } from 'lucide-react';
+import { Boxes, CornerDownLeft, FileText, Layers, Search, Server, Settings } from 'lucide-react';
 import { apiGet } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import {
   buildEntitySearchEntries,
+  buildEntitySubPageEntries,
   buildPageSearchEntries,
   buildSettingSearchEntries,
   buildSettingsTabQuickEntries,
@@ -17,6 +18,7 @@ import {
   type SearchEntry,
   type SearchKind,
   type SearchableCluster,
+  type SearchableClusterMember,
   type SearchableNode,
 } from '../lib/commandSearch';
 import { allowNavigation } from './ConfirmDialog';
@@ -53,6 +55,8 @@ function KindIcon({ kind, className }: { kind: SearchKind; className?: string })
       return <Boxes className={className} />;
     case 'host':
       return <Server className={className} />;
+    case 'subpage':
+      return <Layers className={className} />;
   }
 }
 
@@ -73,6 +77,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const [recentIds, setRecentIds] = useState<string[]>(loadRecent);
   const [nodes, setNodes] = useState<SearchableNode[]>([]);
   const [clusters, setClusters] = useState<SearchableCluster[]>([]);
+  const [clusterMembers, setClusterMembers] = useState<SearchableClusterMember[]>([]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -94,7 +99,41 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         setNodes(nRes.value.nodes);
       }
       if (cRes.status === 'fulfilled' && Array.isArray(cRes.value?.clusters)) {
-        setClusters(cRes.value.clusters);
+        const list = cRes.value.clusters as SearchableCluster[];
+        setClusters(list);
+        if (isAdmin) {
+          const nomadClusters = list.filter((c) => c?.id && c.type === 'nomad');
+          if (nomadClusters.length === 0) {
+            setClusterMembers([]);
+          } else {
+            void Promise.allSettled(
+              nomadClusters.map((c) => apiGet(`/api/v1/clusters/${encodeURIComponent(c.id)}`)),
+            ).then((details) => {
+              if (cancelled) return;
+              const nextMembers: SearchableClusterMember[] = [];
+              details.forEach((item, idx) => {
+                if (item.status !== 'fulfilled' || !Array.isArray(item.value?.nodes)) return;
+                const cluster = nomadClusters[idx];
+                const tlsEnabled = Boolean(item.value?.cluster?.tls_enabled ?? cluster.tls_enabled);
+                for (const m of item.value.nodes) {
+                  if (!m?.node_id || !m?.name) continue;
+                  nextMembers.push({
+                    cluster_id: cluster.id,
+                    cluster_name: cluster.name,
+                    cluster_tls_enabled: tlsEnabled,
+                    node_id: m.node_id,
+                    name: m.name,
+                    host: m.host,
+                    role: m.role,
+                  });
+                }
+              });
+              setClusterMembers(nextMembers);
+            });
+          }
+        } else {
+          setClusterMembers([]);
+        }
       }
     });
 
@@ -106,7 +145,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       cancelled = true;
       window.cancelAnimationFrame(raf);
     };
-  }, [open]);
+  }, [open, isAdmin]);
 
   // 接入全局弹窗层级栈，统一处理背景滚动锁定、焦点恢复与 Esc 关闭。
   // 只随 open 登记一次：重新登记会先注销，注销时焦点会被还给打开前的元素，输入框随之失焦。
@@ -136,10 +175,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const pageEntries = useMemo(() => buildPageSearchEntries(locale, isAdmin), [locale, isAdmin]);
   const primaryPageEntries = useMemo(() => buildPageSearchEntries(locale, isAdmin, true), [locale, isAdmin]);
   const entityEntries = useMemo(() => buildEntitySearchEntries(nodes, clusters, locale), [nodes, clusters, locale]);
+  const subPageEntries = useMemo(
+    () => buildEntitySubPageEntries(nodes, clusters, locale, isAdmin, clusterMembers),
+    [nodes, clusters, locale, isAdmin, clusterMembers],
+  );
 
   const allEntries = useMemo(
-    () => [...settingEntries, ...pageEntries, ...entityEntries],
-    [settingEntries, pageEntries, entityEntries],
+    () => [...settingEntries, ...pageEntries, ...entityEntries, ...subPageEntries],
+    [settingEntries, pageEntries, entityEntries, subPageEntries],
   );
 
   // 未输入时显示最近访问、系统设置分类与常用页面；输入后按相关度分组展示匹配结果。
@@ -263,7 +306,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onInputKeyDown}
-            placeholder={tr('搜索设置项、页面、集群或主机...', 'Search settings, pages, clusters, or hosts...')}
+            placeholder={tr('搜索设置项、页面、集群、主机或详情页签...', 'Search settings, pages, clusters, hosts, or tabs...')}
             autoComplete="off"
             spellCheck={false}
             role="combobox"
@@ -361,7 +404,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
           {flat.length === 0 && (
             <div className="px-3 py-8 text-center text-xs text-slate-400 dark:text-slate-500">
-              {tr('没有匹配的设置项、页面、集群或主机', 'No matching settings, pages, clusters, or hosts')}
+              {tr('没有匹配的设置项、页面、集群、主机或详情页签', 'No matching settings, pages, clusters, hosts, or tabs')}
             </div>
           )}
         </div>

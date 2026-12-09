@@ -195,7 +195,11 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   activeNodeRef.current = nodeId;
 
   // Cluster policy & rolling upgrade
-  const [selectedClusterId, setSelectedClusterId] = useState<string>(() => searchParams.get('cluster') || '');
+  const queryCluster = searchParams.get('cluster') || '';
+  const [selectedClusterId, setSelectedClusterId] = useState<string>(() => queryCluster);
+  useEffect(() => {
+    if (queryCluster) setSelectedClusterId(queryCluster);
+  }, [queryCluster]);
   const [upgradeTargetVer, setUpgradeTargetVer] = useState('');
   const [upgradePlan, setUpgradePlan] = useState<UpgradePlan | null>(null);
   const [planBusy, setPlanBusy] = useState(false);

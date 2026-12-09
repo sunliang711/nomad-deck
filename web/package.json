@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
     "test:builder": "node --experimental-strip-types --test test/hclBuilder.test.mjs"

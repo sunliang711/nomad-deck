@@ -1,4 +1,5 @@
 import { dashboardClusterPath } from './dashboard.ts';
+import { dockerHostPath } from './dockerNavigation.ts';
 import { infraHostPath } from './infraNavigation.ts';
 import { trText, type Locale } from './locale.ts';
 import {
@@ -9,9 +10,9 @@ import {
 } from './settingsCatalog.ts';
 
 /** 全局搜索结果类别，也是同分时的排列顺序。 */
-export type SearchKind = 'setting' | 'page' | 'cluster' | 'host';
+export type SearchKind = 'setting' | 'page' | 'cluster' | 'host' | 'subpage';
 
-const kindOrder: SearchKind[] = ['setting', 'page', 'cluster', 'host'];
+const kindOrder: SearchKind[] = ['setting', 'page', 'cluster', 'host', 'subpage'];
 
 export function searchKindLabel(kind: SearchKind, locale: Locale): string {
   switch (kind) {
@@ -23,6 +24,8 @@ export function searchKindLabel(kind: SearchKind, locale: Locale): string {
       return trText('集群', 'Clusters', locale);
     case 'host':
       return trText('主机', 'Hosts', locale);
+    case 'subpage':
+      return trText('详情页签', 'Views & Tabs', locale);
   }
 }
 
@@ -407,6 +410,17 @@ export interface SearchableCluster {
   version?: string;
   health_status?: string;
   init_state?: string;
+  tls_enabled?: boolean;
+}
+
+export interface SearchableClusterMember {
+  cluster_id: string;
+  cluster_name: string;
+  cluster_tls_enabled?: boolean;
+  node_id: string;
+  name: string;
+  host?: string;
+  role?: string;
 }
 
 export function buildEntitySearchEntries(
@@ -452,4 +466,287 @@ export function buildEntitySearchEntries(
     });
 
   return [...clusterEntries, ...hostEntries];
+}
+
+/** 为动态主机、容器宿主机、集群及其成员节点生成子页签搜索入口，便于直达深层页面。 */
+export function buildEntitySubPageEntries(
+  nodes: SearchableNode[],
+  clusters: SearchableCluster[],
+  locale: Locale,
+  isAdmin: boolean,
+  members: SearchableClusterMember[] = [],
+): SearchEntry[] {
+  const isEn = locale === 'en';
+  const entries: SearchEntry[] = [];
+
+  for (const node of nodes) {
+    if (!node?.id || !node?.name) continue;
+    const baseKeywords = [node.name, node.host ?? '', node.notes ?? '', node.os_info ?? ''].filter(Boolean);
+    const hostSub = [trText('主机详情', 'Host Detail', locale), node.host].filter(Boolean).join(' · ');
+    const dockerSub = [trText('容器运行时', 'Docker Runtime', locale), node.host].filter(Boolean).join(' · ');
+
+    const hostTabs: Array<{
+      id: string;
+      to: string;
+      label: string;
+      labelEn: string;
+      subtitle: string;
+      keywords: string[];
+      adminOnly?: boolean;
+    }> = [
+      {
+        id: `subpage:host:${node.id}:proxy`,
+        to: infraHostPath(node.id, 'proxy'),
+        label: '出站代理',
+        labelEn: 'Outbound Proxy',
+        subtitle: hostSub,
+        keywords: ['proxy', 'outbound', 'pkg', 'apt', 'dnf', 'no_proxy', '出站代理', '包管理器代理', '代理'],
+      },
+      {
+        id: `subpage:host:${node.id}:firewall`,
+        to: infraHostPath(node.id, 'firewall'),
+        label: '防火墙设置',
+        labelEn: 'Firewall',
+        subtitle: hostSub,
+        keywords: ['firewall', 'nftables', 'iptables', 'forward', 'whitelist', '防火墙', '白名单'],
+      },
+      {
+        id: `subpage:host:${node.id}:preflight`,
+        to: infraHostPath(node.id, 'preflight'),
+        label: '环境预检',
+        labelEn: 'Preflight Checks',
+        subtitle: hostSub,
+        keywords: ['preflight', 'check', 'clock', 'swap', 'selinux', '预检', '环境预检'],
+      },
+      {
+        id: `subpage:host:${node.id}:identity`,
+        to: infraHostPath(node.id, 'identity'),
+        label: 'SSH 与节点身份',
+        labelEn: 'SSH & Host Identity',
+        subtitle: hostSub,
+        keywords: ['ssh', 'identity', 'machine-id', 'fingerprint', '身份', '密钥', '主机信息'],
+      },
+      {
+        id: `subpage:docker:${node.id}:overview`,
+        to: dockerHostPath(node.id, 'overview'),
+        label: 'Docker 概览',
+        labelEn: 'Docker Overview',
+        subtitle: dockerSub,
+        keywords: ['docker', 'container', 'runtime', '容器', '宿主机', '概览'],
+      },
+      {
+        id: `subpage:docker:${node.id}:inspect`,
+        to: dockerHostPath(node.id, 'inspect'),
+        label: 'Docker 巡检与清理',
+        labelEn: 'Docker Inspect & Prune',
+        subtitle: dockerSub,
+        keywords: ['docker', 'inspect', 'prune', 'cleanup', 'images', 'volumes', 'disk', '巡检', '清理', '镜像', '卷'],
+      },
+      {
+        id: `subpage:docker:${node.id}:config`,
+        to: dockerHostPath(node.id, 'config'),
+        label: 'Docker 配置与升级',
+        labelEn: 'Docker Config & Upgrade',
+        subtitle: dockerSub,
+        keywords: ['docker', 'config', 'upgrade', 'install', 'daemon.json', 'mirror', '配置', '升级', '安装', '镜像加速'],
+        adminOnly: true,
+      },
+      {
+        id: `subpage:docker:${node.id}:proxy`,
+        to: dockerHostPath(node.id, 'proxy'),
+        label: 'Docker 镜像拉取代理',
+        labelEn: 'Docker Pull Proxy',
+        subtitle: dockerSub,
+        keywords: ['docker', 'pull proxy', 'proxy', 'no_proxy', '镜像拉取代理', '拉取代理', '代理'],
+        adminOnly: true,
+      },
+    ];
+
+    for (const tab of hostTabs) {
+      if (tab.adminOnly && !isAdmin) continue;
+      entries.push({
+        id: tab.id,
+        kind: 'subpage',
+        title: `${node.name} · ${isEn ? tab.labelEn : tab.label}`,
+        subtitle: tab.subtitle,
+        keywords: [...baseKeywords, tab.label, tab.labelEn, ...tab.keywords],
+        to: tab.to,
+      });
+    }
+  }
+
+  for (const cluster of clusters) {
+    if (!cluster?.id || !cluster?.name) continue;
+    const cid = encodeURIComponent(cluster.id);
+    const baseKeywords = [cluster.name, cluster.type, cluster.version ?? '', cluster.mode ?? ''].filter(Boolean);
+
+    if (cluster.type === 'vault') {
+      const vaultSub = trText('Vault 集群', 'Vault Cluster', locale);
+      const vaultTabs: Array<{
+        id: string;
+        to: string;
+        label: string;
+        labelEn: string;
+        keywords: string[];
+        adminOnly?: boolean;
+      }> = [
+        {
+          id: `subpage:cluster:${cluster.id}:ops`,
+          to: `/vault?id=${cid}&tab=ops`,
+          label: '集群运维',
+          labelEn: 'Cluster Ops',
+          keywords: ['ops', 'upgrade', 'cert', 'ca', 'doctor', 'reconcile', '运维', '升级', '证书'],
+          adminOnly: true,
+        },
+        {
+          id: `subpage:cluster:${cluster.id}:custody`,
+          to: `/vault?id=${cid}&tab=custody`,
+          label: '初始化与密钥托管',
+          labelEn: 'Init & Key Custody',
+          keywords: ['custody', 'unseal', 'shamir', 'rekey', 'root token', '解封', '密钥托管', '初始化'],
+        },
+        {
+          id: `subpage:cluster:${cluster.id}:manage`,
+          to: `/vault?id=${cid}&tab=manage`,
+          label: 'Auth / Policy / KV',
+          labelEn: 'Auth / Policy / KV',
+          keywords: ['kv', 'secret', 'auth', 'policy', 'token', 'jwt', 'oidc', '密钥', '策略'],
+        },
+        {
+          id: `subpage:cluster:${cluster.id}:snapshots`,
+          to: `/vault?id=${cid}&tab=snapshots`,
+          label: 'Raft 快照',
+          labelEn: 'Raft Snapshots',
+          keywords: ['raft', 'snapshot', 'backup', 'restore', '快照', '备份', '恢复'],
+        },
+      ];
+
+      for (const tab of vaultTabs) {
+        if (tab.adminOnly && !isAdmin) continue;
+        entries.push({
+          id: tab.id,
+          kind: 'subpage',
+          title: `${cluster.name} · ${isEn ? tab.labelEn : tab.label}`,
+          subtitle: vaultSub,
+          keywords: [...baseKeywords, tab.label, tab.labelEn, ...tab.keywords],
+          to: tab.to,
+        });
+      }
+      continue;
+    }
+
+    const nomadSub = trText('Nomad 集群', 'Nomad Cluster', locale);
+    const nomadTabs: Array<{
+      id: string;
+      to: string;
+      label: string;
+      labelEn: string;
+      keywords: string[];
+      adminOnly?: boolean;
+    }> = [
+      {
+        id: `subpage:cluster:${cluster.id}:ops`,
+        to: `/nomad?id=${cid}&tab=ops`,
+        label: '集群运维',
+        labelEn: 'Cluster Ops',
+        keywords: ['ops', 'upgrade', 'cert', 'gossip', 'doctor', 'reconcile', '运维', '升级', '证书'],
+        adminOnly: true,
+      },
+      {
+        id: `subpage:cluster:${cluster.id}:config`,
+        to: `/nomad?id=${cid}&tab=ops&sub=config`,
+        label: '集群配置',
+        labelEn: 'Cluster Config',
+        keywords: ['config', 'cni', 'hcl', 'client defaults', 'telemetry', 'ui', '集群配置', '默认配置'],
+        adminOnly: true,
+      },
+      {
+        id: `subpage:cluster:${cluster.id}:proxy`,
+        to: `/nomad?id=${cid}&tab=ops&sub=proxy`,
+        label: '集群代理',
+        labelEn: 'Cluster Proxy',
+        keywords: ['proxy', 'cluster proxy', 'no_proxy', '集群代理', '代理'],
+        adminOnly: true,
+      },
+      {
+        id: `subpage:cluster:${cluster.id}:workbench`,
+        to: `/nomad?id=${cid}&tab=workbench`,
+        label: '运行态工作台',
+        labelEn: 'Workbench',
+        keywords: ['workbench', 'clients', 'servers', 'topology', 'csi', 'variables', 'evaluations', '工作台', '拓扑', '变量'],
+      },
+      {
+        id: `subpage:cluster:${cluster.id}:governance`,
+        to: `/nomad?id=${cid}&tab=governance`,
+        label: '治理 (Namespace / Pool / ACL)',
+        labelEn: 'Governance (Namespace / Pool / ACL)',
+        keywords: ['governance', 'namespace', 'node pool', 'acl', 'policy', 'token', 'role', '治理', '命名空间', '节点池'],
+      },
+      {
+        id: `subpage:cluster:${cluster.id}:snapshots`,
+        to: `/nomad?id=${cid}&tab=snapshots`,
+        label: 'Raft 快照',
+        labelEn: 'Raft Snapshots',
+        keywords: ['raft', 'snapshot', 'backup', 'restore', '快照', '备份', '恢复'],
+      },
+      {
+        id: `subpage:cluster:${cluster.id}:jobs`,
+        to: `/jobs?cluster_id=${cid}`,
+        label: 'Job 中心',
+        labelEn: 'Job Center',
+        keywords: ['jobs', 'allocations', 'workload', 'deploy', '任务', '工作负载'],
+      },
+      {
+        id: `subpage:cluster:${cluster.id}:docker`,
+        to: `/docker?tab=clusters&cluster=${cid}`,
+        label: 'Docker 集群策略',
+        labelEn: 'Docker Cluster Policy',
+        keywords: ['docker', 'template', 'rolling upgrade', '集群策略', '模板', '滚动升级'],
+      },
+    ];
+
+    for (const tab of nomadTabs) {
+      if (tab.adminOnly && !isAdmin) continue;
+      entries.push({
+        id: tab.id,
+        kind: 'subpage',
+        title: `${cluster.name} · ${isEn ? tab.labelEn : tab.label}`,
+        subtitle: nomadSub,
+        keywords: [...baseKeywords, tab.label, tab.labelEn, ...tab.keywords],
+        to: tab.to,
+      });
+    }
+  }
+
+  if (isAdmin) {
+    for (const member of members) {
+      if (!member?.cluster_id || !member?.node_id || !member?.name) continue;
+      const cid = encodeURIComponent(member.cluster_id);
+      const nid = encodeURIComponent(member.node_id);
+      const baseKeywords = [member.name, member.cluster_name, member.host ?? '', member.role ?? '', 'nomad'].filter(Boolean);
+      const memberSub = [member.cluster_name, trText('Nomad 节点', 'Nomad Node', locale), member.host].filter(Boolean).join(' · ');
+
+      entries.push({
+        id: `subpage:member:${member.cluster_id}:${member.node_id}:config`,
+        kind: 'subpage',
+        title: `${member.name} · ${trText('节点插件与配置', 'Node Plugins & Config', locale)}`,
+        subtitle: memberSub,
+        keywords: [...baseKeywords, '节点配置', '插件', 'node config', 'plugins', 'cni', 'host volume', 'hcl'],
+        to: `/nomad?id=${cid}&node=${nid}`,
+      });
+
+      if (member.role !== 'server' || member.cluster_tls_enabled) {
+        entries.push({
+          id: `subpage:member:${member.cluster_id}:${member.node_id}:proxy`,
+          kind: 'subpage',
+          title: `${member.name} · ${trText('节点代理与安全', 'Node Proxy & Security', locale)}`,
+          subtitle: memberSub,
+          keywords: [...baseKeywords, '节点代理与安全', '代理与安全', 'Artifact 拉取代理', '代理', 'proxy', 'artifact', 'no_proxy', 'tls', 'san'],
+          to: `/nomad?id=${cid}&node=${nid}&node_tab=proxy`,
+        });
+      }
+    }
+  }
+
+  return entries;
 }

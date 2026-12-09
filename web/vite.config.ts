@@ -7,6 +7,7 @@ export default defineConfig({
   build: {
     outDir: '../internal/ui/dist',
     emptyOutDir: true,
+    reportCompressedSize: false,
     chunkSizeWarningLimit: 1200,
   },
   server: {

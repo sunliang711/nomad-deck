@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   buildEntitySearchEntries,
+  buildEntitySubPageEntries,
   buildPageSearchEntries,
   buildSettingSearchEntries,
   isCommandSearchShortcut,
@@ -184,5 +185,47 @@ describe('settingsCatalog & entity search integration', () => {
     assert.equal(entries.length, 2);
     assert.equal(entries[0].to, '/nomad?id=c1');
     assert.equal(entries[1].to, '/infra/hosts/n1');
+  });
+
+  it('builds dynamic sub-page entries for host, Docker, cluster, and Nomad member tabs', () => {
+    const nodes = [{ id: 'n1', name: 'aliyun', host: '10.0.0.5', status: 'online' }];
+    const clusters = [
+      { id: 'c1', name: 'n-aliyun', type: 'nomad', mode: 'single', tls_enabled: true },
+      { id: 'c2', name: 'v-aliyun', type: 'vault', mode: 'single' },
+    ];
+    const members = [
+      { cluster_id: 'c1', cluster_name: 'n-aliyun', cluster_tls_enabled: true, node_id: 'n1', name: 'aliyun', host: '10.0.0.5', role: 'server_client' },
+      { cluster_id: 'c1', cluster_name: 'n-aliyun', cluster_tls_enabled: false, node_id: 'n2', name: 'srv-only', role: 'server' },
+    ];
+
+    const adminSubs = buildEntitySubPageEntries(nodes, clusters, 'zh', true, members);
+    const urls = new Set(adminSubs.map((e) => e.to));
+    assert.ok(urls.has('/infra/hosts/n1?tab=proxy'));
+    assert.ok(urls.has('/infra/hosts/n1?tab=firewall'));
+    assert.ok(urls.has('/docker/hosts/n1?tab=proxy'));
+    assert.ok(urls.has('/docker/hosts/n1?tab=config'));
+    assert.ok(urls.has('/nomad?id=c1&tab=ops&sub=proxy'));
+    assert.ok(urls.has('/nomad?id=c1&tab=ops&sub=config'));
+    assert.ok(urls.has('/jobs?cluster_id=c1'));
+    assert.ok(urls.has('/docker?tab=clusters&cluster=c1'));
+    assert.ok(urls.has('/vault?id=c2&tab=custody'));
+    assert.ok(urls.has('/nomad?id=c1&node=n1&node_tab=proxy'));
+    assert.ok(!urls.has('/nomad?id=c1&node=n2&node_tab=proxy'));
+
+    const proxyHits = searchEntries(adminSubs, 'aliyun 代理', 'zh');
+    assert.equal(proxyHits[0]?.kind, 'subpage');
+    const hitURLs = new Set(proxyHits[0].entries.map((e) => e.to));
+    assert.ok(hitURLs.has('/infra/hosts/n1?tab=proxy'));
+    assert.ok(hitURLs.has('/docker/hosts/n1?tab=proxy'));
+    assert.ok(hitURLs.has('/nomad?id=c1&tab=ops&sub=proxy'));
+    assert.ok(hitURLs.has('/nomad?id=c1&node=n1&node_tab=proxy'));
+
+    const viewerSubs = buildEntitySubPageEntries(nodes, clusters, 'zh', false, members);
+    const viewerURLs = new Set(viewerSubs.map((e) => e.to));
+    assert.ok(viewerURLs.has('/infra/hosts/n1?tab=proxy'));
+    assert.ok(viewerURLs.has('/docker/hosts/n1?tab=inspect'));
+    assert.ok(!viewerURLs.has('/docker/hosts/n1?tab=proxy'));
+    assert.ok(!viewerURLs.has('/nomad?id=c1&tab=ops&sub=proxy'));
+    assert.ok(!viewerURLs.has('/nomad?id=c1&node=n1&node_tab=proxy'));
   });
 });

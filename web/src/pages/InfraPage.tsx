@@ -98,7 +98,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
   const askConfirm = useConfirm();
 
   const topTab: InfraTab = resolveTabParam(searchParams, ['nodes', 'keys'] as const, 'nodes');
-  const hostTab: InfraHostTab = resolveTabParam(searchParams, ['overview', 'preflight', 'identity', 'firewall'] as const, 'overview');
+  const hostTab: InfraHostTab = resolveTabParam(searchParams, ['overview', 'preflight', 'identity', 'proxy', 'firewall'] as const, 'overview');
 
   const [keys, setKeys] = useState<any[]>([]);
   const [nodes, setNodes] = useState<any[]>([]);
@@ -769,6 +769,15 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                     )}
                   </div>
                 </div>
+                {hostTab === 'proxy' && (
+                  <Card
+                    title={tr('出站代理', 'Outbound Proxy')}
+                    description={tr('生效顺序：各用途设置 → 主机默认出站代理 → 集群代理 → 直连', 'Order: per-use setting → host default → cluster proxy → direct')}
+                  >
+                    <HostProxyCard nodeId={dn.id} nodeName={dn.name} hideHeader />
+                  </Card>
+                )}
+
                 {hostTab === 'preflight' && (
                   <>
                     <ul className="list-disc space-y-1 pl-5 text-amber-900 dark:text-amber-200 leading-5">
@@ -932,6 +941,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                         badge: detailWarnings.length > 0 ? detailWarnings.length : undefined,
                       },
                       { id: 'identity', label: tr('SSH 与节点身份', 'SSH & Host Identity') },
+                      { id: 'proxy', label: tr('出站代理', 'Outbound Proxy') },
                       { id: 'firewall', label: tr('防火墙设置', 'Firewall') },
                     ]}
                     active={hostTab}
@@ -1034,10 +1044,6 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                           </div>
                         </dl>
 
-                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-                          <HostProxyCard nodeId={dn.id} nodeName={dn.name} />
-                        </div>
-
                         {detailDisk.mounts.length > 0 && (
                           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                             <div className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -1088,6 +1094,15 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                       </div>
                     </Card>
                   </div>
+                )}
+
+                {hostTab === 'proxy' && (
+                  <Card
+                    title={tr('出站代理', 'Outbound Proxy')}
+                    description={tr('生效顺序：各用途设置 → 主机默认出站代理 → 集群代理 → 直连', 'Order: per-use setting → host default → cluster proxy → direct')}
+                  >
+                    <HostProxyCard nodeId={dn.id} nodeName={dn.name} hideHeader />
+                  </Card>
                 )}
 
                 {hostTab === 'preflight' && (

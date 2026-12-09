@@ -40,7 +40,7 @@ import { ClusterOpsSection } from '../components/ClusterOpsSection';
 import { ItemSwitcher } from '../components/ItemSwitcher';
 import { UninstallClusterModal, type UninstallPlan } from '../components/UninstallClusterModal';
 import { ClusterCreateModal } from '../components/ClusterCreateModal';
-import { NomadClusterSettingsPanel, NomadNodeConfigModal } from '../components/NomadConfigModals';
+import { NomadClusterProxyPanel, NomadClusterSettingsPanel, NomadNodeConfigModal, type NodeConfigTab } from '../components/NomadConfigModals';
 import { isLoopbackAddress } from '../lib/net';
 
 export function NomadPage() {
@@ -56,6 +56,8 @@ export function NomadPage() {
   const queryNs = searchParams.get('ns') || '';
   const queryJob = searchParams.get('job') || '';
   const querySub = searchParams.get('sub') || '';
+  const queryNode = searchParams.get('node') || '';
+  const queryNodeTab = searchParams.get('node_tab') || '';
   const [clusters, setClusters] = useState<any[]>([]);
   const [nodes, setNodes] = useState<any[]>([]);
   const [selectedId, setSelectedId] = useState(() => queryId || readStoredSelection(NOMAD_CLUSTER_KEY));
@@ -80,14 +82,15 @@ export function NomadPage() {
     },
     [searchParams, setSearchParams],
   );
-  const opsSubTab: 'actions' | 'config' = searchParams.get('sub') === 'config' ? 'config' : 'actions';
+  const opsSubTab: 'actions' | 'config' | 'proxy' =
+    querySub === 'config' ? 'config' : querySub === 'proxy' ? 'proxy' : 'actions';
   const setOpsSubTab = useCallback(
-    (nextSub: 'actions' | 'config') => {
+    (nextSub: 'actions' | 'config' | 'proxy') => {
       const next = buildTabSearchParams(
         searchParams,
         'ops',
         'status',
-        nextSub === 'config' ? { extra: { sub: 'config' } } : { deleteKeys: ['sub'] },
+        nextSub === 'actions' ? { deleteKeys: ['sub'] } : { extra: { sub: nextSub } },
       );
       if (next.toString() !== searchParams.toString()) {
         setSearchParams(next);
@@ -161,6 +164,7 @@ export function NomadPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [memberRecords, setMemberRecords] = useState<any[]>([]);
   const [configMember, setConfigMember] = useState<any>(null);
+  const [configMemberTab, setConfigMemberTab] = useState<NodeConfigTab | undefined>(undefined);
   const [deployVer, setDeployVer] = useState('latest');
   const [upVer, setUpVer] = useState('');
   const [showJoin, setShowJoin] = useState(false);
@@ -269,12 +273,34 @@ export function NomadPage() {
     setStatus(null);
     setMemberRecords([]);
     setConfigMember(null);
+    setConfigMemberTab(undefined);
     setUiLoginModal(null);
     setPolicyTemplates([]);
     setPolicyEdit({ name: '', description: '', rules: '' });
   }, [selectedId]);
 
   const cluster = clusters.find((c) => c.id === selectedId);
+
+  // Support deep links like /nomad?id=<cluster>&node=<nodeId>&node_tab=proxy
+  useEffect(() => {
+    if (!isAdmin || !queryNode || !selectedId || (queryId && selectedId !== queryId) || memberRecords.length === 0) return;
+    const matched = memberRecords.find((m) => m.node_id === queryNode);
+    if (!matched) return;
+    const validTab = (['plugins', 'storage', 'node', 'proxy', 'advanced'] as const).includes(queryNodeTab as NodeConfigTab)
+      ? (queryNodeTab as NodeConfigTab)
+      : undefined;
+    setConfigMemberTab(validTab);
+    setConfigMember(matched);
+    if (cluster?.init_state === 'initialized' && pools.length === 0) {
+      void apiGet(`/api/v1/nomad/${selectedId}/node-pools`)
+        .then((r) => setPools(r.node_pools || []))
+        .catch(() => {});
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('node');
+    next.delete('node_tab');
+    setSearchParams(next, { replace: true });
+  }, [isAdmin, queryNode, queryNodeTab, queryId, selectedId, memberRecords, cluster?.init_state, pools.length, searchParams, setSearchParams]);
 
   useEffect(() => {
     setGateView(null);
@@ -538,6 +564,7 @@ export function NomadPage() {
                   install_state: n.installed_version ? 'installed' : 'pending',
                   config: {},
                 };
+                setConfigMemberTab(undefined);
                 setConfigMember(full);
                 if (cluster?.init_state === 'initialized' && pools.length === 0) {
                   void apiGet(`/api/v1/nomad/${selectedId}/node-pools`)
@@ -581,6 +608,18 @@ export function NomadPage() {
                       onSaved={async (taskId) => {
                         if (taskId) openTask(taskId, tr(`更新集群配置: ${cluster?.name || ''}`, `Update Cluster Config: ${cluster?.name || ''}`));
                         else toast.success(tr('集群配置已保存', 'Cluster config saved'));
+                        await loadOpsTab();
+                      }}
+                    />
+                  }
+                  clusterProxyPanel={
+                    <NomadClusterProxyPanel
+                      cluster={cluster}
+                      members={memberRecords}
+                      isNotDeployed={isNotDeployed}
+                      onSaved={async (taskId) => {
+                        if (taskId) openTask(taskId, tr(`更新集群代理: ${cluster?.name || ''}`, `Update Cluster Proxy: ${cluster?.name || ''}`));
+                        else toast.success(tr('集群代理已保存', 'Cluster proxy saved'));
                         await loadOpsTab();
                       }}
                     />
@@ -1594,7 +1633,11 @@ export function NomadPage() {
         cluster={cluster || null}
         member={configMember}
         nodePools={pools.map((p) => p.name)}
-        onClose={() => setConfigMember(null)}
+        initialTab={configMemberTab}
+        onClose={() => {
+          setConfigMember(null);
+          setConfigMemberTab(undefined);
+        }}
         onSubmitted={async (taskId, title) => {
           if (taskId) openTask(taskId, title || tr('更新节点配置', 'Update Node Config'));
           else toast.success(tr('节点配置已保存（将在部署时生效）', 'Node config saved (takes effect on deploy)'));

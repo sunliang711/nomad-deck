@@ -53,9 +53,10 @@ interface ClusterOpsSectionProps {
   quickActions?: React.ReactNode;
   section?: 'all' | 'status' | 'ops';
   onOpenStatusTab?: () => void;
-  opsSubTab?: 'actions' | 'config';
-  onOpsSubTabChange?: (sub: 'actions' | 'config') => void;
+  opsSubTab?: 'actions' | 'config' | 'proxy';
+  onOpsSubTabChange?: (sub: 'actions' | 'config' | 'proxy') => void;
   clusterSettingsPanel?: React.ReactNode;
+  clusterProxyPanel?: React.ReactNode;
   onOpenConfigTab?: () => void;
   onRenamed?: (newName: string) => Promise<unknown> | void;
 }
@@ -101,13 +102,18 @@ export function ClusterOpsSection({
   opsSubTab = 'actions',
   onOpsSubTabChange,
   clusterSettingsPanel,
+  clusterProxyPanel,
   onOpenConfigTab,
   onRenamed,
 }: ClusterOpsSectionProps) {
   const showStatusSection = section === 'all' || section === 'status';
   const showOpsSection = section === 'all' || section === 'ops';
   const hasClusterConfigTab = Boolean(clusterSettingsPanel);
+  const hasClusterProxyTab = Boolean(clusterProxyPanel);
+  const hasOpsSubTabs = hasClusterConfigTab || hasClusterProxyTab;
   const showOpsConfigView = section === 'ops' && hasClusterConfigTab && opsSubTab === 'config';
+  const showOpsProxyView = section === 'ops' && hasClusterProxyTab && opsSubTab === 'proxy';
+  const showOpsSubPanel = showOpsConfigView || showOpsProxyView;
   const openClusterConfig = onOpenConfigTab || onOpenClusterSettings;
   const { locale, tr } = useI18n();
   const askConfirm = useConfirm();
@@ -366,21 +372,23 @@ export function ClusterOpsSection({
         </div>
       )}
 
-      {section === 'ops' && isAdmin && hasClusterConfigTab && (
+      {section === 'ops' && isAdmin && hasOpsSubTabs && (
         <SectionTabs
           variant="underline"
           tabs={[
             { id: 'actions', label: tr('运维操作', 'Operations') },
-            { id: 'config', label: tr('集群配置', 'Cluster Config') },
+            ...(hasClusterConfigTab ? [{ id: 'config', label: tr('集群配置', 'Cluster Config') }] : []),
+            ...(hasClusterProxyTab ? [{ id: 'proxy', label: tr('集群代理', 'Cluster Proxy') }] : []),
           ]}
           active={opsSubTab}
-          onChange={(id) => onOpsSubTabChange?.(id as 'actions' | 'config')}
+          onChange={(id) => onOpsSubTabChange?.(id as 'actions' | 'config' | 'proxy')}
         />
       )}
 
       {showOpsConfigView && isAdmin && clusterSettingsPanel}
+      {showOpsProxyView && isAdmin && clusterProxyPanel}
 
-      {section === 'ops' && !showOpsConfigView && isNotDeployed && isAdmin && (
+      {section === 'ops' && !showOpsSubPanel && isNotDeployed && isAdmin && (
         <Card
           title={tr('集群运维', 'Cluster Operations')}
           actions={
@@ -931,7 +939,7 @@ export function ClusterOpsSection({
             </>
           )}
 
-          {showOpsSection && !showOpsConfigView && isAdmin && (
+          {showOpsSection && !showOpsSubPanel && isAdmin && (
             <Card
               title={tr('集群运维', 'Cluster Operations')}
               actions={

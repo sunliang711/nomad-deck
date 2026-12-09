@@ -1,4 +1,4 @@
-export type DockerHostTab = 'overview' | 'config' | 'inspect';
+export type DockerHostTab = 'overview' | 'config' | 'proxy' | 'inspect';
 
 /** 在列表与详情之间保留矩阵筛选，不携带其它主机或集群的选择。 */
 export function dockerMatrixPath(current = new URLSearchParams()): string {
@@ -27,5 +27,5 @@ export function legacyDockerHostPath(params: URLSearchParams): string | null {
   const nodeId = params.get('node');
   const tab = params.get('tab');
   if (!nodeId || tab === 'clusters') return null;
-  return dockerHostPath(nodeId, tab === 'config' || tab === 'inspect' ? tab : 'overview', params);
+  return dockerHostPath(nodeId, tab === 'config' || tab === 'proxy' || tab === 'inspect' ? tab : 'overview', params);
 }

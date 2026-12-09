@@ -1,6 +1,8 @@
+import type React from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Globe, Info, XCircle } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
+import { infraHostPath } from '../lib/infraNavigation';
 import {
   controlPlaneProxyWarning,
   effectiveProxyText,
@@ -76,6 +78,7 @@ export function ScopedProxyFields({
   testResult,
   testRows,
   note,
+  extraHeaderLinks,
   onRevealPassword,
 }: {
   title: string;
@@ -103,6 +106,7 @@ export function ScopedProxyFields({
   testResult?: ProxyTestResult | null;
   testRows?: ClusterProxyTestRow[] | null;
   note?: string;
+  extraHeaderLinks?: React.ReactNode;
   /** Fetches the stored password so the eye button can show it. */
   onRevealPassword?: () => Promise<string>;
 }) {
@@ -118,9 +122,12 @@ export function ScopedProxyFields({
           <Globe className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
           <TermLabel term={title} tip={tip} />
         </div>
-        <Link to="/settings?tab=proxy" className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline">
-          {tr('控制面代理设置', 'Control-Plane Proxy')}
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          {extraHeaderLinks}
+          <Link to="/settings?tab=proxy" className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline">
+            {tr('控制面代理设置', 'Control-Plane Proxy')}
+          </Link>
+        </div>
       </div>
 
       {effective && (
@@ -246,12 +253,15 @@ export function ScopedProxyFields({
         <div className="space-y-1.5">
           {testRows.map((row) => (
             <div key={row.node_id} className="space-y-1">
-              <div className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
-                {row.node_name}
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                <span>{row.node_name}</span>
                 {row.host_override && (
-                  <span className="ml-2 font-normal text-amber-600 dark:text-amber-400">
-                    {tr('（该主机设置了默认出站代理，不使用集群代理）', '(host default outbound proxy set; cluster proxy not used)')}
-                  </span>
+                  <Link
+                    to={infraHostPath(row.node_id, 'proxy')}
+                    className="font-normal text-amber-600 hover:underline dark:text-amber-400"
+                  >
+                    {tr('（该主机设置了默认出站代理，不使用集群代理 →）', '(host default outbound proxy set; cluster proxy not used →)')}
+                  </Link>
                 )}
               </div>
               {row.result ? (

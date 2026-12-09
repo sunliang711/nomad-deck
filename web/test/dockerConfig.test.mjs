@@ -158,5 +158,12 @@ describe('dockerConfig helpers', () => {
     // Cluster templates carry no pull proxy.
     const template = buildDaemonJSONPreview({ ...emptyDockerConfigDraft(), pull_proxy_mode: 'system' }, { showPullProxy: false });
     assert.equal(JSON.parse(template.json).proxies, undefined);
+
+    // Host daemon config tab hides pull proxy inputs but still previews the effective pull proxy.
+    const hostPreview = buildDaemonJSONPreview(
+      { ...emptyDockerConfigDraft(), pull_proxy_mode: 'system' },
+      { showPullProxy: false, includePullProxy: true },
+    );
+    assert.equal(JSON.parse(hostPreview.json).proxies['http-proxy'], '<system-proxy>');
   });
 });

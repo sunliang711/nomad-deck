@@ -248,6 +248,8 @@ export function buildDaemonJSONPreview(
     includeDataRoot?: boolean;
     /** False for cluster templates, which carry no pull proxy. */
     showPullProxy?: boolean;
+    /** Include the effective pull proxy in the daemon.json preview even when the pull proxy editor is on another tab. */
+    includePullProxy?: boolean;
     /** What the host uses without its own pull proxy (host default, then cluster proxy). */
     inheritedPullProxy?: { mode: string; url?: string } | null;
   },
@@ -308,7 +310,8 @@ export function buildDaemonJSONPreview(
   // The host's own pull proxy wins; otherwise the host inherits the host
   // default outbound proxy, then the cluster proxy (resolved by the server).
   const inherited = opts?.inheritedPullProxy || null;
-  const effectiveProxyMode = opts?.showPullProxy === false ? 'none' : draft.pull_proxy_mode || inherited?.mode || 'none';
+  const includePullProxy = opts?.includePullProxy ?? opts?.showPullProxy !== false;
+  const effectiveProxyMode = !includePullProxy ? 'none' : draft.pull_proxy_mode || inherited?.mode || 'none';
   const noProxyEntries = new Set<string>(['localhost', '127.0.0.1', '::1']);
   const extraNoProxy = draft.pull_proxy_mode ? splitCSV(draft.pull_proxy_no_proxy) : [];
   for (const item of extraNoProxy) noProxyEntries.add(item);

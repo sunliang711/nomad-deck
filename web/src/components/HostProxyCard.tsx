@@ -25,7 +25,7 @@ import { Button } from './UI';
  * proxy and the package manager proxy are edited and tested here; Docker
  * pulls and Nomad artifacts show what they use and link to their settings.
  */
-export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: string }) {
+export function HostProxyCard({ nodeId, nodeName, hideHeader = false }: { nodeId: string; nodeName: string; hideHeader?: boolean }) {
   const { tr } = useI18n();
   const { isAdmin } = useAuth();
   const toast = useToast();
@@ -175,15 +175,17 @@ export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: 
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
-          <Globe className="h-4 w-4 text-indigo-500" />
-          {tr('出站代理', 'Outbound Proxy')}
+      {!hideHeader && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
+            <Globe className="h-4 w-4 text-indigo-500" />
+            {tr('出站代理', 'Outbound Proxy')}
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr('生效顺序：各用途设置 → 主机默认出站代理 → 集群代理 → 直连', 'Order: per-use setting → host default → cluster proxy → direct')}
+          </span>
         </div>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-          {tr('生效顺序：各用途设置 → 主机默认出站代理 → 集群代理 → 直连', 'Order: per-use setting → host default → cluster proxy → direct')}
-        </span>
-      </div>
+      )}
 
       <ScopedProxyFields
         title={tr('主机默认出站代理', 'Host Default Outbound Proxy')}
@@ -236,20 +238,45 @@ export function HostProxyCard({ nodeId, nodeName }: { nodeId: string; nodeName: 
       />
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        {view.cluster && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                {tr(`Nomad 集群代理（${clusterName}）`, `Nomad Cluster Proxy (${clusterName})`)}
+              </span>
+              {isAdmin && (
+                <Link
+                  to={`/nomad?id=${encodeURIComponent(view.cluster.id)}&tab=ops&sub=proxy`}
+                  className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  {tr('在集群代理中修改 →', 'Edit in Cluster Proxy →')}
+                </Link>
+              )}
+            </div>
+            <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+              {effectiveProxyText(view.effective?.cluster, tr, clusterName)}
+            </div>
+          </>
+        )}
+        <div className={`flex flex-wrap items-center justify-between gap-2${view.cluster ? ' pt-1' : ''}`}>
           <span className="font-medium text-slate-700 dark:text-slate-200">{tr('Docker 镜像拉取', 'Docker Image Pulls')}</span>
-          <Link to={dockerHostPath(nodeId, 'config')} className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline">
-            {tr('在 Docker 配置中修改 →', 'Edit in Docker config →')}
-          </Link>
+          {isAdmin && (
+            <Link to={dockerHostPath(nodeId, 'proxy')} className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline">
+              {tr('在镜像拉取代理中修改 →', 'Edit in Pull Proxy →')}
+            </Link>
+          )}
         </div>
         <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">{effectiveProxyText(view.effective?.docker_pull, tr, clusterName)}</div>
         {view.effective?.artifact && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="font-medium text-slate-700 dark:text-slate-200">{tr('Nomad Artifact 下载', 'Nomad Artifact Downloads')}</span>
-              {view.cluster && (
-                <Link to={`/nomad?id=${encodeURIComponent(view.cluster.id)}`} className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline">
-                  {tr('在节点配置中修改 →', 'Edit in node config →')}
+              {isAdmin && view.cluster && (
+                <Link
+                  to={`/nomad?id=${encodeURIComponent(view.cluster.id)}&node=${encodeURIComponent(nodeId)}&node_tab=proxy`}
+                  className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  {tr('在节点代理与安全中修改 →', 'Edit in Node Proxy & Security →')}
                 </Link>
               )}
             </div>

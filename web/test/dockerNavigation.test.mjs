@@ -6,6 +6,7 @@ describe('Docker host navigation', () => {
   it('opens a specific host overview and encodes the host ID', () => {
     assert.equal(dockerHostPath('host / one'), '/docker/hosts/host%20%2F%20one');
     assert.equal(dockerHostPath('host-b', 'inspect'), '/docker/hosts/host-b?tab=inspect');
+    assert.equal(dockerHostPath('host-b', 'proxy'), '/docker/hosts/host-b?tab=proxy');
   });
 
   it('preserves matrix filters without leaking another host or cluster', () => {
@@ -16,7 +17,7 @@ describe('Docker host navigation', () => {
   });
 
   it('migrates legacy configuration and inspection links to the same host', () => {
-    for (const tab of ['config', 'inspect']) {
+    for (const tab of ['config', 'proxy', 'inspect']) {
       assert.equal(
         legacyDockerHostPath(new URLSearchParams(`node=host-b&tab=${tab}`)),
         `/docker/hosts/host-b?tab=${tab}`,

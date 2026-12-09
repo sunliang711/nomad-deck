@@ -8,6 +8,7 @@ describe('Infra host navigation', () => {
     assert.equal(infraHostPath('host-a', 'overview'), '/infra/hosts/host-a');
     assert.equal(infraHostPath('host-a', 'preflight'), '/infra/hosts/host-a?tab=preflight');
     assert.equal(infraHostPath('host-a', 'identity'), '/infra/hosts/host-a?tab=identity');
+    assert.equal(infraHostPath('host-a', 'proxy'), '/infra/hosts/host-a?tab=proxy');
     assert.equal(infraHostPath('host-a', 'firewall'), '/infra/hosts/host-a?tab=firewall');
   });
 

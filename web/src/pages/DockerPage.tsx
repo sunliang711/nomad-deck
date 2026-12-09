@@ -155,7 +155,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const tab: DockerTab = nodeId
-    ? resolveTabParam(searchParams, isAdmin ? (['overview', 'inspect', 'config'] as const) : (['overview', 'inspect'] as const), 'overview')
+    ? resolveTabParam(searchParams, isAdmin ? (['overview', 'inspect', 'config', 'proxy'] as const) : (['overview', 'inspect'] as const), 'overview')
     : resolveTabParam(searchParams, ['hosts', 'clusters'] as const, 'hosts');
   const [nodes, setNodes] = useState<any[]>([]);
   const [clusters, setClusters] = useState<any[]>([]);
@@ -1002,7 +1002,12 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                     tabs={[
                       { id: 'overview', label: tr('概览', 'Overview') },
                       { id: 'inspect', label: tr('巡检与清理', 'Inspect & Prune') },
-                      ...(isAdmin ? [{ id: 'config', label: tr('配置与升级', 'Config & Upgrade') }] : []),
+                      ...(isAdmin
+                        ? [
+                            { id: 'config', label: tr('配置与升级', 'Config & Upgrade') },
+                            { id: 'proxy', label: tr('镜像拉取代理', 'Pull Proxy') },
+                          ]
+                        : []),
                     ]}
                     active={tab}
                     onChange={(id) => switchTab(id as DockerHostTab)}
@@ -1218,10 +1223,26 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
           {nodeId && selectedHost && tab === 'config' && isAdmin && (
             <Card
               title={tr('宿主机 Docker 安装、配置与升级', 'Host Docker Install, Config & Upgrade')}
-              description={tr('安装或升级当前宿主机的 Docker Engine、接管外部安装，或配置 daemon.json 镜像加速、拉取代理与自定义参数。', 'Install or upgrade Docker Engine on this host, adopt an existing engine, or configure daemon.json mirrors, pull proxy, and custom options.')}
+              description={tr('安装或升级当前宿主机的 Docker Engine、接管外部安装，或配置 daemon.json 镜像加速与自定义参数。', 'Install or upgrade Docker Engine on this host, adopt an existing engine, or configure daemon.json mirrors and custom options.')}
             >
               <DockerManagePanel
+                key={`${selectedHost.id}:config`}
                 node={{ id: selectedHost.id, name: selectedHost.name }}
+                section="config"
+                onTaskSubmitted={load}
+              />
+            </Card>
+          )}
+
+          {nodeId && selectedHost && tab === 'proxy' && isAdmin && (
+            <Card
+              title={tr('宿主机 Docker 镜像拉取代理', 'Host Docker Image Pull Proxy')}
+              description={tr('单独配置或覆盖本机 Docker 拉取镜像使用的 HTTP(S) 代理；未设置时自动继承主机默认出站代理或 Nomad 集群代理。', 'Configure or override the HTTP(S) proxy used by Docker image pulls on this host; unset inherits the host default outbound proxy or Nomad cluster proxy.')}
+            >
+              <DockerManagePanel
+                key={`${selectedHost.id}:proxy`}
+                node={{ id: selectedHost.id, name: selectedHost.name }}
+                section="proxy"
                 onTaskSubmitted={load}
               />
             </Card>
@@ -1985,6 +2006,16 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                     <Card
                       title={tr('集群默认 Docker 配置模板', 'Cluster Docker Default Template')}
                       description={tr('作为该集群所有节点的基础默认配置；单台主机未显式覆盖的字段将继承此处配置。', 'Base configuration inherited by all hosts in this cluster unless overridden per host.')}
+                      actions={
+                        isAdmin && selectedCluster ? (
+                          <Link
+                            to={`/nomad?id=${encodeURIComponent(selectedCluster.id)}&tab=ops&sub=proxy`}
+                            className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+                          >
+                            {tr('配置集群代理 →', 'Cluster Proxy →')}
+                          </Link>
+                        ) : undefined
+                      }
                     >
                       <div className="space-y-4 text-xs">
                         <div className="grid gap-3 sm:grid-cols-2 items-end">

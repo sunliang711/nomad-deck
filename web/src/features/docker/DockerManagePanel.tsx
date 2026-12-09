@@ -6,7 +6,7 @@ import { getSettings } from '../../api/settings.ts';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, ErrorAlert, Input, StatusBadge } from '../../components/UI';
 import { useI18n } from '../../lib/i18n';
-import { infraHostPath } from '../../lib/infraNavigation';
+import { infraHostPath } from '../hosts/navigation';
 import { useOpsDrawer } from '../../lib/opsDrawer';
 import {
   buildDockerConfigPayload,

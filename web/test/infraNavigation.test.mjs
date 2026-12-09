@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { infraHostPath, infraListPath } from '../src/lib/infraNavigation.ts';
+import { infraHostPath, infraListPath } from '../src/features/hosts/navigation.ts';
 
 describe('Infra host navigation', () => {
   it('builds host detail paths with encoded ID and optional sub-tab', () => {

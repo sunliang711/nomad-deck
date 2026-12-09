@@ -13,7 +13,7 @@ import { buildProxyPayload, emptyProxyDraft, isProxyDraftEqual, proxyDraftFrom, 
 import { normalizeClusterPreferredFamily } from '../../lib/nomadClientNetwork';
 import { composeDraft, normalizeOverrides, toggleOverride, type OverrideGroup } from '../../lib/clientInheritance';
 import { dockerHostPath } from '../docker/navigation';
-import { infraHostPath } from '../../lib/infraNavigation';
+import { infraHostPath } from '../hosts/navigation';
 import { ScopedProxyFields } from '../../components/ScopedProxyFields';
 import { dockerModeLabelOf, dockerStatusLabelOf } from '../docker/labels';
 import { Badge, Button, ErrorAlert, Input, Modal, SectionTabs, StatusBadge, TermLabel } from '../../components/UI';

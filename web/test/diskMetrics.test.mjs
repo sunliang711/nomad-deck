@@ -4,7 +4,7 @@ import {
   formatDiskCompactBytes,
   formatDiskMountsTooltip,
   normalizeDiskSummary,
-} from '../src/lib/diskMetrics.ts';
+} from '../src/features/hosts/diskMetrics.ts';
 
 describe('diskMetrics helpers', () => {
   it('normalizes summary fields cleanly when uncollected or populated', () => {

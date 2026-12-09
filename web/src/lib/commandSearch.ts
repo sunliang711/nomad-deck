@@ -1,6 +1,6 @@
 import { dashboardClusterPath } from './dashboard.ts';
 import { dockerHostPath } from '../features/docker/navigation.ts';
-import { infraHostPath } from './infraNavigation.ts';
+import { infraHostPath } from '../features/hosts/navigation.ts';
 import { trText, type Locale } from './locale.ts';
 import {
   buildSettingsPath,

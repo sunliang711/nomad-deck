@@ -2,7 +2,7 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Globe, Info, XCircle } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
-import { infraHostPath } from '../lib/infraNavigation';
+import { infraHostPath } from '../features/hosts/navigation';
 import {
   controlPlaneProxyWarning,
   effectiveProxyText,

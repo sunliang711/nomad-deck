@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHostBatch } from '../src/lib/hostBatch.ts';
+import { parseHostBatch } from '../src/features/hosts/batch.ts';
 
 describe('parseHostBatch', () => {
   it('parses names, ports, users and bare addresses', () => {

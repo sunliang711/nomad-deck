@@ -65,7 +65,7 @@ func applyProxyPassword(p **docker.PullProxy, old *docker.PullProxy, pass *strin
 	return netx.ApplyProxyPassword(p, old, pass, aad, keys)
 }
 
-func (s *Service) effectiveArtifactProxy(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, m *db.ClusterNode) (string, []string, error) {
+func (s *Service) effectiveArtifactProxy(ctx context.Context, cl *Cluster, members []*db.ClusterNode, m *db.ClusterNode) (string, []string, error) {
 	if !IsClient(m.Role) {
 		return "", nil, nil
 	}
@@ -80,7 +80,7 @@ func (s *Service) effectiveArtifactProxy(ctx context.Context, cl *nomadCluster, 
 	return proxyURL, s.artifactNoProxyList(ctx, cl, members, extra), nil
 }
 
-func (s *Service) artifactNoProxyList(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, extra []string) []string {
+func (s *Service) artifactNoProxyList(ctx context.Context, cl *Cluster, members []*db.ClusterNode, extra []string) []string {
 	// Include loopback and RFC1918 private CIDRs so Nomad's built-in HTTP
 	// service health checks against local/host NIC IPs never detour through an
 	// outbound artifact proxy (especially on cloud hosts whose NodeHost is a
@@ -159,7 +159,7 @@ func (s *Service) writeProxyDropIn(ctx context.Context, nc *cluster.NodeCtx, bod
 	return err
 }
 
-func (s *Service) applyProxyDropIn(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, nc *cluster.NodeCtx, m *db.ClusterNode) error {
+func (s *Service) applyProxyDropIn(ctx context.Context, cl *Cluster, members []*db.ClusterNode, nc *cluster.NodeCtx, m *db.ClusterNode) error {
 	proxyURL, noProxy, err := s.effectiveArtifactProxy(ctx, cl, members, m)
 	if err != nil {
 		return err
@@ -173,7 +173,7 @@ func (s *Service) applyProxyDropIn(ctx context.Context, cl *nomadCluster, member
 
 func (s *Service) probeProxyFromHost(ctx context.Context, nodeID, targetURL, proxyURL, errStatusFmt string) (*docker.ProxyTestResult, error) {
 	res := &docker.ProxyTestResult{Registry: targetURL, Via: netx.RedactProxyURL(proxyURL)}
-	n, c, err := s.remote().Connect(ctx, nodeID)
+	n, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -291,12 +291,12 @@ type ArtifactProxySyncPreview struct {
 	RequiresSingleConfirm bool     `json:"requires_single_confirm"`
 }
 
-func (s *Service) artifactSyncTargets(ctx context.Context) ([]*nomadCluster, [][]*db.ClusterNode, bool, error) {
+func (s *Service) artifactSyncTargets(ctx context.Context) ([]*Cluster, [][]*db.ClusterNode, bool, error) {
 	clusters, err := db.ListClusters(ctx, s.DB.Reader, "nomad")
 	if err != nil {
 		return nil, nil, false, err
 	}
-	var outCl []*nomadCluster
+	var outCl []*Cluster
 	var outMembers [][]*db.ClusterNode
 	requiresSingle := false
 	for _, c := range clusters {
@@ -383,7 +383,7 @@ func (s *Service) SyncNomadArtifactSystemProxy(ctx context.Context, actor audit.
 
 // validateArtifactTargets resolves the effective Artifact proxy of every
 // target so configuration errors surface before any task is queued.
-func (s *Service) validateArtifactTargets(ctx context.Context, cl *nomadCluster, targets []*db.ClusterNode) error {
+func (s *Service) validateArtifactTargets(ctx context.Context, cl *Cluster, targets []*db.ClusterNode) error {
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, cl.ID)
 	if err != nil {
 		return err
@@ -398,7 +398,7 @@ func (s *Service) validateArtifactTargets(ctx context.Context, cl *nomadCluster,
 
 // submitArtifactProxyRollout queues a rolling re-apply of the Nomad client
 // configuration on targets so their Artifact proxy takes effect.
-func (s *Service) submitArtifactProxyRollout(ctx context.Context, actor audit.Actor, cl *nomadCluster, targets []*db.ClusterNode, confirmSingle bool) (*db.OperationTask, error) {
+func (s *Service) submitArtifactProxyRollout(ctx context.Context, actor audit.Actor, cl *Cluster, targets []*db.ClusterNode, confirmSingle bool) (*db.OperationTask, error) {
 	clusterID := cl.ID
 	targetIDs := map[string]bool{}
 	nodeIDs := make([]string, 0, len(targets))
@@ -441,7 +441,7 @@ func (s *Service) submitArtifactProxyRollout(ctx context.Context, actor audit.Ac
 			}
 			for _, m := range s.rollingOrder(ctx, freshCl, freshTargets) {
 				if err := func() (err error) {
-					nc, err := s.remote().Open(ctx, t, m.NodeID, "同步 Artifact 下载代理")
+					nc, err := s.Remote().Open(ctx, t, m.NodeID, "同步 Artifact 下载代理")
 					if err != nil {
 						return err
 					}

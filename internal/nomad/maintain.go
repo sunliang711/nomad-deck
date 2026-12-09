@@ -20,7 +20,7 @@ import (
 
 // reissueClientCert issues a new control plane client certificate from the
 // signing CA.
-func (s *Service) reissueClientCert(ctx context.Context, cl *nomadCluster, ca *pki.CA) error {
+func (s *Service) reissueClientCert(ctx context.Context, cl *Cluster, ca *pki.CA) error {
 	cn := "cli." + cl.Region + ".nomad"
 	cli, err := ca.Issue(pki.Request{CommonName: cn, Hosts: []string{cn, "localhost"}}, time.Now())
 	if err != nil {
@@ -326,7 +326,7 @@ func (s *Service) runRotateGossip(ctx context.Context, t *ops.Task, clusterID st
 	gi.gossip = pending
 	for _, m := range servers(members) {
 		if err := func() (err error) {
-			nc, err := s.remote().Open(ctx, t, m.NodeID, "写入新 Gossip 密钥配置")
+			nc, err := s.Remote().Open(ctx, t, m.NodeID, "写入新 Gossip 密钥配置")
 			if err != nil {
 				return err
 			}
@@ -548,9 +548,9 @@ func (s *Service) runUpgrade(ctx context.Context, t *ops.Task, clusterID string,
 	return nil
 }
 
-func (s *Service) upgradeNode(ctx context.Context, t *ops.Task, cl *nomadCluster, m *db.ClusterNode, arts *artifacts,
+func (s *Service) upgradeNode(ctx context.Context, t *ops.Task, cl *Cluster, m *db.ClusterNode, arts *artifacts,
 	in cluster.UpgradeInput) (err error) {
-	nc, err := s.remote().Open(ctx, t, m.NodeID, "升级")
+	nc, err := s.Remote().Open(ctx, t, m.NodeID, "升级")
 	if err != nil {
 		return err
 	}
@@ -605,7 +605,7 @@ func (s *Service) upgradeNode(ctx context.Context, t *ops.Task, cl *nomadCluster
 }
 
 // waitVersion waits until the agent answers and reports the expected version.
-func (s *Service) waitVersion(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, version string) error {
+func (s *Service) waitVersion(ctx context.Context, cl *Cluster, m *db.ClusterNode, version string) error {
 	tok, err := s.managementToken(cl)
 	if err != nil {
 		return err

@@ -87,7 +87,7 @@ func newSvcEnvN(t *testing.T, size int) *svcEnv {
 	return &svcEnv{t: t, ls: ls, servers: lss, s: s, cl: c}
 }
 
-func (e *svcEnv) load() *nomadCluster {
+func (e *svcEnv) load() *Cluster {
 	cl, err := e.s.loadCluster(context.Background(), e.s.DB.Reader, e.cl.ID)
 	if err != nil {
 		e.t.Fatal(err)

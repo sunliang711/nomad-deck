@@ -22,7 +22,7 @@ type HostProxySyncPreview struct {
 
 type hostProxyTargets struct {
 	docker *dockerHost // nil when Docker needs no re-apply
-	cl     *nomadCluster
+	cl     *Cluster
 	member *db.ClusterNode // nil when no Nomad client follows the host proxy
 }
 

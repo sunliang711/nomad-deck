@@ -168,7 +168,7 @@ func TestHostProxyChain(t *testing.T) {
 		t.Fatalf("expected direct without any setting, got %q err=%v", got, err)
 	}
 	// The cluster proxy applies when the host sets nothing.
-	cl := &nomadCluster{Cluster: &db.Cluster{ID: "c1"}, Settings: Settings{Proxy: &docker.PullProxy{Mode: "system"}}}
+	cl := &Cluster{Cluster: &db.Cluster{ID: "c1"}, Settings: Settings{Proxy: &docker.PullProxy{Mode: "system"}}}
 	got, _, err := svc.pullProxyURL(ctx, &dockerHost{node: plain, cl: cl})
 	if err != nil || !strings.HasPrefix(got, "http://alice:") || !strings.HasSuffix(got, "@10.0.0.2:3128") {
 		t.Fatalf("expected cluster proxy referencing the control plane, got %q err=%v", got, err)

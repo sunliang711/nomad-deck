@@ -43,6 +43,7 @@ import (
 	"nomad-deck/internal/ui"
 	"nomad-deck/internal/vault"
 	"nomad-deck/internal/version"
+	"nomad-deck/internal/volume"
 	"nomad-deck/internal/workbench"
 )
 
@@ -231,6 +232,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		trusted = append(trusted, pr)
 	}
 	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
+		Volumes:      &volume.Service{Audit: rec, Ops: engine, Nomad: nomadSvc},
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
 		WorkloadMigration: workloads,
 		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, IsAllowedOrigin: originChecker, TrustedProxies: trusted,

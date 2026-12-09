@@ -29,6 +29,7 @@ import (
 	"nomad-deck/internal/selfupdate"
 	"nomad-deck/internal/vault"
 	"nomad-deck/internal/version"
+	"nomad-deck/internal/volume"
 	"nomad-deck/internal/workbench"
 )
 
@@ -44,6 +45,7 @@ type API struct {
 	Releases          *release.Provider
 	Vault             *vault.Service
 	Nomad             *nomad.Service
+	Volumes           *volume.Service
 	Integrations      *integration.Service
 	Jobs              *jobs.Service
 	Workbench         *workbench.Service

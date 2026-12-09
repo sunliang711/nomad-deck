@@ -66,7 +66,7 @@ func hostLayer(n *db.Node) proxyLayer {
 	return proxyLayer{source: ProxySourceHost, p: netx.ParseScopedProxyJSON(n.OutboundProxyJSON), aad: db.NodeOutboundProxyAAD(n.ID)}
 }
 
-func clusterLayer(cl *nomadCluster) proxyLayer {
+func clusterLayer(cl *Cluster) proxyLayer {
 	if cl == nil {
 		return proxyLayer{source: ProxySourceCluster}
 	}
@@ -91,13 +91,13 @@ func (d *dockerHost) pullSource() proxyLayer {
 }
 
 // pkgSource is the package manager proxy of a host in cluster cl (nil if none).
-func pkgSource(n *db.Node, cl *nomadCluster) proxyLayer {
+func pkgSource(n *db.Node, cl *Cluster) proxyLayer {
 	return pickProxy(pkgLayer(n), hostLayer(n), clusterLayer(cl))
 }
 
 // hostCluster loads the Nomad cluster a host belongs to and its membership
 // (both nil when the host is in no Nomad cluster).
-func (s *Service) hostCluster(ctx context.Context, q db.Querier, nodeID string) (*nomadCluster, *db.ClusterNode, error) {
+func (s *Service) hostCluster(ctx context.Context, q db.Querier, nodeID string) (*Cluster, *db.ClusterNode, error) {
 	id, err := db.NomadClusterOfNode(ctx, q, nodeID)
 	if err != nil || id == "" {
 		return nil, nil, err
@@ -114,7 +114,7 @@ func (s *Service) hostCluster(ctx context.Context, q db.Querier, nodeID string) 
 }
 
 // artifactSourceWith picks the Artifact proxy of member m given its own layer.
-func (s *Service) artifactSourceWith(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, self proxyLayer) (proxyLayer, error) {
+func (s *Service) artifactSourceWith(ctx context.Context, cl *Cluster, m *db.ClusterNode, self proxyLayer) (proxyLayer, error) {
 	if s.DB == nil {
 		return pickProxy(self, clusterLayer(cl)), nil
 	}
@@ -129,7 +129,7 @@ func (s *Service) artifactSourceWith(ctx context.Context, cl *nomadCluster, m *d
 }
 
 // artifactSource is the Artifact proxy of member m.
-func (s *Service) artifactSource(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) (proxyLayer, error) {
+func (s *Service) artifactSource(ctx context.Context, cl *Cluster, m *db.ClusterNode) (proxyLayer, error) {
 	return s.artifactSourceWith(ctx, cl, m, artifactLayer(m))
 }
 

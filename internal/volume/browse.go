@@ -1,18 +1,17 @@
-package nomad
+package volume
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"nomad-deck/internal/auth"
+	"nomad-deck/internal/db"
+	"nomad-deck/internal/sshx"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"nomad-deck/internal/auth"
-	"nomad-deck/internal/db"
-	"nomad-deck/internal/sshx"
 )
 
 const maxNodeFSBrowseEntries = 500
@@ -173,7 +172,7 @@ func (s *Service) BrowseNodeFS(ctx context.Context, nodeID, reqPath string) (*No
 	if err != nil {
 		return nil, err
 	}
-	n, c, err := s.remote().Connect(ctx, nodeID)
+	n, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, &auth.Error{Status: 404, Code: "not_found", Message: "主机不存在"}

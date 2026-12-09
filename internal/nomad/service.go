@@ -57,8 +57,7 @@ type Service struct {
 	// integrations can push the new trust bundle to their peers.
 	OnCAChange func(ctx context.Context, clusterID string, log func(string, ...any)) error
 
-	trCache    transportCache
-	volTickets volumeTicketStore
+	trCache transportCache
 }
 
 // Settings stored in clusters.config_json for Nomad clusters.
@@ -195,17 +194,17 @@ func (s *Service) drainDeadline() time.Duration {
 	return time.Hour
 }
 
-func (s *Service) remote() *cluster.Remote {
+func (s *Service) Remote() *cluster.Remote {
 	return &cluster.Remote{DB: s.DB, Hosts: s.Hosts, Product: "nomad", OpLock: OpLockFile}
 }
 
-// nomadCluster bundles a cluster with its parsed settings.
-type nomadCluster struct {
+// Cluster bundles a cluster with its parsed settings.
+type Cluster struct {
 	*db.Cluster
 	Settings Settings
 }
 
-func (s *Service) loadCluster(ctx context.Context, q db.Querier, id string) (*nomadCluster, error) {
+func (s *Service) loadCluster(ctx context.Context, q db.Querier, id string) (*Cluster, error) {
 	c, err := db.GetCluster(ctx, q, id)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, errNotFound
@@ -216,13 +215,13 @@ func (s *Service) loadCluster(ctx context.Context, q db.Querier, id string) (*no
 	if c.Type != "nomad" {
 		return nil, badRequest("集群 %s 不是 Nomad 集群", c.Name)
 	}
-	cl := &nomadCluster{Cluster: c}
+	cl := &Cluster{Cluster: c}
 	_ = json.Unmarshal([]byte(c.ConfigJSON), &cl.Settings)
 	cl.Settings.defaults()
 	return cl, nil
 }
 
-func (s *Service) saveSettings(ctx context.Context, cl *nomadCluster) error {
+func (s *Service) saveSettings(ctx context.Context, cl *Cluster) error {
 	b, err := json.Marshal(cl.Settings)
 	if err != nil {
 		return err
@@ -276,11 +275,11 @@ func validAddr(a string) bool {
 	return regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`).MatchString(a)
 }
 
-// validateHostVolumes checks HostVolume names and host paths against NomadDeck rules.
-func validateHostVolumes(vols []HostVolume) error {
+// ValidateHostVolumes checks HostVolume names and host paths against NomadDeck rules.
+func ValidateHostVolumes(vols []HostVolume) error {
 	seen := map[string]bool{}
 	for _, v := range vols {
-		if !reVolumeName.MatchString(v.Name) || seen[v.Name] {
+		if !ReVolumeName.MatchString(v.Name) || seen[v.Name] {
 			return badRequest("Host Volume 名称 %q 不合法或重复", v.Name)
 		}
 		seen[v.Name] = true
@@ -329,7 +328,7 @@ func validateHostNetworks(nets []HostNetwork) error {
 		nets[i].Interface = strings.TrimSpace(nets[i].Interface)
 		nets[i].ReservedPorts = strings.TrimSpace(nets[i].ReservedPorts)
 		n := nets[i]
-		if !reVolumeName.MatchString(n.Name) || seen[n.Name] {
+		if !ReVolumeName.MatchString(n.Name) || seen[n.Name] {
 			return badRequest("Host Network 名称 %q 不合法或重复", n.Name)
 		}
 		seen[n.Name] = true
@@ -399,7 +398,7 @@ func validateClient(c *ClientSettings) error {
 			return badRequest("Client Meta %q 不合法", k)
 		}
 	}
-	if err := validateHostVolumes(c.HostVolumes); err != nil {
+	if err := ValidateHostVolumes(c.HostVolumes); err != nil {
 		return err
 	}
 	if err := validateHostNetworks(c.HostNetworks); err != nil {
@@ -708,7 +707,7 @@ func (s *Service) AddMembers(ctx context.Context, actor audit.Actor, clusterID s
 
 // ---- Clients and credentials ----
 
-func (s *Service) clientCert(cl *nomadCluster) *ClientCert {
+func (s *Service) clientCert(cl *Cluster) *ClientCert {
 	if !cl.Settings.VerifyHTTPSClient || cl.ClientKeyEncrypted == "" {
 		return nil
 	}
@@ -719,7 +718,7 @@ func (s *Service) clientCert(cl *nomadCluster) *ClientCert {
 	return &ClientCert{CertPEM: cl.ClientCertPEM, KeyPEM: key}
 }
 
-func (s *Service) client(cl *nomadCluster, m *db.ClusterNode, token string) (*Client, error) {
+func (s *Service) client(cl *Cluster, m *db.ClusterNode, token string) (*Client, error) {
 	cert := s.clientCert(cl)
 	tr, err := s.trCache.get(m.APIAddr, cl.CACertPEM, cert)
 	if err != nil {
@@ -729,7 +728,7 @@ func (s *Service) client(cl *nomadCluster, m *db.ClusterNode, token string) (*Cl
 }
 
 // managementToken decrypts the control plane's management token.
-func (s *Service) managementToken(cl *nomadCluster) (string, error) {
+func (s *Service) managementToken(cl *Cluster) (string, error) {
 	if cl.AdminTokenEncrypted == "" {
 		return "", conflict("no_admin_token", "集群尚无托管的 Management Token")
 	}
@@ -776,7 +775,7 @@ func clients(ms []*db.ClusterNode) []*db.ClusterNode {
 
 // apiClient returns a management client on the first reachable installed
 // server (Nomad forwards cluster-wide requests to the leader).
-func (s *Service) apiClient(ctx context.Context, cl *nomadCluster, except string) (*Client, *db.ClusterNode, error) {
+func (s *Service) apiClient(ctx context.Context, cl *Cluster, except string) (*Client, *db.ClusterNode, error) {
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, cl.ID)
 	if err != nil {
 		return nil, nil, err

@@ -76,7 +76,7 @@ func (s *Service) Doctor(ctx context.Context, clusterID string) (*cluster.Doctor
 		func() {
 			sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			_, c, err := s.remote().Connect(sctx, m.NodeID)
+			_, c, err := s.Remote().Connect(sctx, m.NodeID)
 			if err != nil {
 				add(name, "ssh", "FAIL", err.Error(), "检查主机网络与 SSH 凭据")
 				return

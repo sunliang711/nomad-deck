@@ -58,7 +58,7 @@ func (s *Service) ExportNodeCredentials(ctx context.Context, actor audit.Actor, 
 			if err != nil {
 				return err
 			}
-			_, err = nodecredentials.Publish(ctx, t, members, "nomad", data, nodecredentials.SSHWriter(s.remote(), "nomad"))
+			_, err = nodecredentials.Publish(ctx, t, members, "nomad", data, nodecredentials.SSHWriter(s.Remote(), "nomad"))
 			return err
 		}})
 	if err != nil {
@@ -70,7 +70,7 @@ func (s *Service) ExportNodeCredentials(ctx context.Context, actor audit.Actor, 
 	return task, nil
 }
 
-func (s *Service) nodeCredentialsArchive(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, password []byte) ([]byte, error) {
+func (s *Service) nodeCredentialsArchive(ctx context.Context, cl *Cluster, members []*db.ClusterNode, password []byte) ([]byte, error) {
 	token, err := s.managementToken(cl)
 	if err != nil {
 		return nil, err

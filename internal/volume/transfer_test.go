@@ -1,15 +1,14 @@
-package nomad
+package volume
 
 import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"io"
+	"nomad-deck/internal/snapstore"
 	"strings"
 	"testing"
 	"time"
-
-	"nomad-deck/internal/snapstore"
 )
 
 type tarSpecEntry struct {
@@ -258,21 +257,21 @@ func TestVolumeEncryptedArchiveRoundTrip(t *testing.T) {
 		{Name: "./secret.txt", Body: "encrypted volume payload"},
 	})
 	var sealed bytes.Buffer
-	meta := VolumeArchiveMeta{
+	meta := ArchiveMeta{
 		Kind:       "docker_local",
 		NodeName:   "node-1",
 		VolumeName: "pgdata",
 		Format:     "tar.gz",
 		CreatedAt:  time.Now().UTC(),
 	}
-	if err := snapstore.SealStream(&sealed, bytes.NewReader(plainTarGz), VolumeArchiveMagic, meta, "secret123"); err != nil {
+	if err := snapstore.SealStream(&sealed, bytes.NewReader(plainTarGz), ArchiveMagic, meta, "secret123"); err != nil {
 		t.Fatalf("SealStream: %v", err)
 	}
-	if !bytes.HasPrefix(sealed.Bytes(), []byte(VolumeArchiveMagic)) {
+	if !bytes.HasPrefix(sealed.Bytes(), []byte(ArchiveMagic)) {
 		t.Fatal("expected NDVL magic prefix")
 	}
 	// Wrong passphrase fails.
-	_, badR, err := snapstore.OpenStream(io.NopCloser(bytes.NewReader(sealed.Bytes())), VolumeArchiveMagic, "wrongpass")
+	_, badR, err := snapstore.OpenStream(io.NopCloser(bytes.NewReader(sealed.Bytes())), ArchiveMagic, "wrongpass")
 	if err == nil {
 		_, readErr := io.ReadAll(badR)
 		_ = badR.Close()
@@ -281,7 +280,7 @@ func TestVolumeEncryptedArchiveRoundTrip(t *testing.T) {
 		}
 	}
 	// Correct passphrase decrypts cleanly and passes ValidateTarArchiveStream.
-	_, okR, err := snapstore.OpenStream(io.NopCloser(bytes.NewReader(sealed.Bytes())), VolumeArchiveMagic, "secret123")
+	_, okR, err := snapstore.OpenStream(io.NopCloser(bytes.NewReader(sealed.Bytes())), ArchiveMagic, "secret123")
 	if err != nil {
 		t.Fatalf("OpenStream: %v", err)
 	}
@@ -296,8 +295,8 @@ func TestVolumeEncryptedArchiveRoundTrip(t *testing.T) {
 }
 
 func TestVolumeTicketStore(t *testing.T) {
-	var st volumeTicketStore
-	pub, err := st.Issue(VolumeExportTicket{
+	var st ticketStore
+	pub, err := st.Issue(ExportTicket{
 		SessionID:  "s1",
 		AdminID:    "a1",
 		Kind:       "docker_local",
@@ -329,7 +328,7 @@ func TestVolumeTicketStore(t *testing.T) {
 	}
 
 	// Active expiry zeroes passphrase and deletes entry.
-	pub2, err := st.Issue(VolumeExportTicket{
+	pub2, err := st.Issue(ExportTicket{
 		SessionID:  "s1",
 		AdminID:    "a1",
 		Kind:       "docker_local",
@@ -354,13 +353,13 @@ func TestVolumeTicketStore(t *testing.T) {
 
 func TestBuildVolumeExtractScript(t *testing.T) {
 	staged := &StagedArchive{
-		RemotePath:        VolumeStagingDir + "/op1.tar.gz",
+		RemotePath:        StagingDir + "/op1.tar.gz",
 		IsGzip:            true,
 		UncompressedBytes: 1024,
 		EntryCount:        5,
 		DeleteSourceAfter: true,
 	}
-	script := buildVolumeExtractScript("/var/lib/docker/volumes/pgdata/_data", staged, VolumeImportReplace, "op1", false, false)
+	script := buildVolumeExtractScript("/var/lib/docker/volumes/pgdata/_data", staged, ImportReplace, "op1", false, false)
 	for _, want := range []string{
 		"tar --numeric-owner -xzpf",
 		".nd-backup-op1",
@@ -386,13 +385,13 @@ func TestBuildVolumeExtractScript(t *testing.T) {
 	}
 
 	hvStaged := &StagedArchive{
-		RemotePath:        VolumeStagingDir + "/op2.tar",
+		RemotePath:        StagingDir + "/op2.tar",
 		IsGzip:            false,
 		UncompressedBytes: 1024,
 		EntryCount:        5,
 		DeleteSourceAfter: true,
 	}
-	hvScript := buildVolumeExtractScript("/opt/nomad-deck/nomad/volumes/pg", hvStaged, VolumeImportMerge, "op2", true, true)
+	hvScript := buildVolumeExtractScript("/opt/nomad-deck/nomad/volumes/pg", hvStaged, ImportMerge, "op2", true, true)
 	for _, want := range []string{
 		"install -d -m 0755",
 		"_nd_resolve_planned_path",

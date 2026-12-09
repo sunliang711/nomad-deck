@@ -1,21 +1,20 @@
-package nomad
+package volume
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"nomad-deck/internal/audit"
+	"nomad-deck/internal/auth"
+	"nomad-deck/internal/db"
 	"nomad-deck/internal/docker"
+	"nomad-deck/internal/ops"
+	"nomad-deck/internal/sshx"
 	"path"
 	"strconv"
 	"strings"
 	"time"
-
-	"nomad-deck/internal/audit"
-	"nomad-deck/internal/auth"
-	"nomad-deck/internal/db"
-	"nomad-deck/internal/ops"
-	"nomad-deck/internal/sshx"
 )
 
 // DockerVolumeExportInput configures a Docker local volume export ticket request.
@@ -196,7 +195,7 @@ func (s *Service) inspectDockerVolumeForTransfer(ctx context.Context, c *sshx.Cl
 }
 
 // PrepareDockerVolumeExport validates a Docker local volume and issues a short-lived one-time export ticket.
-func (s *Service) PrepareDockerVolumeExport(ctx context.Context, sessionID, adminID, nodeID, volumeName string, in DockerVolumeExportInput) (*VolumeExportTicket, error) {
+func (s *Service) PrepareDockerVolumeExport(ctx context.Context, sessionID, adminID, nodeID, volumeName string, in DockerVolumeExportInput) (*ExportTicket, error) {
 	volName, err := validateSingleDockerVolumeName(volumeName)
 	if err != nil {
 		return nil, err
@@ -211,7 +210,7 @@ func (s *Service) PrepareDockerVolumeExport(ctx context.Context, sessionID, admi
 	if d.node.DockerMode == "absent" {
 		return nil, conflict("docker_absent", "主机尚未安装 Docker Engine")
 	}
-	_, c, err := s.remote().Connect(ctx, nodeID)
+	_, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -223,13 +222,13 @@ func (s *Service) PrepareDockerVolumeExport(ctx context.Context, sessionID, admi
 		return nil, err
 	}
 	if len(info.RunningContainers) > 0 && !in.AllowInUse {
-		return nil, &VolumeInUseError{
+		return nil, &InUseError{
 			Message: fmt.Sprintf("数据卷 %q 正被运行中容器占用（%s），热导出可能导致数据库等文件不一致", volName, strings.Join(info.RunningContainers, "、")),
 			InUse:   info.RunningContainers,
 		}
 	}
 	encrypted := in.Passphrase != ""
-	return s.volTickets.Issue(VolumeExportTicket{
+	return s.volTickets.Issue(ExportTicket{
 		SessionID:  sessionID,
 		AdminID:    adminID,
 		Kind:       "docker_local",
@@ -269,7 +268,7 @@ func (s *Service) ExportDockerVolume(ctx context.Context, actor audit.Actor, ses
 		defer release()
 	}
 
-	_, c, err := s.remote().Connect(ctx, nodeID)
+	_, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		return err
 	}
@@ -282,7 +281,7 @@ func (s *Service) ExportDockerVolume(ctx context.Context, actor audit.Actor, ses
 		return err
 	}
 	if len(info.RunningContainers) > 0 && !ticket.AllowInUse {
-		return &VolumeInUseError{
+		return &InUseError{
 			Message: fmt.Sprintf("数据卷 %q 正被运行中容器占用（%s）", volName, strings.Join(info.RunningContainers, "、")),
 			InUse:   info.RunningContainers,
 		}
@@ -295,7 +294,7 @@ func (s *Service) ExportDockerVolume(ctx context.Context, actor audit.Actor, ses
 	if onReady != nil {
 		onReady(ticket.Filename, ct)
 	}
-	meta := VolumeArchiveMeta{
+	meta := ArchiveMeta{
 		Kind:       "docker_local",
 		NodeName:   ticket.NodeName,
 		VolumeName: volName,
@@ -341,7 +340,7 @@ func (s *Service) DockerVolumeImportRequiresPassword(ctx context.Context, nodeID
 	if d.node.DockerMode == "absent" {
 		return false, conflict("docker_absent", "主机尚未安装 Docker Engine")
 	}
-	_, c, err := s.remote().Connect(ctx, nodeID)
+	_, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		return false, err
 	}
@@ -352,7 +351,7 @@ func (s *Service) DockerVolumeImportRequiresPassword(ctx context.Context, nodeID
 	if !info.Exists {
 		return false, nil
 	}
-	return mode == VolumeImportReplace || info.NonEmpty, nil
+	return mode == ImportReplace || info.NonEmpty, nil
 }
 
 // ImportDockerVolume stages & validates an uploaded or node-local archive and submits an async ops.Task to import it.
@@ -379,7 +378,7 @@ func (s *Service) ImportDockerVolume(ctx context.Context, actor audit.Actor, nod
 	if d.node.DockerMode == "absent" {
 		return nil, conflict("docker_absent", "主机尚未安装 Docker Engine")
 	}
-	_, c, err := s.remote().Connect(ctx, nodeID)
+	_, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +391,7 @@ func (s *Service) ImportDockerVolume(ctx context.Context, actor audit.Actor, nod
 			return nil, err
 		}
 		if len(info.RunningContainers) > 0 {
-			return nil, &VolumeInUseError{
+			return nil, &InUseError{
 				Message: fmt.Sprintf("数据卷 %q 正被运行中容器占用（%s），请先停止相关容器后再导入", volName, strings.Join(info.RunningContainers, "、")),
 				InUse:   info.RunningContainers,
 			}
@@ -404,9 +403,9 @@ func (s *Service) ImportDockerVolume(ctx context.Context, actor audit.Actor, nod
 	opToken := "dv-" + randomOpToken()
 	var staged *StagedArchive
 	if fromLocal {
-		staged, err = prepareNodeLocalArchive(ctx, c, opToken, in.LocalPath, info.Mountpoint, in.Passphrase, MaxVolumeUncompressedBytes)
+		staged, err = prepareNodeLocalArchive(ctx, c, opToken, in.LocalPath, info.Mountpoint, in.Passphrase, MaxUncompressedBytes)
 	} else {
-		staged, err = stageArchiveStream(ctx, c, opToken, uploadSrc, in.Passphrase, MaxVolumeUploadBytes, MaxVolumeUncompressedBytes)
+		staged, err = stageArchiveStream(ctx, c, opToken, uploadSrc, in.Passphrase, MaxUploadBytes, MaxUncompressedBytes)
 	}
 	if err != nil {
 		return nil, err
@@ -449,7 +448,7 @@ func (s *Service) ImportDockerVolume(ctx context.Context, actor audit.Actor, nod
 			}
 		},
 		Run: func(ctx context.Context, t *ops.Task) error {
-			n, sc, connErr := s.remote().Connect(ctx, nodeID)
+			n, sc, connErr := s.Remote().Connect(ctx, nodeID)
 			if connErr != nil {
 				return connErr
 			}
@@ -480,7 +479,7 @@ func (s *Service) ImportDockerVolume(ctx context.Context, actor audit.Actor, nod
 					runErr = probeErr
 					return runErr
 				}
-			} else if (mode == VolumeImportReplace || curInfo.NonEmpty) && !in.PasswordVerified {
+			} else if (mode == ImportReplace || curInfo.NonEmpty) && !in.PasswordVerified {
 				runErr = fmt.Errorf("目标数据卷 %q 在排队期间已存在或写入新数据，覆盖写入需验证当前账号密码，已中止导入", volName)
 				return runErr
 			}

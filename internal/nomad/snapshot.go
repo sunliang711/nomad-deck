@@ -29,7 +29,7 @@ func (s *Service) snapshotDir(ctx context.Context, clusterID string) string {
 
 // takeSnapshot streams a Raft snapshot (GET /v1/operator/snapshot) into an
 // encrypted file, verifies it decrypts end to end and records it.
-func (s *Service) takeSnapshot(ctx context.Context, cl *nomadCluster, trigger, by string) (*db.Snapshot, error) {
+func (s *Service) takeSnapshot(ctx context.Context, cl *Cluster, trigger, by string) (*db.Snapshot, error) {
 	api, m, err := s.apiClient(ctx, cl, "")
 	if err != nil {
 		return nil, err

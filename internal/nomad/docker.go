@@ -42,7 +42,7 @@ func init() {
 type dockerHost struct {
 	node      *db.Node
 	clusterID string // Nomad cluster of the host ("" if none)
-	cl        *nomadCluster
+	cl        *Cluster
 	member    *db.ClusterNode
 	host      docker.Config // host overrides
 	defaults  docker.Config // cluster defaults (never carry a pull proxy)
@@ -57,6 +57,16 @@ func (d *dockerHost) effective() docker.Config {
 		eff.LogMaxFile = 3
 	}
 	return eff
+}
+
+// DockerHostNode loads a node for Docker operations, with the same checks as
+// the Docker management operations.
+func (s *Service) DockerHostNode(ctx context.Context, nodeID string) (*db.Node, error) {
+	d, err := s.loadDockerHost(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return d.node, nil
 }
 
 func (s *Service) loadDockerHost(ctx context.Context, nodeID string) (*dockerHost, error) {
@@ -1482,7 +1492,7 @@ func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*docker.Ins
 	if d.node.DockerMode == "absent" {
 		return out, nil
 	}
-	_, c, err := s.remote().Connect(ctx, nodeID)
+	_, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		out.InspectError = err.Error()
 		return out, nil

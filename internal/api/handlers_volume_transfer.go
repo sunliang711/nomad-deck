@@ -5,13 +5,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"nomad-deck/internal/volume"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
-
-	"nomad-deck/internal/nomad"
 )
 
 const (
@@ -60,7 +59,7 @@ func (a *API) acquireVolumeTransfer(nodeID string) (func(), bool) {
 }
 
 func (a *API) writeVolumeErr(w http.ResponseWriter, r *http.Request, err error) {
-	var inUse *nomad.VolumeInUseError
+	var inUse *volume.InUseError
 	if errors.As(err, &inUse) {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": map[string]string{
@@ -130,7 +129,7 @@ func (a *API) setDownloadStartedCookie(w http.ResponseWriter, nonce string) {
 }
 
 func (a *API) browseNodeFS(w http.ResponseWriter, r *http.Request) {
-	res, err := a.Nomad.BrowseNodeFS(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("path"))
+	res, err := a.Volumes.BrowseNodeFS(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("path"))
 	if err != nil {
 		a.writeErr(w, r, err)
 		return
@@ -146,12 +145,12 @@ func (a *API) dockerVolumeExportTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "transfer_limit", "当前宿主机或系统卷传输并发已达上限，请稍后重试")
 		return
 	}
-	var in nomad.DockerVolumeExportInput
+	var in volume.DockerVolumeExportInput
 	if !decodeJSONBody(w, r, &in, true) {
 		return
 	}
 	p := principalFrom(r.Context())
-	ticket, err := a.Nomad.PrepareDockerVolumeExport(
+	ticket, err := a.Volumes.PrepareDockerVolumeExport(
 		r.Context(), p.Session.ID, p.Admin.ID,
 		nodeID, chi.URLParam(r, "name"), in,
 	)
@@ -181,7 +180,7 @@ func (a *API) dockerVolumeExport(w http.ResponseWriter, r *http.Request) {
 
 	p := principalFrom(r.Context())
 	dw := &deferredDownloadWriter{w: w, contentType: "application/gzip", filename: volName + ".tar.gz"}
-	err := a.Nomad.ExportDockerVolume(
+	err := a.Volumes.ExportDockerVolume(
 		r.Context(), a.actor(r), p.Session.ID, p.Admin.ID,
 		nodeID, volName, req.Ticket,
 		func(filename, contentType string) {
@@ -208,14 +207,14 @@ func (a *API) dockerVolumeImport(w http.ResponseWriter, r *http.Request) {
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 
 	if strings.HasPrefix(ct, "multipart/form-data") {
-		r.Body = http.MaxBytesReader(w, r.Body, nomad.MaxVolumeUploadBytes+(2<<20))
+		r.Body = http.MaxBytesReader(w, r.Body, volume.MaxUploadBytes+(2<<20))
 		mr, err := r.MultipartReader()
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "无法解析 multipart/form-data 请求")
 			return
 		}
 		var (
-			in              nomad.DockerVolumeImportInput
+			in              volume.DockerVolumeImportInput
 			currentPassword string
 		)
 		for {
@@ -250,7 +249,7 @@ func (a *API) dockerVolumeImport(w http.ResponseWriter, r *http.Request) {
 				b, _ := io.ReadAll(io.LimitReader(part, 1024))
 				currentPassword = string(b)
 			case "file":
-				needPass, checkErr := a.Nomad.DockerVolumeImportRequiresPassword(r.Context(), nodeID, in.VolumeName, in.Mode)
+				needPass, checkErr := a.Volumes.DockerVolumeImportRequiresPassword(r.Context(), nodeID, in.VolumeName, in.Mode)
 				if checkErr != nil {
 					a.writeVolumeErr(w, r, checkErr)
 					return
@@ -273,7 +272,7 @@ func (a *API) dockerVolumeImport(w http.ResponseWriter, r *http.Request) {
 					}
 				}()
 				in.OnCleanup = release
-				task, impErr := a.Nomad.ImportDockerVolume(r.Context(), a.actor(r), nodeID, in, part)
+				task, impErr := a.Volumes.ImportDockerVolume(r.Context(), a.actor(r), nodeID, in, part)
 				if impErr != nil {
 					var maxErr *http.MaxBytesError
 					if errors.As(impErr, &maxErr) {
@@ -292,7 +291,7 @@ func (a *API) dockerVolumeImport(w http.ResponseWriter, r *http.Request) {
 
 	// JSON mode: import from an archive file already located on the target node.
 	var body struct {
-		nomad.DockerVolumeImportInput
+		volume.DockerVolumeImportInput
 		CurrentPassword string `json:"current_password"`
 	}
 	if !decodeJSON(w, r, &body) {
@@ -302,7 +301,7 @@ func (a *API) dockerVolumeImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "请指定节点本地归档路径或通过表单上传归档文件")
 		return
 	}
-	needPass, err := a.Nomad.DockerVolumeImportRequiresPassword(r.Context(), nodeID, body.VolumeName, body.Mode)
+	needPass, err := a.Volumes.DockerVolumeImportRequiresPassword(r.Context(), nodeID, body.VolumeName, body.Mode)
 	if err != nil {
 		a.writeVolumeErr(w, r, err)
 		return
@@ -325,7 +324,7 @@ func (a *API) dockerVolumeImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	body.DockerVolumeImportInput.OnCleanup = release
-	task, err := a.Nomad.ImportDockerVolume(r.Context(), a.actor(r), nodeID, body.DockerVolumeImportInput, nil)
+	task, err := a.Volumes.ImportDockerVolume(r.Context(), a.actor(r), nodeID, body.DockerVolumeImportInput, nil)
 	if err != nil {
 		a.writeVolumeErr(w, r, err)
 		return
@@ -341,7 +340,7 @@ func (a *API) inspectNodeHostVolumes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rep, err := a.Nomad.InspectNodeHostVolumes(r.Context(), c.ID, chi.URLParam(r, "node_id"))
+	rep, err := a.Volumes.InspectNodeHostVolumes(r.Context(), c.ID, chi.URLParam(r, "node_id"))
 	if err != nil {
 		a.writeErr(w, r, err)
 		return
@@ -359,12 +358,12 @@ func (a *API) hostVolumeExportTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "transfer_limit", "当前宿主机或系统卷传输并发已达上限，请稍后重试")
 		return
 	}
-	var in nomad.HostVolumeExportInput
+	var in volume.HostVolumeExportInput
 	if !decodeJSONBody(w, r, &in, true) {
 		return
 	}
 	p := principalFrom(r.Context())
-	ticket, err := a.Nomad.PrepareHostVolumeExport(
+	ticket, err := a.Volumes.PrepareHostVolumeExport(
 		r.Context(), p.Session.ID, p.Admin.ID,
 		c.ID, nodeID, chi.URLParam(r, "name"), in,
 	)
@@ -397,7 +396,7 @@ func (a *API) hostVolumeExport(w http.ResponseWriter, r *http.Request) {
 
 	p := principalFrom(r.Context())
 	dw := &deferredDownloadWriter{w: w, contentType: "application/gzip", filename: c.Name + "-" + volName + ".tar.gz"}
-	err := a.Nomad.ExportHostVolume(
+	err := a.Volumes.ExportHostVolume(
 		r.Context(), a.actor(r), p.Session.ID, p.Admin.ID,
 		c.ID, nodeID, volName, req.Ticket,
 		func(filename, contentType string) {
@@ -429,14 +428,14 @@ func (a *API) hostVolumeImport(w http.ResponseWriter, r *http.Request) {
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 
 	if strings.HasPrefix(ct, "multipart/form-data") {
-		r.Body = http.MaxBytesReader(w, r.Body, nomad.MaxVolumeUploadBytes+(2<<20))
+		r.Body = http.MaxBytesReader(w, r.Body, volume.MaxUploadBytes+(2<<20))
 		mr, err := r.MultipartReader()
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "无法解析 multipart/form-data 请求")
 			return
 		}
 		var (
-			in              nomad.HostVolumeImportInput
+			in              volume.HostVolumeImportInput
 			currentPassword string
 		)
 		for {
@@ -471,7 +470,7 @@ func (a *API) hostVolumeImport(w http.ResponseWriter, r *http.Request) {
 				b, _ := io.ReadAll(io.LimitReader(part, 1024))
 				currentPassword = string(b)
 			case "file":
-				needPass, checkErr := a.Nomad.HostVolumeImportRequiresPassword(r.Context(), c.ID, nodeID, volName, in.Mode)
+				needPass, checkErr := a.Volumes.HostVolumeImportRequiresPassword(r.Context(), c.ID, nodeID, volName, in.Mode)
 				if checkErr != nil {
 					a.writeVolumeErr(w, r, checkErr)
 					return
@@ -494,7 +493,7 @@ func (a *API) hostVolumeImport(w http.ResponseWriter, r *http.Request) {
 					}
 				}()
 				in.OnCleanup = release
-				task, impErr := a.Nomad.ImportHostVolume(r.Context(), a.actor(r), c.ID, nodeID, volName, in, part)
+				task, impErr := a.Volumes.ImportHostVolume(r.Context(), a.actor(r), c.ID, nodeID, volName, in, part)
 				if impErr != nil {
 					var maxErr *http.MaxBytesError
 					if errors.As(impErr, &maxErr) {
@@ -512,7 +511,7 @@ func (a *API) hostVolumeImport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		nomad.HostVolumeImportInput
+		volume.HostVolumeImportInput
 		CurrentPassword string `json:"current_password"`
 	}
 	if !decodeJSON(w, r, &body) {
@@ -522,7 +521,7 @@ func (a *API) hostVolumeImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "请指定节点本地归档路径或通过表单上传归档文件")
 		return
 	}
-	needPass, err := a.Nomad.HostVolumeImportRequiresPassword(r.Context(), c.ID, nodeID, volName, body.Mode)
+	needPass, err := a.Volumes.HostVolumeImportRequiresPassword(r.Context(), c.ID, nodeID, volName, body.Mode)
 	if err != nil {
 		a.writeVolumeErr(w, r, err)
 		return
@@ -545,7 +544,7 @@ func (a *API) hostVolumeImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	body.HostVolumeImportInput.OnCleanup = release
-	task, err := a.Nomad.ImportHostVolume(r.Context(), a.actor(r), c.ID, nodeID, volName, body.HostVolumeImportInput, nil)
+	task, err := a.Volumes.ImportHostVolume(r.Context(), a.actor(r), c.ID, nodeID, volName, body.HostVolumeImportInput, nil)
 	if err != nil {
 		a.writeVolumeErr(w, r, err)
 		return

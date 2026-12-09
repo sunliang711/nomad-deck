@@ -88,7 +88,7 @@ func (s *Service) preflightHostVolumes(ctx context.Context, n *db.Node, vols []H
 	}
 }
 
-func (s *Service) preflight(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode) ([]cluster.PreflightIssue, error) {
+func (s *Service) preflight(ctx context.Context, cl *Cluster, members []*db.ClusterNode) ([]cluster.PreflightIssue, error) {
 	var out []cluster.PreflightIssue
 	for _, m := range members {
 		n, err := db.GetNode(ctx, s.DB.Reader, m.NodeID)
@@ -172,7 +172,7 @@ func (s *Service) resolveVersion(ctx context.Context, hc *cluster.HTTPClient, ra
 
 // ---- Config generations ----
 
-func (s *Service) caSigner(cl *nomadCluster) (*pki.CA, error) {
+func (s *Service) caSigner(cl *Cluster) (*pki.CA, error) {
 	key, err := s.Keys.DecryptString(cl.CAKeyEncrypted, db.ClusterCAKeyAAD(cl.ID))
 	if err != nil {
 		return nil, err
@@ -180,7 +180,7 @@ func (s *Service) caSigner(cl *nomadCluster) (*pki.CA, error) {
 	return pki.ParseCA(cl.CACertPEM, key)
 }
 
-func (s *Service) gossipKey(cl *nomadCluster) (string, error) {
+func (s *Service) gossipKey(cl *Cluster) (string, error) {
 	if cl.GossipKeyEncrypted == "" {
 		return "", nil
 	}
@@ -207,7 +207,7 @@ func roleDNS(role, region string) []string {
 
 // genInput is the cluster-wide context of a generation build.
 type genInput struct {
-	cl       *nomadCluster
+	cl       *Cluster
 	members  []*db.ClusterNode
 	ca       *pki.CA
 	caBundle string
@@ -358,7 +358,7 @@ func (s *Service) applyGeneration(ctx context.Context, nc *cluster.NodeCtx, gi *
 	return db.UpdateClusterNodeInstall(ctx, s.DB.Writer, m, s.DB.Now())
 }
 
-func (s *Service) genInput(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode) (*genInput, error) {
+func (s *Service) genInput(ctx context.Context, cl *Cluster, members []*db.ClusterNode) (*genInput, error) {
 	gi := &genInput{cl: cl, members: members, caBundle: cl.CACertPEM}
 	var err error
 	if cl.TLSEnabled {
@@ -419,7 +419,7 @@ type artifacts struct {
 
 // autoDocker returns the cluster default Docker version when clients
 // without Docker get it installed automatically ("" otherwise).
-func autoDocker(cl *nomadCluster) string {
+func autoDocker(cl *Cluster) string {
 	var dc docker.Config
 	_ = json.Unmarshal(cl.Settings.DockerDefaults, &dc)
 	if dc.AutoInstall {
@@ -433,7 +433,7 @@ func autoDocker(cl *nomadCluster) string {
 
 // dockerLocksFor adds exclusive Docker host locks for clients that will
 // get Docker installed automatically.
-func (s *Service) dockerLocksFor(ctx context.Context, cl *nomadCluster, ms []*db.ClusterNode) []ops.LockReq {
+func (s *Service) dockerLocksFor(ctx context.Context, cl *Cluster, ms []*db.ClusterNode) []ops.LockReq {
 	if autoDocker(cl) == "" {
 		return nil
 	}
@@ -446,7 +446,7 @@ func (s *Service) dockerLocksFor(ctx context.Context, cl *nomadCluster, ms []*db
 	return out
 }
 
-func needsCNI(cl *nomadCluster, ms []*db.ClusterNode) bool {
+func needsCNI(cl *Cluster, ms []*db.ClusterNode) bool {
 	for _, m := range ms {
 		if IsClient(m.Role) && cl.client(m).CNI {
 			return true
@@ -457,7 +457,7 @@ func needsCNI(cl *nomadCluster, ms []*db.ClusterNode) bool {
 
 // fetchArtifacts downloads and verifies Nomad (and CNI when needed) for
 // every architecture in use.
-func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.HTTPClient, cl *nomadCluster, version string,
+func (s *Service) fetchArtifacts(ctx context.Context, t *ops.Task, hc *cluster.HTTPClient, cl *Cluster, version string,
 	members []*db.ClusterNode) (*artifacts, error) {
 	var parts []string
 	if version != "" {
@@ -551,7 +551,7 @@ func (s *Service) service(ctx context.Context, nc *cluster.NodeCtx, action strin
 }
 
 // waitAgent waits until a node's agent answers its health endpoint.
-func (s *Service) waitAgent(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) error {
+func (s *Service) waitAgent(ctx context.Context, cl *Cluster, m *db.ClusterNode) error {
 	c, err := s.client(cl, m, "")
 	if err != nil {
 		return err
@@ -581,7 +581,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 // waitLeader waits until a leader is elected among the servers.
-func (s *Service) waitLeader(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, log func(string, ...any)) (*db.ClusterNode, error) {
+func (s *Service) waitLeader(ctx context.Context, cl *Cluster, members []*db.ClusterNode, log func(string, ...any)) (*db.ClusterNode, error) {
 	deadline := time.Now().Add(s.joinTimeout())
 	var last error
 	for time.Now().Before(deadline) {
@@ -610,7 +610,7 @@ func (s *Service) waitLeader(ctx context.Context, cl *nomadCluster, members []*d
 
 // waitClientReady waits until a client is registered and ready, and
 // records its Nomad node ID.
-func (s *Service) waitClientReady(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, log func(string, ...any)) error {
+func (s *Service) waitClientReady(ctx context.Context, cl *Cluster, m *db.ClusterNode, log func(string, ...any)) error {
 	name := memberConfig(m).NodeName
 	deadline := time.Now().Add(s.joinTimeout())
 	var last error
@@ -785,7 +785,7 @@ func (s *Service) runDeploy(ctx context.Context, t *ops.Task, clusterID, version
 // volume directories and activates the first config generation. The
 // service is not started.
 func (s *Service) installNode(ctx context.Context, t *ops.Task, gi *genInput, m *db.ClusterNode, arts *artifacts) (err error) {
-	nc, err := s.remote().Open(ctx, t, m.NodeID, "安装 Nomad 到")
+	nc, err := s.Remote().Open(ctx, t, m.NodeID, "安装 Nomad 到")
 	if err != nil {
 		return err
 	}
@@ -835,7 +835,7 @@ func (s *Service) installNode(ctx context.Context, t *ops.Task, gi *genInput, m 
 
 // startAll starts the service on members in parallel and waits for their
 // agents to answer.
-func (s *Service) startAll(ctx context.Context, t *ops.Task, cl *nomadCluster, ms []*db.ClusterNode, title string) error {
+func (s *Service) startAll(ctx context.Context, t *ops.Task, cl *Cluster, ms []*db.ClusterNode, title string) error {
 	var wg sync.WaitGroup
 	errs := make([]error, len(ms))
 	for i, m := range ms {
@@ -843,7 +843,7 @@ func (s *Service) startAll(ctx context.Context, t *ops.Task, cl *nomadCluster, m
 		go func(i int, m *db.ClusterNode) {
 			defer wg.Done()
 			errs[i] = func() (err error) {
-				nc, err := s.remote().Open(ctx, t, m.NodeID, title)
+				nc, err := s.Remote().Open(ctx, t, m.NodeID, title)
 				if err != nil {
 					return err
 				}

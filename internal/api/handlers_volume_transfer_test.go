@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"nomad-deck/internal/volume"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestWriteVolumeErrSerializesInUse(t *testing.T) {
 	a := &API{}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/n1/docker/volumes/pgdata/export-ticket", nil)
-	a.writeVolumeErr(rec, req, &nomad.VolumeInUseError{
+	a.writeVolumeErr(rec, req, &volume.InUseError{
 		Message: "volume in use",
 		InUse:   []string{"postgres-1", "worker-2"},
 	})
@@ -98,7 +99,7 @@ func TestIsVolumeExportFormPost(t *testing.T) {
 }
 
 func TestDockerVolumeExportTicketValidationAndPostExport(t *testing.T) {
-	a := &API{Nomad: &nomad.Service{}}
+	a := &API{Nomad: &nomad.Service{}, Volumes: &volume.Service{Nomad: &nomad.Service{}}}
 	principal := &auth.Principal{
 		Admin:   &db.Admin{ID: "admin-1", Username: "owner", Role: db.RoleAdmin},
 		Session: &db.Session{ID: "sess-1"},

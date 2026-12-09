@@ -21,7 +21,7 @@ import (
 	"nomad-deck/internal/sshx"
 )
 
-func (s *Service) requireOperable(cl *nomadCluster) error {
+func (s *Service) requireOperable(cl *Cluster) error {
 	if cl.InitState != db.InitInitialized {
 		return conflict("not_initialized", "集群尚未完成部署与 ACL Bootstrap")
 	}
@@ -41,7 +41,7 @@ func memberByNode(ms []*db.ClusterNode, nodeID string) (*db.ClusterNode, error) 
 }
 
 // leaderMember returns the member that currently leads Raft (nil if unknown).
-func (s *Service) leaderMember(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode) *db.ClusterNode {
+func (s *Service) leaderMember(ctx context.Context, cl *Cluster, members []*db.ClusterNode) *db.ClusterNode {
 	api, _, err := s.apiClient(ctx, cl, "")
 	if err != nil {
 		return nil
@@ -59,7 +59,7 @@ func (s *Service) leaderMember(ctx context.Context, cl *nomadCluster, members []
 }
 
 // rollingOrder puts non-leader servers first, then the leader, then clients.
-func (s *Service) rollingOrder(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode) []*db.ClusterNode {
+func (s *Service) rollingOrder(ctx context.Context, cl *Cluster, members []*db.ClusterNode) []*db.ClusterNode {
 	leader := s.leaderMember(ctx, cl, members)
 	var head, tail, rest []*db.ClusterNode
 	for _, m := range members {
@@ -76,7 +76,7 @@ func (s *Service) rollingOrder(ctx context.Context, cl *nomadCluster, members []
 }
 
 // waitHealthyServer waits until autopilot reports the server as a healthy voter.
-func (s *Service) waitHealthyServer(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, log func(string, ...any)) error {
+func (s *Service) waitHealthyServer(ctx context.Context, cl *Cluster, m *db.ClusterNode, log func(string, ...any)) error {
 	deadline := time.Now().Add(s.joinTimeout())
 	var last error
 	for {
@@ -109,7 +109,7 @@ func (s *Service) waitHealthyServer(ctx context.Context, cl *nomadCluster, m *db
 
 // recoverNode waits until a restarted member serves again: servers back as
 // healthy voters, clients registered and ready.
-func (s *Service) recoverNode(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, log func(string, ...any)) error {
+func (s *Service) recoverNode(ctx context.Context, cl *Cluster, m *db.ClusterNode, log func(string, ...any)) error {
 	if err := s.waitAgent(ctx, cl, m); err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func (s *Service) recoverNode(ctx context.Context, cl *nomadCluster, m *db.Clust
 	return nil
 }
 
-func (s *Service) restartAndRecover(ctx context.Context, cl *nomadCluster, nc *cluster.NodeCtx, m *db.ClusterNode) error {
+func (s *Service) restartAndRecover(ctx context.Context, cl *Cluster, nc *cluster.NodeCtx, m *db.ClusterNode) error {
 	if err := s.service(ctx, nc, "restart"); err != nil {
 		return err
 	}
@@ -161,7 +161,7 @@ cat %[1]s/tls/agent.pem 2>/dev/null || true`, sshx.Quote(dir), gen, ConfigLink))
 // applyAndVerify activates a new config generation, restarts the member
 // and verifies it; if verification fails the previous generation is
 // switched back atomically and the member restarted again.
-func (s *Service) applyAndVerify(ctx context.Context, cl *nomadCluster, nc *cluster.NodeCtx, gi *genInput, m *db.ClusterNode) error {
+func (s *Service) applyAndVerify(ctx context.Context, cl *Cluster, nc *cluster.NodeCtx, gi *genInput, m *db.ClusterNode) error {
 	prev := memberConfig(m)
 	prevDropIn := s.readProxyDropIn(ctx, nc)
 	if err := s.applyGeneration(ctx, nc, gi, m); err != nil {
@@ -195,7 +195,7 @@ func (s *Service) applyAndVerify(ctx context.Context, cl *nomadCluster, nc *clus
 
 // rolling applies change to every member in rolling order: gate, change,
 // restart, verify. Clients may be drained first.
-func (s *Service) rolling(ctx context.Context, t *ops.Task, cl *nomadCluster, title string, confirmSingle bool,
+func (s *Service) rolling(ctx context.Context, t *ops.Task, cl *Cluster, title string, confirmSingle bool,
 	change func(nc *cluster.NodeCtx, m *db.ClusterNode, members []*db.ClusterNode) error) error {
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, cl.ID)
 	if err != nil {
@@ -206,7 +206,7 @@ func (s *Service) rolling(ctx context.Context, t *ops.Task, cl *nomadCluster, ti
 			continue
 		}
 		if err := func() (err error) {
-			nc, err := s.remote().Open(ctx, t, m.NodeID, title)
+			nc, err := s.Remote().Open(ctx, t, m.NodeID, title)
 			if err != nil {
 				return err
 			}
@@ -225,7 +225,7 @@ func (s *Service) rolling(ctx context.Context, t *ops.Task, cl *nomadCluster, ti
 // refreshPeers writes a new config generation (retry_join and
 // bootstrap_expect) to members other than except without restarting them;
 // it takes effect at their next restart.
-func (s *Service) refreshPeers(ctx context.Context, t *ops.Task, cl *nomadCluster, except string) error {
+func (s *Service) refreshPeers(ctx context.Context, t *ops.Task, cl *Cluster, except string) error {
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, cl.ID)
 	if err != nil {
 		return err
@@ -239,7 +239,7 @@ func (s *Service) refreshPeers(ctx context.Context, t *ops.Task, cl *nomadCluste
 			continue
 		}
 		if err := func() (err error) {
-			nc, err := s.remote().Open(ctx, t, m.NodeID, "刷新 retry_join")
+			nc, err := s.Remote().Open(ctx, t, m.NodeID, "刷新 retry_join")
 			if err != nil {
 				return err
 			}
@@ -442,7 +442,7 @@ func (s *Service) NodeRemove(ctx context.Context, actor audit.Actor, clusterID, 
 
 // drainClient marks a client ineligible, drains it and waits until the
 // drain has finished.
-func (s *Service) drainClient(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, log func(string, ...any)) error {
+func (s *Service) drainClient(ctx context.Context, cl *Cluster, m *db.ClusterNode, log func(string, ...any)) error {
 	api, _, err := s.apiClient(ctx, cl, "")
 	if err != nil {
 		return err
@@ -481,7 +481,7 @@ func (s *Service) drainClient(ctx context.Context, cl *nomadCluster, m *db.Clust
 }
 
 // undrain cancels a drain and makes the client schedulable again.
-func (s *Service) undrain(ctx context.Context, cl *nomadCluster, m *db.ClusterNode) error {
+func (s *Service) undrain(ctx context.Context, cl *Cluster, m *db.ClusterNode) error {
 	api, _, err := s.apiClient(ctx, cl, "")
 	if err != nil {
 		return err
@@ -496,7 +496,7 @@ func (s *Service) undrain(ctx context.Context, cl *nomadCluster, m *db.ClusterNo
 	return api.SetEligibility(ctx, id, true)
 }
 
-func (s *Service) forceDrainClient(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, log func(string, ...any)) {
+func (s *Service) forceDrainClient(ctx context.Context, cl *Cluster, m *db.ClusterNode, log func(string, ...any)) {
 	id := memberConfig(m).ClientNodeID
 	if id == "" {
 		log("%s 没有登记的 Nomad 节点 ID，跳过疏散", m.NodeName)
@@ -518,7 +518,7 @@ func (s *Service) forceDrainClient(ctx context.Context, cl *nomadCluster, m *db.
 	}
 }
 
-func (s *Service) runRemove(ctx context.Context, t *ops.Task, cl *nomadCluster, m *db.ClusterNode, force bool) error {
+func (s *Service) runRemove(ctx context.Context, t *ops.Task, cl *Cluster, m *db.ClusterNode, force bool) error {
 	initialized := cl.InitState == db.InitInitialized
 	if initialized && IsClient(m.Role) {
 		step, err := t.Step("疏散 Client "+m.NodeName, m.NodeID)
@@ -536,7 +536,7 @@ func (s *Service) runRemove(ctx context.Context, t *ops.Task, cl *nomadCluster, 
 			}
 		}
 	}
-	nc, sshErr := s.remote().Open(ctx, t, m.NodeID, "停服并移出")
+	nc, sshErr := s.Remote().Open(ctx, t, m.NodeID, "停服并移出")
 	if sshErr != nil {
 		if !force {
 			return sshErr
@@ -605,7 +605,7 @@ func (s *Service) runRemove(ctx context.Context, t *ops.Task, cl *nomadCluster, 
 
 // removeServer hands over leadership if needed, stops the server and
 // removes it from Raft and the gossip pool.
-func (s *Service) removeServer(ctx context.Context, cl *nomadCluster, nc *cluster.NodeCtx, log func(string, ...any), m *db.ClusterNode, force bool) error {
+func (s *Service) removeServer(ctx context.Context, cl *Cluster, nc *cluster.NodeCtx, log func(string, ...any), m *db.ClusterNode, force bool) error {
 	if err := s.gateFor(ctx, cl, m, false, log); err != nil {
 		return err
 	}
@@ -731,7 +731,7 @@ func (s *Service) NodeService(ctx context.Context, actor audit.Actor, clusterID,
 			if err != nil {
 				return err
 			}
-			nc, err := s.remote().Open(ctx, t, m.NodeID, action)
+			nc, err := s.Remote().Open(ctx, t, m.NodeID, action)
 			if err != nil {
 				return err
 			}
@@ -911,7 +911,7 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 					return err
 				}
 			}
-			nc, err := s.remote().Open(ctx, t, m.NodeID, "更新托管配置")
+			nc, err := s.Remote().Open(ctx, t, m.NodeID, "更新托管配置")
 			if err != nil {
 				return err
 			}
@@ -965,7 +965,7 @@ func hasHostVolume(vols []HostVolume, name string) bool {
 func (s *Service) AddHostVolume(ctx context.Context, actor audit.Actor, clusterID string, in AddHostVolumeInput) (*db.OperationTask, error) {
 	in.Volume.Name = strings.TrimSpace(in.Volume.Name)
 	in.Volume.Path = strings.TrimSpace(in.Volume.Path)
-	if err := validateHostVolumes([]HostVolume{in.Volume}); err != nil {
+	if err := ValidateHostVolumes([]HostVolume{in.Volume}); err != nil {
 		return nil, err
 	}
 	if len(in.NodeIDs) == 0 {
@@ -1084,7 +1084,7 @@ func (s *Service) AddHostVolume(ctx context.Context, actor audit.Actor, clusterI
 	return task, nil
 }
 
-func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *nomadCluster, members []*db.ClusterNode, m *db.ClusterNode, vol HostVolume, confirmSingle bool) (err error) {
+func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *Cluster, members []*db.ClusterNode, m *db.ClusterNode, vol HostVolume, confirmSingle bool) (err error) {
 	old := memberConfig(m)
 	if hasHostVolume(cl.client(m).HostVolumes, vol.Name) {
 		return conflict("host_volume_exists", "节点 %s 已配置同名 Host Volume %q", m.NodeName, vol.Name)
@@ -1100,7 +1100,7 @@ func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *no
 			_ = db.UpdateClusterNodeInstall(ctx, s.DB.Writer, m, s.DB.Now())
 		}
 	}()
-	nc, err := s.remote().Open(ctx, t, m.NodeID, fmt.Sprintf("创建 Host Volume %s", vol.Name))
+	nc, err := s.Remote().Open(ctx, t, m.NodeID, fmt.Sprintf("创建 Host Volume %s", vol.Name))
 	if err != nil {
 		return err
 	}
@@ -1394,7 +1394,7 @@ func (s *Service) RollbackGeneration(ctx context.Context, actor audit.Actor, clu
 			if err != nil {
 				return err
 			}
-			nc, err := s.remote().Open(ctx, t, m.NodeID, "切回上一配置代际")
+			nc, err := s.Remote().Open(ctx, t, m.NodeID, "切回上一配置代际")
 			if err != nil {
 				return err
 			}
@@ -1505,7 +1505,7 @@ func (s *Service) Uninstall(ctx context.Context, actor audit.Actor, clusterID, c
 				if m.InstallState == "pending" {
 					continue
 				}
-				nc, err := s.remote().Open(ctx, t, m.NodeID, "卸载")
+				nc, err := s.Remote().Open(ctx, t, m.NodeID, "卸载")
 				if err != nil {
 					if force {
 						if skipStep, stepErr := t.Step("跳过失联节点 "+m.NodeName, m.NodeID); stepErr == nil {
@@ -1569,7 +1569,7 @@ func (s *Service) Reconcile(ctx context.Context, actor audit.Actor, clusterID st
 	if err != nil {
 		return nil, err
 	}
-	rep, n, err := s.remote().ReconcileTasks(ctx, "cluster", clusterID)
+	rep, n, err := s.Remote().ReconcileTasks(ctx, "cluster", clusterID)
 	if err != nil {
 		return nil, err
 	}

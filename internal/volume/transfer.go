@@ -1,4 +1,4 @@
-package nomad
+package volume
 
 import (
 	"archive/tar"
@@ -11,49 +11,48 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"nomad-deck/internal/auth"
 	"nomad-deck/internal/docker"
+	"nomad-deck/internal/snapstore"
+	"nomad-deck/internal/sshx"
+	"nomad-deck/internal/vaultbackup"
 	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"nomad-deck/internal/auth"
-	"nomad-deck/internal/snapstore"
-	"nomad-deck/internal/sshx"
-	"nomad-deck/internal/vaultbackup"
 )
 
 const (
-	// VolumeArchiveMagic identifies passphrase-encrypted NomadDeck volume archives (.ndvol).
-	VolumeArchiveMagic = "NDVL"
+	// ArchiveMagic identifies passphrase-encrypted NomadDeck volume archives (.ndvol).
+	ArchiveMagic = "NDVL"
 
-	// MaxVolumeUploadBytes caps HTTP uploaded volume archive size (10 GiB).
-	MaxVolumeUploadBytes int64 = 10 << 30
+	// MaxUploadBytes caps HTTP uploaded volume archive size (10 GiB).
+	MaxUploadBytes int64 = 10 << 30
 
-	// MaxVolumeUncompressedBytes caps total extracted payload size to defend against zip/tar bombs (50 GiB).
-	MaxVolumeUncompressedBytes int64 = 50 << 30
+	// MaxUncompressedBytes caps total extracted payload size to defend against zip/tar bombs (50 GiB).
+	MaxUncompressedBytes int64 = 50 << 30
 
-	// MaxVolumeTarEntries caps total entries inside one volume archive.
-	MaxVolumeTarEntries = 500_000
+	// MaxTarEntries caps total entries inside one volume archive.
+	MaxTarEntries = 500_000
 
-	// VolumeStagingDir holds temporary validated archives on remote hosts during import.
-	VolumeStagingDir = sshx.RemoteBase + "/.staging/volume-imports"
+	// StagingDir holds temporary validated archives on remote hosts during import.
+	StagingDir = sshx.RemoteBase + "/.staging/volume-imports"
 
-	// VolumeTicketTTL bounds one-time export download tickets.
-	VolumeTicketTTL = 60 * time.Second
+	// TicketTTL bounds one-time export download tickets.
+	TicketTTL = 60 * time.Second
 
-	// MinVolumePassphrase is the minimum passphrase length when encrypting an exported volume.
-	MinVolumePassphrase = vaultbackup.MinPassphrase
+	// MinPassphrase is the minimum passphrase length when encrypting an exported volume.
+	MinPassphrase = vaultbackup.MinPassphrase
 
-	// VolumeImportReplace clears existing entries (with atomic rollback) before extracting.
-	VolumeImportReplace = "replace"
-	// VolumeImportMerge extracts over existing files without deleting unrelated files.
-	VolumeImportMerge = "merge"
+	// ImportReplace clears existing entries (with atomic rollback) before extracting.
+	ImportReplace = "replace"
+	// ImportMerge extracts over existing files without deleting unrelated files.
+	ImportMerge = "merge"
 )
 
-// VolumeArchiveMeta is stored inside the authenticated header of encrypted .ndvol archives.
-type VolumeArchiveMeta struct {
+// ArchiveMeta is stored inside the authenticated header of encrypted .ndvol archives.
+type ArchiveMeta struct {
 	Kind        string    `json:"kind"` // docker_local | nomad_host
 	NodeName    string    `json:"node_name"`
 	ClusterName string    `json:"cluster_name,omitempty"`
@@ -62,16 +61,16 @@ type VolumeArchiveMeta struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// VolumeInUseError carries the conflicting running containers or Nomad allocations.
-type VolumeInUseError struct {
+// InUseError carries the conflicting running containers or Nomad allocations.
+type InUseError struct {
 	Message string
 	InUse   []string
 }
 
-func (e *VolumeInUseError) Error() string { return e.Message }
+func (e *InUseError) Error() string { return e.Message }
 
-// VolumeExportTicket describes a prepared one-time download.
-type VolumeExportTicket struct {
+// ExportTicket describes a prepared one-time download.
+type ExportTicket struct {
 	ID         string      `json:"ticket"`
 	ExpiresAt  time.Time   `json:"expires_at"`
 	Filename   string      `json:"filename"`
@@ -92,12 +91,12 @@ type VolumeExportTicket struct {
 	timer      *time.Timer `json:"-"`
 }
 
-type volumeTicketStore struct {
+type ticketStore struct {
 	mu      sync.Mutex
-	tickets map[string]*VolumeExportTicket
+	tickets map[string]*ExportTicket
 }
 
-func (st *volumeTicketStore) expire(ticketID string) {
+func (st *ticketStore) expire(ticketID string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if item, ok := st.tickets[ticketID]; ok {
@@ -107,19 +106,19 @@ func (st *volumeTicketStore) expire(ticketID string) {
 	}
 }
 
-func (st *volumeTicketStore) Issue(t VolumeExportTicket) (*VolumeExportTicket, error) {
+func (st *ticketStore) Issue(t ExportTicket) (*ExportTicket, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	t.ID = hex.EncodeToString(raw)
-	t.ExpiresAt = now.Add(VolumeTicketTTL)
+	t.ExpiresAt = now.Add(TicketTTL)
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.tickets == nil {
-		st.tickets = map[string]*VolumeExportTicket{}
+		st.tickets = map[string]*ExportTicket{}
 	}
 	for id, item := range st.tickets {
 		if !item.ExpiresAt.After(now) {
@@ -132,7 +131,7 @@ func (st *volumeTicketStore) Issue(t VolumeExportTicket) (*VolumeExportTicket, e
 		}
 	}
 	cp := t
-	cp.timer = time.AfterFunc(VolumeTicketTTL, func() { st.expire(t.ID) })
+	cp.timer = time.AfterFunc(TicketTTL, func() { st.expire(t.ID) })
 	st.tickets[t.ID] = &cp
 	pub := t
 	pub.Passphrase = ""
@@ -140,7 +139,7 @@ func (st *volumeTicketStore) Issue(t VolumeExportTicket) (*VolumeExportTicket, e
 	return &pub, nil
 }
 
-func (st *volumeTicketStore) Redeem(ticketID, sessionID, adminID, kind, clusterID, nodeID, volumeName string) (*VolumeExportTicket, error) {
+func (st *ticketStore) Redeem(ticketID, sessionID, adminID, kind, clusterID, nodeID, volumeName string) (*ExportTicket, error) {
 	ticketID = strings.TrimSpace(ticketID)
 	if ticketID == "" {
 		return nil, &auth.Error{Status: 400, Code: "invalid_ticket", Message: "缺少导出下载票据"}
@@ -176,8 +175,8 @@ func (st *volumeTicketStore) Redeem(ticketID, sessionID, adminID, kind, clusterI
 }
 
 func validateVolumePassphrase(passphrase string) error {
-	if passphrase != "" && len(passphrase) < MinVolumePassphrase {
-		return badRequest("归档加密口令至少需要 %d 位字符", MinVolumePassphrase)
+	if passphrase != "" && len(passphrase) < MinPassphrase {
+		return badRequest("归档加密口令至少需要 %d 位字符", MinPassphrase)
 	}
 	return nil
 }
@@ -185,10 +184,10 @@ func validateVolumePassphrase(passphrase string) error {
 func normalizeVolumeImportMode(mode string) (string, error) {
 	mode = strings.TrimSpace(strings.ToLower(mode))
 	if mode == "" {
-		return VolumeImportReplace, nil
+		return ImportReplace, nil
 	}
 	switch mode {
-	case VolumeImportReplace, VolumeImportMerge:
+	case ImportReplace, ImportMerge:
 		return mode, nil
 	default:
 		return "", badRequest("不支持的导入模式：%s（仅支持 replace 或 merge）", mode)
@@ -244,7 +243,7 @@ tar --numeric-owner --one-file-system -C "$dir" -czf - .
 }
 
 // streamDirectoryExport streams targetDir from c as a .tar.gz or passphrase-encrypted .ndvol archive.
-func streamDirectoryExport(ctx context.Context, c *sshx.Client, targetDir string, meta VolumeArchiveMeta, passphrase string, dst io.Writer) (int64, error) {
+func streamDirectoryExport(ctx context.Context, c *sshx.Client, targetDir string, meta ArchiveMeta, passphrase string, dst io.Writer) (int64, error) {
 	if err := sshx.ValidPath(targetDir); err != nil {
 		return 0, badRequest("目标目录路径不合法")
 	}
@@ -271,7 +270,7 @@ func streamDirectoryExport(ctx context.Context, c *sshx.Client, targetDir string
 		}
 		runErrCh <- err
 	}()
-	sealErr := snapstore.SealStream(cw, pr, VolumeArchiveMagic, meta, passphrase)
+	sealErr := snapstore.SealStream(cw, pr, ArchiveMagic, meta, passphrase)
 	if sealErr != nil {
 		cancelExport()
 	}
@@ -359,10 +358,10 @@ func validateTarEntryMeta(name string, typeflag byte, linkname string, size int6
 // validity, and size/entry limits without extracting anything to disk.
 func ValidateTarArchiveStream(r io.Reader, maxUncompressed int64, maxEntries int) (*TarInspectSummary, error) {
 	if maxUncompressed <= 0 {
-		maxUncompressed = MaxVolumeUncompressedBytes
+		maxUncompressed = MaxUncompressedBytes
 	}
 	if maxEntries <= 0 {
-		maxEntries = MaxVolumeTarEntries
+		maxEntries = MaxTarEntries
 	}
 	br := bufio.NewReaderSize(r, 64<<10)
 	peek, err := br.Peek(2)
@@ -492,7 +491,7 @@ func randomOpToken() string {
 }
 
 func cleanupRemoteStagingFile(c *sshx.Client, remotePath string) {
-	if c == nil || remotePath == "" || !strings.HasPrefix(remotePath, VolumeStagingDir+"/") {
+	if c == nil || remotePath == "" || !strings.HasPrefix(remotePath, StagingDir+"/") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -501,12 +500,12 @@ func cleanupRemoteStagingFile(c *sshx.Client, remotePath string) {
 }
 
 func (s *Service) cleanupRemoteStagingForNode(nodeID, remotePath string) {
-	if remotePath == "" || !strings.HasPrefix(remotePath, VolumeStagingDir+"/") {
+	if remotePath == "" || !strings.HasPrefix(remotePath, StagingDir+"/") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_, c, err := s.remote().Connect(ctx, nodeID)
+	_, c, err := s.Remote().Connect(ctx, nodeID)
 	if err != nil {
 		return
 	}
@@ -523,10 +522,10 @@ func stageArchiveStream(ctx context.Context, c *sshx.Client, opID string, src io
 		return nil, err
 	}
 	if maxInputBytes <= 0 {
-		maxInputBytes = MaxVolumeUploadBytes
+		maxInputBytes = MaxUploadBytes
 	}
 	if maxUncompressed <= 0 {
-		maxUncompressed = MaxVolumeUncompressedBytes
+		maxUncompressed = MaxUncompressedBytes
 	}
 
 	limited := &maxBytesLimitReader{r: src, max: maxInputBytes}
@@ -544,12 +543,12 @@ func stageArchiveStream(ctx context.Context, c *sshx.Client, opID string, src io
 		plainCloser  io.Closer
 		wasEncrypted bool
 	)
-	if string(head) == VolumeArchiveMagic {
+	if string(head) == ArchiveMagic {
 		wasEncrypted = true
 		if passphrase == "" {
 			return nil, badRequest("该归档已加密，请填写归档解密口令")
 		}
-		_, dec, openErr := snapstore.OpenStream(io.NopCloser(br), VolumeArchiveMagic, passphrase)
+		_, dec, openErr := snapstore.OpenStream(io.NopCloser(br), ArchiveMagic, passphrase)
 		if openErr != nil {
 			if errors.Is(openErr, snapstore.ErrPassphraseRequired) {
 				return nil, badRequest("该归档已加密，请填写归档解密口令")
@@ -577,7 +576,7 @@ func stageArchiveStream(ctx context.Context, c *sshx.Client, opID string, src io
 	if phead[0] == 0x1f && phead[1] == 0x8b {
 		ext = ".tar.gz"
 	}
-	stagePath := VolumeStagingDir + "/" + opID + ext
+	stagePath := StagingDir + "/" + opID + ext
 
 	// Pipe plaintext stream to BOTH remote staging file and in-flight tar security validator.
 	valPR, valPW := io.Pipe()
@@ -587,7 +586,7 @@ func stageArchiveStream(ctx context.Context, c *sshx.Client, opID string, src io
 	}
 	valCh := make(chan valResult, 1)
 	go func() {
-		s, verr := ValidateTarArchiveStream(valPR, maxUncompressed, MaxVolumeTarEntries)
+		s, verr := ValidateTarArchiveStream(valPR, maxUncompressed, MaxTarEntries)
 		// Drain remaining bytes if validator finished early (e.g., after tar EOF blocks)
 		// so the TeeReader does not stall.
 		if verr == nil {
@@ -609,7 +608,7 @@ trap 'rm -f "$tmp"' EXIT
 (umask 077; cat > "$tmp")
 mv -f "$tmp" %[2]s
 trap - EXIT
-`, sshx.Quote(VolumeStagingDir), sshx.Quote(stagePath))
+`, sshx.Quote(StagingDir), sshx.Quote(stagePath))
 
 	tee := io.TeeReader(pbr, valPW)
 	sshErrCh := make(chan error, 1)
@@ -825,10 +824,10 @@ func parseGNUTarVerboseLine(line string) (name string, typeflag byte, linkname s
 // validateGNUTarListing validates the full output of `tar --quoting-style=c -tv`.
 func validateGNUTarListing(listing io.Reader, maxUncompressed int64, maxEntries int) (*TarInspectSummary, error) {
 	if maxUncompressed <= 0 {
-		maxUncompressed = MaxVolumeUncompressedBytes
+		maxUncompressed = MaxUncompressedBytes
 	}
 	if maxEntries <= 0 {
-		maxEntries = MaxVolumeTarEntries
+		maxEntries = MaxTarEntries
 	}
 	sc := bufio.NewScanner(listing)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
@@ -893,7 +892,7 @@ func prepareNodeLocalArchive(ctx context.Context, c *sshx.Client, opID, localPat
 		return nil, err
 	}
 	if maxUncompressed <= 0 {
-		maxUncompressed = MaxVolumeUncompressedBytes
+		maxUncompressed = MaxUncompressedBytes
 	}
 
 	probeScript := fmt.Sprintf(`set -eu
@@ -997,7 +996,7 @@ printf '%%s\t%%s\t%%s\t%%s\n' "$real" "$sz" "$magic" "$gnu_quote"
 		ext = ".tar.gz"
 		tarFlags = "-tzvf"
 	}
-	stagePath := VolumeStagingDir + "/" + opID + ext
+	stagePath := StagingDir + "/" + opID + ext
 	needStageBytes := fileSize + (16 << 20)
 	copyScript := fmt.Sprintf(`set -eu
 src=%[1]s
@@ -1017,14 +1016,14 @@ trap 'rm -f "$tmp"' EXIT
 chmod 0600 "$tmp"
 mv -f "$tmp" "$stage_file"
 trap - EXIT
-`, sshx.Quote(realPath), sshx.Quote(VolumeStagingDir), sshx.Quote(stagePath), needStageBytes)
+`, sshx.Quote(realPath), sshx.Quote(StagingDir), sshx.Quote(stagePath), needStageBytes)
 	if cpRes, cpErr := c.Run(ctx, copyScript, sshx.RunOptions{Sudo: true}); cpErr != nil {
 		stderr := ""
 		if cpRes != nil {
 			stderr = strings.TrimSpace(string(cpRes.Stderr))
 		}
 		if strings.Contains(stderr, "STAGING_NO_SPACE") {
-			return nil, badRequest("宿主机暂存目录（%s）剩余空间不足，无法暂存待校验归档副本", VolumeStagingDir)
+			return nil, badRequest("宿主机暂存目录（%s）剩余空间不足，无法暂存待校验归档副本", StagingDir)
 		}
 		return nil, fmt.Errorf("复制节点归档到受保护暂存目录失败：%w", cpErr)
 	}
@@ -1037,7 +1036,7 @@ trap - EXIT
 	}
 	valCh := make(chan listResult, 1)
 	go func() {
-		s, verr := validateGNUTarListing(pr, maxUncompressed, MaxVolumeTarEntries)
+		s, verr := validateGNUTarListing(pr, maxUncompressed, MaxTarEntries)
 		if verr == nil {
 			_, _ = io.Copy(io.Discard, pr)
 		}

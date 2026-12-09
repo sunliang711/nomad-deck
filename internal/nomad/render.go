@@ -617,7 +617,7 @@ type GenerationFile struct {
 	SHA256  string
 }
 
-var reVolumeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+var ReVolumeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
 // RenderFiles renders every HCL fragment of a node (TLS material is added
 // by the caller). Fragments that do not apply to the role are omitted.
@@ -630,13 +630,13 @@ func RenderFiles(c NodeConfig) ([]GenerationFile, error) {
 	}
 	if IsClient(c.Role) {
 		for _, v := range c.HostVolumes {
-			if !reVolumeName.MatchString(v.Name) {
+			if !ReVolumeName.MatchString(v.Name) {
 				return nil, fmt.Errorf("invalid host volume name %q", v.Name)
 			}
 			files = append(files, GenerationFile{Name: "70-host-volume-" + v.Name + ".hcl", Content: []byte(RenderHostVolume(v))})
 		}
 		for _, hn := range c.HostNetworks {
-			if !reVolumeName.MatchString(hn.Name) {
+			if !ReVolumeName.MatchString(hn.Name) {
 				return nil, fmt.Errorf("invalid host network name %q", hn.Name)
 			}
 			files = append(files, GenerationFile{Name: "71-host-network-" + hn.Name + ".hcl", Content: []byte(RenderHostNetwork(hn))})

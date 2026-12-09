@@ -32,7 +32,7 @@ var ErrBootstrappedElsewhere = errors.New("ACL bootstrapped by another party")
 
 // prepareSecret makes sure a management secret is persisted (encrypted)
 // together with init_in_doubt before any bootstrap call.
-func (s *Service) prepareSecret(ctx context.Context, cl *nomadCluster) (string, error) {
+func (s *Service) prepareSecret(ctx context.Context, cl *Cluster) (string, error) {
 	if cl.AdminTokenEncrypted != "" {
 		if cl.InitState == db.InitUninitialized {
 			if err := db.SetClusterInitState(ctx, s.DB.Writer, cl.ID, db.InitInDoubt, s.DB.Now()); err != nil {
@@ -59,7 +59,7 @@ func (s *Service) prepareSecret(ctx context.Context, cl *nomadCluster) (string, 
 
 // bootstrapClient returns an unauthenticated client on the server that
 // currently answers with a leader.
-func (s *Service) bootstrapClient(ctx context.Context, cl *nomadCluster) (*Client, *db.ClusterNode, error) {
+func (s *Service) bootstrapClient(ctx context.Context, cl *Cluster) (*Client, *db.ClusterNode, error) {
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, cl.ID)
 	if err != nil {
 		return nil, nil, err
@@ -86,7 +86,7 @@ func (s *Service) bootstrapClient(ctx context.Context, cl *nomadCluster) (*Clien
 //  2. otherwise bootstrap again with the same secret: success ->
 //     initialized; "already bootstrapped" -> bootstrapped elsewhere (stay
 //     in doubt); network errors -> retry with backoff.
-func (s *Service) bootstrap(ctx context.Context, cl *nomadCluster, log func(string, ...any)) error {
+func (s *Service) bootstrap(ctx context.Context, cl *Cluster, log func(string, ...any)) error {
 	secret, err := s.prepareSecret(ctx, cl)
 	if err != nil {
 		return err
@@ -102,7 +102,7 @@ func (s *Service) bootstrap(ctx context.Context, cl *nomadCluster, log func(stri
 	return s.confirmBootstrap(ctx, cl, secret, log)
 }
 
-func (s *Service) confirmBootstrap(ctx context.Context, cl *nomadCluster, secret string, log func(string, ...any)) error {
+func (s *Service) confirmBootstrap(ctx context.Context, cl *Cluster, secret string, log func(string, ...any)) error {
 	backoff := s.poll()
 	deadline := time.Now().Add(s.joinTimeout())
 	var last error
@@ -137,7 +137,7 @@ func (s *Service) confirmBootstrap(ctx context.Context, cl *nomadCluster, secret
 	}
 }
 
-func (s *Service) markInitialized(ctx context.Context, cl *nomadCluster) error {
+func (s *Service) markInitialized(ctx context.Context, cl *Cluster) error {
 	if err := db.SetClusterInitState(ctx, s.DB.Writer, cl.ID, db.InitInitialized, s.DB.Now()); err != nil {
 		return err
 	}
@@ -319,7 +319,7 @@ func (s *Service) resetBootstrap(ctx context.Context, t *ops.Task, clusterID str
 	if leader == nil {
 		return fmt.Errorf("Leader %s 不是已登记的成员", leaderAddr)
 	}
-	nc, err := s.remote().Open(ctx, t, leader.NodeID, "写入 ACL Bootstrap 重置文件")
+	nc, err := s.Remote().Open(ctx, t, leader.NodeID, "写入 ACL Bootstrap 重置文件")
 	if err != nil {
 		return err
 	}

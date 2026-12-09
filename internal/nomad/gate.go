@@ -12,7 +12,7 @@ import (
 
 // raftServerOf finds the Raft entry of a server member (by RPC address or
 // by "<node name>.<region>").
-func raftServerOf(cl *nomadCluster, m *db.ClusterNode, raft []RaftServer) (RaftServer, bool) {
+func raftServerOf(cl *Cluster, m *db.ClusterNode, raft []RaftServer) (RaftServer, bool) {
 	want := net.JoinHostPort(m.ClusterHost(), strconv.Itoa(cl.Settings.RPCPort))
 	legacy := net.JoinHostPort(m.AdvertiseAddr, strconv.Itoa(cl.Settings.RPCPort))
 	name := memberConfig(m).NodeName
@@ -28,7 +28,7 @@ func raftServerOf(cl *nomadCluster, m *db.ClusterNode, raft []RaftServer) (RaftS
 // failure tolerance of at least one; an unhealthy voter needs the other
 // healthy voters to form a majority; non-voters and clients pass. A
 // single-server cluster needs explicit confirmation.
-func (s *Service) gate(ctx context.Context, api *Client, cl *nomadCluster, target *db.ClusterNode, confirmSingle bool) (*cluster.GateResult, error) {
+func (s *Service) gate(ctx context.Context, api *Client, cl *Cluster, target *db.ClusterNode, confirmSingle bool) (*cluster.GateResult, error) {
 	r := &cluster.GateResult{Target: target.NodeName}
 	if !IsServer(target.Role) {
 		r.Allowed, r.Reason = true, "目标节点不是 Server，不影响 Raft 仲裁"
@@ -116,7 +116,7 @@ func (s *Service) CheckGate(ctx context.Context, clusterID, nodeID string) (*clu
 }
 
 // gateFor checks the quorum gate for a member about to go down.
-func (s *Service) gateFor(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, confirmSingle bool, log func(string, ...any)) error {
+func (s *Service) gateFor(ctx context.Context, cl *Cluster, m *db.ClusterNode, confirmSingle bool, log func(string, ...any)) error {
 	if !IsServer(m.Role) {
 		return nil
 	}

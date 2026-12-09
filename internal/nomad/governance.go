@@ -42,7 +42,7 @@ func nomadErr(err error) error {
 }
 
 // govClient returns a management client for an operable cluster.
-func (s *Service) govClient(ctx context.Context, clusterID string) (*Client, *nomadCluster, error) {
+func (s *Service) govClient(ctx context.Context, clusterID string) (*Client, *Cluster, error) {
 	cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
 	if err != nil {
 		return nil, nil, err
@@ -54,7 +54,7 @@ func (s *Service) govClient(ctx context.Context, clusterID string) (*Client, *no
 	return api, cl, err
 }
 
-func (s *Service) govAudit(ctx context.Context, actor audit.Actor, cl *nomadCluster, action string, summary map[string]any) {
+func (s *Service) govAudit(ctx context.Context, actor audit.Actor, cl *Cluster, action string, summary map[string]any) {
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: action, ResourceType: "cluster", ResourceID: cl.ID,
 		ResourceName: cl.Name, Summary: summary})
 }
@@ -861,7 +861,7 @@ func (s *Service) CreateUILogin(ctx context.Context, actor audit.Actor, clusterI
 	return &UILoginLink{LoginURL: loginURL, OTTTTLSeconds: ttlSec, TokenTTL: tokenTTL}, nil
 }
 
-func (s *Service) resolveUIBaseURL(ctx context.Context, cl *nomadCluster, members []*db.ClusterNode, targetURL string) (string, error) {
+func (s *Service) resolveUIBaseURL(ctx context.Context, cl *Cluster, members []*db.ClusterNode, targetURL string) (string, error) {
 	req := strings.TrimRight(strings.TrimSpace(targetURL), "/")
 	if req == "" {
 		if pub := strings.TrimRight(strings.TrimSpace(cl.PublicAPIURL), "/"); pub != "" {

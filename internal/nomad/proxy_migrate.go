@@ -152,7 +152,7 @@ func (s *Service) MigrateProxyScopes(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		var loaded []*nomadCluster
+		var loaded []*Cluster
 		for _, c := range cls {
 			cl, err := s.loadCluster(ctx, tx, c.ID)
 			if err != nil {
@@ -280,7 +280,7 @@ func (s *Service) MigrateProxyScopes(ctx context.Context) error {
 	})
 }
 
-func clusterLayerLegacy(cl *nomadCluster) legacyProxy {
+func clusterLayerLegacy(cl *Cluster) legacyProxy {
 	return legacyProxy{p: cl.Settings.Proxy, aad: db.ClusterProxyAAD(cl.ID)}
 }
 

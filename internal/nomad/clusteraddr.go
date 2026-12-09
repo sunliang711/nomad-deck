@@ -197,7 +197,7 @@ func (s *Service) runAddrMigrate(ctx context.Context, t *ops.Task, clusterID, ta
 	step.Logf("集群通信地址：%s → %s", oldHost, target)
 	step.Finish(nil, nil)
 
-	nc, err := s.remote().Open(ctx, t, m.NodeID, "迁移集群通信地址")
+	nc, err := s.Remote().Open(ctx, t, m.NodeID, "迁移集群通信地址")
 	if err != nil {
 		return err
 	}
@@ -240,7 +240,7 @@ func (s *Service) runAddrMigrate(ctx context.Context, t *ops.Task, clusterID, ta
 // member's current intra-cluster host, stops Nomad, points the Raft peer
 // entry at that host with peers.json, starts Nomad and waits until the
 // leader, Raft address and client are as expected.
-func (s *Service) switchClusterHost(ctx context.Context, nc *cluster.NodeCtx, cl *nomadCluster, members []*db.ClusterNode, m *db.ClusterNode) error {
+func (s *Service) switchClusterHost(ctx context.Context, nc *cluster.NodeCtx, cl *Cluster, members []*db.ClusterNode, m *db.ClusterNode) error {
 	// Nomad resolves a DNS advertise address to an IP at startup, and Raft
 	// records that IP; peers.json must name the same address.
 	host := m.ClusterHost()
@@ -295,7 +295,7 @@ func (s *Service) switchClusterHost(ctx context.Context, nc *cluster.NodeCtx, cl
 }
 
 // waitRaftAddress waits until the only Raft member uses address want.
-func (s *Service) waitRaftAddress(ctx context.Context, cl *nomadCluster, want string, log func(string, ...any)) error {
+func (s *Service) waitRaftAddress(ctx context.Context, cl *Cluster, want string, log func(string, ...any)) error {
 	deadline := time.Now().Add(s.joinTimeout())
 	var last string
 	for time.Now().Before(deadline) {
@@ -342,7 +342,7 @@ func (s *Service) runningAllocs(ctx context.Context, api *Client, m *db.ClusterN
 	return n, nil
 }
 
-func (s *Service) waitRunningAllocs(ctx context.Context, cl *nomadCluster, m *db.ClusterNode, want int, timeout time.Duration) int {
+func (s *Service) waitRunningAllocs(ctx context.Context, cl *Cluster, m *db.ClusterNode, want int, timeout time.Duration) int {
 	deadline := time.Now().Add(timeout)
 	got := -1
 	for {

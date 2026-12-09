@@ -154,7 +154,7 @@ func EffectiveClient(st Settings, mc MemberConfig) ClientSettings {
 	return out
 }
 
-func (cl *nomadCluster) client(m *db.ClusterNode) ClientSettings {
+func (cl *Cluster) client(m *db.ClusterNode) ClientSettings {
 	return EffectiveClient(cl.Settings, memberConfig(m))
 }
 

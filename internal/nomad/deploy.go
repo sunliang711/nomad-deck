@@ -642,11 +642,7 @@ func (s *Service) waitClientReady(ctx context.Context, cl *Cluster, m *db.Cluste
 // ---- Deploy ----
 
 func memberLocks(clusterID string, members []*db.ClusterNode) []ops.LockReq {
-	locks := []ops.LockReq{{Key: ops.ClusterLock(clusterID), Mode: ops.Exclusive}}
-	for _, m := range members {
-		locks = append(locks, ops.LockReq{Key: ops.HostLock(m.NodeID, "nomad"), Mode: ops.Exclusive})
-	}
-	return locks
+	return cluster.MemberLocks(clusterID, "nomad", members)
 }
 
 // Deploy installs Nomad on every member, starts the servers, bootstraps

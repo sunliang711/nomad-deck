@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"strconv"
-	"strings"
 	"time"
 
 	"nomad-deck/internal/audit"
@@ -26,62 +25,17 @@ func (s *Service) setClusterHost(ctx context.Context, cl *cluster, m *db.Cluster
 // resolveClusterHosts chooses and records the intra-cluster address of
 // members that have none yet (a new deployment).
 func (s *Service) resolveClusterHosts(ctx context.Context, t *ops.Task, cl *cluster, members []*db.ClusterNode) error {
-	pending := false
-	for _, m := range members {
-		if m.InternalAddr == "" {
-			pending = true
-		}
-	}
-	if !pending {
-		return nil
-	}
-	step, err := t.Step("确定集群通信地址", "")
-	if err != nil {
-		return err
-	}
-	err = func() error {
-		chosen, err := ccl.ResolveClusterHosts(ctx, s.Hosts, s.DB.Reader, members, step.Logf)
-		if err != nil {
-			return err
-		}
-		for _, m := range members {
-			if a, ok := chosen[m.ID]; ok {
-				if err := s.setClusterHost(ctx, cl, m, a); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}()
-	step.Finish(err, nil)
-	return err
+	return ccl.ResolveClusterHostsStep(ctx, t, s.Hosts, s.DB.Reader, members, func(m *db.ClusterNode, host string) error {
+		return s.setClusterHost(ctx, cl, m, host)
+	})
 }
 
 // resolveJoinHost chooses and records the intra-cluster address of a
 // joining member from the other Raft nodes.
 func (s *Service) resolveJoinHost(ctx context.Context, t *ops.Task, cl *cluster, members []*db.ClusterNode, m *db.ClusterNode) error {
-	if m.InternalAddr != "" {
-		return nil
-	}
-	step, err := t.Step("确定 "+m.NodeName+" 的集群通信地址", m.NodeID)
-	if err != nil {
-		return err
-	}
-	err = func() error {
-		var peers []*db.ClusterNode
-		for _, x := range members {
-			if x.ID != m.ID {
-				peers = append(peers, x)
-			}
-		}
-		a, err := ccl.ResolveJoinHost(ctx, s.Hosts, s.DB.Reader, peers, m, step.Logf)
-		if err != nil {
-			return err
-		}
-		return s.setClusterHost(ctx, cl, m, a)
-	}()
-	step.Finish(err, nil)
-	return err
+	return ccl.ResolveJoinHostStep(ctx, t, s.Hosts, s.DB.Reader, members, m, func(host string) error {
+		return s.setClusterHost(ctx, cl, m, host)
+	})
 }
 
 // CheckClusterAddr checks whether a single-node Vault cluster can move its
@@ -142,11 +96,8 @@ func (s *Service) MigrateClusterAddr(ctx context.Context, actor audit.Actor, clu
 	if err != nil {
 		return nil, err
 	}
-	if !res.Eligible {
-		return nil, conflict("not_eligible", "%s", res.Reason)
-	}
-	if !res.OK {
-		return nil, conflict("check_failed", "检测未通过：%s", res.Failed())
+	if err := res.Ready(); err != nil {
+		return nil, err
 	}
 	cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
 	if err != nil {
@@ -156,20 +107,10 @@ func (s *Service) MigrateClusterAddr(ctx context.Context, actor audit.Actor, clu
 	if err != nil {
 		return nil, err
 	}
-	target := res.Target
-	task, err := s.Ops.Submit(ctx, ops.Spec{Action: "cluster.cluster_addr_migrate", TargetType: "cluster", TargetID: clusterID,
-		Locks: memberLocks(clusterID, members), TriggeredBy: actor.Name,
-		Params: map[string]any{"node_id": res.NodeID, "from": res.Current, "to": target},
-		Run: func(ctx context.Context, t *ops.Task) error {
+	return ccl.SubmitAddrMigrate(ctx, s.Ops, s.Audit, actor, clusterID, cl.Name, memberLocks(clusterID, members), res,
+		func(ctx context.Context, t *ops.Task, target string) error {
 			return s.runAddrMigrate(ctx, t, clusterID, target)
-		}})
-	if err != nil {
-		return nil, err
-	}
-	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "cluster.cluster_addr_migrate", ResourceType: "cluster",
-		ResourceID: clusterID, ResourceName: cl.Name, OperationTaskID: task.ID,
-		Summary: map[string]any{"node": res.Node, "from": res.Current, "to": target}})
-	return task, nil
+		})
 }
 
 func (s *Service) runAddrMigrate(ctx context.Context, t *ops.Task, clusterID, target string) error {
@@ -250,27 +191,19 @@ func (s *Service) switchClusterHost(ctx context.Context, t *ops.Task, nc *nodeCt
 
 // waitRaftAddress waits until the only Raft member uses address want.
 func (s *Service) waitRaftAddress(ctx context.Context, cl *cluster, want string, log func(string, ...any)) error {
-	deadline := time.Now().Add(2 * time.Minute)
-	var last string
-	for time.Now().Before(deadline) {
-		if admin, _, err := s.adminClient(ctx, cl); err == nil {
-			if raft, err := admin.RaftConfiguration(ctx); err == nil {
-				var addrs []string
-				for _, sv := range raft {
-					addrs = append(addrs, sv.Address)
-				}
-				last = strings.Join(addrs, "、")
-				if len(raft) == 1 && raft[0].Address == want && raft[0].Voter {
-					log("Raft 成员地址已是 %s", want)
-					return nil
-				}
-			}
+	return ccl.WaitRaftAddress(ctx, want, 2*time.Minute, s.poll(), func(ctx context.Context) ([]ccl.RaftPeer, error) {
+		admin, _, err := s.adminClient(ctx, cl)
+		if err != nil {
+			return nil, err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(s.poll()):
+		raft, err := admin.RaftConfiguration(ctx)
+		if err != nil {
+			return nil, err
 		}
-	}
-	return fmt.Errorf("Raft 成员地址未变为 %s（当前 %s）", want, last)
+		peers := make([]ccl.RaftPeer, 0, len(raft))
+		for _, sv := range raft {
+			peers = append(peers, ccl.RaftPeer{Address: sv.Address, Voter: sv.Voter})
+		}
+		return peers, nil
+	}, log)
 }

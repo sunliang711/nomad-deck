@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"nomad-deck/internal/audit"
+	ccl "nomad-deck/internal/cluster"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/hosts"
 	"nomad-deck/internal/netx"
@@ -422,11 +423,7 @@ func (s *Service) Preflight(ctx context.Context, clusterID string, confirmSwap b
 }
 
 func memberLocks(clusterID string, members []*db.ClusterNode) []ops.LockReq {
-	locks := []ops.LockReq{{Key: ops.ClusterLock(clusterID), Mode: ops.Exclusive}}
-	for _, m := range members {
-		locks = append(locks, ops.LockReq{Key: ops.HostLock(m.NodeID, "vault"), Mode: ops.Exclusive})
-	}
-	return locks
+	return ccl.MemberLocks(clusterID, "vault", members)
 }
 
 // Deploy installs Vault on every member, writes the first config generation

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"nomad-deck/internal/cronjobs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,7 +25,6 @@ import (
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/config"
 	"nomad-deck/internal/cron"
-	"nomad-deck/internal/cronjobs"
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/firewall"
@@ -91,67 +91,17 @@ type App struct {
 
 // Open initializes data directory, master keys, database and services.
 func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error) {
-	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create data dir: %w", err)
-	}
-	keys, err := crypto.LoadKeyring(crypto.LoadOptions{
-		CredentialsDir: os.Getenv("CREDENTIALS_DIRECTORY"),
-		Getenv:         os.Getenv,
-		DataDir:        cfg.DataDir,
-		AllowGenerate:  true,
-	})
+	keys, d, err := openStore(ctx, cfg)
 	if err != nil {
 		return nil, err
-	}
-	d, err := db.Open(ctx, filepath.Join(cfg.DataDir, DatabaseFile))
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
-	problems, err := db.CheckKeyIDs(ctx, d.Reader, crypto.KeyIDOf, keys.Has)
-	if err != nil {
-		d.Close()
-		return nil, err
-	}
-	if len(problems) > 0 {
-		d.Close()
-		return nil, fmt.Errorf("master key self-check failed: %d encrypted value(s) reference keys that are not loaded "+
-			"(restore the previous master key and finish rotation):%s", len(problems), db.FormatProblems(problems))
-	}
-	snaps, err := db.ListAllSnapshots(ctx, d.Reader)
-	if err != nil {
-		d.Close()
-		return nil, err
-	}
-	for _, sn := range snaps {
-		if _, err := os.Stat(sn.FilePath); errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		kid, kerr := snapstore.HeaderKeyID(sn.FilePath)
-		if kerr != nil || !keys.Has(kid) {
-			d.Close()
-			return nil, fmt.Errorf("master key self-check failed: snapshot %s (%s) references key %q that is not loaded "+
-				"(restore the previous master key and finish rotation, err=%v)", sn.ID, sn.FilePath, kid, kerr)
-		}
 	}
 	rec := &audit.Recorder{DB: d, Log: log}
 	authSvc := auth.NewService(d, keys, rec, log, cfg.DataDir)
 	pool := sshx.NewPool(db.IntSetting(ctx, d.Reader, "ssh.max_concurrency", 10))
 	engine := ops.NewEngine(d, log, cfg.DataDir)
-	recovered, err := engine.Recover(ctx)
-	if err != nil {
+	if err := recoverTasks(ctx, engine, d, log); err != nil {
 		d.Close()
-		return nil, fmt.Errorf("recover tasks: %w", err)
-	}
-	for _, t := range recovered {
-		log.Warn("unfinished task after restart", "task", t.ID, "action", t.Action, "status", t.Status)
-		// A cluster whose task was cut off needs reconciliation before
-		// anything else changes it: put it into maintenance (locks are not
-		// released blindly).
-		if t.Status == db.TaskNeedsReconcile && t.TargetType == "cluster" {
-			if err := db.SetClusterMaintenance(ctx, d.Writer, t.TargetID, true, "needs_reconcile", d.Now()); err != nil {
-				log.Error("mark cluster for reconciliation", "cluster", t.TargetID, "err", err)
-			}
-		}
+		return nil, err
 	}
 	localID := hosts.ReadLocalIdentity()
 	hostSvc := &hosts.Service{
@@ -175,20 +125,17 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		DataDir: cfg.DataDir, Log: log}
 	nomadSvc := &nomad.Service{DB: d, Keys: keys, Audit: rec, Hosts: hostSvc, Ops: engine, Releases: releases, Proxy: proxy,
 		DataDir: cfg.DataDir, Log: log}
-	if err := nomadSvc.MigrateClientDefaults(ctx); err != nil {
-		log.Error("migrate nomad client defaults", "err", err)
-	}
-	if err := nomadSvc.MigrateProxyScopes(ctx); err != nil {
-		log.Error("migrate host proxy scopes", "err", err)
-	}
-	migrateClientDefaults := func() {
-		if err := nomadSvc.MigrateClientDefaults(context.Background()); err != nil {
+	// Bring stored Nomad client settings to the current layout, at startup
+	// and again after an environment import.
+	migrateClientDefaults := func(ctx context.Context) {
+		if err := nomadSvc.MigrateClientDefaults(ctx); err != nil {
 			log.Error("migrate nomad client defaults", "err", err)
 		}
-		if err := nomadSvc.MigrateProxyScopes(context.Background()); err != nil {
+		if err := nomadSvc.MigrateProxyScopes(ctx); err != nil {
 			log.Error("migrate host proxy scopes", "err", err)
 		}
 	}
+	migrateClientDefaults(ctx)
 	integrations := &integration.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Vault: vaultSvc, Log: log}
 	integrations.Wire()
 	jobSvc := &jobs.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Log: log,
@@ -203,7 +150,8 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 	workloads := &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations}
 	mig := &migration.Service{Workloads: workloads, DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log,
 		Idle: sched.Idle, ExtraBusy: rotSvc.IsRunning,
-		AfterImport:   []func(){authSvc.Revocations.RevokeAll, pool.Close, resched, migrateClientDefaults},
+		AfterImport: []func(){authSvc.Revocations.RevokeAll, pool.Close, resched,
+			func() { migrateClientDefaults(context.Background()) }},
 		AfterActivate: []func(){resched}}
 	mig.CleanupTempImports()
 	backupSvc := &backup.Service{DB: d, Keys: keys, Audit: rec, Migration: mig, Drivers: drivers, Notify: notifyDisp, DataDir: cfg.DataDir, Log: log}
@@ -227,18 +175,92 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		d.Close()
 		return nil, err
 	}
+	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
+		Volumes:      &volume.Service{Audit: rec, Ops: engine, Nomad: nomadSvc},
+		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
+		WorkloadMigration: workloads,
+		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, IsAllowedOrigin: originChecker, TrustedProxies: trustedProxies(cfg),
+		HTTPS: cfg.TLS.Mode != config.TLSModeProxy || isHTTPS(cfg), Ready: &app.ready}
+	return app, nil
+}
+
+// openStore creates the data directory, loads the master keys and opens the
+// database, refusing to start when stored secrets or snapshot files
+// reference keys that are not loaded.
+func openStore(ctx context.Context, cfg *config.Config) (*crypto.Keyring, *db.DB, error) {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return nil, nil, fmt.Errorf("create data dir: %w", err)
+	}
+	keys, err := crypto.LoadKeyring(crypto.LoadOptions{
+		CredentialsDir: os.Getenv("CREDENTIALS_DIRECTORY"),
+		Getenv:         os.Getenv,
+		DataDir:        cfg.DataDir,
+		AllowGenerate:  true,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	d, err := db.Open(ctx, filepath.Join(cfg.DataDir, DatabaseFile))
+	if err != nil {
+		return nil, nil, fmt.Errorf("open database: %w", err)
+	}
+	problems, err := db.CheckKeyIDs(ctx, d.Reader, crypto.KeyIDOf, keys.Has)
+	if err != nil {
+		d.Close()
+		return nil, nil, err
+	}
+	if len(problems) > 0 {
+		d.Close()
+		return nil, nil, fmt.Errorf("master key self-check failed: %d encrypted value(s) reference keys that are not loaded "+
+			"(restore the previous master key and finish rotation):%s", len(problems), db.FormatProblems(problems))
+	}
+	snaps, err := db.ListAllSnapshots(ctx, d.Reader)
+	if err != nil {
+		d.Close()
+		return nil, nil, err
+	}
+	for _, sn := range snaps {
+		if _, err := os.Stat(sn.FilePath); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		kid, kerr := snapstore.HeaderKeyID(sn.FilePath)
+		if kerr != nil || !keys.Has(kid) {
+			d.Close()
+			return nil, nil, fmt.Errorf("master key self-check failed: snapshot %s (%s) references key %q that is not loaded "+
+				"(restore the previous master key and finish rotation, err=%v)", sn.ID, sn.FilePath, kid, kerr)
+		}
+	}
+	return keys, d, nil
+}
+
+// recoverTasks finishes the bookkeeping of operation tasks cut off by a
+// restart. A cluster whose task needs reconciliation is put into maintenance
+// before anything else changes it (its locks are not released blindly).
+func recoverTasks(ctx context.Context, engine *ops.Engine, d *db.DB, log *slog.Logger) error {
+	recovered, err := engine.Recover(ctx)
+	if err != nil {
+		return fmt.Errorf("recover tasks: %w", err)
+	}
+	for _, t := range recovered {
+		log.Warn("unfinished task after restart", "task", t.ID, "action", t.Action, "status", t.Status)
+		if t.Status == db.TaskNeedsReconcile && t.TargetType == "cluster" {
+			if err := db.SetClusterMaintenance(ctx, d.Writer, t.TargetID, true, "needs_reconcile", d.Now()); err != nil {
+				log.Error("mark cluster for reconciliation", "cluster", t.TargetID, "err", err)
+			}
+		}
+	}
+	return nil
+}
+
+// trustedProxies parses the reverse proxies whose forwarded client
+// addresses are trusted.
+func trustedProxies(cfg *config.Config) []netip.Prefix {
 	var trusted []netip.Prefix
 	for _, p := range cfg.TLS.TrustedProxies {
 		pr, _ := config.ParsePrefix(p)
 		trusted = append(trusted, pr)
 	}
-	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
-		Volumes:      &volume.Service{Audit: rec, Ops: engine, Nomad: nomadSvc},
-		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
-		WorkloadMigration: workloads,
-		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, IsAllowedOrigin: originChecker, TrustedProxies: trusted,
-		HTTPS: cfg.TLS.Mode != config.TLSModeProxy || isHTTPS(cfg), Ready: &app.ready}
-	return app, nil
+	return trusted
 }
 
 func listenPortOf(listen string) int {

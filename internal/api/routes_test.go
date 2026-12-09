@@ -25,13 +25,22 @@ var routeGuards = map[string]string{
 	"requireAdmin":   "admin",
 }
 
+// funcName returns the short name of fn. Closures are reported under the
+// function that creates them (e.g. a handler factory), because the compiler's
+// closure numbering (func1, func1.2, ...) differs between build modes.
 func funcName(fn any) string {
 	name := runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()
 	name = strings.TrimSuffix(name, "-fm")
-	if i := strings.LastIndex(name, "."); i >= 0 {
-		name = name[i+1:]
+	parts := strings.Split(name, ".")
+	for len(parts) > 1 {
+		last := parts[len(parts)-1]
+		if strings.HasPrefix(last, "func") || strings.Trim(last, "0123456789") == "" {
+			parts = parts[:len(parts)-1]
+			continue
+		}
+		break
 	}
-	return name
+	return parts[len(parts)-1]
 }
 
 func routeTable(t *testing.T) string {

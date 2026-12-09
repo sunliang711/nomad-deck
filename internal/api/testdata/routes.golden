@@ -114,7 +114,7 @@ GET    /api/v1/vault/{id}/kv/mounts                                             
 GET    /api/v1/vault/{id}/policies                                              session        vaultListPolicies
 GET    /api/v1/vault/{id}/policies/{name}                                       session        vaultGetPolicy
 GET    /api/v1/workload-migration/history                                       session+admin  listWorkloadHistory
-GET    /healthz                                                                 public         func1
+GET    /healthz                                                                 public         Handler
 GET    /readyz                                                                  public         readyz
 POST   /api/v1/admins                                                           session+admin  createAdmin
 POST   /api/v1/admins/{id}/disable                                              session+admin  disableAdmin
@@ -206,11 +206,11 @@ POST   /api/v1/nomad/{id}/deployments/{dep_id}/{action}                         
 POST   /api/v1/nomad/{id}/host-volumes                                          session+admin  addNomadHostVolume
 POST   /api/v1/nomad/{id}/job-ops/{op}                                          session+admin  jobOp
 POST   /api/v1/nomad/{id}/management-token/reveal                               session+admin  nomadRevealManagementToken
-POST   /api/v1/nomad/{id}/namespaces                                            session+admin  1
+POST   /api/v1/nomad/{id}/namespaces                                            session+admin  nomadPutNamespace
 POST   /api/v1/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/dispatch         session+admin  dispatchJob
 POST   /api/v1/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/periodic/force   session+admin  forcePeriodic
 POST   /api/v1/nomad/{id}/namespaces/{namespace}/jobs/{job_id}/{action}         session+admin  jobAction
-POST   /api/v1/nomad/{id}/node-pools                                            session+admin  1
+POST   /api/v1/nomad/{id}/node-pools                                            session+admin  nomadPutNodePool
 POST   /api/v1/nomad/{id}/revisions/{revision_id}/review                        session+admin  reviewRevision
 POST   /api/v1/nomad/{id}/ui-login                                              session+admin  nomadUILogin
 POST   /api/v1/nomad/{id}/variables/item/reveal                                 session+admin  revealVariable
@@ -272,8 +272,8 @@ PUT    /api/v1/nodes/{id}/firewall                                              
 PUT    /api/v1/nodes/{id}/proxy                                                 session+admin  putHostProxy
 PUT    /api/v1/nomad/{id}/acl/policies/{name}                                   session+admin  nomadPutPolicy
 PUT    /api/v1/nomad/{id}/acl/roles/{role_id}                                   session+admin  nomadPutRole
-PUT    /api/v1/nomad/{id}/namespaces/{name}                                     session+admin  1
-PUT    /api/v1/nomad/{id}/node-pools/{name}                                     session+admin  1
+PUT    /api/v1/nomad/{id}/namespaces/{name}                                     session+admin  nomadPutNamespace
+PUT    /api/v1/nomad/{id}/node-pools/{name}                                     session+admin  nomadPutNodePool
 PUT    /api/v1/nomad/{id}/variables/item                                        session+admin  putVariable
 PUT    /api/v1/settings                                                         session+admin  putSettings
 PUT    /api/v1/settings/proxy                                                   session+admin  putProxy

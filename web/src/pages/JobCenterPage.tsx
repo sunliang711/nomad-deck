@@ -80,13 +80,13 @@ import {
 
 const sampleHCL = STARTER_SAMPLES[0].hcl;
 
-function driverTone(driver: string): 'blue' | 'amber' | 'neutral' {
+function driverTone(driver: string): 'blue' | 'purple' | 'neutral' {
   switch (driver) {
     case 'docker':
     case 'podman':
       return 'blue';
     case 'raw_exec':
-      return 'amber';
+      return 'purple';
     default:
       return 'neutral';
   }

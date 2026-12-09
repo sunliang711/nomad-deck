@@ -103,7 +103,7 @@ export function Card({
   );
 }
 
-type Tone = 'neutral' | 'green' | 'amber' | 'red' | 'blue';
+type Tone = 'neutral' | 'green' | 'amber' | 'red' | 'blue' | 'purple';
 
 const statusLabelsZh: Record<string, string> = {
   healthy: '健康', online: '在线', running: '运行中', success: '成功', succeeded: '成功', successful: '成功',
@@ -137,6 +137,7 @@ const toneMap: Record<Tone, string> = {
   amber: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
   red: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
   blue: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30',
+  purple: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-500/15 dark:text-purple-300 dark:border-purple-500/30',
 };
 
 export function Badge({ tone = 'neutral', children }: { tone?: Tone; children: React.ReactNode }) {

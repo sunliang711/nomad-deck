@@ -54,14 +54,12 @@ type API struct {
 	Rotation          *rotation.Service
 	SelfUpdate        *selfupdate.Service
 	UI                http.Handler
-	// jobOpExtra serves job-ops added by other components (e.g. render).
-	jobOpExtra      func(w http.ResponseWriter, r *http.Request) bool
-	Log             *slog.Logger
-	AllowedOrigins  map[string]bool
-	IsAllowedOrigin func(origin string) bool
-	TrustedProxies  []netip.Prefix
-	HTTPS           bool // cookies and HSTS assume the browser uses HTTPS
-	Ready           *atomic.Bool
+	Log               *slog.Logger
+	AllowedOrigins    map[string]bool
+	IsAllowedOrigin   func(origin string) bool
+	TrustedProxies    []netip.Prefix
+	HTTPS             bool // cookies and HSTS assume the browser uses HTTPS
+	Ready             *atomic.Bool
 
 	logStreamMu       sync.Mutex
 	logStreamsGlobal  int

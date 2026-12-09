@@ -77,13 +77,11 @@ func init() {
 	)
 }
 
-func nodeProxyAAD(nodeID string) string       { return db.NodePullProxyAAD(nodeID) }
-func clusterProxyAAD(clusterID string) string { return db.ClusterPullProxyAAD(clusterID) }
+func nodeProxyAAD(nodeID string) string { return db.NodePullProxyAAD(nodeID) }
 
 var (
 	reLogSize  = regexp.MustCompile(`^[1-9][0-9]{0,5}[kmg]$`)
 	reDockerID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
-	reNoProxy  = regexp.MustCompile(`^[A-Za-z0-9.*:/\[\]-]{1,253}$`)
 )
 
 func validDockerVersion(v string) error {

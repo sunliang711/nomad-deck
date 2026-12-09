@@ -165,13 +165,13 @@ func TestSetupFlow(t *testing.T) {
 	if err := e.app.DB.Reader.QueryRow(`SELECT private_key_encrypted FROM ssh_keys WHERE is_default = 1`).Scan(&ct); err != nil {
 		t.Fatal(err)
 	}
-	pem, err := e.app.Keys.Decrypt(ct, "")
+	_, err := e.app.Keys.Decrypt(ct, "")
 	if err == nil {
 		t.Fatal("ciphertext must be bound to its row (AAD)")
 	}
 	var id string
 	e.app.DB.Reader.QueryRow(`SELECT id FROM ssh_keys`).Scan(&id)
-	pem, err = e.app.Keys.Decrypt(ct, db.SSHKeyAAD(id))
+	pem, err := e.app.Keys.Decrypt(ct, db.SSHKeyAAD(id))
 	if err != nil || !bytes.Contains(pem, []byte("OPENSSH PRIVATE KEY")) {
 		t.Fatalf("decrypt default key: %v", err)
 	}

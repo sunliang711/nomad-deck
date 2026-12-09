@@ -241,7 +241,7 @@ func TestPlanApplyLifecycle(t *testing.T) {
 		t.Fatalf("archive after purge: %+v %v", d, err)
 	}
 	p = e.plan(PlanInput{InputType: "json", RevisionID: d.Archived.ID})
-	res, err = s.Apply(ctx, e.caller, e.cl.ID, p.PlanID)
+	_, err = s.Apply(ctx, e.caller, e.cl.ID, p.PlanID)
 	if err != nil {
 		t.Fatal(err)
 	}

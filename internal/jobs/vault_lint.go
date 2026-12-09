@@ -923,11 +923,6 @@ func keysForSecret(tmpl, secretRef string) (required []string, optional []string
 	return mapKeysSorted(req), mapKeysSorted(optAll)
 }
 
-func requiredKeysForSecret(tmpl, secretRef string) []string {
-	req, _ := keysForSecret(tmpl, secretRef)
-	return req
-}
-
 func inspectTraefikConfig(task map[string]any, taskName, activeYML string, nomadACL bool, addBlock, addWarn func(string)) {
 	hasNomadProvider := regexp.MustCompile(`(?m)^\s+nomad:\s*$`).MatchString(activeYML)
 	if hasNomadProvider {

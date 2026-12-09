@@ -10,7 +10,6 @@ import (
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/db"
-	"nomad-deck/internal/netx"
 	"nomad-deck/internal/ops"
 )
 
@@ -259,10 +258,4 @@ func (s *Service) resolveDockerVersion(ctx context.Context, step *ops.Step, hc *
 	}
 	step.Logf("最新 Docker 版本：%s", versions[0])
 	return versions[0], nil
-}
-
-// dockerInstallUsesProxy is the download choice for automatic installs
-// during Nomad deploys and joins.
-func (s *Service) dockerInstallUsesProxy(ctx context.Context) bool {
-	return s.Proxy.UseByDefault(ctx, netx.SettingUseForDockerInstall)
 }

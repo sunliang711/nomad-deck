@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/auth"
@@ -390,5 +389,3 @@ func ReadManifest(src io.ReadCloser, passphrase string) (*Manifest, error) {
 	}
 	return got, err
 }
-
-func nowUTC() time.Time { return time.Now().UTC() }

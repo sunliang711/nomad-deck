@@ -131,13 +131,12 @@ var _ = big.NewInt
 // blocks through handlers; leftovers go to the fragment (when the block
 // has one) or become issues.
 type block struct {
-	p      *parser
-	b      *hclsyntax.Body
-	path   string
-	used   map[string]bool
-	usedB  map[*hclsyntax.Block]bool
-	extra  *string // fragment of this level, nil inside managed blocks
-	parent string
+	p     *parser
+	b     *hclsyntax.Body
+	path  string
+	used  map[string]bool
+	usedB map[*hclsyntax.Block]bool
+	extra *string // fragment of this level, nil inside managed blocks
 }
 
 func (p *parser) open(b *hclsyntax.Body, path string, extra *string) *block {

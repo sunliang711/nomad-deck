@@ -23,6 +23,7 @@ import {
   X,
   createLucideIcon,
 } from 'lucide-react';
+import { apiGet } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { trText, type Locale, getLocale } from '../lib/locale';
@@ -105,11 +106,40 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState<boolean>(readSidebarCollapsed);
   const [navTooltip, setNavTooltip] = useState<{ index: number; top: number } | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [serverNotifUnread, setServerNotifUnread] = useState(0);
+  const [serverNotifAlertUnread, setServerNotifAlertUnread] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const navigation = useRef<HTMLElement>(null);
   const loc = useLocation();
   const navigate = useNavigate();
+
+  const refreshNotificationBadge = useCallback(async () => {
+    if (!user || sessionExpired) return;
+    try {
+      const res = await apiGet('/api/v1/notifications?limit=1');
+      setServerNotifUnread(Number(res.unread_count ?? 0));
+      setServerNotifAlertUnread(Number(res.unread_alert_count ?? 0));
+    } catch {
+      // Non-blocking top-bar badge poll.
+    }
+  }, [user, sessionExpired]);
+
+  useEffect(() => {
+    if (!user || sessionExpired) {
+      setServerNotifUnread(0);
+      setServerNotifAlertUnread(0);
+      return;
+    }
+    void refreshNotificationBadge();
+    const timer = window.setInterval(() => {
+      void refreshNotificationBadge();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [user, sessionExpired, loc.pathname, refreshNotificationBadge]);
+
+  const totalNotifUnread = notifUnreadCount + serverNotifUnread;
+  const totalNotifErrors = notifUnreadErrorCount + serverNotifAlertUnread;
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const searchShortcut = isMac ? '⌘K' : 'Ctrl K';
@@ -416,22 +446,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setNotifOpen(true)}
               title={
-                notifUnreadCount > 0
-                  ? tr(`消息历史：${notifUnreadCount} 条未读`, `Notifications: ${notifUnreadCount} unread`)
-                  : tr('消息历史（仅本地缓存）', 'Notification History (local cache)')
+                totalNotifUnread > 0
+                  ? tr(
+                      `告警与消息：${serverNotifUnread} 条系统通知，${notifUnreadCount} 条本地消息`,
+                      `Alerts & Notifications: ${serverNotifUnread} system, ${notifUnreadCount} local`,
+                    )
+                  : tr('告警与消息中心', 'Alerts & Notifications')
               }
-              aria-label={tr('消息历史', 'Notification History')}
+              aria-label={tr('告警与消息中心', 'Alerts & Notifications')}
               className="relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
             >
-              <Bell className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <Bell className={`w-3.5 h-3.5 ${totalNotifErrors > 0 ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'}`} />
               <span className="hidden sm:inline">{tr('消息', 'Alerts')}</span>
-              {notifUnreadCount > 0 && (
+              {totalNotifUnread > 0 && (
                 <span
                   className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-semibold max-[480px]:absolute max-[480px]:-right-1 max-[480px]:-top-1 ${
-                    notifUnreadErrorCount > 0 ? 'bg-rose-600' : 'bg-indigo-600'
+                    totalNotifErrors > 0 ? 'bg-rose-600' : 'bg-indigo-600'
                   }`}
                 >
-                  {notifUnreadCount > 99 ? '99+' : notifUnreadCount}
+                  {totalNotifUnread > 99 ? '99+' : totalNotifUnread}
                 </span>
               )}
             </button>
@@ -470,6 +503,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {notifOpen && (
         <NotificationDrawer
           labelForPath={navLabelForPath}
+          onUnreadChange={(total, alerts) => {
+            setServerNotifUnread(total);
+            setServerNotifAlertUnread(alerts);
+          }}
           onClose={() => {
             setNotifOpen(false);
             markHistoryRead();

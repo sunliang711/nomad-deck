@@ -119,4 +119,19 @@ describe('Dashboard attention queue', () => {
     assert.equal(items[1].title, 'prod-nomad · Job ops/nightly/sync 异常');
     assert.equal(items[1].href, '/jobs?cluster_id=c1&namespace=ops&job=nightly%2Fsync&tab=runtime');
   });
+
+  it('surfaces per-node offline errors and links straight to the affected host', () => {
+    const items = dashboardAttention({
+      nodes: {
+        offline: 1,
+        offline_nodes: [
+          { id: 'n1', name: 'n1', host: '10.1.1.29', last_error: 'context deadline exceeded' },
+        ],
+      },
+    }, 'zh');
+    assert.equal(items.length, 1);
+    assert.equal(items[0].title, '主机 n1（10.1.1.29）离线');
+    assert.equal(items[0].description, 'context deadline exceeded');
+    assert.equal(items[0].href, '/infra/hosts/n1');
+  });
 });

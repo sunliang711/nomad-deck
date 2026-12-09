@@ -141,6 +141,7 @@ type nodeView struct {
 	IsControlPlaneHost   bool                  `json:"is_control_plane_host"`
 	ControlPlaneInDocker bool                  `json:"control_plane_in_docker"`
 	Status               string                `json:"status"`
+	LastError            string                `json:"last_error,omitempty"`
 	LastCheckedAt        any                   `json:"last_checked_at"`
 	Labels               map[string]string     `json:"labels"`
 	Notes                string                `json:"notes"`
@@ -196,7 +197,7 @@ func (a *API) nodeOfWithDiskPath(n *db.Node, defaultDiskPath string) nodeView {
 		DiskAvailBytes: diskAvail, DiskPercent: diskPct, DiskMounts: mounts,
 		IsControlPlaneHost:   a.Hosts.IsControlPlaneHost(n),
 		ControlPlaneInDocker: a.Hosts.IsControlPlaneInDocker(),
-		Status:               n.Status, LastCheckedAt: fmtTime(n.LastCheckedAt), Notes: n.Notes,
+		Status:               n.Status, LastError: n.LastError, LastCheckedAt: fmtTime(n.LastCheckedAt), Notes: n.Notes,
 		OutboundProxy: netx.ViewOfScopedProxy(netx.ParseScopedProxyJSON(n.OutboundProxyJSON)),
 		CreatedAt:     fmtTime(n.CreatedAt), UpdatedAt: fmtTime(n.UpdatedAt)}
 	_ = json.Unmarshal([]byte(n.AddressAliasesJSON), &v.AddressAliases)

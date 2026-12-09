@@ -51,6 +51,7 @@ type Node struct {
 	DiskMountsJSON     string
 	ProbeJSON          string
 	Status             string
+	LastError          string
 	LastCheckedAt      time.Time
 	LabelsJSON         string
 	Notes              string
@@ -63,7 +64,7 @@ const nodeCols = `id, name, host, ssh_port, ssh_user, ssh_key_id, use_sudo, sudo
 	COALESCE(machine_id, ''), address_aliases_json, time_sync, clock_skew_ms, host_key_fingerprint, os_info, arch,
 	cpu_cores, cpu_percent, mem_total_bytes, mem_used_bytes, mem_percent,
 	disk_mount, disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_percent, disk_mounts_json,
-	probe_json, status, COALESCE(last_checked_at, ''), labels_json, notes, created_at, updated_at, docker_applied_hash, outbound_proxy_json, pkg_proxy_json`
+	probe_json, status, last_error, COALESCE(last_checked_at, ''), labels_json, notes, created_at, updated_at, docker_applied_hash, outbound_proxy_json, pkg_proxy_json`
 
 func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 	var n Node
@@ -74,7 +75,7 @@ func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 		&n.MachineID, &n.AddressAliasesJSON, &n.TimeSync, &n.ClockSkewMS, &n.HostKeyFingerprint, &n.OSInfo, &n.Arch,
 		&n.CPUCores, &n.CPUPercent, &n.MemTotalBytes, &n.MemUsedBytes, &n.MemPercent,
 		&n.DiskMount, &n.DiskTotalBytes, &n.DiskUsedBytes, &n.DiskAvailBytes, &n.DiskPercent, &n.DiskMountsJSON,
-		&n.ProbeJSON, &n.Status, &checked, &n.LabelsJSON, &n.Notes, &created, &updated, &n.DockerAppliedHash, &n.OutboundProxyJSON, &n.PkgProxyJSON)
+		&n.ProbeJSON, &n.Status, &n.LastError, &checked, &n.LabelsJSON, &n.Notes, &created, &updated, &n.DockerAppliedHash, &n.OutboundProxyJSON, &n.PkgProxyJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -169,7 +170,7 @@ func UpdateNodeProbe(ctx context.Context, q Querier, n *Node, now time.Time) err
 		os_codename = ?, package_manager = ?, docker_mode = ?, docker_status = ?, docker_version = ?, machine_id = ?,
 		time_sync = ?, clock_skew_ms = ?, os_info = ?, arch = ?, cpu_cores = ?, cpu_percent = ?, mem_total_bytes = ?,
 		mem_used_bytes = ?, mem_percent = ?, disk_mount = ?, disk_total_bytes = ?, disk_used_bytes = ?,
-		disk_avail_bytes = ?, disk_percent = ?, disk_mounts_json = ?, probe_json = ?, status = ?, last_checked_at = ?,
+		disk_avail_bytes = ?, disk_percent = ?, disk_mounts_json = ?, probe_json = ?, status = ?, last_error = '', last_checked_at = ?,
 		updated_at = ? WHERE id = ?`,
 		boolInt(n.SudoReady), n.SELinuxMode, boolInt(n.SwapEnabled), n.OSFamily, n.OSCodename, n.PackageManager,
 		n.DockerMode, n.DockerStatus, n.DockerVersion, mid, n.TimeSync, n.ClockSkewMS, n.OSInfo, n.Arch,
@@ -184,8 +185,16 @@ func UpdateNodeProbe(ctx context.Context, q Querier, n *Node, now time.Time) err
 
 // UpdateNodeStatus records reachability.
 func UpdateNodeStatus(ctx context.Context, q Querier, id, status string, now time.Time) error {
-	_, err := q.ExecContext(ctx, `UPDATE nodes SET status = ?, last_checked_at = ?, updated_at = ? WHERE id = ?`,
-		status, FormatTime(now), FormatTime(now), id)
+	return UpdateNodeStatusWithError(ctx, q, id, status, "", now)
+}
+
+// UpdateNodeStatusWithError records reachability and optional probe error detail.
+func UpdateNodeStatusWithError(ctx context.Context, q Querier, id, status, lastError string, now time.Time) error {
+	if status == "online" {
+		lastError = ""
+	}
+	_, err := q.ExecContext(ctx, `UPDATE nodes SET status = ?, last_error = ?, last_checked_at = ?, updated_at = ? WHERE id = ?`,
+		status, lastError, FormatTime(now), FormatTime(now), id)
 	return err
 }
 
@@ -206,10 +215,10 @@ type NodeMetricsUpdate struct {
 
 // UpdateNodeMetrics records reachability and latest CPU, memory, and disk utilization.
 func UpdateNodeMetrics(ctx context.Context, q Querier, id, status string, m NodeMetricsUpdate, now time.Time) error {
-	_, err := q.ExecContext(ctx, `UPDATE nodes SET status = ?, cpu_cores = ?, cpu_percent = ?, mem_total_bytes = ?, mem_used_bytes = ?, mem_percent = ?,
+	_, err := q.ExecContext(ctx, `UPDATE nodes SET status = ?, last_error = CASE WHEN ? = 'online' THEN '' ELSE last_error END, cpu_cores = ?, cpu_percent = ?, mem_total_bytes = ?, mem_used_bytes = ?, mem_percent = ?,
 		disk_mount = ?, disk_total_bytes = ?, disk_used_bytes = ?, disk_avail_bytes = ?, disk_percent = ?, disk_mounts_json = ?,
 		last_checked_at = ?, updated_at = ? WHERE id = ?`,
-		status, m.CPUCores, m.CPUPercent, m.MemTotalBytes, m.MemUsedBytes, m.MemPercent,
+		status, status, m.CPUCores, m.CPUPercent, m.MemTotalBytes, m.MemUsedBytes, m.MemPercent,
 		orDefault(m.DiskMount, "/"), m.DiskTotalBytes, m.DiskUsedBytes, m.DiskAvailBytes, m.DiskPercent, orDefault(m.DiskMountsJSON, "[]"),
 		FormatTime(now), FormatTime(now), id)
 	return err

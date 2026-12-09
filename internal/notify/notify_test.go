@@ -301,6 +301,48 @@ func TestDispatcherAsyncDedupAndAudit(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("expected 2 notify.email audit rows, got %d", count)
 	}
+
+	var summaryJSON string
+	if err := d.Reader.QueryRow(`SELECT request_summary_json FROM audit_logs WHERE action = 'notify.email' ORDER BY id DESC LIMIT 1`).Scan(&summaryJSON); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(summaryJSON, `"body":"details"`) {
+		t.Fatalf("expected notify.email audit summary to include body, got %s", summaryJSON)
+	}
+
+	items, err := db.ListNotifications(ctx, d.Reader, db.NotificationFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].Severity != "critical" || items[0].DeliveryStatus != "sent" || items[0].Body != "details" {
+		t.Fatalf("unexpected persisted notifications: %+v", items)
+	}
+
+	// Health alerts are still persisted server-side when SMTP is disabled.
+	if err := d.WithTx(ctx, func(tx *sql.Tx) error {
+		cfg := DefaultSMTPConfig()
+		cfg.Enabled = false
+		return mgr.Save(ctx, tx, cfg, nil, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	disp.ClearCooldown("health:unhealthy")
+	disp.Dispatch(Event{
+		Key:          EventCronHealthAlert,
+		Succeeded:    false,
+		Subject:      "主机 n1（10.1.1.29）不可达",
+		Body:         "context deadline exceeded",
+		ResourceType: "cron_job",
+		ResourceName: "cluster_health_check",
+	})
+	disp.Wait()
+	items, err = db.ListNotifications(ctx, d.Reader, db.NotificationFilter{Keyword: "10.1.1.29", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].DeliveryStatus != "disabled" || items[0].Title != "主机 n1（10.1.1.29）不可达" {
+		t.Fatalf("expected health alert persisted with disabled status, got %+v", items)
+	}
 }
 
 type capturedMail struct {

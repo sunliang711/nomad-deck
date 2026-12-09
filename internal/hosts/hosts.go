@@ -779,7 +779,7 @@ func (s *Service) probe(ctx context.Context, n *db.Node) (*TestResult, error) {
 	defer cancel()
 	c, err := s.Connect(pctx, n)
 	if err != nil {
-		_ = db.UpdateNodeStatus(ctx, s.DB.Writer, n.ID, "offline", s.DB.Now())
+		_ = db.UpdateNodeStatusWithError(ctx, s.DB.Writer, n.ID, "offline", audit.RedactString(err.Error()), s.DB.Now())
 		var ae *auth.Error
 		if errors.As(err, &ae) {
 			return nil, err
@@ -789,7 +789,7 @@ func (s *Service) probe(ctx context.Context, n *db.Node) (*TestResult, error) {
 	p, err := sshx.Probe(pctx, c)
 	if err != nil {
 		s.Pool.DropPrefix(n.ID)
-		_ = db.UpdateNodeStatus(ctx, s.DB.Writer, n.ID, "offline", s.DB.Now())
+		_ = db.UpdateNodeStatusWithError(ctx, s.DB.Writer, n.ID, "offline", audit.RedactString(err.Error()), s.DB.Now())
 		return nil, &auth.Error{Status: 502, Code: "probe_failed", Message: "环境探测失败：" + err.Error()}
 	}
 	clonePeers, dupPeer, err := s.classifyExistingPeers(ctx, n, p)
@@ -1031,7 +1031,7 @@ func (s *Service) Ping(ctx context.Context, n *db.Node) error {
 		}
 	}
 	if err != nil {
-		_ = db.UpdateNodeStatus(ctx, s.DB.Writer, n.ID, "offline", s.DB.Now())
+		_ = db.UpdateNodeStatusWithError(ctx, s.DB.Writer, n.ID, "offline", audit.RedactString(err.Error()), s.DB.Now())
 		return err
 	}
 	upd := db.NodeMetricsUpdate{

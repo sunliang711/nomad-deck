@@ -2,12 +2,15 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"nomad-deck/internal/audit"
+	"nomad-deck/internal/db"
 )
 
 // Event describes a control-plane event eligible for email notification.
@@ -112,13 +115,32 @@ func (d *Dispatcher) deliver(ev Event) {
 		}
 		return
 	}
-	if !cfg.Enabled || len(cfg.To) == 0 {
-		return
-	}
-	if !cfg.Rules.Allows(ev.Key, ev.Succeeded) {
+	smtpReady := cfg.Enabled && len(cfg.To) > 0
+	ruleAllowed := cfg.Rules.Allows(ev.Key, ev.Succeeded)
+	willSend := smtpReady && ruleAllowed
+	if !willSend && !shouldPersistWithoutEmail(ev) {
 		return
 	}
 	if !d.reserveDedupSlot(ev) {
+		return
+	}
+
+	safeBody := sanitizeNotificationBody(ev.Body)
+	rType := ev.ResourceType
+	if rType == "" {
+		rType = "settings"
+	}
+	rName := ev.ResourceName
+	if rName == "" {
+		rName = cfg.Host
+	}
+
+	if !willSend {
+		deliveryStatus := "filtered"
+		if !smtpReady {
+			deliveryStatus = "disabled"
+		}
+		d.recordNotification(ev, cfg.To, rType, rName, safeBody, deliveryStatus, "")
 		return
 	}
 
@@ -127,20 +149,25 @@ func (d *Dispatcher) deliver(ev Event) {
 		sendFn = Send
 	}
 	sendErr := sendFn(ctx, cfg, ev.Subject, ev.Body)
+	deliveryStatus := "sent"
+	deliveryErr := ""
 	if sendErr != nil {
 		d.ClearCooldown(ev.DedupKey)
+		deliveryStatus = "failed"
+		deliveryErr = audit.RedactString(sendErr.Error())
 		if d.Log != nil {
 			d.Log.Warn("smtp notification failed", "event", ev.Key, "err", sendErr)
 		}
 	}
+	d.recordNotification(ev, cfg.To, rType, rName, safeBody, deliveryStatus, deliveryErr)
 	if d.Audit != nil {
-		rType := ev.ResourceType
-		if rType == "" {
-			rType = "settings"
+		summary := map[string]any{
+			"event":   ev.Key,
+			"subject": ev.Subject,
+			"to":      cfg.To,
 		}
-		rName := ev.ResourceName
-		if rName == "" {
-			rName = cfg.Host
+		if safeBody != "" {
+			summary["body"] = safeBody
 		}
 		_ = d.Audit.Record(context.Background(), nil, audit.Event{
 			Actor:        audit.ActorCron,
@@ -148,14 +175,100 @@ func (d *Dispatcher) deliver(ev Event) {
 			ResourceType: rType,
 			ResourceID:   ev.ResourceID,
 			ResourceName: rName,
-			Summary: map[string]any{
-				"event":   ev.Key,
-				"subject": ev.Subject,
-				"to":      cfg.To,
-			},
-			Err: sendErr,
+			Summary:      summary,
+			Err:          sendErr,
 		})
 	}
+}
+
+func (d *Dispatcher) database() *db.DB {
+	if d.Manager != nil && d.Manager.DB != nil {
+		return d.Manager.DB
+	}
+	if d.Audit != nil && d.Audit.DB != nil {
+		return d.Audit.DB
+	}
+	return nil
+}
+
+func (d *Dispatcher) recordNotification(ev Event, recipients []string, rType, rName, body, deliveryStatus, deliveryErr string) {
+	database := d.database()
+	if database == nil || database.Writer == nil {
+		return
+	}
+	recJSON := "[]"
+	if len(recipients) > 0 {
+		if raw, err := json.Marshal(recipients); err == nil {
+			recJSON = string(raw)
+		}
+	}
+	now := database.Now()
+	if d.nowFn != nil {
+		now = d.nowFn().UTC()
+	}
+	_ = db.InsertNotification(context.Background(), database.Writer, &db.SystemNotification{
+		EventKey:       ev.Key,
+		Severity:       notificationSeverity(ev),
+		Title:          strings.TrimSpace(ev.Subject),
+		Body:           body,
+		ResourceType:   rType,
+		ResourceID:     ev.ResourceID,
+		ResourceName:   rName,
+		DeliveryStatus: deliveryStatus,
+		DeliveryError:  deliveryErr,
+		RecipientsJSON: recJSON,
+		CreatedAt:      now,
+	})
+}
+
+func shouldPersistWithoutEmail(ev Event) bool {
+	switch ev.Key {
+	case EventCronHealthAlert, EventJobHealthAlert, EventCertExpiryAlert:
+		return true
+	case EventDiskSpaceAlert, EventBackupControlPlane, EventBackupRaftSnapshot,
+		EventCronFirewallSync, EventCronVaultOps, EventSystemProxyCheck:
+		return !ev.Succeeded
+	default:
+		return false
+	}
+}
+
+func notificationSeverity(ev Event) string {
+	switch ev.Key {
+	case EventCronHealthAlert, EventJobHealthAlert:
+		if ev.Succeeded {
+			return "recovery"
+		}
+		return "critical"
+	case EventCertExpiryAlert, EventDiskSpaceAlert:
+		if ev.Succeeded {
+			return "recovery"
+		}
+		return "warning"
+	case EventDestructiveAction, EventAdminSecurity:
+		if !ev.Succeeded {
+			return "critical"
+		}
+		return "warning"
+	default:
+		if !ev.Succeeded {
+			return "warning"
+		}
+		return "info"
+	}
+}
+
+func sanitizeNotificationBody(body string) string {
+	cleaned := strings.TrimSpace(audit.RedactString(body))
+	const maxBytes = 8192
+	if len(cleaned) <= maxBytes {
+		return cleaned
+	}
+	cut := cleaned[:maxBytes]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return strings.TrimRight(cut, "\r\n ") + "\n…（已截断）"
 }
 
 func (d *Dispatcher) reserveDedupSlot(ev Event) bool {

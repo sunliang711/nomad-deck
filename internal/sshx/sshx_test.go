@@ -94,6 +94,9 @@ opt_writable=1
 }
 
 func TestParseProbeScriptRunsLocally(t *testing.T) {
+	if !strings.Contains(probeScript, "df -lkP") || !strings.Contains(metricsScript, "df -lkP") {
+		t.Fatalf("expected probeScript and metricsScript to use local-only df -lkP")
+	}
 	out, err := exec.Command("/bin/sh", "-c", probeScript).Output()
 	if err != nil {
 		t.Fatalf("probe script must be valid sh: %v", err)

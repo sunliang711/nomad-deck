@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Search, Terminal } from 'lucide-react';
+import { Download, Mail, Search, Terminal } from 'lucide-react';
 import { apiGet, fmtTime } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
@@ -186,6 +186,19 @@ export function AuditPage() {
 
         <button
           type="button"
+          onClick={() => setAction((cur) => (cur === 'notify.email' ? '' : 'notify.email'))}
+          className={`px-3 py-1.5 rounded-[10px] text-xs font-medium inline-flex items-center gap-1.5 border transition ${
+            action === 'notify.email'
+              ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-200'
+              : 'border-[#dce3ee] dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Mail className="w-3.5 h-3.5" />
+          <span>{tr('邮件与告警记录', 'Alerts & Emails')}</span>
+        </button>
+
+        <button
+          type="button"
           disabled={loading}
           onClick={() => {
             setBeforeStack([]);
@@ -249,9 +262,17 @@ export function AuditPage() {
                         </span>
                         <span
                           className="truncate max-w-[260px] text-slate-700 dark:text-slate-200"
-                          title={l.resource_id ? `${l.resource_name || l.resource_id} (${l.resource_id})` : l.resource_name}
+                          title={
+                            l.action === 'notify.email' && l.request_summary?.subject
+                              ? String(l.request_summary.subject)
+                              : l.resource_id
+                                ? `${l.resource_name || l.resource_id} (${l.resource_id})`
+                                : l.resource_name
+                          }
                         >
-                          {l.resource_name || shortId(l.resource_id) || '-'}
+                          {l.action === 'notify.email' && l.request_summary?.subject
+                            ? String(l.request_summary.subject)
+                            : l.resource_name || shortId(l.resource_id) || '-'}
                         </span>
                       </div>
                     </td>
@@ -380,6 +401,18 @@ export function AuditPage() {
                 </div>
               )}
             </div>
+
+            {typeof detail.request_summary?.body === 'string' && detail.request_summary.body.trim() !== '' && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {tr('邮件 / 通知正文', 'Email / Alert Body')}
+                </div>
+                <pre className="whitespace-pre-wrap break-words bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 p-4 rounded-xl text-xs leading-relaxed max-h-60 overflow-auto">
+                  {detail.request_summary.subject ? `${detail.request_summary.subject}\n\n` : ''}
+                  {detail.request_summary.body}
+                </pre>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{tr('请求摘要（已脱敏）', 'Request Summary (Redacted)')}</div>

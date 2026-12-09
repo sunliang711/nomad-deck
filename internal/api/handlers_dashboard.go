@@ -40,14 +40,29 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		TimeSync    string `json:"time_sync"`
 		ClockSkewMS int64  `json:"clock_skew_ms"`
 	}
+	type offlineNodeAlert struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		Host          string `json:"host"`
+		LastError     string `json:"last_error,omitempty"`
+		LastCheckedAt any    `json:"last_checked_at,omitempty"`
+	}
 	onlineNodes, offlineNodes := 0, 0
 	clockAlerts := []clockAlert{}
+	offlineNodeAlerts := []offlineNodeAlert{}
 	for _, n := range nodes {
 		switch n.Status {
 		case "online":
 			onlineNodes++
 		case "offline":
 			offlineNodes++
+			offlineNodeAlerts = append(offlineNodeAlerts, offlineNodeAlert{
+				ID:            n.ID,
+				Name:          n.Name,
+				Host:          n.Host,
+				LastError:     n.LastError,
+				LastCheckedAt: fmtTime(n.LastCheckedAt),
+			})
 		}
 		skew := n.ClockSkewMS
 		if skew < 0 {
@@ -234,6 +249,7 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 			"total":             len(nodes),
 			"online":            onlineNodes,
 			"offline":           offlineNodes,
+			"offline_nodes":     offlineNodeAlerts,
 			"clock_skew_alerts": clockAlerts,
 		},
 		"clusters": map[string]any{

@@ -48,6 +48,7 @@ export interface DashboardSummary {
     total?: number;
     online?: number;
     offline?: number;
+    offline_nodes?: Array<{ id: string; name: string; host: string; last_error?: string; last_checked_at?: string | null }> | null;
     clock_skew_alerts?: Array<{ node_id: string; node_name: string; host: string; time_sync: string; clock_skew_ms: number }> | null;
   };
   clusters?: { total?: number; nomad?: number; vault?: number; items?: DashboardCluster[] | null };
@@ -166,13 +167,28 @@ export function dashboardAttention(data: DashboardSummary, locale: Locale, now =
       href: `/jobs?cluster_id=${encodeURIComponent(job.cluster_id)}&namespace=${encodeURIComponent(ns)}&job=${encodeURIComponent(job.job_id)}&tab=runtime`,
     });
   }
-  if ((data.nodes?.offline || 0) > 0) items.push({
-    id: 'hosts:offline', kind: 'host', severity: 'critical',
-    title: tr(`${data.nodes!.offline} 台托管主机离线`, `${data.nodes!.offline} managed host(s) offline`),
-    description: tr('控制面无法确认离线主机的当前运行状态。', 'The control plane cannot confirm the current state of offline hosts.'),
-    nextStep: tr('前往基础设施定位离线主机，检查连接信息与最近探测结果。', 'Locate offline hosts under Infrastructure and check connections and recent probes.'),
-    actionLabel: tr('查看托管主机', 'View managed hosts'), href: '/infra',
-  });
+  if ((data.nodes?.offline_nodes || []).length > 0) {
+    for (const node of data.nodes!.offline_nodes!) {
+      items.push({
+        id: `host:offline:${node.id}`,
+        kind: 'host',
+        severity: 'critical',
+        title: tr(`主机 ${node.name}（${node.host}）离线`, `Host ${node.name} (${node.host}) offline`),
+        description: node.last_error || tr('控制面无法确认该主机的当前运行状态。', 'The control plane cannot confirm the current state of this host.'),
+        nextStep: tr('检查主机网络连接、SSH 可达性与最近探测结果。', 'Check host network reachability, SSH connectivity, and recent probe results.'),
+        actionLabel: tr('查看主机详情', 'Inspect Host'),
+        href: `/infra/hosts/${encodeURIComponent(node.id)}`,
+      });
+    }
+  } else if ((data.nodes?.offline || 0) > 0) {
+    items.push({
+      id: 'hosts:offline', kind: 'host', severity: 'critical',
+      title: tr(`${data.nodes!.offline} 台托管主机离线`, `${data.nodes!.offline} managed host(s) offline`),
+      description: tr('控制面无法确认离线主机的当前运行状态。', 'The control plane cannot confirm the current state of offline hosts.'),
+      nextStep: tr('前往基础设施定位离线主机，检查连接信息与最近探测结果。', 'Locate offline hosts under Infrastructure and check connections and recent probes.'),
+      actionLabel: tr('查看托管主机', 'View managed hosts'), href: '/infra',
+    });
+  }
   for (const alert of data.nodes?.clock_skew_alerts || []) items.push({
     id: `clock:${alert.node_id}`, kind: 'clock', severity: 'warning',
     title: tr(`${alert.node_name} 时钟同步异常`, `${alert.node_name} clock sync alert`),

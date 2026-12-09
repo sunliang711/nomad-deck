@@ -203,6 +203,13 @@ func (s *Scheduler) Install(p *Platform) {
 		if err != nil {
 			return "", err
 		}
+		notifs, err := db.DeleteOldNotifications(ctx, s.DB.Writer, cutoff)
+		if err != nil {
+			return "", err
+		}
+		if notifs > 0 {
+			return fmt.Sprintf("清理 %d 条超过 %s 的审计日志、%d 条系统告警通知", n, label, notifs), nil
+		}
 		return fmt.Sprintf("清理 %d 条超过 %s 的审计日志", n, label), nil
 	})
 	s.Register("cleanup_operation_logs", func(ctx context.Context, r *Run) (string, error) {

@@ -850,6 +850,12 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                           ? tr(`最近探测 ${fmtTime(dn.last_checked_at, locale)}`, `Last probed ${fmtTime(dn.last_checked_at, locale)}`)
                           : tr('尚未探测', 'Not probed yet')}
                       </div>
+                      {dn.status === 'offline' && dn.last_error && (
+                        <div className="mt-1.5 break-all rounded-lg border border-rose-200/80 bg-rose-50/70 px-2.5 py-1.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                          {tr('最近探测异常：', 'Last probe error: ')}
+                          <span className="font-mono">{dn.last_error}</span>
+                        </div>
+                      )}
                     </div>
 
                     {isAdmin && (
@@ -1369,6 +1375,14 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                         <StatusBadge value={n.status || 'unknown'} />
                         {n.status === 'online' && (n.time_sync === 'unsynced' || n.time_sync === 'skewed') && (
                           <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">{tr('待校时', 'Clock Skew')}</div>
+                        )}
+                        {n.status === 'offline' && n.last_error && (
+                          <div
+                            title={n.last_error}
+                            className="mt-1 max-w-[180px] truncate font-mono text-[11px] text-rose-600 dark:text-rose-400"
+                          >
+                            {n.last_error}
+                          </div>
                         )}
                       </td>
                       <td className="py-3.5 pr-4 min-w-[210px]">

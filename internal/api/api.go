@@ -152,6 +152,7 @@ func (a *API) Handler() http.Handler {
 			r.Get("/audit-logs", a.listAuditLogs)
 			r.Get("/audit-logs/export", a.exportAuditLogs)
 			r.Get("/audit-logs/{id}", a.getAuditLog)
+			r.Get("/notifications", a.listNotifications)
 
 			r.Get("/dashboard/summary", a.dashboardSummary)
 			r.Get("/system/version", a.systemVersion)
@@ -236,6 +237,8 @@ func (a *API) Handler() http.Handler {
 				r.Post("/admins/{id}/reset-password", a.resetPassword)
 				r.Post("/admins/{id}/disable", a.disableAdmin)
 				r.Post("/admins/{id}/enable", a.enableAdmin)
+				r.Post("/notifications/read", a.markAllNotificationsRead)
+				r.Post("/notifications/{id}/read", a.markNotificationRead)
 
 				r.Post("/ssh-keys", a.importSSHKey)
 				r.Post("/ssh-keys/generate", a.generateSSHKey)

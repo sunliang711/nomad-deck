@@ -36,8 +36,8 @@
 | 2 | 合并 nomad 与 vault 的重复代码到 `internal/cluster` | 已完成（范围有调整） |
 | 3 | API 层整理：路由按领域注册 | 已完成（范围有调整） |
 | 4 | 定时任务实现与调度引擎分离；整理启动组装 | 已完成 |
-| 5 | 前端接口按领域收拢并补充类型 | 已完成四批；剩余 20 个文件并入阶段 6 |
-| 6 | 拆分前端巨型组件，按功能组织目录（含阶段 5 剩余的接口迁移） | 进行中：Docker、Vault 与集成、Nomad 集群、Job 运行态单元已完成 |
+| 5 | 前端接口按领域收拢并补充类型 | 已完成（四批 + 阶段 6 中迁完剩余 20 个文件） |
+| 6 | 拆分前端巨型组件，按功能组织目录（含阶段 5 剩余的接口迁移） | 进行中：Docker、Vault 与集成、Nomad 集群、Job 运行态、Job 编排单元已完成，接口迁移全部完成；剩主机与系统页、共享组件 |
 
 ## 各阶段详情
 
@@ -210,13 +210,22 @@ Job 运行态单元（`6d2e873`）：
 - 本机临时实例走查：Job 列表、模板库与模板预览（含连接指引）正常；集群未部署，无法产生真实 Job，于是在页面中临时替换 `fetch` 返回一组假的 Job、Allocation 与工作台数据，确认运行态面板各区块、Allocation 抽屉三个页签、工作台六个子视图与 Variable 弹窗均正常渲染，控制台无报错。
 - 走查中发现的既有问题（单独修复，`a21cf89`）：再次进入 Job 中心时，页面先用浏览器记住的集群拉取 Job 列表，此时集群列表尚未加载，“未部署”判断不生效，未部署的集群会显示一条 409 报错。改为等所选集群的记录加载完成且已部署后，才请求 Job 列表、编排选项、变更订阅与模板体检。
 
-当前白名单剩 4 个文件（Job 编排单元），共 21 处直接书写的路径。
+Job 编排单元（`aa16888`）：
+
+- `VisualJobBuilder`（4,608 行）移入 `features/jobs/builder/`，文件较多，单独设子目录。组件主体原本是一个状态块加五个超大渲染函数，拆法如下：状态与副作用进 `useVisualJobBuilder`；文档加载后共用的选择、导航、快速添加、诊断定位等辅助函数进 `createBuilderWorkspace`；变量、Job、任务组、服务卡片、Task、HCL 结构树六个渲染函数各占一个文件，仍以普通函数形式、传入上下文对象 `BuilderContext` 内联调用，不改成组件，因此 React 的渲染与重建行为不变。常量、通用值编辑器、Docker 字段、分区框各成一个文件；只被编排器使用的快速添加弹窗、模板编辑器、模板诊断一并移入。拆分后最大的 `renderTaskForm` 仍有约 1,000 行、`renderGroupForm` 约 650 行，按表单分区继续细分需要拆开函数内部共享的局部变量，留作后续。
+- `JobComposerPanel`（1,202 行）移入 `features/jobs`，拆为 `useJobComposer` 与 7 个组件：工具栏、编辑器、校验 / Plan / 运行操作栏、Plan 预览、提交历史，以及 Compose 导入、Vault 密钥模板 2 个弹窗。hook 中本地的 `validateJob` 与接口函数同名，接口函数以命名空间方式调用（`jobsApi.validateJob`）。
+- `JobPreflightPanel`、`JobExportModal`、`ResourceUtilizationPanel` 移入 `features/jobs`；`PreflightQuickFixModals` 拆为 `VaultRoleQuickFixModal`、`VaultKVQuickFixModal` 与共用的 `preflightTypes`。`HostVolumeCreateModal`（Nomad 领域）与 `lib/jobComposer`（全局编排窗口状态，被多个领域使用）保持原位。
+- `api/jobs` 补充 Plan、Apply、HCL 树渲染、JSON 与 Compose 转 HCL、编辑源码、保存模板、导出下载，编排选项的返回类型补全 Vault Role 与联动；`listJobs` 增加可取消参数。校验与 Plan 结果标为 `JobOpResult`（组件按需宽松读取，未逐字段建模）。
+- 至此所有组件都不再直接书写接口路径（只剩请求客户端 `src/lib/api.ts` 本身），`eslint.config.js` 中的白名单 `legacyInlineApiPaths` 已删除，规则对整个 `src/` 生效。ESLint 警告上限保持 506。
+- 本机临时实例走查：新建任务草稿后，可视化编排的 Job、任务组、Task 表单及各分区页签、高级结构树、实时 HCL 预览、原生 HCL 模式、Compose 导入弹窗正常；在页面中临时替换 `fetch`，把集群标为已初始化并返回假的编排选项、校验与 Plan 结果，确认 Vault 密钥模板弹窗、操作栏、Plan 预览与导出弹窗（含选择 Job 列表）正常，控制台无报错。切换到 JSON 模式需要后端调用 Nomad 校验，集群未部署时报错，属预期行为。
+
+阶段 5 遗留的接口迁移至此全部完成。阶段 6 剩余“主机与系统页”和“共享组件”两个单元，均不涉及接口迁移。
 
 ## 剩余工作与后续候选
 
 | 事项 | 说明 |
 | --- | --- |
-| 阶段 6 | 见上文，剩余单元含 4 个白名单文件的接口迁移 |
+| 阶段 6 | 见上文，剩余主机与系统页、共享组件两个单元；编排器的 Task / 任务组表单可继续细分 |
 | handler 内写库逻辑 | 改集群名、集群代理、系统设置、SMTP 配置；待有对应服务时迁入 |
 | vault 节点上下文统一 | 切换到共享节点上下文后，才能继续合并卸载等生命周期流程 |
 | `CustomPayload` 对 migration 的依赖 | cron 引擎因自定义任务参数中的选择器类型仍依赖 migration 包 |
@@ -226,13 +235,13 @@ Job 运行态单元（`6d2e873`）：
 
 - **路由快照**：路由清单固定在 `internal/api/testdata/routes.golden`。有意变更接口后执行 `go test ./internal/api -run TestRouteTable -update-routes` 重新生成。闭包形式的处理函数以生成它的工厂函数命名，避免普通构建与 race 构建之间编号不一致。
 - **ESLint 警告上限**：`web/package.json` 中 `--max-warnings` 为当前警告数。消除警告后同步下调。
-- **接口路径白名单**：`web/eslint.config.js` 中的 `legacyInlineApiPaths`。新代码只能通过 `src/api/` 中的函数调用接口。
+- **接口路径规则**：`web/eslint.config.js` 禁止在 `src/api/` 与 `src/lib/api.ts` 以外书写 `/api/v1/` 路径，已无例外文件。新代码只能通过 `src/api/` 中的函数调用接口。
 - **cron 测试的时序**：调度器结束一次运行时，先写运行记录，再写任务最近状态、审计日志并移出运行中集合。测试读取这些后续状态前，需要等待调度器完成收尾（`waitFinished`、`waitNotRunning`），否则在较慢的 CI 机器上会偶发失败。
 - **前端构建产物**：`internal/ui/dist` 提交在仓库中，前端改动后需重新构建并一并提交。
 
 ## 分支与发版状态
 
-- `dev` 上有 28 个重构与修复提交（见文末提交清单）及本文档，全部签名有效。前 18 个与本文档初版已推送；阶段 5 第二至四批 `e1eba9a`、`af0b058`、`2024eaf`，阶段 6 的 `052510f`、`f2e14a5`、`6ab67f2`、`6d2e873`，修复 `71ccb23`、`c65b552`、`a21cf89` 及对应的文档更新尚未推送。阶段 1 之后的 12 个提交曾因 1Password 签名故障以未签名方式提交，之后已重新签名并强制更新远端；重签前后每个提交的代码树逐一相同。
+- `dev` 上有 29 个重构与修复提交（见文末提交清单）及本文档，全部签名有效。前 18 个与本文档初版已推送；阶段 5 第二至四批 `e1eba9a`、`af0b058`、`2024eaf`，阶段 6 的 `052510f`、`f2e14a5`、`6ab67f2`、`6d2e873`、`aa16888`，修复 `71ccb23`、`c65b552`、`a21cf89` 及对应的文档更新尚未推送。阶段 1 之后的 12 个提交曾因 1Password 签名故障以未签名方式提交，之后已重新签名并强制更新远端；重签前后每个提交的代码树逐一相同。
 - `dev` 未打 tag。打 tag 会触发正式发版。
 - 本地保留备份分支 `dev-before-resign`，指向重签前的旧提交，确认无误后可删除。
 - 合入 `main` 前需在 PVE 测试机上通过 Web UI 验收主流程：节点纳管、Nomad/Vault 集群部署、Job 运行、Docker 安装与升级、Vault 解封、快照、主机防火墙、卷迁移、定时任务。
@@ -269,3 +278,4 @@ Job 运行态单元（`6d2e873`）：
 | 6 | `6ab67f2` | Nomad 集群单元：拆分 Nomad 页、Nomad 配置弹窗与集群运维区，迁入 `features/nomad`、`features/clusters` |
 | 6 | `6d2e873` | Job 运行态单元：拆分 Job 中心、Job 运行态面板与 Nomad 工作台，迁入 `features/jobs`、`features/nomad` |
 | — | `a21cf89` | 修复：Job 中心等集群列表加载后再请求 Nomad，避免未部署集群显示 409 报错 |
+| 6 | `aa16888` | Job 编排单元：拆分可视化编排器与编排面板，迁入 `features/jobs`、`features/jobs/builder`，删除接口路径白名单 |

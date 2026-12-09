@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import {
   buildEntitySearchEntries,
   buildEntitySubPageEntries,
@@ -117,13 +117,11 @@ describe('settingsCatalog & entity search integration', () => {
     }
   });
 
-  it('keeps every non-tab focusId anchored in SettingsPage / SmtpSettingsTab / ReleaseCacheTab', async () => {
-    const [settingsSrc, smtpSrc, cacheSrc] = await Promise.all([
-      readFile(new URL('../src/pages/SettingsPage.tsx', import.meta.url), 'utf8'),
-      readFile(new URL('../src/components/SmtpSettingsTab.tsx', import.meta.url), 'utf8'),
-      readFile(new URL('../src/components/ReleaseCacheTab.tsx', import.meta.url), 'utf8'),
-    ]);
-    const combined = `${settingsSrc}\n${smtpSrc}\n${cacheSrc}`;
+  it('keeps every non-tab focusId anchored in the settings feature', async () => {
+    const dir = new URL('../src/features/settings/', import.meta.url);
+    const files = (await readdir(dir)).filter((name) => name.endsWith('.tsx'));
+    const sources = await Promise.all(files.map((name) => readFile(new URL(name, dir), 'utf8')));
+    const combined = sources.join('\n');
     for (const record of SETTINGS_SEARCH_CATALOG) {
       if (record.isTabSummary) continue;
       if (record.focusId.startsWith('setting-')) {

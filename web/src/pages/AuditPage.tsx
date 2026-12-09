@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Mail, Search, Terminal } from 'lucide-react';
-import { apiGet, fmtTime } from '../lib/api';
+import { fmtTime } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { Button, EmptyState, ErrorAlert, Modal, PageHeader, StatusBadge } from '../components/UI';
 import { FilterDateTime, FilterSelect, type FilterOption } from '../components/FilterControls';
 import { formatActionLabel, formatResourceLabel, getActionLabels } from '../lib/actionLabels';
+import { auditExportURL, listAuditLogs, type AuditLog } from '../api/audit.ts';
 
 const ACTION_GROUPS: Array<{ group: string; groupEn: string; actions: string[] }> = [
   { group: '认证与账号', groupEn: 'Auth & Accounts', actions: ['auth.setup', 'auth.login', 'auth.logout', 'auth.password_change', 'auth.session_revoke', 'admin.create', 'admin.role_change', 'admin.reset_password', 'admin.disable', 'admin.enable'] },
@@ -27,7 +28,7 @@ export function AuditPage() {
   const { locale, isEn, tr } = useI18n();
   const { openTask } = useOpsDrawer();
   const actionLabels = getActionLabels(locale);
-  const [logs, setLogs] = useState<any[]>([]);
+  const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const requestId = useRef(0);
 
@@ -80,7 +81,7 @@ export function AuditPage() {
         }
         const pageParams = buildParams(true, beforeCursor, overrides);
         const exportParams = buildParams(false, '', overrides);
-        const res = await apiGet(`/api/v1/audit-logs?${pageParams.toString()}`);
+        const res = await listAuditLogs(pageParams);
         if (seq !== requestId.current) return;
         setExportQuery(exportParams.toString());
         setLogs(res.audit_logs || []);
@@ -132,14 +133,14 @@ export function AuditPage() {
         actions={
           <>
             <a
-              href={`/api/v1/audit-logs/export?format=csv&${exportQuery}`}
+              href={auditExportURL('csv', exportQuery)}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-[10px] text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{tr('导出 CSV', 'Export CSV')}</span>
             </a>
             <a
-              href={`/api/v1/audit-logs/export?format=json&${exportQuery}`}
+              href={auditExportURL('json', exportQuery)}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-[10px] text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700"
             >
               <Download className="w-3.5 h-3.5" />

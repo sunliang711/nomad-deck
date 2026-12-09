@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, Copy, ExternalLink, RefreshCw, Terminal as TerminalIcon } from 'lucide-react';
-import { apiGet, apiPost, fmtTime, openSSE } from './api';
+import { fmtTime, openSSE } from './api';
 import { useAuth } from './auth';
 import { copyText } from './clipboard';
 import { useI18n } from './i18n';
@@ -11,22 +11,9 @@ import { Button, EmptyState, StatusBadge } from '../components/UI';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useToast } from '../components/Toast';
 import { formatOperationLogs, type OperationLogChunk } from './operationLogs';
+import { cancelOperation, getOperation, listOperations, streamOperation, type Operation } from '../api/operations.ts';
 
-export interface OperationSummary {
-  id: string;
-  action: string;
-  target_type: string;
-  target_id: string;
-  target_name?: string;
-  lock_mode: string;
-  status: string;
-  triggered_by: string;
-  created_at?: string | null;
-  scheduled_at?: string | null;
-  started_at?: string | null;
-  finished_at?: string | null;
-  error_message?: string;
-}
+export type OperationSummary = Operation;
 
 type DrawerTarget =
   | { kind: 'list' }
@@ -161,7 +148,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
     if (!authenticated) return;
     setLoadingTasks(true);
     try {
-      const res = await apiGet<{ operations: OperationSummary[] }>('/api/v1/operations?limit=100');
+      const res = await listOperations({ limit: 100 });
       const list = res.operations || [];
       tasksRef.current = list;
       setTasks(list);
@@ -250,7 +237,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
       markRead([target.taskId]);
       const loadTask = () => {
         const current = ++request;
-        void apiGet<{ operation: OperationSummary; steps: any[]; runtime?: any }>(`/api/v1/operations/${target.taskId}`)
+        void getOperation(target.taskId)
           .then((res) => {
             if (current !== request) return;
             setRuntime(res.runtime || null);
@@ -282,7 +269,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
         const st = knownStatusRef.current.get(target.taskId);
         if (!st || isTaskActiveStatus(st)) loadTask();
       }, 3000);
-      const stopSSE = openSSE(`/api/v1/operations/${target.taskId}/stream`, {
+      const stopSSE = streamOperation(target.taskId, {
         onEvent: (ev, data) => {
           if (ev === 'step' && data) {
             setSteps((prev) => {
@@ -703,7 +690,7 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
                         if (!ok) return;
                         setCancelling(true);
                         try {
-                          await apiPost(`/api/v1/operations/${target.taskId}/cancel`, {});
+                          await cancelOperation(target.taskId);
                         } catch (ex: any) {
                           setLogs((prev) => prev + `\n[${tr('取消失败', 'Cancel failed')}] ${ex?.message || ''}\n`);
                         } finally {

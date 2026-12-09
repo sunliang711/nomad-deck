@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FolderPlus, Loader2, Server, Terminal } from 'lucide-react';
-import { apiGet, apiPost, openSSE } from '../lib/api';
+import { apiGet, apiPost } from '../lib/api';
 import { isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, Modal } from './UI';
+import { getOperation, streamOperation } from '../api/operations.ts';
 
 interface ClusterMemberItem {
   node_id: string;
@@ -130,7 +131,7 @@ export function HostVolumeCreateModal({
       onClose();
     };
 
-    const stop = openSSE(`/api/v1/operations/${taskId}/stream`, {
+    const stop = streamOperation(taskId, {
       onEvent: (ev, data) => {
         if (!active) return;
         if (ev === 'step' && data?.name) {
@@ -143,7 +144,7 @@ export function HostVolumeCreateModal({
     });
 
     const timer = window.setInterval(() => {
-      void apiGet<{ operation?: { status?: string; error_message?: string } }>(`/api/v1/operations/${taskId}`)
+      void getOperation(taskId)
         .then((res) => {
           const st = res.operation?.status || '';
           if (st && !isTaskActiveStatus(st)) {

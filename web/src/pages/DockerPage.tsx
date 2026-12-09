@@ -21,7 +21,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { apiGet, apiPost, apiPut, openSSE } from '../lib/api';
+import { apiGet, apiPost, apiPut } from '../lib/api';
 import { isTaskActiveStatus } from '../lib/actionLabels';
 import {
   buildDockerVolumeExportDownloadPath,
@@ -84,6 +84,7 @@ import {
   StatusBadge,
   Switch,
 } from '../components/UI';
+import { getOperation, streamOperation } from '../api/operations.ts';
 
 type DockerTab = 'hosts' | 'clusters' | DockerHostTab;
 type DiskDetails = 'images' | 'containers' | 'local-volumes' | 'build-cache';
@@ -477,7 +478,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
         void runInspect(targetNodeId);
       }
     };
-    const stop = openSSE(`/api/v1/operations/${taskId}/stream`, {
+    const stop = streamOperation(taskId, {
       onEvent: (ev, data) => {
         if (!active) return;
         if (ev === 'done' && data) {
@@ -487,7 +488,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
       },
     });
     const timer = window.setInterval(() => {
-      void apiGet<{ operation?: { status?: string } }>(`/api/v1/operations/${taskId}`)
+      void getOperation(taskId)
         .then((res) => {
           const st = res.operation?.status || '';
           if (st && !isTaskActiveStatus(st)) {
@@ -626,8 +627,8 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
       setPruneOpts({ build_cache: false });
       void runInspect(pruneTask.nodeId);
       setLastCleanup({ ...pruneTask, status: task.status, results: [], error: task.error_message });
-      void apiGet(`/api/v1/operations/${pruneTask.id}`).then((res) => {
-        if (activeNodeRef.current === pruneTask.nodeId) setLastCleanup({ ...pruneTask, status: task.status, results: res.operation?.intent?.cleanup_results || [], error: res.operation?.error_message });
+      void getOperation(pruneTask.id).then((res) => {
+        if (activeNodeRef.current === pruneTask.nodeId) setLastCleanup({ ...pruneTask, status: task.status, results: (res.operation?.intent as { cleanup_results?: CleanupResult[] } | undefined)?.cleanup_results || [], error: res.operation?.error_message });
       }).catch(() => {});
     }
   }, [tasks, pruneTask, runInspect]);

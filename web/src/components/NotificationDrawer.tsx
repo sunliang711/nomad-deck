@@ -13,7 +13,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { apiGet, apiPost, fmtTime } from '../lib/api';
+import { fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
@@ -22,22 +22,9 @@ import { Drawer } from './Drawer';
 import { Badge, Button, EmptyState, ErrorAlert, LoadingState } from './UI';
 import { allowNavigation } from './ConfirmDialog';
 import { useToast, type ToastHistoryItem } from './Toast';
+import { listNotifications, markAllNotificationsRead, markNotificationRead, type ServerNotification } from '../api/notifications.ts';
 
-export interface ServerNotificationItem {
-  id: string;
-  event_key: string;
-  severity: 'critical' | 'warning' | 'recovery' | 'info' | string;
-  title: string;
-  body: string;
-  resource_type: string;
-  resource_id: string;
-  resource_name: string;
-  delivery_status: 'sent' | 'failed' | 'disabled' | 'filtered' | string;
-  delivery_error?: string;
-  recipients?: string[];
-  read_at?: string | null;
-  created_at?: string | null;
-}
+export type ServerNotificationItem = ServerNotification;
 
 function formatHistoryTime(ts: number, locale: Locale): string {
   const d = new Date(ts);
@@ -99,7 +86,7 @@ export function NotificationDrawer({
         const q = (opts?.qOverride ?? serverQuery).trim();
         if (q) params.set('q', q);
         if (opts?.before) params.set('before', opts.before);
-        const res = await apiGet(`/api/v1/notifications?${params.toString()}`);
+        const res = await listNotifications(params);
         if (seq !== reqSeq.current) return;
         const rows: ServerNotificationItem[] = res.notifications || [];
         setServerItems((prev) => (append ? [...prev, ...rows] : rows));
@@ -131,7 +118,7 @@ export function NotificationDrawer({
     if (!isAdmin || markingRead || serverUnread === 0) return;
     setMarkingRead(true);
     try {
-      await apiPost('/api/v1/notifications/read', {});
+      await markAllNotificationsRead();
       const nowIso = new Date().toISOString();
       setServerItems((prev) => prev.map((item) => (item.read_at ? item : { ...item, read_at: nowIso })));
       setServerUnread(0);
@@ -147,7 +134,7 @@ export function NotificationDrawer({
   const markOneServerRead = async (item: ServerNotificationItem) => {
     if (!isAdmin || item.read_at) return;
     try {
-      const res = await apiPost(`/api/v1/notifications/${encodeURIComponent(item.id)}/read`, {});
+      const res = await markNotificationRead(item.id);
       const nowIso = new Date().toISOString();
       setServerItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, read_at: nowIso } : x)));
       const total = Number(res.unread_count ?? Math.max(0, serverUnread - 1));

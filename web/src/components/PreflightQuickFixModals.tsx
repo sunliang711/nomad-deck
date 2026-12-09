@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Dices, Eye, EyeOff, KeyRound, Loader2, Plus, ShieldCheck, Terminal, Trash2 } from 'lucide-react';
-import { apiGet, apiPost, apiPut, openSSE } from '../lib/api';
+import { apiGet, apiPost, apiPut } from '../lib/api';
 import { isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import type { BlueprintSecretFieldHint } from '../lib/jobBlueprints';
@@ -17,6 +17,7 @@ import {
 import { CodeEditor } from './CodeEditor';
 import { useToast } from './Toast';
 import { Badge, Button, ErrorAlert, Input, Modal, SectionTabs } from './UI';
+import { getOperation, streamOperation } from '../api/operations.ts';
 
 export interface PreflightFixAction {
   type: 'vault_role' | 'vault_kv' | 'link';
@@ -151,7 +152,7 @@ export function VaultRoleQuickFixModal({
       onClose();
     };
 
-    const stop = openSSE(`/api/v1/operations/${taskId}/stream`, {
+    const stop = streamOperation(taskId, {
       onEvent: (ev, data) => {
         if (!active) return;
         if (ev === 'step' && data?.name) {
@@ -164,7 +165,7 @@ export function VaultRoleQuickFixModal({
     });
 
     const timer = window.setInterval(() => {
-      void apiGet<{ operation?: { status?: string; error_message?: string } }>(`/api/v1/operations/${taskId}`)
+      void getOperation(taskId)
         .then((res) => {
           const st = res.operation?.status || '';
           if (st && !isTaskActiveStatus(st)) {

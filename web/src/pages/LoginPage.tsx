@@ -1,10 +1,10 @@
 import React, { useId, useState } from 'react';
 import { ArrowRight, Boxes, Eye, EyeOff, Loader2, LockKeyhole } from 'lucide-react';
-import { apiPost } from '../lib/api';
-import { useAuth, type AuthUser } from '../lib/auth';
+import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { LocaleToggleButton, Modal, ThemeToggleButton } from '../components/UI';
 import { useToast } from '../components/Toast';
+import { login, setup } from '../api/auth.ts';
 
 export function LoginPage() {
   const { needsSetup, version, refresh } = useAuth();
@@ -28,21 +28,13 @@ export function LoginPage() {
     setBusy(true);
     try {
       if (needsSetup) {
-        await apiPost(
-          '/api/v1/auth/setup',
-          {
-            setup_token: setupToken.trim(),
-            username: username.trim(),
-            password,
-          },
-          { skipAuthPrompt: true },
-        );
+        await setup({
+          setup_token: setupToken.trim(),
+          username: username.trim(),
+          password,
+        });
       }
-      await apiPost(
-        '/api/v1/auth/login',
-        { username: username.trim(), password },
-        { skipAuthPrompt: true },
-      );
+      await login({ username: username.trim(), password });
       await refresh();
     } catch (ex: any) {
       setErr(ex?.message || (needsSetup ? tr('初始化失败', 'Setup failed') : tr('登录失败', 'Login failed')));
@@ -267,11 +259,7 @@ export function SessionExpiredModal() {
     setError('');
     setLoading(true);
     try {
-      const res = await apiPost<{ user: AuthUser; csrf_token: string }>(
-        '/api/v1/auth/login',
-        { username: username.trim(), password },
-        { skipAuthPrompt: true },
-      );
+      const res = await login({ username: username.trim(), password });
       toast.success(tr('会话已恢复，可继续操作', 'Session restored — you may continue'));
       completeReauth(res.user, res.csrf_token);
     } catch (err: any) {

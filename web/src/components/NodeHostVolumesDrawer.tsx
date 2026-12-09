@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Database, Download, Loader2, RefreshCw, Upload } from 'lucide-react';
-import { apiGet, openSSE } from '../lib/api';
+import { apiGet } from '../lib/api';
 import { isTaskActiveStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
@@ -12,6 +12,7 @@ import { Drawer } from './Drawer';
 import { Badge, Button, EmptyState, ErrorAlert } from './UI';
 import { VolumeExportModal } from './VolumeExportModal';
 import { VolumeImportModal } from './VolumeImportModal';
+import { getOperation, streamOperation } from '../api/operations.ts';
 
 export interface HostVolumeAllocRef {
   alloc_id: string;
@@ -105,7 +106,7 @@ export function NodeHostVolumesDrawer({
   useEffect(() => {
     if (!open || !watchTaskId) return;
     let active = true;
-    const stop = openSSE(`/api/v1/operations/${watchTaskId}/stream`, {
+    const stop = streamOperation(watchTaskId, {
       onEvent: (ev, data) => {
         if (!active) return;
         if (ev === 'done' && data) {
@@ -116,7 +117,7 @@ export function NodeHostVolumesDrawer({
       },
     });
     const timer = window.setInterval(() => {
-      void apiGet<{ operation?: { status?: string } }>(`/api/v1/operations/${watchTaskId}`)
+      void getOperation(watchTaskId)
         .then((res) => {
           const st = res.operation?.status || '';
           if (st && !isTaskActiveStatus(st)) {

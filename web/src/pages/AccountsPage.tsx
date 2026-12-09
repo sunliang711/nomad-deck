@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
-import { apiDelete, apiGet, apiPost, apiPut, fmtTime } from '../lib/api';
+import { fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useToast } from '../components/Toast';
@@ -20,6 +20,7 @@ import {
   Select,
   StatusBadge,
 } from '../components/UI';
+import { changeAdminRole, changePassword, createAdmin, listAdmins, listSessions, resetAdminPassword, revokeSession, setAdminDisabled, type Admin, type Role, type Session } from '../api/auth.ts';
 
 export function AccountsPage() {
   const { isAdmin, user } = useAuth();
@@ -27,15 +28,15 @@ export function AccountsPage() {
   const toast = useToast();
   const askConfirm = useConfirm();
   const [loading, setLoading] = useState(true);
-  const [sessions, setSessions] = useState<any[]>([]);
-  const [admins, setAdmins] = useState<any[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [admins, setAdmins] = useState<Admin[]>([]);
   const [err, setErr] = useState('');
 
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
 
   const [showCreate, setShowCreate] = useState(false);
-  const [newAdmin, setNewAdmin] = useState({ username: '', password: '', role: 'viewer' });
+  const [newAdmin, setNewAdmin] = useState<{ username: string; password: string; role: Role }>({ username: '', password: '', role: 'viewer' });
   const [pwAction, setPwAction] = useState<{ title: string; run: (pw: string) => Promise<void> } | null>(null);
   const [resetTarget, setResetTarget] = useState<{ id: string; username: string; password: string } | null>(null);
 
@@ -43,10 +44,10 @@ export function AccountsPage() {
     setLoading(true);
     setErr('');
     try {
-      const sRes = await apiGet('/api/v1/auth/sessions');
+      const sRes = await listSessions();
       setSessions(sRes.sessions || []);
       if (isAdmin) {
-        const aRes = await apiGet('/api/v1/admins');
+        const aRes = await listAdmins();
         setAdmins(aRes.admins || []);
       }
     } catch (ex: any) {
@@ -64,7 +65,7 @@ export function AccountsPage() {
     e.preventDefault();
     setErr('');
     try {
-      await apiPut('/api/v1/auth/password', { current_password: curPw, new_password: newPw });
+      await changePassword({ current_password: curPw, new_password: newPw });
       setCurPw('');
       setNewPw('');
       toast.success(tr('密码修改成功，其他设备会话已自动注销', 'Password updated; other device sessions were revoked'));
@@ -86,7 +87,7 @@ export function AccountsPage() {
       return;
     }
     try {
-      await apiDelete(`/api/v1/auth/sessions/${s.id}`);
+      await revokeSession(s.id);
       toast.success(tr('会话已注销', 'Session revoked'));
       await load();
     } catch (ex: any) {
@@ -195,7 +196,7 @@ export function AccountsPage() {
                                 setPwAction({
                                   title: tr(`将 ${a.username} 角色改为 ${nextRoleLabel}`, `Change ${a.username} role to ${nextRoleLabel}`),
                                   run: async (pw) => {
-                                    await apiPut(`/api/v1/admins/${a.id}/role`, { role: nextRole, current_password: pw });
+                                    await changeAdminRole(a.id, { role: nextRole, current_password: pw });
                                     toast.success(tr(`已将 ${a.username} 切换为 ${nextRoleLabel}`, `Switched ${a.username} to ${nextRoleLabel}`));
                                     await load();
                                   },
@@ -216,11 +217,10 @@ export function AccountsPage() {
                               disabled={!a.disabled && a.username === user?.username}
                               title={!a.disabled && a.username === user?.username ? tr('不能停用当前登录账号', 'Cannot disable current signed-in account') : undefined}
                               onClick={() => {
-                                const act = a.disabled ? 'enable' : 'disable';
-                                setPwAction({
+                                                                setPwAction({
                                   title: tr(`${a.disabled ? '启用' : '停用'}账号 ${a.username}`, `${a.disabled ? 'Enable' : 'Disable'} account ${a.username}`),
                                   run: async (pw) => {
-                                    await apiPost(`/api/v1/admins/${a.id}/${act}`, { current_password: pw });
+                                    await setAdminDisabled(a.id, !a.disabled, pw);
                                     toast.success(tr(`已${a.disabled ? '启用' : '停用'}账号 ${a.username}`, `${a.disabled ? 'Enabled' : 'Disabled'} account ${a.username}`));
                                     await load();
                                   },
@@ -249,7 +249,7 @@ export function AccountsPage() {
             setPwAction({
               title: tr(`创建账号 ${newAdmin.username}`, `Create account ${newAdmin.username}`),
               run: async (pw) => {
-                await apiPost('/api/v1/admins', { ...newAdmin, current_password: pw });
+                await createAdmin({ ...newAdmin, current_password: pw });
                 setNewAdmin({ username: '', password: '', role: 'viewer' });
                 toast.success(tr(`已创建账号 ${newAdmin.username}`, `Created account ${newAdmin.username}`));
                 await load();
@@ -260,7 +260,7 @@ export function AccountsPage() {
         >
           <Input label={tr('用户名', 'Username')} required value={newAdmin.username} onChange={(e) => setNewAdmin({ ...newAdmin, username: e.target.value })} />
           <SecretInput label={tr('初始密码（至少 10 位）', 'Initial Password (min 10 chars)')} required minLength={10} value={newAdmin.password} onChangeValue={(v) => setNewAdmin({ ...newAdmin, password: v })} />
-          <Select label={tr('角色', 'Role')} value={newAdmin.role} onChange={(e) => setNewAdmin({ ...newAdmin, role: e.target.value })}>
+          <Select label={tr('角色', 'Role')} value={newAdmin.role} onChange={(e) => setNewAdmin({ ...newAdmin, role: e.target.value as Role })}>
             <option value="viewer">{tr('viewer（只读运维）', 'viewer (Read-only)')}</option>
             <option value="admin">{tr('admin（完全控制）', 'admin (Full Control)')}</option>
           </Select>
@@ -281,7 +281,7 @@ export function AccountsPage() {
               setPwAction({
                 title: tr(`确认重置 ${target.username} 密码`, `Confirm password reset for ${target.username}`),
                 run: async (pw) => {
-                  await apiPost(`/api/v1/admins/${target.id}/reset-password`, {
+                  await resetAdminPassword(target.id, {
                     new_password: target.password,
                     current_password: pw,
                   });

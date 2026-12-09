@@ -1,18 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  apiGet,
-  apiPost,
-  isReauthenticating,
-  setCSRFToken,
-  setUnauthorizedHandler,
-} from './api';
+import { isReauthenticating, setCSRFToken, setUnauthorizedHandler } from './api';
 import { useToast } from '../components/Toast';
+import { getAuthStatus, logout, type AuthUser } from '../api/auth.ts';
 
-export interface AuthUser {
-  id: string;
-  username: string;
-  role: 'admin' | 'viewer';
-}
+export type { AuthUser };
 
 interface AuthState {
   loading: boolean;
@@ -61,13 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const data = await apiGet<{
-        needs_setup: boolean;
-        authenticated: boolean;
-        version?: string;
-        user?: AuthUser;
-        csrf_token?: string;
-      }>('/api/v1/auth/status', { skipAuthPrompt: true });
+      const data = await getAuthStatus();
       setNeedsSetup(Boolean(data.needs_setup));
       setAuthenticated(Boolean(data.authenticated));
       setVersion(data.version || '');
@@ -107,10 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       if (now - lastCheckedAt < 60_000) return;
       lastCheckedAt = now;
-      void apiGet<{ authenticated: boolean; user?: AuthUser; csrf_token?: string; version?: string }>(
-        '/api/v1/auth/status',
-        { skipAuthPrompt: true },
-      )
+      void getAuthStatus()
         .then((res) => {
           if (res.version) setVersion(res.version);
           if (!res.authenticated) {
@@ -151,7 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await apiPost('/api/v1/auth/logout', undefined, { skipAuthPrompt: true });
+      await logout();
     } catch {
       // ignore logout network errors
     } finally {

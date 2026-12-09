@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiGet, apiPost } from '../lib/api';
+import { apiPost } from '../lib/api';
 import { dockerBatchCounts, type DockerBatchItem } from '../lib/dockerBatch';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { useI18n } from '../lib/i18n';
 import { Button, Card, ErrorAlert, StatusBadge } from './UI';
+import { getOperation } from '../api/operations.ts';
 
 export interface DockerBatch { items: DockerBatchItem[]; version?: string }
 
@@ -18,7 +19,7 @@ export function DockerBatchProgress({ batch, onChange, onClose, onCompleted }: {
     let active = true;
     const load = async () => {
       const entries = await Promise.all(batch.items.filter((item) => item.task_id).map(async (item) => {
-        try { return [item.task_id!, await apiGet(`/api/v1/operations/${item.task_id}`)] as const; }
+        try { return [item.task_id!, await getOperation(item.task_id!)] as const; }
         catch { return [item.task_id!, { unavailable: true }] as const; }
       }));
       if (active) setDetails(Object.fromEntries(entries));

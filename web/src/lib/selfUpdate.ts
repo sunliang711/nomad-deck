@@ -1,13 +1,10 @@
 import { getLocale, type Locale } from './locale.ts';
+import type { OperationProgress } from '../api/operations.ts';
 
 /** 升级阶段：前五个来自后台任务上报，confirm 是页面等待重启后的服务报告新版本，done 表示全部完成。 */
 export type UpgradeStage = 'resolve' | 'download' | 'verify' | 'install' | 'restart' | 'confirm' | 'done';
 
-export interface TaskProgress {
-  stage: string;
-  done?: number;
-  total?: number;
-}
+export type TaskProgress = OperationProgress;
 
 export const UPGRADE_VERSION_PATTERN = /^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 

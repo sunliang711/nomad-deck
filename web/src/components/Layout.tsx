@@ -23,7 +23,6 @@ import {
   X,
   createLucideIcon,
 } from 'lucide-react';
-import { apiGet } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { trText, type Locale, getLocale } from '../lib/locale';
@@ -34,6 +33,7 @@ import { CommandPalette } from './CommandPalette';
 import { useToast } from './Toast';
 import { NotificationDrawer } from './NotificationDrawer';
 import { LocaleToggleButton, ThemeToggleButton } from './UI';
+import { listNotifications } from '../api/notifications.ts';
 
 function DockerIcon({ className }: { className?: string }) {
   return (
@@ -117,7 +117,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const refreshNotificationBadge = useCallback(async () => {
     if (!user || sessionExpired) return;
     try {
-      const res = await apiGet('/api/v1/notifications?limit=1');
+      const res = await listNotifications(new URLSearchParams({ limit: '1' }));
       setServerNotifUnread(Number(res.unread_count ?? 0));
       setServerNotifAlertUnread(Number(res.unread_alert_count ?? 0));
     } catch {

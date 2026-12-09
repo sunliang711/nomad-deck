@@ -45,6 +45,7 @@ import {
   Switch,
   TermLabel,
 } from '../components/UI';
+import { listOperations } from '../api/operations.ts';
 
 const settingMeta = SETTING_ITEMS;
 
@@ -456,7 +457,7 @@ export function SettingsPage() {
       }
       // 代理设置在任务开始时确定；提醒用户已在运行的任务不受本次修改影响。
       try {
-        const ops = await apiGet('/api/v1/operations?status=running&limit=50');
+        const ops = await listOperations({ status: 'running', limit: 50 });
         const running = (ops.operations || []).length;
         if (running > 0) {
           toast.info(

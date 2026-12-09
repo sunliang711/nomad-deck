@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiGet, openSSE } from './api';
 import type { TaskProgress } from './selfUpdate';
+import { getOperation, streamOperation } from '../api/operations.ts';
 
 interface TaskStreamCallbacks {
   onRestartStage?: () => void;
@@ -52,7 +52,7 @@ export function useTaskProgress(taskId: string | null | undefined, callbacks?: T
       }
     };
 
-    void apiGet<{ operation?: { status?: string }; progress?: TaskProgress | null }>(`/api/v1/operations/${taskId}`)
+    void getOperation(taskId)
       .then((res) => {
         if (!active) return;
         if (res.operation?.status) setStatus(res.operation.status);
@@ -60,7 +60,7 @@ export function useTaskProgress(taskId: string | null | undefined, callbacks?: T
       })
       .catch(() => {});
 
-    const close = openSSE(`/api/v1/operations/${taskId}/stream`, {
+    const close = streamOperation(taskId, {
       onEvent: (ev, data) => {
         if (!active) return;
         if (ev === 'progress' && data?.progress) {

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { HardDrive, RefreshCw, Trash2 } from 'lucide-react';
-import { apiGet, apiPost, fmtBytes, fmtTime } from '../lib/api';
+import { fmtBytes, fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { cleanupEligibleAt, groupCacheEntries, keepReasonText, type CacheEntry, type CacheReport } from '../lib/releaseCache';
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
 import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState } from './UI';
+import { cleanReleaseCache, deleteReleaseCacheEntry, getReleaseCache } from '../api/releaseCache.ts';
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -37,7 +38,7 @@ export function ReleaseCacheTab() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setReport(await apiGet<CacheReport>('/api/v1/release-cache'));
+      setReport(await getReleaseCache());
       setErr('');
     } catch (ex: any) {
       setErr(ex?.message || tr('加载安装包缓存失败', 'Failed to load release cache'));
@@ -64,7 +65,7 @@ export function ReleaseCacheTab() {
     if (!ok) return;
     setCleaning(true);
     try {
-      const res = await apiPost<{ removed: CacheEntry[]; freed_bytes: number }>('/api/v1/release-cache/cleanup', {});
+      const res = await cleanReleaseCache();
       toast.success(tr(`已删除 ${res.removed.length} 个安装包，释放 ${fmtBytes(res.freed_bytes)}`, `Removed ${res.removed.length} packages, freed ${fmtBytes(res.freed_bytes)}`));
     } catch (ex: any) {
       setErr(ex?.message || tr('清理失败', 'Cleanup failed'));
@@ -85,7 +86,7 @@ export function ReleaseCacheTab() {
     if (!ok) return;
     setDeleting(e.id);
     try {
-      await apiPost('/api/v1/release-cache/delete', { id: e.id });
+      await deleteReleaseCacheEntry(e.id);
       toast.success(tr(`已删除 ${e.product} ${e.version}`, `Deleted ${e.product} ${e.version}`));
     } catch (ex: any) {
       setErr(ex?.message || tr('删除失败', 'Delete failed'));

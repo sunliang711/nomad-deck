@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarClock, ChevronDown, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
-import { api, apiDelete, apiGet, apiPost, fmtTime } from '../lib/api';
+import { fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
@@ -19,6 +19,8 @@ import { ScheduleModal } from '../components/ScheduleModal';
 import { useToast } from '../components/Toast';
 import { UpgradeProgress } from '../components/UpgradeProgress';
 import { Badge, Button, Card, ErrorAlert, Modal, PageHeader, StatusBadge } from '../components/UI';
+import { getSettings } from '../api/settings.ts';
+import { cancelUpgradeSchedule, createUpgradeSchedule, getSystemVersion, getUpgradeSchedule, probeSystemVersion, rollbackSelfUpdate, startSelfUpdate, type SystemVersion, type UpgradeSchedule } from '../api/system.ts';
 
 type UpdatePhase =
   | 'idle'
@@ -40,7 +42,7 @@ export function VersionPage() {
   const toast = useToast();
   const askConfirm = useConfirm();
 
-  const [info, setInfo] = useState<any>(null);
+  const [info, setInfo] = useState<SystemVersion | null>(null);
   const [proxyEnabled, setProxyEnabled] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
@@ -49,7 +51,7 @@ export function VersionPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // 预约升级状态
-  const [schedule, setSchedule] = useState<any>(null);
+  const [schedule, setSchedule] = useState<UpgradeSchedule | null>(null);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleError, setScheduleError] = useState('');
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -76,7 +78,7 @@ export function VersionPage() {
 
   const clearUpgradeSchedule = useCallback(async () => {
     try {
-      const r = await apiDelete('/api/v1/system/self-update/schedule');
+      const r = await cancelUpgradeSchedule();
       if (r?.schedule) setSchedule(r.schedule);
     } catch {
       // 清除已结束预约失败时不阻断后续检查操作。
@@ -91,7 +93,7 @@ export function VersionPage() {
         await clearUpgradeSchedule();
       }
       try {
-        const res = await apiGet('/api/v1/system/version?refresh=true');
+        const res = await getSystemVersion({ refresh: true });
         setInfo(res.system);
         setCheckedAt(new Date());
       } catch (ex: any) {
@@ -106,7 +108,7 @@ export function VersionPage() {
 
   const loadSchedule = useCallback(async () => {
     try {
-      const res = await apiGet('/api/v1/system/self-update/schedule');
+      const res = await getUpgradeSchedule();
       setScheduleUnreachable(false);
       const next = res.schedule;
       const wasActive = prevScheduleActiveRef.current;
@@ -128,9 +130,9 @@ export function VersionPage() {
     void (async () => {
       try {
         const [vRes, sRes, setRes] = await Promise.all([
-          apiGet('/api/v1/system/version'),
-          apiGet('/api/v1/system/self-update/schedule'),
-          apiGet('/api/v1/settings').catch(() => ({ settings: {} })),
+          getSystemVersion(),
+          getUpgradeSchedule(),
+          getSettings().catch(() => ({ settings: {} as Record<string, unknown> })),
         ]);
         if (!mounted) return;
         setInfo(vRes.system);
@@ -197,10 +199,7 @@ export function VersionPage() {
         targetVersion,
         signal: ctrl.signal,
         probe: async (signal) => {
-          const resp = await fetch('/api/v1/system/version', { credentials: 'same-origin', signal });
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          const json = await resp.json();
-          const cur = json?.system?.current_version;
+          const cur = (await probeSystemVersion(signal))?.current_version;
           if (!cur) throw new Error('system version unavailable');
           return cur;
         },
@@ -333,11 +332,7 @@ export function VersionPage() {
     const ctrl = new AbortController();
     submitCtrlRef.current = ctrl;
     try {
-      const res = await api('/api/v1/system/self-update', {
-        method: 'POST',
-        body: JSON.stringify({ target_version: latestVer }),
-        signal: ctrl.signal,
-      });
+      const res = await startSelfUpdate(latestVer, ctrl.signal);
       if (submitCtrlRef.current !== ctrl) return;
       submitCtrlRef.current = null;
       const tid = res?.task?.id || '';
@@ -363,7 +358,7 @@ export function VersionPage() {
     setScheduleBusy(true);
     setScheduleError('');
     try {
-      const res = await apiPost('/api/v1/system/self-update/schedule', payload);
+      const res = await createUpgradeSchedule(payload);
       setSchedule(res.schedule);
       prevScheduleActiveRef.current = true;
       setScheduleDetailsOpen(false);
@@ -378,7 +373,7 @@ export function VersionPage() {
   const handleCancelSchedule = async () => {
     setScheduleBusy(true);
     try {
-      const res = await apiDelete('/api/v1/system/self-update/schedule');
+      const res = await cancelUpgradeSchedule();
       setSchedule(res.schedule);
       prevScheduleActiveRef.current = false;
     } catch (ex: any) {
@@ -400,7 +395,7 @@ export function VersionPage() {
 
     setRollbackBusy(true);
     try {
-      const res = await apiPost('/api/v1/system/self-update/rollback');
+      const res = await rollbackSelfUpdate();
       setUpdateError('');
       setUpdateTarget(target);
       setUpdateTaskId(res?.task?.id || '');
@@ -461,7 +456,7 @@ export function VersionPage() {
   }, [schedule, tr]);
 
   const scheduleRemaining = useMemo(() => {
-    return formatCountdown((Date.parse(schedule?.deadline_at) - nowMs) / 1000);
+    return formatCountdown((Date.parse(schedule?.deadline_at ?? '') - nowMs) / 1000);
   }, [nowMs, schedule?.deadline_at]);
 
   const scheduleNextCheck = useMemo(() => {
@@ -759,7 +754,7 @@ export function VersionPage() {
                   {schedule.task_id && (
                     <button
                       type="button"
-                      onClick={() => openTask(schedule.task_id, tr('预约自更新任务', 'Scheduled Self-Update Task'))}
+                      onClick={() => openTask(schedule.task_id!, tr('预约自更新任务', 'Scheduled Self-Update Task'))}
                       className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
                     >
                       {tr('查看任务', 'View Task')}
@@ -816,7 +811,7 @@ export function VersionPage() {
               )}
               {info.last_result.task_id && (
                 <div>
-                  <Button size="sm" onClick={() => openTask(info.last_result.task_id, tr('控制面自更新日志', 'Self-Update Logs'))}>
+                  <Button size="sm" onClick={() => openTask(info.last_result!.task_id!, tr('控制面自更新日志', 'Self-Update Logs'))}>
                     {tr('查看该次任务日志', 'View Task Logs')}
                   </Button>
                 </div>

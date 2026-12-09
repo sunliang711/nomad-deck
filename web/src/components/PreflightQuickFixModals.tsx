@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Dices, Eye, EyeOff, KeyRound, Loader2, Plus, ShieldCheck, Terminal, Trash2 } from 'lucide-react';
-import { apiGet, apiPost, apiPut } from '../lib/api';
+import { applyIntegration, planIntegration, putIntegrationRole, type IntegrationRoleInput } from '../api/integrations.ts';
+import { getKVMetadata, readKV, writeKV } from '../api/vault.ts';
 import { isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import type { BlueprintSecretFieldHint } from '../lib/jobBlueprints';
@@ -222,11 +223,7 @@ export function VaultRoleQuickFixModal({
         if (action.policy_name) payload.policy_name = action.policy_name;
         if (action.token_period) payload.token_period = action.token_period;
 
-        if (action.role_id) {
-          await apiPut(`/api/v1/integrations/${action.integration_id}/roles/${action.role_id}`, payload);
-        } else {
-          await apiPost(`/api/v1/integrations/${action.integration_id}/roles`, payload);
-        }
+        await putIntegrationRole(action.integration_id, action.role_id || undefined, payload as IntegrationRoleInput);
       }
 
       if (!applyOnly && !applyImmediately) {
@@ -236,10 +233,7 @@ export function VaultRoleQuickFixModal({
         return;
       }
 
-      const preview = await apiPost<{ plan?: { errors?: string[]; scope?: string } }>(
-        `/api/v1/integrations/${action.integration_id}/plan`,
-        {},
-      );
+      const preview = await planIntegration(action.integration_id);
       if (preview.plan?.errors?.length) {
         throw new Error(preview.plan.errors.join('\n'));
       }
@@ -255,7 +249,7 @@ export function VaultRoleQuickFixModal({
         return;
       }
 
-      const res = await apiPost<{ task?: { id?: string } }>(`/api/v1/integrations/${action.integration_id}/apply`, {
+      const res = await applyIntegration(action.integration_id, {
         confirm_single_node: requiresSingleConfirm && confirmSingle,
       });
       if (res.task?.id) {
@@ -492,6 +486,7 @@ export function VaultKVQuickFixModal({
 
   useEffect(() => {
     if (!open || !action?.vault_cluster_id || !action.mount || !action.secret_path) return;
+    const { vault_cluster_id: vaultClusterId, mount, secret_path: secretPath } = action;
     let active = true;
     const reqKeys = action.required_keys || [];
     const optKeys = action.optional_keys || [];
@@ -524,12 +519,7 @@ export function VaultKVQuickFixModal({
     );
     setShowOptional(reqKeys.length === 0 || hasDnsAuthOptional);
 
-    const mountQ = encodeURIComponent(action.mount);
-    const pathQ = encodeURIComponent(action.secret_path);
-
-    void apiGet<{ secret?: { data?: Record<string, any>; metadata?: { version?: number } } }>(
-      `/api/v1/vault/${action.vault_cluster_id}/kv/item?mount=${mountQ}&path=${pathQ}`,
-    )
+    void readKV(vaultClusterId, mount, secretPath)
       .then((res) => {
         if (!active) return;
         const data = (res.secret && 'data' in res.secret ? res.secret.data : {}) || {};
@@ -560,9 +550,7 @@ export function VaultKVQuickFixModal({
         if (!active) return;
         // Secret may not exist yet or may have been soft-deleted; check metadata version for CAS.
         try {
-          const md = await apiGet<{ metadata?: { current_version?: number } }>(
-            `/api/v1/vault/${action.vault_cluster_id}/kv/metadata?mount=${mountQ}&path=${pathQ}`,
-          );
+          const md = await getKVMetadata(vaultClusterId, mount, secretPath);
           if (!active) return;
           setCas(Number(md.metadata?.current_version ?? 0));
         } catch {
@@ -708,10 +696,7 @@ export function VaultKVQuickFixModal({
 
     setSaving(true);
     try {
-      await apiPut(
-        `/api/v1/vault/${action.vault_cluster_id}/kv/item?mount=${encodeURIComponent(action.mount)}&path=${encodeURIComponent(action.secret_path)}`,
-        { data: payloadData, cas },
-      );
+      await writeKV(action.vault_cluster_id, action.mount, action.secret_path, { data: payloadData, cas });
       await Promise.resolve(onFixed());
       toast.success(
         tr(

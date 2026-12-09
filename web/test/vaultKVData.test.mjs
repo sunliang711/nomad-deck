@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { KVDataError, kvDataToRows, kvRowsToData, maskKVData, normalizeKVDirectory, parentKVDirectory, parseKVData } from '../src/lib/vaultKVData.ts';
+import { KVDataError, kvDataToRows, kvRowsToData, maskKVData, normalizeKVDirectory, parentKVDirectory, parseKVData } from '../src/features/vault/kvData.ts';
 
 const failsWith = (code) => (error) => error instanceof KVDataError && error.code === code;
 

@@ -12,15 +12,10 @@ const legacyInlineApiPaths = [
   'src/components/NomadClientDetailDrawer.tsx',
   'src/components/NomadConfigModals.tsx',
   'src/components/NomadWorkbench.tsx',
-  'src/components/PreflightQuickFixModals.tsx',
   'src/components/TerminalModal.tsx',
-  'src/components/VaultKVArchiveModal.tsx',
-  'src/components/VaultKVWorkbench.tsx',
   'src/components/VisualJobBuilder.tsx',
-  'src/pages/IntegrationsPage.tsx',
   'src/pages/JobCenterPage.tsx',
   'src/pages/NomadPage.tsx',
-  'src/pages/VaultPage.tsx',
 ];
 
 const inlineApiPathMessage = 'Call an endpoint function from src/api instead of writing /api/v1/ paths here.';

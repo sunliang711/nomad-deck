@@ -1,5 +1,5 @@
 // Nomad and Vault clusters.
-import { api, apiPost, apiPut } from '../lib/api.ts';
+import { api, apiDelete, apiDownload, apiGet, apiPost, apiPut, apiUpload } from '../lib/api.ts';
 import { API, seg, withQuery } from './path.ts';
 import type { TaskAccepted } from './tasks.ts';
 
@@ -145,4 +145,137 @@ export function nodeLogStreamURL(clusterId: string, nodeId: string, opts: { line
     lines: opts.lines,
     follow: opts.follow ? 'true' : 'false',
   });
+}
+
+// ---- Lifecycle shared by Nomad and Vault ----
+
+/** Whether a node may be stopped without losing Raft quorum. */
+export interface ClusterGate {
+  allowed: boolean;
+  reason: string;
+  target: string;
+  target_healthy: boolean;
+  target_voter: boolean;
+  voters: number;
+  healthy_voters: number;
+  failure_tolerance: number;
+  single_node: boolean;
+}
+
+export interface DoctorCheck {
+  node?: string;
+  name: string;
+  status: 'OK' | 'WARN' | 'FAIL';
+  message: string;
+  hint?: string;
+}
+
+export interface DoctorReport {
+  cluster: string;
+  ran_at: string;
+  summary: string;
+  checks: DoctorCheck[];
+}
+
+export interface ReconcileStep {
+  task_id: string;
+  action: string;
+  node: string;
+  unit: string;
+  status: string;
+  error?: string;
+}
+
+export interface ReconcileReport {
+  steps: ReconcileStep[];
+  resolved: boolean;
+  message: string;
+}
+
+/** What an uninstall removes. */
+export interface ClusterUninstallPlan {
+  nodes: string[];
+  unreachable_nodes?: string[];
+  snapshots: number;
+  warnings: string[];
+}
+
+/** Removes an undeployed cluster record; hosts are not touched. */
+export function deleteCluster(id: string) {
+  return apiDelete<void>(`${API}/clusters/${seg(id)}`);
+}
+
+export function deployCluster(id: string, input: { version: string; confirm_swap?: boolean; use_proxy?: boolean }) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/deploy`, input);
+}
+
+export function upgradeCluster(id: string, input: { version: string; confirm?: boolean; confirm_single_node?: boolean; use_proxy?: boolean }) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/upgrade`, input);
+}
+
+export function renewClusterCerts(id: string, input: { confirm_single_node?: boolean } = {}) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/certs/renew`, input);
+}
+
+export function rotateClusterCA(id: string, input: { current_password: string; confirm_single_node?: boolean }) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/ca/rotate`, input);
+}
+
+export function doctorCluster(id: string) {
+  return apiPost<{ report: DoctorReport }>(`${API}/clusters/${seg(id)}/doctor`, {});
+}
+
+/** Compares the stored cluster state with the live cluster and repairs it. */
+export function reconcileCluster(id: string) {
+  return apiPost<{ report: ReconcileReport }>(`${API}/clusters/${seg(id)}/reconcile`, {});
+}
+
+export function getClusterGate(id: string, nodeId: string) {
+  return apiGet<{ gate: ClusterGate }>(withQuery(`${API}/clusters/${seg(id)}/gate`, { node_id: nodeId }));
+}
+
+export function planClusterUninstall(id: string) {
+  return apiPost<{ plan: ClusterUninstallPlan | null }>(`${API}/clusters/${seg(id)}/uninstall/plan`, {});
+}
+
+/** Starts, stops or restarts the product service on one member. */
+export function clusterNodeService(id: string, nodeId: string, action: 'start' | 'stop' | 'restart', input: { confirm_single_node?: boolean } = {}) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/nodes/${seg(nodeId)}/service/${action}`, input);
+}
+
+/** Removes a member; force skips the graceful leave for an unreachable node. */
+export function removeClusterNode(id: string, nodeId: string, force: boolean) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/nodes/${seg(nodeId)}/remove`, { force });
+}
+
+export function joinClusterNode(
+  id: string,
+  nodeId: string,
+  input: { advertise_addr?: string; cluster_addr?: string; role?: string; confirm_swap?: boolean; use_proxy?: boolean },
+) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/nodes/${seg(nodeId)}/join`, input);
+}
+
+// ---- Raft snapshots ----
+
+export function createClusterSnapshot(id: string) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/snapshots`, {});
+}
+
+/** Registers a snapshot archive file; passphrase decrypts an encrypted archive. */
+export function uploadClusterSnapshot(id: string, file: File, passphrase: string) {
+  return apiUpload<{ snapshot_id: string }>(`${API}/clusters/${seg(id)}/snapshots/upload`, [['passphrase', passphrase]], file);
+}
+
+/** Downloads a snapshot archive; a blank passphrase downloads it unencrypted. */
+export function downloadClusterSnapshot(id: string, snapshotId: string, input: { current_password: string; passphrase: string }, filename: string) {
+  return apiDownload(`${API}/clusters/${seg(id)}/snapshots/${seg(snapshotId)}/download`, input, filename);
+}
+
+export function restoreClusterSnapshot(id: string, snapshotId: string, input: { current_password: string; force?: boolean; resume_task_id?: string }) {
+  return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/snapshots/${seg(snapshotId)}/restore`, input);
+}
+
+export function deleteClusterSnapshot(id: string, snapshotId: string) {
+  return apiDelete<void>(`${API}/clusters/${seg(id)}/snapshots/${seg(snapshotId)}`);
 }

@@ -981,7 +981,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                         <ServerIcon className="h-5 w-5 shrink-0 text-indigo-500" aria-hidden="true" />
                         <span className="break-all">{selectedHost.name}</span>
                         {selectedHost.is_control_plane_host && (
-                          <Badge tone={selectedHost.control_plane_in_docker ? 'amber' : 'neutral'}>{tr('控制面同机', 'Control Plane Host')}</Badge>
+                          <Badge tone={selectedHost.control_plane_in_docker ? 'amber' : 'neutral'}>{tr('同机', 'Co-located')}</Badge>
                         )}
                       </h2>
                       <div className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
@@ -1161,7 +1161,7 @@ function DockerRuntimePage({ nodeId }: { nodeId: string }) {
                               controlPlaneBadge={
                                 n.is_control_plane_host
                                   ? {
-                                      label: tr('控制面同机', 'Control Plane Host'),
+                                      label: tr('同机', 'Co-located'),
                                       tone: n.control_plane_in_docker ? 'amber' : 'neutral',
                                       tip: n.control_plane_in_docker
                                         ? tr(

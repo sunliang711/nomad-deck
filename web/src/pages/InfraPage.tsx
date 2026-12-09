@@ -836,7 +836,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                         )}
                         {dn.is_control_plane_host && (
                           <span className="inline-flex items-center gap-0.5">
-                            <Badge tone="amber">{tr('控制面同机', 'Control Plane Host')}</Badge>
+                            <Badge tone="amber">{tr('同机', 'Co-located')}</Badge>
                             <InfoTip
                               text={
                                 dn.control_plane_in_docker
@@ -1370,7 +1370,7 @@ function InfraRuntimePage({ nodeId }: { nodeId: string }) {
                           controlPlaneBadge={
                             n.is_control_plane_host
                               ? {
-                                  label: tr('控制面同机', 'Control Plane Host'),
+                                  label: tr('同机', 'Co-located'),
                                   tone: 'amber',
                                   tip: n.control_plane_in_docker
                                     ? tr(

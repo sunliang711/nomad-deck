@@ -459,7 +459,7 @@ export function ClusterOpsSection({
                         <span className="font-semibold text-slate-800 dark:text-slate-100">{n.name}</span>
                         <span className="text-slate-500">{n.api_addr || n.advertise_addr}</span>
                         {cfg?.cni && <Badge tone="blue">CNI</Badge>}
-                        {cfg?.raw_exec && <Badge tone="amber">raw_exec</Badge>}
+                        {cfg?.raw_exec && <Badge tone="purple">raw_exec</Badge>}
                         {hvCount > 0 && <Badge tone="green">HostVolume×{hvCount}</Badge>}
                         {hnCount > 0 && <Badge tone="blue">HostNet×{hnCount}</Badge>}
                       </div>
@@ -777,7 +777,7 @@ export function ClusterOpsSection({
                               {hasClientBadges && (
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {cfg.cni && <Badge tone="blue">CNI</Badge>}
-                                  {cfg.raw_exec && <Badge tone="amber">raw_exec</Badge>}
+                                  {cfg.raw_exec && <Badge tone="purple">raw_exec</Badge>}
                                   {Array.isArray(cfg.host_volumes) && cfg.host_volumes.length > 0 && (
                                     <button
                                       type="button"

@@ -3,14 +3,14 @@
 FROM node:22-alpine AS web-builder
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
+RUN npm ci
 COPY web/ ./
 RUN npm run build
 
 FROM golang:1.26-alpine AS go-builder
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
+RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 RUN rm -rf ./internal/ui/dist
@@ -20,9 +20,7 @@ ARG COMMIT=none
 ARG BUILD_DATE=
 ARG REPO=
 ARG RELEASE_PUBKEY=
-RUN --mount=type=cache,target=/go/pkg/mod \
-  --mount=type=cache,target=/root/.cache/go-build \
-  LDFLAGS="-s -w -X nomad-deck/internal/version.Version=${VERSION} -X nomad-deck/internal/version.Commit=${COMMIT}" \
+RUN LDFLAGS="-s -w -X nomad-deck/internal/version.Version=${VERSION} -X nomad-deck/internal/version.Commit=${COMMIT}" \
   && if [ -n "${BUILD_DATE}" ]; then LDFLAGS="${LDFLAGS} -X nomad-deck/internal/version.BuildDate=${BUILD_DATE}"; fi \
   && if [ -n "${REPO}" ]; then LDFLAGS="${LDFLAGS} -X nomad-deck/internal/version.Repo=${REPO}"; fi \
   && if [ -n "${RELEASE_PUBKEY}" ]; then LDFLAGS="${LDFLAGS} -X nomad-deck/internal/version.ReleasePublicKey=${RELEASE_PUBKEY}"; fi \

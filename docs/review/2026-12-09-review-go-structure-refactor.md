@@ -36,8 +36,8 @@
 | 2 | 合并 nomad 与 vault 的重复代码到 `internal/cluster` | 已完成（范围有调整） |
 | 3 | API 层整理：路由按领域注册 | 已完成（范围有调整） |
 | 4 | 定时任务实现与调度引擎分离；整理启动组装 | 已完成 |
-| 5 | 前端接口按领域收拢并补充类型 | 第四批完成，其余逐步迁移 |
-| 6 | 拆分前端巨型组件，按功能组织目录 | 未开始 |
+| 5 | 前端接口按领域收拢并补充类型 | 已完成四批；剩余 20 个文件并入阶段 6 |
+| 6 | 拆分前端巨型组件，按功能组织目录（含阶段 5 剩余的接口迁移） | 未开始 |
 
 ## 各阶段详情
 
@@ -139,22 +139,37 @@
 - 此前未编码直接拼进路径的集群 ID、主机 ID 改为统一编码（ID 不含特殊字符，实际请求不变）。
 - 白名单剩 20 个文件；这批文件本身没有 ESLint 警告，上限保持 516。
 
-当前仍有 233 处直接书写的路径（不含请求客户端自身），分布在 20 个白名单文件中，按领域为 nomad 95、clusters 61、vault 32、integrations 18、nodes 15（Docker 管理、终端等按主机路径挂载的接口），其余为 settings、job-templates、docker、releases。剩余文件集中在 Nomad 页、Vault 页、Job 运行与编排面板、Docker 页、集成页和 Nomad 配置弹窗等大文件，宜与阶段 6 的组件拆分同步进行。
+当前仍有 233 处直接书写的路径（不含请求客户端自身），分布在 20 个白名单文件中，按领域为 nomad 95、clusters 61、vault 32、integrations 18、nodes 15（Docker 管理、终端等按主机路径挂载的接口），其余为 settings、job-templates、docker、releases。剩余文件集中在 Nomad 页、Vault 页、Job 运行与编排面板、Docker 页、集成页和 Nomad 配置弹窗等大文件。
+
+经确认，这 20 个文件的接口迁移并入阶段 6：拆分某个组件时一并把它的接口调用改为 `src/api/` 函数，并从白名单移除。阶段 5 不再单独分批。
 
 ### 阶段 6：前端巨型组件拆分（未开始）
 
-计划内容：
+目标：
 
-- 拆分超大组件：可视化编排（约 4,600 行）、Nomad 配置弹窗（约 2,300 行）、Docker 页面与 Infra 页面（各约 2,000 行）。状态逻辑抽到可测试的 reducer 与 hooks。
-- 按功能组织目录（`web/src/features/<领域>/`），共享界面组件拆分到 `components/ui/`。
-- 与阶段 5 剩余的接口迁移同步进行，因为两者修改的是同一批页面。
+- 拆分超大组件，状态逻辑抽到可测试的 reducer 与 hooks。
+- 按功能组织目录（`web/src/features/<领域>/`），共享界面组件由 `components/UI.tsx`（约 1,550 行）拆到 `components/ui/`。
+- 每个工作单元完成时，其中文件的内联接口路径全部迁入 `src/api/`，移出白名单；单元结束时白名单与 ESLint 警告上限只降不升。
+
+工作单元（按功能分组，行数为当前值；★ 为仍在接口白名单中的文件）：
+
+| 单元 | 文件 | 合计 |
+| --- | --- | --- |
+| Docker | ★DockerPage 2,178、★DockerManageModal 899、★DockerBatchProgress 65 | 约 3,100 |
+| Vault 与集成 | ★IntegrationsPage 1,846、★VaultPage 1,288、★PreflightQuickFixModals 973、★VaultKVWorkbench 265、★VaultKVArchiveModal 125 | 约 4,500 |
+| Nomad 集群 | ★NomadConfigModals 2,315、★NomadPage 1,649、★TerminalModal 287、★NomadClientDetailDrawer 138、ClusterOpsSection 1,317 | 约 5,700 |
+| Job 运行态 | ★JobRuntimePanel 1,525、★JobCenterPage 1,298、★NomadWorkbench 786、★JobUsagePanel 172 | 约 3,800 |
+| Job 编排 | ★VisualJobBuilder 4,608、★JobComposerPanel 1,202、★BuilderQuickAddDialog 238、★JobExportModal 149 | 约 6,200 |
+| 主机与系统页 | InfraPage 1,940、HostFirewallTab 1,553、CronPage 1,553、SettingsPage 1,328 | 约 6,400 |
+| 共享组件 | UI.tsx 1,548 拆到 `components/ui/` | 约 1,550 |
+
+建议顺序：Docker（文件少、自成一体，用来确定 `features/` 的组织方式）→ Vault 与集成 → Nomad 集群 → Job 运行态 → Job 编排（最大、最后做）。主机与系统页、共享组件不涉及接口迁移，可穿插进行。
 
 ## 剩余工作与后续候选
 
 | 事项 | 说明 |
 | --- | --- |
-| 阶段 6 | 见上文 |
-| 阶段 5 剩余迁移 | 20 个白名单文件，迁移一个即从白名单移除一个 |
+| 阶段 6 | 见上文，含 20 个白名单文件的接口迁移 |
 | handler 内写库逻辑 | 改集群名、集群代理、系统设置、SMTP 配置；待有对应服务时迁入 |
 | vault 节点上下文统一 | 切换到共享节点上下文后，才能继续合并卸载等生命周期流程 |
 | `CustomPayload` 对 migration 的依赖 | cron 引擎因自定义任务参数中的选择器类型仍依赖 migration 包 |

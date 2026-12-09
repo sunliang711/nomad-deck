@@ -3,17 +3,10 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Check, Info, Server } from 'lucide-react';
 import { createCluster } from '../api/clusters.ts';
 import { listCNIVersions } from '../api/releases.ts';
-import {
-  buildClientSettingsPayload,
-  buildTelemetryPayload,
-  ClientNetworkFields,
-  ClientPluginFields,
-  defaultClientPluginDraft,
-  defaultTelemetryDraft,
-  TelemetryFields,
-  type ClientPluginDraft,
-  type TelemetryDraft,
-} from './NomadConfigModals';
+import { ClientNetworkFields } from '../features/nomad/ClientNetworkFields';
+import { ClientPluginFields } from '../features/nomad/ClientPluginFields';
+import { TelemetryFields } from '../features/nomad/TelemetryFields';
+import { buildClientSettingsPayload, buildTelemetryPayload, defaultClientPluginDraft, defaultTelemetryDraft, type ClientPluginDraft, type TelemetryDraft } from '../features/nomad/clientConfig';
 import { normalizeClusterPreferredFamily, type ClusterPreferredAddressFamily } from '../lib/nomadClientNetwork';
 import { Badge, Button, EmptyState, ErrorAlert, Input, Modal, Select, StatusBadge } from './UI';
 import { useI18n } from '../lib/i18n';

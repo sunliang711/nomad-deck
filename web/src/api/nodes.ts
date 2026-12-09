@@ -288,3 +288,15 @@ export interface NodeFSBrowseResult {
 export function browseNodeFS(id: string, path?: string) {
   return apiGet<NodeFSBrowseResult>(withQuery(`${API}/nodes/${seg(id)}/fs/browse`, { path }));
 }
+
+// ---- Host terminal ----
+
+/** One-time ticket for an SSH terminal on the host; the password is required when the session asks for it again. */
+export function createHostTerminalTicket(id: string, input: { current_password?: string } = {}) {
+  return apiPost<{ ticket: string; expires_at: string }>(`${API}/nodes/${seg(id)}/terminal-ticket`, input);
+}
+
+/** WebSocket path of a host terminal opened with a ticket. */
+export function hostTerminalPath(id: string, ticket: string) {
+  return `${API}/nodes/${seg(id)}/terminal?ticket=${seg(ticket)}`;
+}

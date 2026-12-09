@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { Link2 } from 'lucide-react';
 import { deployCluster, upgradeCluster, renewClusterCerts, rotateClusterCA, doctorCluster, reconcileCluster, getClusterGate, clusterNodeService, removeClusterNode } from '../../api/clusters.ts';
 import { initVault } from '../../api/vault.ts';
-import { ClusterOpsSection } from '../../components/ClusterOpsSection';
+import { ClusterOpsSection } from '../clusters/ClusterOpsSection';
 import type { VaultPageState } from './useVaultPage';
 
 /** Status and operations tabs: the shared cluster status and operations section wired to Vault. */

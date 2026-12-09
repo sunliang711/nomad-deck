@@ -209,7 +209,11 @@ export function deployCluster(id: string, input: { version: string; confirm_swap
   return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/deploy`, input);
 }
 
-export function upgradeCluster(id: string, input: { version: string; confirm?: boolean; confirm_single_node?: boolean; use_proxy?: boolean }) {
+/** Rolling upgrade; drain_clients drains each Nomad client first and client_batch sets how many clients upgrade at a time. */
+export function upgradeCluster(
+  id: string,
+  input: { version: string; confirm?: boolean; confirm_single_node?: boolean; use_proxy?: boolean; drain_clients?: boolean; client_batch?: number },
+) {
   return apiPost<TaskAccepted>(`${API}/clusters/${seg(id)}/upgrade`, input);
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { apiGet, fmtBytes } from '../lib/api';
+import { getClientDetail } from '../api/nomad.ts';
+import { fmtBytes } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { Drawer } from './Drawer';
 import { Badge, ErrorAlert, StatusBadge } from './UI';
@@ -23,7 +24,7 @@ export function NomadClientDetailDrawer({
     let active = true;
     setData(null);
     setErr('');
-    apiGet(`/api/v1/nomad/${clusterId}/clients/${nodeId}`)
+    getClientDetail(clusterId, nodeId)
       .then((r) => active && setData(r))
       .catch((ex) => active && setErr(ex?.message || tr('读取节点详情失败', 'Failed to load node details')));
     return () => {

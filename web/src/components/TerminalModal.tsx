@@ -4,7 +4,9 @@ import { flushSync } from 'react-dom';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { ApiError, apiPost, wsURL } from '../lib/api';
+import { allocExecPath, createAllocExecTicket } from '../api/nomad.ts';
+import { createHostTerminalTicket, hostTerminalPath } from '../api/nodes.ts';
+import { ApiError, wsURL } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import type { HostTerminalStatus } from '../lib/hostTerminalState';
 import { Button, ErrorAlert, Input, Modal } from './UI';
@@ -121,12 +123,11 @@ export function TerminalModal({
 
     (async () => {
       try {
-        const endpoint = hostId ? `/api/v1/nodes/${encodeURIComponent(hostId)}/terminal` : `/api/v1/nomad/${clusterId}/allocs/${allocId}/exec`;
         const password = pendingPasswordRef.current;
         pendingPasswordRef.current = '';
         const res = hostId
-          ? await apiPost<{ ticket: string }>(`${endpoint}-ticket`, password ? { current_password: password } : {})
-          : await apiPost<{ ticket: string }>(`${endpoint}-ticket`, action ? { task, action } : { task, command: command && command.length ? command : ['/bin/sh'] });
+          ? await createHostTerminalTicket(hostId, password ? { current_password: password } : {})
+          : await createAllocExecTicket(clusterId!, allocId!, action ? { task: task!, action } : { task: task!, command: command && command.length ? command : ['/bin/sh'] });
         if (disposed || !containerRef.current) return;
         // xterm measures its container synchronously when it opens.
         if (hostId) flushSync(() => setNeedsHostPassword(false));
@@ -144,7 +145,7 @@ export function TerminalModal({
         fitVisible();
 
         setStatusKey('ws');
-        ws = new WebSocket(wsURL(`${endpoint}?ticket=${encodeURIComponent(res.ticket)}`));
+        ws = new WebSocket(wsURL(hostId ? hostTerminalPath(hostId, res.ticket) : allocExecPath(clusterId!, allocId!, res.ticket)));
         ws.onopen = () => {
           if (disposed) return;
           if (!hostId) {

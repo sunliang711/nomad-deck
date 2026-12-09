@@ -1,1 +1,0 @@
-import{Q as t,A as s,V as o,a as n}from"./index-CeWi_LIL.js";function r(a,e){return t(`${s}/nomad/${o(a)}/host-volumes`,e)}function i(a){return n(`${s}/nomad/${o(a)}/namespaces`)}export{r as a,i as l};

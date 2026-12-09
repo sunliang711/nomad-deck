@@ -3,6 +3,7 @@ package nomad
 import (
 	"context"
 	"fmt"
+	"nomad-deck/internal/docker"
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/db"
@@ -31,7 +32,7 @@ func (s *Service) hostProxySyncTargets(ctx context.Context, nodeID string) (*hos
 		return nil, err
 	}
 	out := &hostProxyTargets{}
-	if s.dockerConfigState(ctx, d) == DockerConfigPending {
+	if s.dockerConfigState(ctx, d) == docker.ConfigPending {
 		out.docker = d
 	}
 	m := d.member
@@ -84,7 +85,7 @@ func (s *Service) SyncHostOutboundProxy(ctx context.Context, actor audit.Actor, 
 	}
 	var taskIDs []string
 	if t.docker != nil {
-		task, err := s.UpdateDockerConfig(ctx, actor, nodeID, DockerConfigInput{DockerConfig: t.docker.host})
+		task, err := s.UpdateDockerConfig(ctx, actor, nodeID, docker.ConfigInput{Config: t.docker.host})
 		if err != nil {
 			return nil, fmt.Errorf("同步 Docker 配置：%w", err)
 		}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"nomad-deck/internal/docker"
 
 	"github.com/go-chi/chi/v5"
 
@@ -46,7 +47,7 @@ func (a *API) dockerAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) putDockerConfig(w http.ResponseWriter, r *http.Request) {
-	var in nomad.DockerConfigInput
+	var in docker.ConfigInput
 	if !decodeJSON(w, r, &in) {
 		return
 	}
@@ -59,7 +60,7 @@ func (a *API) putDockerConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) dockerProxyTest(w http.ResponseWriter, r *http.Request) {
-	var in nomad.DockerConfigInput
+	var in docker.ConfigInput
 	if !decodeJSON(w, r, &in) {
 		return
 	}
@@ -108,7 +109,7 @@ func (a *API) clusterDockerUpgrade(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) putDockerDefaults(w http.ResponseWriter, r *http.Request) {
-	var in nomad.DockerConfigInput
+	var in docker.ConfigInput
 	if !decodeJSON(w, r, &in) {
 		return
 	}
@@ -154,7 +155,7 @@ func (a *API) clusterDockerApply(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) dockerInstallBatch(w http.ResponseWriter, r *http.Request) {
-	var in nomad.BatchInstallInput
+	var in docker.BatchInstallInput
 	if !decodeJSON(w, r, &in) {
 		return
 	}
@@ -177,7 +178,7 @@ func (a *API) inspectDocker(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) pruneDocker(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		nomad.DockerPruneInput
+		docker.PruneInput
 		CurrentPassword string `json:"current_password"`
 	}
 	if !decodeJSON(w, r, &in) {
@@ -187,7 +188,7 @@ func (a *API) pruneDocker(w http.ResponseWriter, r *http.Request) {
 	if len(in.Volumes) > 0 && !a.verifyPassword(w, r, in.CurrentPassword) {
 		return
 	}
-	t, err := a.Nomad.PruneDocker(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.DockerPruneInput)
+	t, err := a.Nomad.PruneDocker(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.PruneInput)
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

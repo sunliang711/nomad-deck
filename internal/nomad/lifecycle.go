@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"nomad-deck/internal/docker"
 	"os"
 	"reflect"
 	"strconv"
@@ -1129,14 +1130,14 @@ type SettingsInput struct {
 	ExecEnabled      *bool              `json:"exec_enabled"`
 	CNIVersion       *string            `json:"cni_version"`
 	// Proxy is the cluster proxy (system, custom, or none/empty for direct).
-	Proxy                        *PullProxy      `json:"proxy"`
-	ProxyPassword                *string         `json:"proxy_password"`
-	CustomHCL                    *string         `json:"custom_hcl"`
-	ClientNetworkInterface       *string         `json:"client_network_interface"`
-	ClientPreferredAddressFamily *string         `json:"client_preferred_address_family"`
-	UseProxy                     *bool           `json:"use_proxy"`
-	ConfirmSingle                bool            `json:"confirm_single_node"`
-	ClientDefaults               *ClientSettings `json:"client_defaults"`
+	Proxy                        *docker.PullProxy `json:"proxy"`
+	ProxyPassword                *string           `json:"proxy_password"`
+	CustomHCL                    *string           `json:"custom_hcl"`
+	ClientNetworkInterface       *string           `json:"client_network_interface"`
+	ClientPreferredAddressFamily *string           `json:"client_preferred_address_family"`
+	UseProxy                     *bool             `json:"use_proxy"`
+	ConfirmSingle                bool              `json:"confirm_single_node"`
+	ClientDefaults               *ClientSettings   `json:"client_defaults"`
 }
 
 // UpdateSettings stores cluster settings. Settings rendered into node

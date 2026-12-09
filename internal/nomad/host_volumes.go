@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"nomad-deck/internal/docker"
 	"path"
 	"sort"
 	"strconv"
@@ -392,7 +393,7 @@ func (s *Service) InspectNodeHostVolumes(ctx context.Context, clusterID, nodeID 
 		}
 		sizeLabel := "-"
 		if p.Exists {
-			sizeLabel = formatDockerBytes(p.SizeBytes)
+			sizeLabel = docker.FormatBytes(p.SizeBytes)
 		}
 		items = append(items, NodeHostVolumeView{
 			Name:        v.Name,
@@ -796,7 +797,7 @@ func (s *Service) ImportHostVolume(ctx context.Context, actor audit.Actor, clust
 				}
 			}
 
-			step.Logf("目标宿主机目录：%s（模式：%s，条目：%d，解压约 %s）", curHV.Path, mode, staged.EntryCount, formatDockerBytes(staged.UncompressedBytes))
+			step.Logf("目标宿主机目录：%s（模式：%s，条目：%d，解压约 %s）", curHV.Path, mode, staged.EntryCount, docker.FormatBytes(staged.UncompressedBytes))
 			script := buildVolumeExtractScript(curHV.Path, staged, mode, opToken, createDir, true)
 			execRes, execErr := sc.Run(ctx, script, sshx.RunOptions{Sudo: true})
 			if execRes != nil {

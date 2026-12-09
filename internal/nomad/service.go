@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"nomad-deck/internal/docker"
 	"regexp"
 	"sort"
 	"strconv"
@@ -79,10 +80,10 @@ type Settings struct {
 	// Proxy is the cluster proxy every member host inherits (after its own
 	// settings and its host default outbound proxy) for package managers,
 	// Docker image pulls and Nomad task artifacts. Nil means direct.
-	Proxy *PullProxy `json:"proxy,omitempty"`
+	Proxy *docker.PullProxy `json:"proxy,omitempty"`
 	// ArtifactProxy is the legacy cluster Artifact proxy, folded into Proxy
 	// by MigrateProxyScopes.
-	ArtifactProxy *PullProxy `json:"artifact_proxy,omitempty"`
+	ArtifactProxy *docker.PullProxy `json:"artifact_proxy,omitempty"`
 	// DockerDefaults are the cluster default Docker Engine settings.
 	DockerDefaults json.RawMessage `json:"docker_defaults,omitempty"`
 	// Consul is reserved for a future Consul integration (65-consul.hcl).
@@ -127,7 +128,7 @@ type ClientSettings struct {
 	RawExec                bool              `json:"raw_exec"`
 	Denylist               []string          `json:"driver_denylist,omitempty"`
 	CNI                    bool              `json:"cni"`
-	ArtifactProxy          *PullProxy        `json:"artifact_proxy,omitempty"`
+	ArtifactProxy          *docker.PullProxy `json:"artifact_proxy,omitempty"`
 	// CPUTotalCompute overrides the fingerprinted CPU capacity (MHz) on
 	// hosts where Nomad cannot detect the CPU frequency.
 	CPUTotalCompute int `json:"cpu_total_compute,omitempty"`

@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/url"
+	"nomad-deck/internal/docker"
 	"regexp"
 	"sort"
 	"strconv"
@@ -27,45 +27,6 @@ import (
 // repository), external (installed by someone else; only its image pull
 // proxy may be managed) or absent.
 
-// Docker host layout.
-const (
-	DockerDaemonJSON  = "/etc/docker/daemon.json"
-	DockerMarker      = "/etc/docker/daemon.json.managed-by-nomad-deck"
-	DockerProxyDropIn = "/etc/systemd/system/docker.service.d/nomad-deck-proxy.conf"
-	DockerOpLock      = "/opt/nomad-deck/docker/.op.lock"
-	DockerKeyFile     = "/opt/nomad-deck/docker/docker-rpm.asc"
-	DefaultTestImage  = "busybox:1.36"
-)
-
-// PullProxy is the proxy configuration shared by Docker, Nomad Artifacts, and
-// host default outbound proxies.
-type PullProxy = netx.ScopedProxy
-
-// DockerConfig is a Docker Engine configuration: the cluster defaults
-// (clusters.config_json.docker_defaults) or a host's overrides
-// (nodes.docker_config_json). Zero fields inherit.
-type DockerConfig struct {
-	Version         string   `json:"version,omitempty"`
-	AutoInstall     bool     `json:"auto_install,omitempty"`
-	RegistryMirrors []string `json:"registry_mirrors,omitempty"`
-	// ClearRegistryMirrors (host only) removes the cluster registry mirrors.
-	ClearRegistryMirrors bool           `json:"clear_registry_mirrors,omitempty"`
-	DataRoot             string         `json:"data_root,omitempty"`
-	LogMaxSize           string         `json:"log_max_size,omitempty"`
-	LogMaxFile           int            `json:"log_max_file,omitempty"`
-	PullProxy            *PullProxy     `json:"pull_proxy,omitempty"`
-	ExtraDaemonJSON      map[string]any `json:"extra_daemon_json,omitempty"`
-}
-
-var reservedDaemonJSONKeys = map[string]bool{
-	"live-restore":     true,
-	"log-driver":       true,
-	"log-opts":         true,
-	"registry-mirrors": true,
-	"data-root":        true,
-	"proxies":          true,
-}
-
 func init() {
 	db.EncryptedFields = append(db.EncryptedFields,
 		db.EncryptedField{Name: "nodes.docker_config_json.pull_proxy.password_encrypted",
@@ -77,139 +38,18 @@ func init() {
 	)
 }
 
-func nodeProxyAAD(nodeID string) string { return db.NodePullProxyAAD(nodeID) }
-
-var (
-	reLogSize  = regexp.MustCompile(`^[1-9][0-9]{0,5}[kmg]$`)
-	reDockerID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
-)
-
-func validDockerVersion(v string) error {
-	if err := sshx.ValidVersion(v); err != nil || strings.ContainsAny(v, "+-") {
-		return badRequest("Docker 版本号 %q 无效", v)
-	}
-	return nil
-}
-
-// validate checks a cluster default configuration (custom proxy password
-// excluded).
-func (c *DockerConfig) validate() error { return c.validateFor(false) }
-
-// validateFor checks a configuration; host overrides may remove inherited
-// daemon.json keys (null values) and inherited registry mirrors.
-func (c *DockerConfig) validateFor(host bool) error {
-	if strings.EqualFold(strings.TrimSpace(c.Version), "latest") {
-		c.Version = ""
-	}
-	if !host && c.ClearRegistryMirrors {
-		return badRequest("集群默认配置不支持清空镜像加速源")
-	}
-	if c.Version != "" {
-		if err := validDockerVersion(c.Version); err != nil {
-			return err
-		}
-	}
-	for _, m := range c.RegistryMirrors {
-		u, err := url.Parse(m)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return badRequest("镜像加速地址 %q 不合法", m)
-		}
-	}
-	if c.DataRoot != "" && (!reHostPath.MatchString(c.DataRoot) || strings.Contains(c.DataRoot, "..")) {
-		return badRequest("data-root 路径不合法")
-	}
-	if c.LogMaxSize != "" && !reLogSize.MatchString(c.LogMaxSize) {
-		return badRequest("日志 max-size 格式不正确（如 50m）")
-	}
-	if c.LogMaxFile < 0 || c.LogMaxFile > 100 {
-		return badRequest("日志 max-file 需在 1～100 之间")
-	}
-	if err := validateProxySetting(c.PullProxy, "镜像拉取代理"); err != nil {
-		return err
-	}
-	if len(c.ExtraDaemonJSON) > 0 {
-		raw, err := json.Marshal(c.ExtraDaemonJSON)
-		if err != nil {
-			return badRequest("自定义 daemon.json 配置格式不合法")
-		}
-		if len(raw) > 64*1024 {
-			return badRequest("自定义 daemon.json 配置过大（上限 64 KiB）")
-		}
-		keys := make([]string, 0, len(c.ExtraDaemonJSON))
-		for k := range c.ExtraDaemonJSON {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if strings.TrimSpace(k) == "" || k != strings.TrimSpace(k) {
-				return badRequest("自定义 daemon.json 存在空键名或首尾空白键名")
-			}
-			if reservedDaemonJSONKeys[k] {
-				return badRequest("daemon.json 字段 %q 由表单或平台托管，请在对应表单项中配置", k)
-			}
-			if c.ExtraDaemonJSON[k] == nil && !host {
-				return badRequest("daemon.json 字段 %q 的值不能为 null（只有单台主机可以用 null 移除继承的字段）", k)
-			}
-		}
-	}
-	return nil
-}
-
-// merge overlays a host's overrides on the cluster defaults.
-func mergeDocker(defaults, host DockerConfig) DockerConfig {
-	out := defaults
-	if host.Version != "" {
-		out.Version = host.Version
-	}
-	if host.ClearRegistryMirrors {
-		out.RegistryMirrors = nil
-	} else if len(host.RegistryMirrors) > 0 {
-		out.RegistryMirrors = host.RegistryMirrors
-	}
-	if host.DataRoot != "" {
-		out.DataRoot = host.DataRoot
-	}
-	if host.LogMaxSize != "" {
-		out.LogMaxSize = host.LogMaxSize
-	}
-	if host.LogMaxFile != 0 {
-		out.LogMaxFile = host.LogMaxFile
-	}
-	if host.PullProxy != nil {
-		out.PullProxy = host.PullProxy
-	}
-	if len(defaults.ExtraDaemonJSON) > 0 || len(host.ExtraDaemonJSON) > 0 {
-		merged := make(map[string]any, len(defaults.ExtraDaemonJSON)+len(host.ExtraDaemonJSON))
-		for k, v := range defaults.ExtraDaemonJSON {
-			merged[k] = v
-		}
-		for k, v := range host.ExtraDaemonJSON {
-			if v == nil {
-				delete(merged, k) // the host removes an inherited key
-				continue
-			}
-			merged[k] = v
-		}
-		if len(merged) == 0 {
-			merged = nil
-		}
-		out.ExtraDaemonJSON = merged
-	}
-	return out
-}
-
 // dockerHost bundles a host with its Docker context.
 type dockerHost struct {
 	node      *db.Node
 	clusterID string // Nomad cluster of the host ("" if none)
 	cl        *nomadCluster
 	member    *db.ClusterNode
-	host      DockerConfig // host overrides
-	defaults  DockerConfig // cluster defaults (never carry a pull proxy)
+	host      docker.Config // host overrides
+	defaults  docker.Config // cluster defaults (never carry a pull proxy)
 }
 
-func (d *dockerHost) effective() DockerConfig {
-	eff := mergeDocker(d.defaults, d.host)
+func (d *dockerHost) effective() docker.Config {
+	eff := docker.Merge(d.defaults, d.host)
 	if eff.LogMaxSize == "" {
 		eff.LogMaxSize = "50m"
 	}
@@ -292,34 +132,6 @@ func (s *Service) noProxyList(ctx context.Context, d *dockerHost, extra []string
 	return out
 }
 
-// RenderDaemonJSON renders the managed daemon.json.
-func RenderDaemonJSON(c DockerConfig, proxyURL string, noProxy []string, includeDataRoot bool) ([]byte, error) {
-	m := make(map[string]any, len(c.ExtraDaemonJSON)+6)
-	for k, v := range c.ExtraDaemonJSON {
-		if reservedDaemonJSONKeys[k] || v == nil {
-			continue
-		}
-		m[k] = v
-	}
-	m["live-restore"] = true
-	m["log-driver"] = "json-file"
-	m["log-opts"] = map[string]string{"max-size": c.LogMaxSize, "max-file": strconv.Itoa(c.LogMaxFile)}
-	if len(c.RegistryMirrors) > 0 {
-		m["registry-mirrors"] = c.RegistryMirrors
-	}
-	if includeDataRoot && c.DataRoot != "" {
-		m["data-root"] = c.DataRoot
-	}
-	if proxyURL != "" {
-		m["proxies"] = map[string]string{"http-proxy": proxyURL, "https-proxy": proxyURL, "no-proxy": strings.Join(noProxy, ",")}
-	}
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return append(b, '\n'), nil
-}
-
 // RenderProxyDropIn renders the systemd drop-in carrying the proxy
 // environment variables (both uppercase and lowercase) for a service.
 func RenderProxyDropIn(proxyURL string, noProxy []string) string {
@@ -331,191 +143,6 @@ func RenderProxyDropIn(proxyURL string, noProxy []string) string {
 }
 
 // ---- Scripts ----
-
-func pkgNames() string { return strings.Join(release.DockerPackages, " ") }
-
-// dockerEnsureRunningScript recovers failed units and avoids restarting an already upgraded daemon.
-func dockerEnsureRunningScript(version string) string {
-	return `set -e
-systemctl reset-failed docker.service docker.socket
-systemctl start docker
-timeout 60 docker info >/dev/null
-current_version=$(docker version --format '{{.Server.Version}}')
-if [ -n ` + sshx.Quote(version) + ` ] && [ "$current_version" != ` + sshx.Quote(version) + ` ]; then
-  systemctl restart docker
-  timeout 60 docker info >/dev/null
-fi
-docker version --format '{{.Server.Version}}'
-`
-}
-
-// dockerPackagePolicyScript suppresses package-triggered runtime restarts and restores the host policy on exit.
-func dockerPackagePolicyScript(path string) string {
-	return `policy_path=` + sshx.Quote(path) + `
-policy_backup=$(mktemp "${policy_path}.nomad-deck.XXXXXX")
-rm -f -- "$policy_backup"
-restore_policy() {
-  rm -f -- "$policy_path"
-  if [ -n "$policy_backup" ]; then mv -- "$policy_backup" "$policy_path"; fi
-}
-if [ -e "$policy_path" ] || [ -L "$policy_path" ]; then
-  mv -- "$policy_path" "$policy_backup"
-else
-  policy_backup=""
-fi
-trap restore_policy EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
-cat > "$policy_path" <<POLICY
-#!/bin/sh
-case "\$1" in
-  docker|docker.service|docker.socket|containerd|containerd.service) exit 101 ;;
-esac
-if [ -n "$policy_backup" ]; then exec "$policy_backup" "\$@"; fi
-exit 0
-POLICY
-chmod 0755 "$policy_path"
-`
-}
-
-// pkgProxy is the proxy host package managers use (empty URL for direct).
-type pkgProxy struct {
-	URL     string
-	NoProxy []string
-}
-
-var reAptDirectHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
-
-// aptDirectHosts returns the no-proxy entries apt can bypass: apt matches
-// exact host names only, so wildcards, domain suffixes, CIDRs and entries
-// with ports are left to the proxy.
-func aptDirectHosts(noProxy []string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, h := range noProxy {
-		h = strings.TrimSpace(h)
-		if !reAptDirectHost.MatchString(h) || seen[h] {
-			continue
-		}
-		seen[h] = true
-		out = append(out, h)
-	}
-	return out
-}
-
-// dockerAptProxySetup generates shell lines that configure an isolated temporary
-// apt proxy file cleaned up on exit when an HTTP/HTTPS proxy URL is provided.
-func dockerAptProxySetup(dir string, p pkgProxy) string {
-	if p.URL == "" {
-		return ""
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Acquire::http::Proxy %s;\nAcquire::https::Proxy %s;\n", strconv.Quote(p.URL), strconv.Quote(p.URL))
-	for _, h := range aptDirectHosts(p.NoProxy) {
-		fmt.Fprintf(&b, "Acquire::http::Proxy::%s \"DIRECT\";\nAcquire::https::Proxy::%s \"DIRECT\";\n", h, h)
-	}
-	return fmt.Sprintf(`apt_proxy_conf=$(mktemp %s)
-chmod 0600 "$apt_proxy_conf"
-cat > "$apt_proxy_conf" <<'ND_APT_PROXY'
-%sND_APT_PROXY
-`, sshx.Quote(dir+"/.apt-proxy.XXXXXX"), b.String())
-}
-
-// pkgProxyEnv exports the proxy environment dnf (libcurl) honours.
-func pkgProxyEnv(p pkgProxy) string {
-	if p.URL == "" {
-		return ""
-	}
-	quoted := sshx.Quote(p.URL)
-	env := fmt.Sprintf("export http_proxy=%s https_proxy=%s HTTP_PROXY=%s HTTPS_PROXY=%s\n", quoted, quoted, quoted, quoted)
-	if len(p.NoProxy) > 0 {
-		np := sshx.Quote(strings.Join(p.NoProxy, ","))
-		env += fmt.Sprintf("export no_proxy=%s NO_PROXY=%s\n", np, np)
-	}
-	return env
-}
-
-// dockerPrecheckScript refreshes package indexes and checks that installing the
-// staged packages only needs dependencies available from the host's configured
-// repositories.
-func dockerPrecheckScript(format, dir string, p pkgProxy) string {
-	if format == "deb" {
-		aptArgs := ""
-		proxySetup := ""
-		if p.URL != "" {
-			aptArgs = `-c "$apt_proxy_conf" `
-			proxySetup = `apt_proxy_conf=""
-cleanup_apt_proxy() {
-  if [ -n "$apt_proxy_conf" ]; then rm -f -- "$apt_proxy_conf"; fi
-}
-trap cleanup_apt_proxy EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
-` + dockerAptProxySetup(dir, p)
-		}
-		return fmt.Sprintf(`set -e
-cd %[1]s
-%[2]sDEBIAN_FRONTEND=noninteractive apt-get %[3]supdate -o APT::Update::Error-Mode=any || { echo "更新软件源索引失败：请检查主机软件源配置或网络/代理连接"; exit 1; }
-sim_out=$(DEBIAN_FRONTEND=noninteractive apt-get %[3]sinstall --simulate -y --allow-change-held-packages ./*.deb 2>&1) || { printf '%%s\n' "$sim_out"; echo "依赖预检失败：上面列出的系统依赖无法从已配置的软件源获得"; exit 1; }
-printf '%%s\n' "$sim_out" | grep -E '^Inst ' | awk '{print $2}' | tr '\n' ' '
-`, sshx.Quote(dir), proxySetup, aptArgs)
-	}
-	envSetup := pkgProxyEnv(p)
-	return fmt.Sprintf(`cd %s || exit 1
-%sdnf makecache --refresh || { echo "更新软件源索引失败：请检查主机软件源配置或网络/代理连接"; exit 1; }
-out=$(dnf install --assumeno ./*.rpm 2>&1)
-echo "$out" | tail -n 40
-if echo "$out" | grep -Eq 'nothing provides|Problem:|conflicting requests|^Error:'; then
-  echo "依赖预检失败：上面列出的系统依赖无法从已配置的软件源获得"; exit 1
-fi
-`, sshx.Quote(dir), envSetup)
-}
-
-// dockerInstallScript installs (or upgrades/downgrades) the staged packages
-// and pins their versions against routine system upgrades.
-func dockerInstallScript(format, dir string, p pkgProxy, downgrade bool) string {
-	if format == "deb" {
-		aptArgs := ""
-		proxySetup := ""
-		if p.URL != "" {
-			aptArgs = `-c "$apt_proxy_conf" `
-			proxySetup = dockerAptProxySetup(dir, p) + `cleanup_install() {
-  if [ -n "${apt_proxy_conf:-}" ]; then rm -f -- "$apt_proxy_conf"; fi
-  restore_policy
-}
-trap cleanup_install EXIT
-`
-		}
-		return fmt.Sprintf(`set -e
-cd %[1]s
-%[3]s%[4]sapt-mark unhold %[2]s >/dev/null 2>&1 || true
-DEBIAN_FRONTEND=noninteractive apt-get %[5]sinstall -y --allow-downgrades -o Dpkg::Options::=--force-confold ./*.deb
-apt-mark hold %[2]s >/dev/null
-echo "已安装并锁定版本：$(dpkg-query -W -f='${Package}=${Version} ' %[2]s)"
-`, sshx.Quote(dir), pkgNames(), dockerPackagePolicyScript("/usr/sbin/policy-rc.d"), proxySetup, aptArgs)
-	}
-	verb := "install"
-	if downgrade {
-		verb = "downgrade"
-	}
-	envSetup := pkgProxyEnv(p)
-	return fmt.Sprintf(`set -e
-cd %[1]s
-%[6]srpm --import %[3]s
-for f in ./*.rpm; do
-  rpm -K "$f" | grep -q 'signatures OK' || { echo "RPM 签名校验失败：$f"; rpm -K "$f"; exit 1; }
-done
-echo "全部 RPM 安装包的 Docker GPG 签名校验通过"
-if dnf versionlock list >/dev/null 2>&1; then dnf versionlock delete %[2]s >/dev/null 2>&1 || true; fi
-dnf %[4]s -y --disableexcludes=main ./*.rpm
-if dnf versionlock list >/dev/null 2>&1; then
-  dnf versionlock add %[2]s >/dev/null
-else
-  grep -q '^excludepkgs=.*docker-ce' /etc/dnf/dnf.conf || sed -i '/^\[main\]/a excludepkgs=%[5]s' /etc/dnf/dnf.conf
-fi
-echo "已安装并锁定版本：$(rpm -q %[2]s | tr '\n' ' ')"
-`, sshx.Quote(dir), pkgNames(), DockerKeyFile, verb, strings.Join(release.DockerPackages, ","), envSetup)
-}
 
 // dockerWriteConfigScript validates a staged daemon.json, swaps it in
 // atomically, restarts Docker and verifies it; on failure the previous
@@ -534,25 +161,8 @@ if ! { systemctl enable containerd docker >/dev/null 2>&1; systemctl restart doc
 fi
 rm -f %[2]s.nd-prev
 docker version --format '{{.Server.Version}}'
-`, staged, DockerDaemonJSON, DockerMarker, sshx.Quote(ManagedMark+" (daemon.json)"))
+`, staged, docker.DaemonJSONPath, docker.MarkerPath, sshx.Quote(ManagedMark+" (daemon.json)"))
 }
-
-const dockerUninstallExternalScript = `set -e
-running=$(docker ps -q 2>/dev/null | wc -l)
-if [ "$running" -gt 0 ]; then echo "主机上有 $running 个运行中的容器，拒绝转为托管"; exit 1; fi
-if command -v apt-get >/dev/null 2>&1; then
-  for p in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do
-    if dpkg -s "$p" >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get remove -y "$p"; fi
-  done
-else
-  dnf remove -y docker docker-client docker-client-latest docker-common docker-latest docker-latest-logrotate docker-logrotate docker-engine podman-docker moby-engine || true
-fi
-rm -f ` + DockerProxyDropIn + `
-systemctl daemon-reload
-echo "原有 Docker 安装包已卸载（镜像与数据目录保留）"
-`
-
-var reVersionIn = regexp.MustCompile(`([0-9]+\.[0-9]+\.[0-9]+)`)
 
 // ---- Views ----
 
@@ -565,9 +175,9 @@ type DockerView struct {
 	ClusterID         string                `json:"cluster_id,omitempty"`
 	Repository        string                `json:"repository,omitempty"`
 	Unsupported       string                `json:"unsupported_reason,omitempty"`
-	HostConfig        DockerConfigView      `json:"host_config"`
-	Effective         DockerConfigView      `json:"effective"`
-	Defaults          *DockerConfigView     `json:"cluster_defaults,omitempty"`
+	HostConfig        docker.ConfigView     `json:"host_config"`
+	Effective         docker.ConfigView     `json:"effective"`
+	Defaults          *docker.ConfigView    `json:"cluster_defaults,omitempty"`
 	HostOutboundProxy *netx.ScopedProxyView `json:"host_outbound_proxy,omitempty"`
 	// PullProxyEffective is the pull proxy the host actually uses.
 	PullProxyEffective EffectiveProxy `json:"pull_proxy_effective"`
@@ -580,23 +190,6 @@ type DockerView struct {
 	ConfigState string `json:"config_state,omitempty"`
 }
 
-// DockerConfigView is a configuration without the encrypted password.
-type DockerConfigView struct {
-	DockerConfig
-	PasswordSet bool `json:"pull_proxy_password_set"`
-}
-
-func viewOf(c DockerConfig) DockerConfigView {
-	v := DockerConfigView{DockerConfig: c}
-	if c.PullProxy != nil {
-		p := *c.PullProxy
-		v.PasswordSet = p.PasswordEncrypted != ""
-		p.PasswordEncrypted = ""
-		v.PullProxy = &p
-	}
-	return v
-}
-
 // GetDocker returns a host's Docker mode, version and configuration.
 func (s *Service) GetDocker(ctx context.Context, nodeID string) (*DockerView, error) {
 	d, err := s.loadDockerHost(ctx, nodeID)
@@ -604,14 +197,14 @@ func (s *Service) GetDocker(ctx context.Context, nodeID string) (*DockerView, er
 		return nil, err
 	}
 	v := &DockerView{NodeID: d.node.ID, Mode: d.node.DockerMode, Status: d.node.DockerStatus, Version: d.node.DockerVersion,
-		ClusterID: d.clusterID, HostConfig: viewOf(d.host), Effective: viewOf(d.effective()),
+		ClusterID: d.clusterID, HostConfig: docker.ViewOf(d.host), Effective: docker.ViewOf(d.effective()),
 		HostOutboundProxy:  netx.ViewOfScopedProxy(netx.ParseScopedProxyJSON(d.node.OutboundProxyJSON)),
 		PullProxyEffective: s.effectiveOf(ctx, d.pullSource(), "Docker 镜像拉取代理"),
 		PullProxyInherited: s.effectiveOf(ctx, pickProxy(hostLayer(d.node), clusterLayer(d.cl)), "Docker 镜像拉取代理"),
 		ControlPlaneProxy:  s.controlPlaneProxyView(ctx),
 		ConfigState:        s.dockerConfigState(ctx, d)}
 	if d.clusterID != "" {
-		dv := viewOf(d.defaults)
+		dv := docker.ViewOf(d.defaults)
 		v.Defaults = &dv
 	}
 	if t, err := dockerTarget(d.node); err == nil {
@@ -646,7 +239,7 @@ func (s *Service) dockerLocks(d *dockerHost) []ops.LockReq {
 }
 
 func (s *Service) dockerRemote() *cluster.Remote {
-	return &cluster.Remote{DB: s.DB, Hosts: s.Hosts, Product: "docker", OpLock: DockerOpLock}
+	return &cluster.Remote{DB: s.DB, Hosts: s.Hosts, Product: "docker", OpLock: docker.OpLockPath}
 }
 
 // fetchDocker downloads and verifies the package set of a version for a host.
@@ -671,7 +264,7 @@ func (s *Service) stageDocker(ctx context.Context, t *ops.Task, nc *cluster.Node
 	for _, a := range arts {
 		nc.Step.Logf("分发 %s（%d 字节）", a.PayloadName, a.PayloadSize)
 		// Package file names carry "~" and ":"; stage them as <package>.<ext>.
-		dest := dir + "/" + a.Product + filepathExt(a.PayloadName)
+		dest := dir + "/" + a.Product + docker.FilepathExt(a.PayloadName)
 		if err := s.Hosts.InstallArtifact(ctx, nc.SSH, t.RemoteOpID, a, dest, "0644", rate); err != nil {
 			return "", err
 		}
@@ -679,25 +272,18 @@ func (s *Service) stageDocker(ctx context.Context, t *ops.Task, nc *cluster.Node
 	return dir, nil
 }
 
-func filepathExt(name string) string {
-	if i := strings.LastIndex(name, "."); i >= 0 {
-		return name[i:]
-	}
-	return ""
-}
-
 // packageManagerProxy resolves the proxy host package managers use: the
 // host's package manager setting, the host default outbound proxy, then the
 // cluster proxy.
-func (s *Service) packageManagerProxy(ctx context.Context, d *dockerHost) (pkgProxy, error) {
+func (s *Service) packageManagerProxy(ctx context.Context, d *dockerHost) (docker.PkgProxy, error) {
 	if d == nil || d.node == nil {
-		return pkgProxy{}, nil
+		return docker.PkgProxy{}, nil
 	}
 	proxyURL, noProxy, err := s.resolveLayer(ctx, pkgSource(d.node, d.cl), "主机包管理器代理")
 	if err != nil || proxyURL == "" {
-		return pkgProxy{}, err
+		return docker.PkgProxy{}, err
 	}
-	return pkgProxy{URL: proxyURL, NoProxy: noProxy}, nil
+	return docker.PkgProxy{URL: proxyURL, NoProxy: noProxy}, nil
 }
 
 // installDockerPackages runs the dependency precheck and installs the
@@ -715,17 +301,17 @@ func (s *Service) installDockerPackages(ctx context.Context, nc *cluster.NodeCtx
 		if err != nil {
 			return err
 		}
-		if err := sshx.PutFile(ctx, nc.SSH, DockerKeyFile, []byte(kr), "0644", "root:root", "0755"); err != nil {
+		if err := sshx.PutFile(ctx, nc.SSH, docker.KeyFile, []byte(kr), "0644", "root:root", "0755"); err != nil {
 			return err
 		}
 	}
 	if !downgrade {
 		nc.Step.Logf("依赖预检")
-		if err := nc.Remote(ctx, "docker-precheck", dockerPrecheckScript(format, dir, pp)); err != nil {
+		if err := nc.Remote(ctx, "docker-precheck", docker.PrecheckScript(format, dir, pp)); err != nil {
 			return err
 		}
 	}
-	if err := nc.Remote(ctx, "docker-install", dockerInstallScript(format, dir, pp, downgrade)); err != nil {
+	if err := nc.Remote(ctx, "docker-install", docker.InstallScript(format, dir, pp, downgrade)); err != nil {
 		return err
 	}
 	_, _ = nc.Run(ctx, "rm -rf -- "+sshx.Quote(dir))
@@ -743,10 +329,10 @@ func (s *Service) writeDaemonConfig(ctx context.Context, nc *cluster.NodeCtx, d 
 	noProxy := s.noProxyList(ctx, d, extra)
 	if mode == "external" {
 		if proxyURL == "" {
-			_, err := nc.Run(ctx, "rm -f "+DockerProxyDropIn+" && systemctl daemon-reload && systemctl restart docker && docker info >/dev/null")
+			_, err := nc.Run(ctx, "rm -f "+docker.ProxyDropInPath+" && systemctl daemon-reload && systemctl restart docker && docker info >/dev/null")
 			return "", err
 		}
-		if err := sshx.PutFile(ctx, nc.SSH, DockerProxyDropIn, []byte(RenderProxyDropIn(proxyURL, noProxy)), "0600", "root:root", "0755"); err != nil {
+		if err := sshx.PutFile(ctx, nc.SSH, docker.ProxyDropInPath, []byte(RenderProxyDropIn(proxyURL, noProxy)), "0600", "root:root", "0755"); err != nil {
 			return "", err
 		}
 		out, err := nc.Run(ctx, "systemctl daemon-reload && systemctl restart docker && timeout 60 docker info >/dev/null && docker version --format '{{.Server.Version}}'")
@@ -756,13 +342,13 @@ func (s *Service) writeDaemonConfig(ctx context.Context, nc *cluster.NodeCtx, d 
 		}
 		return strings.TrimSpace(out), err
 	}
-	body, err := RenderDaemonJSON(eff, proxyURL, noProxy, firstInstall)
+	body, err := docker.RenderDaemonJSON(eff, proxyURL, noProxy, firstInstall)
 	if err != nil {
 		return "", err
 	}
 	if !firstInstall {
 		// data-root may only be set at first install: keep whatever is active.
-		if cur, err := nc.Run(ctx, "cat "+DockerDaemonJSON+" 2>/dev/null || true"); err == nil {
+		if cur, err := nc.Run(ctx, "cat "+docker.DaemonJSONPath+" 2>/dev/null || true"); err == nil {
 			var m map[string]any
 			if json.Unmarshal([]byte(cur), &m) == nil {
 				if dr, ok := m["data-root"].(string); ok && dr != "" {
@@ -779,7 +365,7 @@ func (s *Service) writeDaemonConfig(ctx context.Context, nc *cluster.NodeCtx, d 
 	if proxyURL != "" && strings.Contains(proxyURL, "@") {
 		mode0 = "0600"
 	}
-	staged := DockerDaemonJSON + ".nd-new"
+	staged := docker.DaemonJSONPath + ".nd-new"
 	if err := sshx.PutFile(ctx, nc.SSH, staged, body, mode0, "root:root", "0755"); err != nil {
 		return "", err
 	}
@@ -871,9 +457,9 @@ func (s *Service) InstallDocker(ctx context.Context, actor audit.Actor, nodeID s
 	case !adopt && d.node.DockerMode != "absent":
 		return nil, conflict("docker_present", "主机已安装 Docker（%s 模式）", d.node.DockerMode)
 	}
-	in.Version = dockerInstallVersion(in.Version, d.effective().Version)
+	in.Version = docker.InstallVersion(in.Version, d.effective().Version)
 	if in.Version != "latest" {
-		if err := validDockerVersion(in.Version); err != nil {
+		if err := docker.ValidVersion(in.Version); err != nil {
 			return nil, err
 		}
 	}
@@ -918,7 +504,7 @@ func (s *Service) InstallDocker(ctx context.Context, actor audit.Actor, nodeID s
 			}
 			defer func() { nc.Done(ctx, err) }()
 			if adopt {
-				if err = nc.Remote(ctx, "docker-uninstall-external", dockerUninstallExternalScript); err != nil {
+				if err = nc.Remote(ctx, "docker-uninstall-external", docker.UninstallExternalScript); err != nil {
 					return err
 				}
 			}
@@ -933,57 +519,30 @@ func (s *Service) InstallDocker(ctx context.Context, actor audit.Actor, nodeID s
 	return task, nil
 }
 
-func dockerInstallVersion(requested, configured string) string {
-	for _, value := range []string{requested, configured} {
-		if version := strings.TrimSpace(value); version != "" {
-			return version
-		}
-	}
-	return "latest"
-}
-
-// DockerUpgradeKind classifies an upgrade.
-type DockerUpgradeKind struct {
-	InPlace bool   `json:"in_place"`
-	Reason  string `json:"reason"`
-}
-
 // classifyDockerUpgrade decides whether an upgrade may run in place: the
 // target must be the next patch of the current minor and containerd.io
 // must only move within its minor (Docker only guarantees live-restore
 // across such patch upgrades). Everything else needs a drain.
-func classifyDockerUpgrade(cur, target, curContainerd, targetContainerd string) DockerUpgradeKind {
-	cm, cn, cp, err1 := splitVer(cur)
-	tm, tn, tp, err2 := splitVer(target)
+func classifyDockerUpgrade(cur, target, curContainerd, targetContainerd string) docker.UpgradeKind {
+	cm, cn, cp, err1 := docker.SplitVersion(cur)
+	tm, tn, tp, err2 := docker.SplitVersion(target)
 	if err1 != nil || err2 != nil {
-		return DockerUpgradeKind{Reason: "无法解析版本号"}
+		return docker.UpgradeKind{Reason: "无法解析版本号"}
 	}
 	if cm != tm || cn != tn {
-		return DockerUpgradeKind{Reason: "跨小版本或主版本升级，Docker 不保证 live-restore 接管运行中的容器"}
+		return docker.UpgradeKind{Reason: "跨小版本或主版本升级，Docker 不保证 live-restore 接管运行中的容器"}
 	}
 	if tp != cp+1 {
-		return DockerUpgradeKind{Reason: fmt.Sprintf("跳过了补丁版本（%s → %s）", cur, target)}
+		return docker.UpgradeKind{Reason: fmt.Sprintf("跳过了补丁版本（%s → %s）", cur, target)}
 	}
 	if curContainerd != "" && targetContainerd != "" {
-		am, an, ap, e1 := splitVer(curContainerd)
-		bm, bn, bp, e2 := splitVer(targetContainerd)
+		am, an, ap, e1 := docker.SplitVersion(curContainerd)
+		bm, bn, bp, e2 := docker.SplitVersion(targetContainerd)
 		if e1 != nil || e2 != nil || am != bm || an != bn || bp < ap {
-			return DockerUpgradeKind{Reason: fmt.Sprintf("containerd.io 不是补丁升级（%s → %s）", curContainerd, targetContainerd)}
+			return docker.UpgradeKind{Reason: fmt.Sprintf("containerd.io 不是补丁升级（%s → %s）", curContainerd, targetContainerd)}
 		}
 	}
-	return DockerUpgradeKind{InPlace: true, Reason: "下一个补丁版本，live-restore 可保持容器运行"}
-}
-
-func splitVer(v string) (int, int, int, error) {
-	m := reVersionIn.FindString(v)
-	if m == "" {
-		return 0, 0, 0, fmt.Errorf("bad version %q", v)
-	}
-	p := strings.Split(m, ".")
-	a, _ := strconv.Atoi(p[0])
-	b, _ := strconv.Atoi(p[1])
-	c, _ := strconv.Atoi(p[2])
-	return a, b, c, nil
+	return docker.UpgradeKind{InPlace: true, Reason: "下一个补丁版本，live-restore 可保持容器运行"}
 }
 
 // UpgradeDocker upgrades a managed Docker installation on one host.
@@ -1020,14 +579,14 @@ func (s *Service) checkDockerUpgrade(d *dockerHost, in DockerInstallInput) error
 	if d.node.DockerMode != "managed" {
 		return conflict("not_managed", "%s 的 Docker 不是托管模式（%s），不能由 NomadDeck 升级", d.node.Name, d.node.DockerMode)
 	}
-	if err := validDockerVersion(in.Version); err != nil {
+	if err := docker.ValidVersion(in.Version); err != nil {
 		return err
 	}
 	if release.CompareVersions(in.Version, d.node.DockerVersion) <= 0 {
 		return badRequest("%s 的 Docker 版本只允许前进（当前 %s）", d.node.Name, d.node.DockerVersion)
 	}
-	cm, _, _, _ := splitVer(d.node.DockerVersion)
-	tm, _, _, _ := splitVer(in.Version)
+	cm, _, _, _ := docker.SplitVersion(d.node.DockerVersion)
+	tm, _, _, _ := docker.SplitVersion(in.Version)
 	if cm != tm && !in.Confirm {
 		return conflict("confirmation_required", "Docker 跨主版本升级（%s → %s）需显式确认", d.node.DockerVersion, in.Version)
 	}
@@ -1041,7 +600,7 @@ func (s *Service) runningContainers(ctx context.Context, nc *cluster.NodeCtx) ([
 	}
 	var ids []string
 	for _, f := range strings.Fields(out) {
-		if reDockerID.MatchString(f) {
+		if docker.ReID.MatchString(f) {
 			ids = append(ids, f)
 		}
 	}
@@ -1050,16 +609,7 @@ func (s *Service) runningContainers(ctx context.Context, nc *cluster.NodeCtx) ([
 
 func (s *Service) containerdVersion(ctx context.Context, nc *cluster.NodeCtx) string {
 	out, _ := nc.Run(ctx, "containerd --version 2>/dev/null || true")
-	return reVersionIn.FindString(out)
-}
-
-func containerdOf(arts []*release.Artifact) string {
-	for _, a := range arts {
-		if a.Product == "containerd.io" {
-			return reVersionIn.FindString(a.Version)
-		}
-	}
-	return ""
+	return docker.ReVersionIn.FindString(out)
 }
 
 // clientAllocs lists the running allocation IDs of a Nomad client.
@@ -1170,13 +720,13 @@ func (s *Service) upgradeDockerHost(ctx context.Context, t *ops.Task, nodeID str
 	}
 	defer func() { nc.Done(ctx, err) }()
 	// A previous failed upgrade may have exhausted systemd's start limit.
-	if _, err = nc.Run(ctx, dockerEnsureRunningScript("")); err != nil {
+	if _, err = nc.Run(ctx, docker.EnsureRunningScript("")); err != nil {
 		return err
 	}
 	if err = s.waitDockerDriver(ctx, d, nc.Step.Logf); err != nil {
 		return err
 	}
-	kind := classifyDockerUpgrade(cur, in.Version, s.containerdVersion(ctx, nc), containerdOf(arts))
+	kind := classifyDockerUpgrade(cur, in.Version, s.containerdVersion(ctx, nc), docker.ContainerdOf(arts))
 	canDrain := d.member != nil && IsClient(d.member.Role) && d.cl != nil && d.cl.InitState == db.InitInitialized
 	drain := !kind.InPlace || in.Drain
 	nc.Step.Logf("Docker upgrade strategy: drain=%t, in_place_compatible=%t", drain, kind.InPlace)
@@ -1209,7 +759,7 @@ func (s *Service) upgradeDockerHost(ctx context.Context, t *ops.Task, nodeID str
 		return err
 	}
 	verify := func() error {
-		out, err := nc.Run(ctx, dockerEnsureRunningScript(in.Version))
+		out, err := nc.Run(ctx, docker.EnsureRunningScript(in.Version))
 		if err != nil {
 			return err
 		}
@@ -1237,10 +787,10 @@ func (s *Service) upgradeDockerHost(ctx context.Context, t *ops.Task, nodeID str
 				return err
 			}
 		} else {
-			image := DefaultTestImage
+			image := docker.DefaultTestImage
 			_ = db.GetSettingJSON(ctx, s.DB.Reader, "docker.test_image", &image)
 			if image == "" {
-				image = DefaultTestImage
+				image = docker.DefaultTestImage
 			}
 			if _, err := nc.Run(ctx, "timeout 300 docker run --rm "+sshx.Quote(image)+" true"); err != nil {
 				return fmt.Errorf("测试容器 %s 拉取或启动失败：%w", image, err)
@@ -1258,7 +808,7 @@ func (s *Service) upgradeDockerHost(ctx context.Context, t *ops.Task, nodeID str
 			}
 			if perr == nil {
 				var out string
-				out, perr = nc.Run(ctx, dockerEnsureRunningScript(cur))
+				out, perr = nc.Run(ctx, docker.EnsureRunningScript(cur))
 				if perr == nil && strings.TrimSpace(out) != cur {
 					perr = fmt.Errorf("Docker 回退版本 %q 与期望的 %s 不一致", strings.TrimSpace(out), cur)
 				}
@@ -1286,27 +836,20 @@ func (s *Service) upgradeDockerHost(ctx context.Context, t *ops.Task, nodeID str
 	return err
 }
 
-// DockerConfigInput updates a host's Docker overrides.
-type DockerConfigInput struct {
-	DockerConfig
-	// PullProxyPassword sets the custom proxy password (nil keeps it).
-	PullProxyPassword *string `json:"pull_proxy_password"`
-}
-
 // applyPassword stores a new custom proxy password, or keeps the old one.
-func (s *Service) applyPassword(cfg *DockerConfig, old *PullProxy, pass *string, aad string) error {
+func (s *Service) applyPassword(cfg *docker.Config, old *docker.PullProxy, pass *string, aad string) error {
 	return applyProxyPassword(&cfg.PullProxy, old, pass, aad, s.Keys)
 }
 
 // UpdateDockerConfig stores a host's overrides and applies them: managed
 // hosts get a validated daemon.json (restored if Docker does not come back),
 // external hosts only the pull proxy drop-in.
-func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nodeID string, in DockerConfigInput) (*db.OperationTask, error) {
+func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nodeID string, in docker.ConfigInput) (*db.OperationTask, error) {
 	d, err := s.loadDockerHost(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
-	if err := in.validateFor(true); err != nil {
+	if err := in.ValidateFor(true); err != nil {
 		return nil, err
 	}
 	if in.DataRoot != "" && in.DataRoot != d.host.DataRoot && d.node.DockerMode != "absent" {
@@ -1315,8 +858,8 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 	if d.node.DockerMode == "external" && (len(in.RegistryMirrors) > 0 || in.LogMaxSize != "" || in.LogMaxFile != 0 || len(in.ExtraDaemonJSON) > 0) {
 		return nil, badRequest("external 模式只托管镜像拉取代理，其余守护进程配置不由 NomadDeck 管理")
 	}
-	cfg := in.DockerConfig
-	if err := s.applyPassword(&cfg, d.host.PullProxy, in.PullProxyPassword, nodeProxyAAD(nodeID)); err != nil {
+	cfg := in.Config
+	if err := s.applyPassword(&cfg, d.host.PullProxy, in.PullProxyPassword, docker.NodeProxyAAD(nodeID)); err != nil {
 		return nil, err
 	}
 	d.host = cfg
@@ -1357,8 +900,8 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 	if err != nil {
 		return nil, err
 	}
-	summary := map[string]any{"pull_proxy": proxyMode(cfg.PullProxy)}
-	if keys := extraDaemonKeys(cfg.ExtraDaemonJSON); len(keys) > 0 {
+	summary := map[string]any{"pull_proxy": docker.ProxyMode(cfg.PullProxy)}
+	if keys := docker.ExtraDaemonKeys(cfg.ExtraDaemonJSON); len(keys) > 0 {
 		summary["extra_daemon_json_keys"] = keys
 	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "docker.config", ResourceType: "node", ResourceID: nodeID,
@@ -1366,40 +909,19 @@ func (s *Service) UpdateDockerConfig(ctx context.Context, actor audit.Actor, nod
 	return task, nil
 }
 
-func extraDaemonKeys(m map[string]any) []string {
-	if len(m) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-var reURLCreds = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
-
-func proxyMode(p *PullProxy) string {
-	if p == nil {
-		return "inherit"
-	}
-	return p.Mode
-}
-
 // PutDockerDefaults stores the cluster default Docker configuration.
-func (s *Service) PutDockerDefaults(ctx context.Context, actor audit.Actor, clusterID string, in DockerConfigInput) error {
+func (s *Service) PutDockerDefaults(ctx context.Context, actor audit.Actor, clusterID string, in docker.ConfigInput) error {
 	cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
 	if err != nil {
 		return err
 	}
-	if err := in.validate(); err != nil {
+	if err := in.Validate(); err != nil {
 		return err
 	}
 	if p := normalizeProxyMode(in.PullProxy); p != nil {
 		return badRequest("集群 Docker 默认模板不再包含镜像拉取代理，请改用「集群代理」或在主机上单独设置")
 	}
-	cfg := in.DockerConfig
+	cfg := in.Config
 	cfg.PullProxy = nil
 	b, _ := json.Marshal(cfg)
 	cl.Settings.DockerDefaults = b
@@ -1407,7 +929,7 @@ func (s *Service) PutDockerDefaults(ctx context.Context, actor audit.Actor, clus
 		return err
 	}
 	summary := map[string]any{"version": cfg.Version, "auto_install": cfg.AutoInstall}
-	if keys := extraDaemonKeys(cfg.ExtraDaemonJSON); len(keys) > 0 {
+	if keys := docker.ExtraDaemonKeys(cfg.ExtraDaemonJSON); len(keys) > 0 {
 		summary["extra_daemon_json_keys"] = keys
 	}
 	return s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "docker.defaults", ResourceType: "cluster", ResourceID: clusterID,
@@ -1416,31 +938,18 @@ func (s *Service) PutDockerDefaults(ctx context.Context, actor audit.Actor, clus
 
 // ---- Proxy test ----
 
-// ProxyTestResult is the outcome of a pull proxy test from a host.
-type ProxyTestResult struct {
-	OK         bool   `json:"ok"`
-	Registry   string `json:"registry"`
-	StatusCode int    `json:"status_code"`
-	DurationMS int64  `json:"duration_ms"`
-	Error      string `json:"error,omitempty"`
-	// Via is the proxy used, without credentials ("" for direct).
-	Via string `json:"via,omitempty"`
-	// Source is the layer the tested proxy comes from (see ProxySource*).
-	Source string `json:"source,omitempty"`
-}
-
 // TestPullProxy checks, from the host itself, that the given (unsaved)
 // pull proxy reaches the registry API (Docker Hub, or the first mirror).
-func (s *Service) TestPullProxy(ctx context.Context, actor audit.Actor, nodeID string, in DockerConfigInput) (*ProxyTestResult, error) {
+func (s *Service) TestPullProxy(ctx context.Context, actor audit.Actor, nodeID string, in docker.ConfigInput) (*docker.ProxyTestResult, error) {
 	d, err := s.loadDockerHost(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
-	if err := in.validateFor(true); err != nil {
+	if err := in.ValidateFor(true); err != nil {
 		return nil, err
 	}
-	cfg := in.DockerConfig
-	if err := s.applyPassword(&cfg, d.host.PullProxy, in.PullProxyPassword, nodeProxyAAD(nodeID)); err != nil {
+	cfg := in.Config
+	if err := s.applyPassword(&cfg, d.host.PullProxy, in.PullProxyPassword, docker.NodeProxyAAD(nodeID)); err != nil {
 		return nil, err
 	}
 	d.host = cfg
@@ -1458,50 +967,33 @@ func (s *Service) TestPullProxy(ctx context.Context, actor audit.Actor, nodeID s
 		return nil, err
 	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "docker.proxy_test", ResourceType: "node", ResourceID: nodeID,
-		ResourceName: d.node.Name, Summary: map[string]any{"ok": res.OK, "status": res.StatusCode, "mode": proxyMode(cfg.PullProxy)}})
+		ResourceName: d.node.Name, Summary: map[string]any{"ok": res.OK, "status": res.StatusCode, "mode": docker.ProxyMode(cfg.PullProxy)}})
 	return res, nil
 }
 
 // ---- Cluster rolling upgrade ----
 
-// DockerPlanItem is one host of a cluster Docker upgrade plan.
-type DockerPlanItem struct {
-	NodeID  string `json:"node_id"`
-	Node    string `json:"node"`
-	Mode    string `json:"mode"`
-	Current string `json:"current_version"`
-	Action  string `json:"action"` // upgrade | skip
-	Kind    string `json:"kind,omitempty"`
-	Reason  string `json:"reason"`
-}
-
-// DockerUpgradePlan previews a cluster-wide Docker upgrade.
-type DockerUpgradePlan struct {
-	Target string           `json:"target_version"`
-	Items  []DockerPlanItem `json:"items"`
-}
-
 // PlanDockerUpgrade previews a rolling Docker upgrade of a Nomad cluster's
 // clients. The in-place decision also depends on the containerd.io
 // version resolved at run time, which can only demote a host to a drain.
-func (s *Service) PlanDockerUpgrade(ctx context.Context, clusterID, version string) (*DockerUpgradePlan, error) {
+func (s *Service) PlanDockerUpgrade(ctx context.Context, clusterID, version string) (*docker.UpgradePlan, error) {
 	if _, err := s.loadCluster(ctx, s.DB.Reader, clusterID); err != nil {
 		return nil, err
 	}
-	if err := validDockerVersion(version); err != nil {
+	if err := docker.ValidVersion(version); err != nil {
 		return nil, err
 	}
 	members, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
 	if err != nil {
 		return nil, err
 	}
-	p := &DockerUpgradePlan{Target: version, Items: []DockerPlanItem{}}
+	p := &docker.UpgradePlan{Target: version, Items: []docker.PlanItem{}}
 	for _, m := range clients(members) {
 		n, err := db.GetNode(ctx, s.DB.Reader, m.NodeID)
 		if err != nil {
 			return nil, err
 		}
-		it := DockerPlanItem{NodeID: n.ID, Node: n.Name, Mode: n.DockerMode, Current: n.DockerVersion, Action: "skip"}
+		it := docker.PlanItem{NodeID: n.ID, Node: n.Name, Mode: n.DockerMode, Current: n.DockerVersion, Action: "skip"}
 		switch {
 		case n.DockerMode != "managed":
 			it.Reason = "非托管模式，不由 NomadDeck 升级"
@@ -1597,10 +1089,10 @@ func (s *Service) SyncDockerSystemProxy(ctx context.Context, actor audit.Actor) 
 		if src := d.pullSource(); src.p == nil || src.p.Mode != "system" {
 			continue
 		}
-		if s.dockerConfigState(ctx, d) == DockerConfigSynced {
+		if s.dockerConfigState(ctx, d) == docker.ConfigSynced {
 			continue
 		}
-		task, err := s.UpdateDockerConfig(ctx, actor, n.ID, DockerConfigInput{DockerConfig: d.host})
+		task, err := s.UpdateDockerConfig(ctx, actor, n.ID, docker.ConfigInput{Config: d.host})
 		if err != nil {
 			return nil, err
 		}
@@ -1612,162 +1104,6 @@ func (s *Service) SyncDockerSystemProxy(ctx context.Context, actor audit.Actor) 
 }
 
 // ---- Runtime inspection & prune ----
-
-// DockerDFRow represents one row from `docker system df --format '{{json .}}'`.
-type DockerDFRow struct {
-	Type        string `json:"type"`
-	TotalCount  string `json:"total_count"`
-	Active      string `json:"active"`
-	Size        string `json:"size"`
-	Reclaimable string `json:"reclaimable"`
-}
-
-// DockerImageItem represents an image reported by `docker images`.
-type DockerImageItem struct {
-	ID                string   `json:"id"`
-	Repository        string   `json:"repository"`
-	Tag               string   `json:"tag"`
-	Size              string   `json:"size"`
-	SizeBytes         int64    `json:"size_bytes"`
-	Created           string   `json:"created"`
-	InUse             bool     `json:"in_use"`
-	RunningContainers []string `json:"running_containers,omitempty"`
-	StoppedContainers []string `json:"stopped_containers,omitempty"`
-}
-
-// DockerVolumeItem represents a local Docker volume and its disk usage metadata.
-type DockerVolumeItem struct {
-	Name       string   `json:"name"`
-	Driver     string   `json:"driver"`
-	Mountpoint string   `json:"mountpoint,omitempty"`
-	Scope      string   `json:"scope,omitempty"`
-	Links      int      `json:"links"`
-	LinksKnown bool     `json:"links_known"`
-	Size       string   `json:"size"`
-	SizeBytes  int64    `json:"size_bytes"`
-	Containers []string `json:"linked_containers,omitempty"`
-}
-
-// DockerPortMapping represents a published host endpoint for a container port.
-type DockerPortMapping struct {
-	HostIP        string `json:"host_ip"`
-	HostPort      string `json:"host_port"`
-	ContainerPort string `json:"container_port"`
-}
-
-// DockerContainerItem represents a container on a host, tagged with Nomad metadata when present.
-type DockerContainerItem struct {
-	ID             string              `json:"id"`
-	Name           string              `json:"name"`
-	Image          string              `json:"image"`
-	State          string              `json:"state"`
-	Status         string              `json:"status"`
-	NomadAllocID   string              `json:"nomad_alloc_id,omitempty"`
-	NomadJobID     string              `json:"nomad_job_id,omitempty"`
-	IsNomadManaged bool                `json:"is_nomad_managed"`
-	PortMappings   []DockerPortMapping `json:"port_mappings,omitempty"`
-}
-
-// DockerInspectView is the live runtime inspection snapshot of a host's Docker Engine.
-type DockerInspectView struct {
-	NodeID            string                `json:"node_id"`
-	Mode              string                `json:"mode"`
-	Status            string                `json:"status"`
-	Version           string                `json:"version"`
-	DiskUsage         []DockerDFRow         `json:"disk_usage"`
-	Images            []DockerImageItem     `json:"images"`
-	TotalImagesSize   string                `json:"total_images_size"`
-	TotalImagesBytes  int64                 `json:"total_images_bytes"`
-	Volumes           []DockerVolumeItem    `json:"volumes"`
-	TotalVolumesSize  string                `json:"total_volumes_size"`
-	TotalVolumesBytes int64                 `json:"total_volumes_bytes"`
-	Containers        []DockerContainerItem `json:"containers"`
-	ActualConfig      string                `json:"actual_config"`
-	ExpectedConfig    string                `json:"expected_config"`
-	ConfigPath        string                `json:"config_path"`
-	InspectError      string                `json:"inspect_error,omitempty"`
-}
-
-// DockerPruneInput selects safe, explicit cleanup scopes for a host.
-type DockerPruneInput struct {
-	DanglingImages    bool     `json:"dangling_images"`
-	UnusedImages      bool     `json:"unused_images"`
-	BuildCache        bool     `json:"build_cache"`
-	StoppedContainers bool     `json:"stopped_containers"`
-	Images            []string `json:"images,omitempty"`
-	Containers        []string `json:"containers,omitempty"`
-	Volumes           []string `json:"volumes,omitempty"`
-}
-
-var (
-	reDockerSize        = regexp.MustCompile(`(?i)^\s*([0-9]+(?:\.[0-9]+)?)\s*(b|kb|mb|gb|tb|pb|kib|mib|gib|tib|pib)?\s*$`)
-	reDockerImageTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]*$`)
-	reDockerContainerID = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
-	reDockerVolumeName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-)
-
-func parseDockerSizeBytes(s string) int64 {
-	m := reDockerSize.FindStringSubmatch(strings.TrimSpace(s))
-	if len(m) < 2 {
-		return 0
-	}
-	v, err := strconv.ParseFloat(m[1], 64)
-	if err != nil || v <= 0 {
-		return 0
-	}
-	var mult float64 = 1
-	switch strings.ToLower(m[2]) {
-	case "", "b":
-		mult = 1
-	case "kb":
-		mult = 1e3
-	case "mb":
-		mult = 1e6
-	case "gb":
-		mult = 1e9
-	case "tb":
-		mult = 1e12
-	case "pb":
-		mult = 1e15
-	case "kib":
-		mult = 1024
-	case "mib":
-		mult = 1024 * 1024
-	case "gib":
-		mult = 1024 * 1024 * 1024
-	case "tib":
-		mult = 1024 * 1024 * 1024 * 1024
-	case "pib":
-		mult = 1024 * 1024 * 1024 * 1024 * 1024
-	}
-	return int64(math.Round(v * mult))
-}
-
-func formatDockerBytes(n int64) string {
-	if n <= 0 {
-		return "0 B"
-	}
-	units := []string{"B", "kB", "MB", "GB", "TB", "PB"}
-	v := float64(n)
-	idx := 0
-	for v >= 1000 && idx < len(units)-1 {
-		v /= 1000
-		idx++
-	}
-	if idx == 0 {
-		return fmt.Sprintf("%d B", n)
-	}
-	s := strconv.FormatFloat(v, 'f', 2, 64)
-	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
-	return s + " " + units[idx]
-}
-
-func redactConfigCredentials(s string) string {
-	if s == "" {
-		return ""
-	}
-	return audit.RedactString(reURLCreds.ReplaceAllString(s, "${1}***@"))
-}
 
 func (s *Service) expectedDockerConfigText(ctx context.Context, d *dockerHost, mode string) (configPath, text string) {
 	if mode == "absent" {
@@ -1782,107 +1118,18 @@ func (s *Service) expectedDockerConfigText(ctx context.Context, d *dockerHost, m
 	noProxy := s.noProxyList(ctx, d, extra)
 	if mode == "external" {
 		if proxyURL == "" {
-			return DockerProxyDropIn, ""
+			return docker.ProxyDropInPath, ""
 		}
-		return DockerProxyDropIn, redactConfigCredentials(RenderProxyDropIn(proxyURL, noProxy))
+		return docker.ProxyDropInPath, docker.RedactConfigCredentials(RenderProxyDropIn(proxyURL, noProxy))
 	}
-	body, err := RenderDaemonJSON(eff, proxyURL, noProxy, d.host.DataRoot != "" || d.defaults.DataRoot != "")
+	body, err := docker.RenderDaemonJSON(eff, proxyURL, noProxy, d.host.DataRoot != "" || d.defaults.DataRoot != "")
 	if err != nil {
-		return DockerDaemonJSON, ""
+		return docker.DaemonJSONPath, ""
 	}
-	return DockerDaemonJSON, redactConfigCredentials(string(body))
+	return docker.DaemonJSONPath, docker.RedactConfigCredentials(string(body))
 }
 
-const dockerInspectScriptPrefix = `
-echo "__ND_DF__"
-docker system df --format '{{json .}}'
-echo "__ND_IMAGES__"
-docker images --format '{{json .}}'
-echo "__ND_CONTAINERS__"
-docker ps -a --no-trunc --format '{{.ID}}	{{.Names}}	{{.Image}}	{{.State}}	{{.Status}}	{{.Label "com.hashicorp.nomad.alloc_id"}}	{{.Label "com.hashicorp.nomad.job_id"}}'
-echo "__ND_CONTAINER_IMAGES__"
-cids=$(docker ps -aq)
-if [ -n "$cids" ]; then
-  docker inspect --type container --format '{{.Id}}	{{.Image}}	{{json .NetworkSettings.Ports}}	{{json .HostConfig.PortBindings}}	{{json .Mounts}}' $cids
-fi
-echo "__ND_VOLUMES__"
-docker volume ls --format '{{json .}}'
-echo "__ND_DF_VOLUMES__"
-if ! docker system df -v --format '{{range .Volumes}}{{.Name}}{{"\t"}}{{.Links}}{{"\t"}}{{.Size}}{{println}}{{end}}' 2>/dev/null; then
-  docker system df -v | awk '/^Local Volumes space usage:/{flag=1;next} /^Build Cache|^Images space usage:|^Containers space usage:/{flag=0} flag && NF==3 && $1 != "VOLUME"{print $1 "\t" $2 "\t" $3}'
-fi
-echo "__ND_ACTUAL__"
-`
-
-func dockerInspectScript(configPath string) string {
-	if configPath == "" {
-		return dockerInspectScriptPrefix
-	}
-	q := sshx.Quote(configPath)
-	return dockerInspectScriptPrefix + "if [ -e " + q + " ]; then cat " + q + "; fi\n"
-}
-
-func dedupInspectStderr(stderr string) string {
-	seen := make(map[string]bool)
-	var lines []string
-	for _, line := range strings.Split(strings.ReplaceAll(stderr, "\r\n", "\n"), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || seen[trimmed] {
-			continue
-		}
-		seen[trimmed] = true
-		lines = append(lines, trimmed)
-	}
-	return strings.Join(lines, "\n")
-}
-
-type dockerInspectParsed struct {
-	DiskUsage         []DockerDFRow
-	Images            []DockerImageItem
-	TotalImagesSize   string
-	TotalImagesBytes  int64
-	Volumes           []DockerVolumeItem
-	TotalVolumesSize  string
-	TotalVolumesBytes int64
-	Containers        []DockerContainerItem
-	ActualConfig      string
-}
-
-func shortContainerID(id string) string {
-	id = strings.TrimSpace(id)
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
-}
-
-func imageHexMatch(a, b string) bool {
-	ha := strings.TrimPrefix(strings.TrimSpace(a), "sha256:")
-	hb := strings.TrimPrefix(strings.TrimSpace(b), "sha256:")
-	if len(ha) < 6 || len(hb) < 6 {
-		return false
-	}
-	return strings.HasPrefix(ha, hb) || strings.HasPrefix(hb, ha)
-}
-
-func containerRefMatchesImage(ref string, img DockerImageItem) bool {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return false
-	}
-	if imageHexMatch(ref, img.ID) {
-		return true
-	}
-	if img.Repository == "" || img.Repository == "<none>" || img.Tag == "" || img.Tag == "<none>" {
-		return false
-	}
-	if ref == img.Repository+":"+img.Tag {
-		return true
-	}
-	return img.Tag == "latest" && ref == img.Repository
-}
-
-func parseDockerPortMappings(raw string) []DockerPortMapping {
+func parseDockerPortMappings(raw string) []docker.PortMapping {
 	var bindings map[string][]struct {
 		HostIP   string `json:"HostIp"`
 		HostPort string `json:"HostPort"`
@@ -1896,7 +1143,7 @@ func parseDockerPortMappings(raw string) []DockerPortMapping {
 	}
 	sort.Strings(ports)
 
-	var mappings []DockerPortMapping
+	var mappings []docker.PortMapping
 	for _, port := range ports {
 		for _, binding := range bindings[port] {
 			// A dynamic binding or port range has no concrete endpoint until Docker assigns it.
@@ -1904,7 +1151,7 @@ func parseDockerPortMappings(raw string) []DockerPortMapping {
 			if err != nil || hostPort == 0 {
 				continue
 			}
-			mappings = append(mappings, DockerPortMapping{
+			mappings = append(mappings, docker.PortMapping{
 				HostIP:        binding.HostIP,
 				HostPort:      binding.HostPort,
 				ContainerPort: port,
@@ -1914,10 +1161,10 @@ func parseDockerPortMappings(raw string) []DockerPortMapping {
 	return mappings
 }
 
-func parseDockerInspectOutput(raw string) dockerInspectParsed {
-	df := []DockerDFRow{}
-	images := []DockerImageItem{}
-	containers := []DockerContainerItem{}
+func parseDockerInspectOutput(raw string) docker.InspectParsed {
+	df := []docker.DFRow{}
+	images := []docker.ImageItem{}
+	containers := []docker.ContainerItem{}
 	containerDetails := map[string]struct {
 		imageID         string
 		runtimePorts    string
@@ -1925,15 +1172,15 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 		mounts          string
 	}{}
 	volOrder := []string{}
-	volMap := map[string]*DockerVolumeItem{}
+	volMap := map[string]*docker.VolumeItem{}
 	hasDFVolumeSize := false
 	var actualLines []string
 
-	ensureVol := func(name string) *DockerVolumeItem {
+	ensureVol := func(name string) *docker.VolumeItem {
 		if v, ok := volMap[name]; ok {
 			return v
 		}
-		v := &DockerVolumeItem{Name: name}
+		v := &docker.VolumeItem{Name: name}
 		volMap[name] = v
 		volOrder = append(volOrder, name)
 		return v
@@ -1978,7 +1225,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 				Reclaimable string `json:"Reclaimable"`
 			}
 			if json.Unmarshal([]byte(trimmed), &m) == nil && m.Type != "" {
-				df = append(df, DockerDFRow{
+				df = append(df, docker.DFRow{
 					Type:        m.Type,
 					TotalCount:  m.TotalCount,
 					Active:      m.Active,
@@ -1998,12 +1245,12 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 				CreatedSince string `json:"CreatedSince"`
 			}
 			if json.Unmarshal([]byte(trimmed), &m) == nil && m.ID != "" {
-				images = append(images, DockerImageItem{
+				images = append(images, docker.ImageItem{
 					ID:         m.ID,
 					Repository: m.Repository,
 					Tag:        m.Tag,
 					Size:       m.Size,
-					SizeBytes:  parseDockerSizeBytes(m.Size),
+					SizeBytes:  docker.ParseSizeBytes(m.Size),
 					Created:    m.CreatedSince,
 				})
 			}
@@ -2023,7 +1270,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 			if len(parts) > 6 {
 				jobID = strings.TrimSpace(parts[6])
 			}
-			containers = append(containers, DockerContainerItem{
+			containers = append(containers, docker.ContainerItem{
 				ID:             strings.TrimSpace(parts[0]),
 				Name:           strings.TrimSpace(parts[1]),
 				Image:          strings.TrimSpace(parts[2]),
@@ -2090,7 +1337,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 			v.Links = links
 			v.LinksKnown = linksErr == nil && links >= 0
 			v.Size = sizeStr
-			v.SizeBytes = parseDockerSizeBytes(sizeStr)
+			v.SizeBytes = docker.ParseSizeBytes(sizeStr)
 			if sizeStr != "" {
 				hasDFVolumeSize = true
 			}
@@ -2103,7 +1350,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 	for j := range containers {
 		c := &containers[j]
 		details := containerDetails[c.ID]
-		c.ID = shortContainerID(c.ID)
+		c.ID = docker.ShortContainerID(c.ID)
 		isRunning := strings.EqualFold(c.State, "running") || strings.EqualFold(c.State, "restarting") || strings.EqualFold(c.State, "paused")
 		cName := c.Name
 		if cName == "" {
@@ -2134,9 +1381,9 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 		for i := range images {
 			matched := false
 			if cImgID != "" {
-				matched = imageHexMatch(cImgID, images[i].ID)
+				matched = docker.ImageHexMatch(cImgID, images[i].ID)
 			} else {
-				matched = containerRefMatchesImage(c.Image, images[i])
+				matched = docker.ContainerRefMatchesImage(c.Image, images[i])
 			}
 			if !matched {
 				continue
@@ -2165,7 +1412,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 		totalImagesBytes += img.SizeBytes
 	}
 
-	volumes := make([]DockerVolumeItem, 0, len(volOrder))
+	volumes := make([]docker.VolumeItem, 0, len(volOrder))
 	var totalVolumesBytes int64
 	for _, name := range volOrder {
 		v := *volMap[name]
@@ -2183,7 +1430,7 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 		return volumes[i].Name < volumes[j].Name
 	})
 
-	totalVolumesSize := formatDockerBytes(totalVolumesBytes)
+	totalVolumesSize := docker.FormatBytes(totalVolumesBytes)
 	if len(volumes) > 0 && !hasDFVolumeSize {
 		for _, row := range df {
 			if strings.EqualFold(row.Type, "Local Volumes") && row.Size != "" {
@@ -2193,14 +1440,14 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 		}
 	}
 
-	actual := redactConfigCredentials(strings.TrimSpace(strings.Join(actualLines, "\n")))
+	actual := docker.RedactConfigCredentials(strings.TrimSpace(strings.Join(actualLines, "\n")))
 	if actual != "" {
 		actual += "\n"
 	}
-	return dockerInspectParsed{
+	return docker.InspectParsed{
 		DiskUsage:         df,
 		Images:            images,
-		TotalImagesSize:   formatDockerBytes(totalImagesBytes),
+		TotalImagesSize:   docker.FormatBytes(totalImagesBytes),
 		TotalImagesBytes:  totalImagesBytes,
 		Volumes:           volumes,
 		TotalVolumesSize:  totalVolumesSize,
@@ -2212,23 +1459,23 @@ func parseDockerInspectOutput(raw string) dockerInspectParsed {
 
 // InspectDocker collects live disk usage, images, volumes, containers, and daemon config
 // from a host over a single read-only SSH probe.
-func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*DockerInspectView, error) {
+func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*docker.InspectView, error) {
 	d, err := s.loadDockerHost(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
 	cfgPath, expected := s.expectedDockerConfigText(ctx, d, d.node.DockerMode)
-	out := &DockerInspectView{
+	out := &docker.InspectView{
 		NodeID:           d.node.ID,
 		Mode:             d.node.DockerMode,
 		Status:           d.node.DockerStatus,
 		Version:          d.node.DockerVersion,
-		DiskUsage:        []DockerDFRow{},
-		Images:           []DockerImageItem{},
+		DiskUsage:        []docker.DFRow{},
+		Images:           []docker.ImageItem{},
 		TotalImagesSize:  "0 B",
-		Volumes:          []DockerVolumeItem{},
+		Volumes:          []docker.VolumeItem{},
 		TotalVolumesSize: "0 B",
-		Containers:       []DockerContainerItem{},
+		Containers:       []docker.ContainerItem{},
 		ExpectedConfig:   expected,
 		ConfigPath:       cfgPath,
 	}
@@ -2240,14 +1487,14 @@ func (s *Service) InspectDocker(ctx context.Context, nodeID string) (*DockerInsp
 		out.InspectError = err.Error()
 		return out, nil
 	}
-	r, err := c.Run(ctx, dockerInspectScript(cfgPath), sshx.RunOptions{Sudo: true})
+	r, err := c.Run(ctx, docker.InspectScript(cfgPath), sshx.RunOptions{Sudo: true})
 	if err != nil {
 		out.InspectError = err.Error()
 		if r == nil || len(r.Stdout) == 0 {
 			return out, nil
 		}
 	} else if r != nil {
-		if msg := dedupInspectStderr(string(r.Stderr)); msg != "" {
+		if msg := docker.DedupInspectStderr(string(r.Stderr)); msg != "" {
 			out.InspectError = msg
 		}
 	}
@@ -2274,7 +1521,7 @@ func validateDockerImageTargets(refs []string) ([]string, error) {
 		if ref == "" {
 			continue
 		}
-		if strings.HasPrefix(ref, "-") || !reDockerImageTarget.MatchString(ref) {
+		if strings.HasPrefix(ref, "-") || !docker.ReImageTarget.MatchString(ref) {
 			return nil, badRequest("存在非法的镜像引用：%s", ref)
 		}
 		if seen[ref] {
@@ -2305,110 +1552,18 @@ func validateDockerResourceTargets(refs []string, pattern *regexp.Regexp) ([]str
 	return out, nil
 }
 
-// DockerCleanupResult 保存单项清理结果，供任务详情与页面展示。
-type DockerCleanupResult struct {
-	Kind   string `json:"kind"`
-	Status string `json:"status"`
-	Target string `json:"target"`
-	Reason string `json:"reason"`
-}
-
-func parseDockerCleanupResults(output string) []DockerCleanupResult {
-	var results []DockerCleanupResult
-	for _, line := range strings.Split(output, "\n") {
-		parts := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
-		if len(parts) == 5 && parts[0] == "ND_CLEANUP_RESULT" {
-			results = append(results, DockerCleanupResult{Kind: parts[1], Status: parts[2], Target: parts[3], Reason: parts[4]})
-		}
-	}
-	return results
-}
-
-func buildDockerPruneScript(in DockerPruneInput) string {
-	var cmds []string
-	cmds = append(cmds, `echo "=== Disk usage before cleanup ==="`, `docker system df`, `_nd_failed=0`, `_nd_removed=0`, `_nd_skipped=0`, `
-_nd_result() {
-  printf 'ND_CLEANUP_RESULT\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"
-  case "$2" in
-    removed) _nd_removed=$((_nd_removed + 1)) ;;
-    skipped) _nd_skipped=$((_nd_skipped + 1)) ;;
-    failed) _nd_failed=$((_nd_failed + 1)) ;;
-  esac
-}`)
-	if in.StoppedContainers {
-		cmds = append(cmds, `echo "=== 清理已停止容器 ==="`, `docker container prune -f`)
-	}
-	// 只删除明确选中的停止容器，不使用强制删除，也不附带删除数据卷。
-	for _, id := range in.Containers {
-		q := sshx.Quote(id)
-		cmds = append(cmds, fmt.Sprintf(`
-if _nd_state=$(docker container inspect --format '{{.State.Status}}' %[1]s); then
-  case "$_nd_state" in
-    exited|created|dead)
-      if docker container rm %[1]s; then _nd_result container removed %[1]s deleted;
-      else _nd_result container failed %[1]s remove_failed; fi ;;
-    *) _nd_result container skipped %[1]s active_or_unknown_state ;;
-  esac
-else
-  _nd_result container failed %[1]s inspection_failed
-fi`, q))
-	}
-	if in.UnusedImages {
-		cmds = append(cmds, `echo "=== 清理所有未被使用的镜像 ==="`, `docker image prune -a -f`)
-	} else if in.DanglingImages {
-		cmds = append(cmds, `echo "=== 清理悬空镜像 (dangling) ==="`, `docker image prune -f`)
-	}
-	if len(in.Images) > 0 {
-		cmds = append(cmds, `echo "=== Cleanup selected images ==="`)
-		for _, img := range in.Images {
-			q := sshx.Quote(img)
-			// 删除标签同样可能影响正在使用的镜像，先重新检查全部容器引用。
-			cmds = append(cmds, fmt.Sprintf(`
-if _nd_image_id=$(docker image inspect --format '{{.Id}}' %[1]s); then
-  if _nd_refs=$(docker ps -aq --filter "ancestor=$_nd_image_id"); then
-    if [ -n "$_nd_refs" ]; then _nd_result image skipped %[1]s referenced;
-    elif docker image rm %[1]s; then _nd_result image removed %[1]s deleted;
-    else _nd_result image failed %[1]s remove_failed; fi
-  else _nd_result image failed %[1]s reference_check_failed; fi
-else
-  _nd_result image failed %[1]s inspection_failed
-fi`, q))
-		}
-	}
-	if in.BuildCache {
-		cmds = append(cmds, `echo "=== Cleanup build cache ==="`, `if docker builder prune -f; then _nd_result build_cache removed unused_cache pruned; else _nd_result build_cache failed unused_cache prune_failed; fi`)
-	}
-	// 数据卷独立校验，检查失败或仍有任何容器引用时绝不尝试删除。
-	for _, name := range in.Volumes {
-		q := sshx.Quote(name)
-		cmds = append(cmds, fmt.Sprintf(`
-if _nd_driver=$(docker volume inspect --format '{{.Driver}}' %[1]s); then
-  if [ "$_nd_driver" != local ]; then _nd_result volume skipped %[1]s unsupported_driver;
-  elif _nd_refs=$(docker ps -aq --filter volume=%[1]s); then
-    if [ -n "$_nd_refs" ]; then _nd_result volume skipped %[1]s referenced;
-    elif docker volume rm %[1]s; then _nd_result volume removed %[1]s deleted;
-    else _nd_result volume failed %[1]s remove_failed; fi
-  else _nd_result volume failed %[1]s reference_check_failed; fi
-else
-  _nd_result volume failed %[1]s inspection_failed
-fi`, q))
-	}
-	cmds = append(cmds, `echo "=== Disk usage after cleanup ==="`, `docker system df`, `printf 'Cleanup summary: removed=%s skipped=%s failed=%s\n' "$_nd_removed" "$_nd_skipped" "$_nd_failed"`, `test "$_nd_failed" -eq 0`)
-	return "set -e\n" + strings.Join(cmds, "\n") + "\n"
-}
-
 // PruneDocker 执行明确选择的 Docker 资源清理，卷删除的密码验证由入口层完成。
-func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID string, in DockerPruneInput) (*db.OperationTask, error) {
+func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID string, in docker.PruneInput) (*db.OperationTask, error) {
 	images, err := validateDockerImageTargets(in.Images)
 	if err != nil {
 		return nil, err
 	}
 	in.Images = images
-	in.Containers, err = validateDockerResourceTargets(in.Containers, reDockerContainerID)
+	in.Containers, err = validateDockerResourceTargets(in.Containers, docker.ReContainerID)
 	if err != nil {
 		return nil, err
 	}
-	in.Volumes, err = validateDockerResourceTargets(in.Volumes, reDockerVolumeName)
+	in.Volumes, err = validateDockerResourceTargets(in.Volumes, docker.ReVolumeName)
 	if err != nil {
 		return nil, err
 	}
@@ -2422,7 +1577,7 @@ func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID str
 	if d.node.DockerMode == "absent" {
 		return nil, conflict("docker_absent", "主机尚未安装 Docker Engine")
 	}
-	script := buildDockerPruneScript(in)
+	script := docker.PruneScript(in)
 	params := map[string]any{
 		"dangling_images":    in.DanglingImages,
 		"unused_images":      in.UnusedImages,
@@ -2454,7 +1609,7 @@ func (s *Service) PruneDocker(ctx context.Context, actor audit.Actor, nodeID str
 					nc.Step.Logf("%s", line)
 				}
 			}
-			err = errors.Join(runErr, t.Checkpoint(map[string]any{"cleanup_results": parseDockerCleanupResults(out)}))
+			err = errors.Join(runErr, t.Checkpoint(map[string]any{"cleanup_results": docker.ParseCleanupResults(out)}))
 			return err
 		},
 	})

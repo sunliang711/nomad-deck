@@ -5,19 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"nomad-deck/internal/docker"
 	"strings"
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/ops"
-)
-
-// Docker configuration sync states of a host.
-const (
-	DockerConfigSynced  = "synced"  // the last applied configuration matches the effective one
-	DockerConfigPending = "pending" // the effective configuration changed since it was applied
-	DockerConfigUnknown = "unknown" // applied before fingerprints were recorded
 )
 
 // dockerFingerprint fingerprints what NomadDeck would write to a host for
@@ -34,7 +28,7 @@ func (s *Service) dockerFingerprint(ctx context.Context, d *dockerHost, mode str
 	if mode == "external" {
 		body = []byte(RenderProxyDropIn(proxyURL, noProxy))
 	} else {
-		if body, err = RenderDaemonJSON(eff, proxyURL, noProxy, false); err != nil {
+		if body, err = docker.RenderDaemonJSON(eff, proxyURL, noProxy, false); err != nil {
 			return "", err
 		}
 	}
@@ -60,29 +54,20 @@ func (s *Service) dockerConfigState(ctx context.Context, d *dockerHost) string {
 		return ""
 	}
 	if d.node.DockerAppliedHash == "" {
-		return DockerConfigUnknown
+		return docker.ConfigUnknown
 	}
 	fp, err := s.dockerFingerprint(ctx, d, mode)
 	if err != nil {
-		return DockerConfigUnknown
+		return docker.ConfigUnknown
 	}
 	if fp == d.node.DockerAppliedHash {
-		return DockerConfigSynced
+		return docker.ConfigSynced
 	}
-	return DockerConfigPending
-}
-
-// DockerHostState is one client of a cluster in the cluster Docker summary.
-type DockerHostState struct {
-	NodeID      string `json:"node_id"`
-	Node        string `json:"node"`
-	Mode        string `json:"mode"`
-	Version     string `json:"version"`
-	ConfigState string `json:"config_state"`
+	return docker.ConfigPending
 }
 
 // ClusterDockerStatus lists the Docker state of a cluster's clients.
-func (s *Service) ClusterDockerStatus(ctx context.Context, clusterID string) ([]DockerHostState, error) {
+func (s *Service) ClusterDockerStatus(ctx context.Context, clusterID string) ([]docker.HostState, error) {
 	if _, err := s.loadCluster(ctx, s.DB.Reader, clusterID); err != nil {
 		return nil, err
 	}
@@ -90,7 +75,7 @@ func (s *Service) ClusterDockerStatus(ctx context.Context, clusterID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	out := []DockerHostState{}
+	out := []docker.HostState{}
 	for _, m := range clients(members) {
 		d, err := s.loadDockerHost(ctx, m.NodeID)
 		if err != nil {
@@ -100,7 +85,7 @@ func (s *Service) ClusterDockerStatus(ctx context.Context, clusterID string) ([]
 		if mode == "" {
 			mode = "absent"
 		}
-		out = append(out, DockerHostState{NodeID: d.node.ID, Node: d.node.Name, Mode: mode, Version: d.node.DockerVersion,
+		out = append(out, docker.HostState{NodeID: d.node.ID, Node: d.node.Name, Mode: mode, Version: d.node.DockerVersion,
 			ConfigState: s.dockerConfigState(ctx, d)})
 	}
 	return out, nil
@@ -134,7 +119,7 @@ func (s *Service) ApplyClusterDockerConfig(ctx context.Context, actor audit.Acto
 		if st.Mode != "managed" && st.Mode != "external" {
 			continue
 		}
-		if !in.All && st.ConfigState == DockerConfigSynced {
+		if !in.All && st.ConfigState == docker.ConfigSynced {
 			continue
 		}
 		targets = append(targets, st.NodeID)
@@ -197,35 +182,21 @@ func (s *Service) ApplyClusterDockerConfig(ctx context.Context, actor audit.Acto
 	return task, nil
 }
 
-// BatchInstallInput installs Docker on several hosts.
-type BatchInstallInput struct {
-	NodeIDs  []string `json:"node_ids"`
-	Version  string   `json:"version"`
-	UseProxy *bool    `json:"use_proxy"`
-}
-
-// BatchInstallResult is the outcome of one host of a batch install.
-type BatchInstallResult struct {
-	NodeID string `json:"node_id"`
-	TaskID string `json:"task_id,omitempty"`
-	Error  string `json:"error,omitempty"`
-}
-
 // InstallDockerBatch submits one install task per host (each host has its
 // own lock, so they run in parallel) and reports per-host results.
-func (s *Service) InstallDockerBatch(ctx context.Context, actor audit.Actor, in BatchInstallInput) ([]BatchInstallResult, error) {
+func (s *Service) InstallDockerBatch(ctx context.Context, actor audit.Actor, in docker.BatchInstallInput) ([]docker.BatchInstallResult, error) {
 	if len(in.NodeIDs) == 0 {
 		return nil, badRequest("请至少选择一台主机")
 	}
 	seen := map[string]bool{}
-	out := []BatchInstallResult{}
+	out := []docker.BatchInstallResult{}
 	for _, id := range in.NodeIDs {
 		id = strings.TrimSpace(id)
 		if id == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
-		r := BatchInstallResult{NodeID: id}
+		r := docker.BatchInstallResult{NodeID: id}
 		t, err := s.InstallDocker(ctx, actor, id, DockerInstallInput{Version: in.Version, UseProxy: in.UseProxy}, false)
 		if err != nil {
 			r.Error = err.Error()

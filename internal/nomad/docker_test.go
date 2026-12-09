@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"nomad-deck/internal/docker"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,119 +16,7 @@ import (
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/netx"
-	"nomad-deck/internal/sshx"
 )
-
-// TestDockerPackagePolicy verifies runtime restart suppression and cleanup after installer failure.
-func TestDockerPackagePolicy(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(map[bool]string{false: "without host policy", true: "with host policy"}[existing], func(t *testing.T) {
-			dir := t.TempDir()
-			path, calls := filepath.Join(dir, "policy-rc.d"), filepath.Join(dir, "calls")
-			original := "#!/bin/sh\necho \"$*\" >> " + sshx.Quote(calls) + "\nexit 0\n"
-			if existing {
-				if err := os.WriteFile(path, []byte(original), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			script := "set -e\n" + dockerPackagePolicyScript(path) + `
-for service in docker docker.service docker.socket containerd containerd.service; do
-  if "$policy_path" "$service" restart; then exit 42; else test "$?" = 101; fi
-done
-"$policy_path" unrelated.service restart
-exit 9
-`
-			err := exec.Command("sh", "-c", script).Run()
-			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 9 {
-				t.Fatalf("installer exit status was lost: %v", err)
-			}
-			got, err := os.ReadFile(path)
-			if existing {
-				if err != nil || string(got) != original {
-					t.Fatalf("host policy was not restored: %q %v", got, err)
-				}
-				log, err := os.ReadFile(calls)
-				if err != nil || strings.TrimSpace(string(log)) != "unrelated.service restart" {
-					t.Fatalf("unrelated service policy was not preserved: %s %v", log, err)
-				}
-			} else if !os.IsNotExist(err) {
-				t.Fatalf("temporary host policy was not removed: %v", err)
-			}
-		})
-	}
-}
-
-// TestDockerEnsureRunning exercises recovery without duplicate daemon restarts.
-func TestDockerEnsureRunning(t *testing.T) {
-	for _, tc := range []struct {
-		name, running string
-		failStart     bool
-		probeOnly     bool
-		restarts      int
-	}{
-		{name: "package already restarted daemon", running: "29.10.1"},
-		{name: "old daemon needs restart", running: "29.10.0", restarts: 1},
-		{name: "failed daemon is started"},
-		{name: "preflight preserves a newer active daemon", running: "29.10.0", probeOnly: true},
-		{name: "start failure is reported", failStart: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			state, calls := filepath.Join(dir, "state"), filepath.Join(dir, "calls")
-			if tc.running != "" {
-				if err := os.WriteFile(state, []byte(tc.running), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			scripts := map[string]string{
-				"systemctl": `#!/bin/sh
-echo "$*" >> "$DOCKER_TEST_CALLS"
-case "$1" in
-  start) [ "$DOCKER_TEST_FAIL" != 1 ] || exit 7
-         [ -f "$DOCKER_TEST_STATE" ] || echo 29.10.1 > "$DOCKER_TEST_STATE" ;;
-  restart) echo 29.10.1 > "$DOCKER_TEST_STATE" ;;
-esac
-`,
-				"docker": `#!/bin/sh
-[ -f "$DOCKER_TEST_STATE" ] || exit 1
-if [ "$1" = version ]; then cat "$DOCKER_TEST_STATE"; fi
-`,
-				"timeout": "#!/bin/sh\nshift\nexec \"$@\"\n",
-			}
-			for name, script := range scripts {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			target, want := "29.10.1", "29.10.1"
-			if tc.probeOnly {
-				target, want = "", tc.running
-			}
-			cmd := exec.Command("sh", "-c", dockerEnsureRunningScript(target))
-			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "DOCKER_TEST_STATE="+state, "DOCKER_TEST_CALLS="+calls)
-			if tc.failStart {
-				cmd.Env = append(cmd.Env, "DOCKER_TEST_FAIL=1")
-			}
-			out, err := cmd.CombinedOutput()
-			if tc.failStart {
-				if err == nil {
-					t.Fatal("daemon start failure was ignored")
-				}
-				return
-			}
-			if err != nil || strings.TrimSpace(string(out)) != want {
-				t.Fatalf("daemon recovery: %s %v", out, err)
-			}
-			log, err := os.ReadFile(calls)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.Count(string(log), "restart docker"); got != tc.restarts {
-				t.Fatalf("daemon restarted %d times, want %d: %s", got, tc.restarts, log)
-			}
-		})
-	}
-}
 
 func TestClassifyDockerUpgrade(t *testing.T) {
 	cases := []struct {
@@ -149,15 +38,15 @@ func TestClassifyDockerUpgrade(t *testing.T) {
 }
 
 func TestDockerConfigMergeAndRender(t *testing.T) {
-	defaults := DockerConfig{Version: "27.3.1", LogMaxSize: "100m", RegistryMirrors: []string{"https://mirror.example.com"},
-		PullProxy: &PullProxy{Mode: "system"}}
-	host := DockerConfig{LogMaxFile: 5, PullProxy: &PullProxy{Mode: "none"}}
+	defaults := docker.Config{Version: "27.3.1", LogMaxSize: "100m", RegistryMirrors: []string{"https://mirror.example.com"},
+		PullProxy: &docker.PullProxy{Mode: "system"}}
+	host := docker.Config{LogMaxFile: 5, PullProxy: &docker.PullProxy{Mode: "none"}}
 	d := &dockerHost{defaults: defaults, host: host}
 	eff := d.effective()
 	if eff.Version != "27.3.1" || eff.LogMaxSize != "100m" || eff.LogMaxFile != 5 || eff.PullProxy.Mode != "none" {
 		t.Fatalf("merge: %+v", eff)
 	}
-	b, err := RenderDaemonJSON(eff, "http://u:p@proxy:3128", []string{"localhost", "10.0.0.1"}, true)
+	b, err := docker.RenderDaemonJSON(eff, "http://u:p@proxy:3128", []string{"localhost", "10.0.0.1"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,8 +58,8 @@ func TestDockerConfigMergeAndRender(t *testing.T) {
 		m["log-opts"].(map[string]any)["max-file"] != "5" {
 		t.Fatalf("daemon.json: %s", b)
 	}
-	bad := DockerConfig{PullProxy: &PullProxy{Mode: "custom", URL: "http://user:pw@proxy:3128"}}
-	if err := bad.validate(); err == nil {
+	bad := docker.Config{PullProxy: &docker.PullProxy{Mode: "custom", URL: "http://user:pw@proxy:3128"}}
+	if err := bad.Validate(); err == nil {
 		t.Fatal("credentials inside the proxy URL must be rejected")
 	}
 	if !strings.Contains(RenderProxyDropIn("http://p:3128", []string{"a", "b"}), `"NO_PROXY=a,b"`) {
@@ -179,7 +68,7 @@ func TestDockerConfigMergeAndRender(t *testing.T) {
 }
 
 func TestDockerExtraDaemonJSONMergeValidateAndRender(t *testing.T) {
-	defaults := DockerConfig{
+	defaults := docker.Config{
 		LogMaxSize: "80m",
 		ExtraDaemonJSON: map[string]any{
 			"ipv6":          true,
@@ -187,16 +76,16 @@ func TestDockerExtraDaemonJSONMergeValidateAndRender(t *testing.T) {
 			"mtu":           1450,
 		},
 	}
-	host := DockerConfig{
+	host := docker.Config{
 		ExtraDaemonJSON: map[string]any{
 			"fixed-cidr-v6": "fd01::/80",
 			"ip6tables":     true,
 		},
 	}
-	if err := defaults.validate(); err != nil {
+	if err := defaults.Validate(); err != nil {
 		t.Fatalf("defaults validate failed: %v", err)
 	}
-	if err := host.validate(); err != nil {
+	if err := host.Validate(); err != nil {
 		t.Fatalf("host validate failed: %v", err)
 	}
 
@@ -214,7 +103,7 @@ func TestDockerExtraDaemonJSONMergeValidateAndRender(t *testing.T) {
 		t.Fatalf("host map mutated: %+v", host.ExtraDaemonJSON)
 	}
 
-	rendered, err := RenderDaemonJSON(eff, "", nil, false)
+	rendered, err := docker.RenderDaemonJSON(eff, "", nil, false)
 	if err != nil {
 		t.Fatalf("RenderDaemonJSON failed: %v", err)
 	}
@@ -227,8 +116,8 @@ func TestDockerExtraDaemonJSONMergeValidateAndRender(t *testing.T) {
 	}
 
 	for _, reserved := range []string{"live-restore", "log-driver", "log-opts", "registry-mirrors", "data-root", "proxies"} {
-		bad := DockerConfig{ExtraDaemonJSON: map[string]any{reserved: "override"}}
-		if err := bad.validate(); err == nil {
+		bad := docker.Config{ExtraDaemonJSON: map[string]any{reserved: "override"}}
+		if err := bad.Validate(); err == nil {
 			t.Fatalf("expected reserved key %q to be rejected", reserved)
 		}
 	}
@@ -242,29 +131,9 @@ func TestDockerExtraDaemonJSONMergeValidateAndRender(t *testing.T) {
 		{name: "oversized", m: map[string]any{"blob": strings.Repeat("a", 65*1024)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bad := DockerConfig{ExtraDaemonJSON: tc.m}
-			if err := bad.validate(); err == nil {
+			bad := docker.Config{ExtraDaemonJSON: tc.m}
+			if err := bad.Validate(); err == nil {
 				t.Fatalf("expected %s to be rejected", tc.name)
-			}
-		})
-	}
-}
-
-// 验证未填写版本时可安装最新版，并保留显式配置的优先级。
-func TestDockerInstallVersion(t *testing.T) {
-	for _, tc := range []struct {
-		name, requested, configured, want string
-	}{
-		{name: "empty uses latest", want: "latest"},
-		{name: "spaces use latest", requested: "  ", want: "latest"},
-		{name: "host default", configured: "29.0.1", want: "29.0.1"},
-		{name: "explicit wins", requested: " 28.0.2 ", configured: "29.0.1", want: "28.0.2"},
-		{name: "explicit latest", requested: "latest", configured: "29.0.1", want: "latest"},
-		{name: "invalid stays invalid", requested: "bad-version", want: "bad-version"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := dockerInstallVersion(tc.requested, tc.configured); got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -299,7 +168,7 @@ func TestHostProxyChain(t *testing.T) {
 		t.Fatalf("expected direct without any setting, got %q err=%v", got, err)
 	}
 	// The cluster proxy applies when the host sets nothing.
-	cl := &nomadCluster{Cluster: &db.Cluster{ID: "c1"}, Settings: Settings{Proxy: &PullProxy{Mode: "system"}}}
+	cl := &nomadCluster{Cluster: &db.Cluster{ID: "c1"}, Settings: Settings{Proxy: &docker.PullProxy{Mode: "system"}}}
 	got, _, err := svc.pullProxyURL(ctx, &dockerHost{node: plain, cl: cl})
 	if err != nil || !strings.HasPrefix(got, "http://alice:") || !strings.HasSuffix(got, "@10.0.0.2:3128") {
 		t.Fatalf("expected cluster proxy referencing the control plane, got %q err=%v", got, err)
@@ -323,7 +192,7 @@ func TestHostProxyChain(t *testing.T) {
 		t.Fatalf("unexpected effective view: %+v", e)
 	}
 	// The host's own Docker pull proxy wins over the host default outbound proxy.
-	dh.host = DockerConfig{PullProxy: &PullProxy{Mode: "none"}}
+	dh.host = docker.Config{PullProxy: &docker.PullProxy{Mode: "none"}}
 	if got, _, err = svc.pullProxyURL(ctx, dh); err != nil || got != "" {
 		t.Fatalf("host Docker setting should win over host outbound proxy, got %q err=%v", got, err)
 	}
@@ -342,35 +211,6 @@ func TestHostProxyChain(t *testing.T) {
 	}
 	if pp, err := svc.packageManagerProxy(ctx, &dockerHost{node: plain}); err != nil || pp.URL != "" {
 		t.Fatalf("pkg manager without any setting must be direct, got %+v err=%v", pp, err)
-	}
-}
-
-func TestDockerSizeHelpers(t *testing.T) {
-	cases := []struct {
-		in   string
-		want int64
-	}{
-		{"0B", 0},
-		{"512B", 512},
-		{"1.5kB", 1500},
-		{"240MB", 240_000_000},
-		{"1.25GB", 1_250_000_000},
-		{"2MiB", 2 * 1024 * 1024},
-		{"N/A", 0},
-	}
-	for _, tc := range cases {
-		if got := parseDockerSizeBytes(tc.in); got != tc.want {
-			t.Fatalf("parseDockerSizeBytes(%q) = %d, want %d", tc.in, got, tc.want)
-		}
-	}
-	if got := formatDockerBytes(0); got != "0 B" {
-		t.Fatalf("formatDockerBytes(0) = %q", got)
-	}
-	if got := formatDockerBytes(1_250_000_000); got != "1.25 GB" {
-		t.Fatalf("formatDockerBytes(1.25GB) = %q", got)
-	}
-	if got := formatDockerBytes(240_000_000); got != "240 MB" {
-		t.Fatalf("formatDockerBytes(240MB) = %q", got)
 	}
 }
 
@@ -449,7 +289,7 @@ func TestParseDockerInspectOutput(t *testing.T) {
 	if parsed.Containers[1].IsNomadManaged || parsed.Containers[1].ID != "fedcba098765" {
 		t.Fatalf("expected standalone container to be marked unmanaged: %+v", parsed.Containers[1])
 	}
-	wantPorts := [][]DockerPortMapping{
+	wantPorts := [][]docker.PortMapping{
 		{
 			{HostIP: "0.0.0.0", HostPort: "54053", ContainerPort: "53/udp"},
 			{HostIP: "127.0.0.1", HostPort: "8080", ContainerPort: "80/tcp"},
@@ -469,7 +309,7 @@ func TestParseDockerInspectOutput(t *testing.T) {
 }
 
 func TestBuildDockerPruneScript(t *testing.T) {
-	script := buildDockerPruneScript(DockerPruneInput{
+	script := docker.PruneScript(docker.PruneInput{
 		DanglingImages:    true,
 		UnusedImages:      true,
 		BuildCache:        true,
@@ -504,58 +344,6 @@ func TestBuildDockerPruneScript(t *testing.T) {
 	}
 }
 
-func TestDockerInstallScriptsProxy(t *testing.T) {
-	dir := "/opt/nomad-deck/.staging/op1/docker-29.10.1"
-	proxy := pkgProxy{URL: "http://user:nopass@10.2.1.115:9605", NoProxy: []string{"mirror.internal", ".corp", "10.0.0.0/8", "*.lan", "repo:8080"}}
-
-	preDeb := dockerPrecheckScript("deb", dir, proxy)
-	if !strings.Contains(preDeb, `Acquire::http::Proxy "http://user:nopass@10.2.1.115:9605";`) ||
-		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" update -o APT::Update::Error-Mode=any`) ||
-		!strings.Contains(preDeb, `apt-get -c "$apt_proxy_conf" install --simulate`) ||
-		!strings.Contains(preDeb, `trap cleanup_apt_proxy EXIT`) {
-		t.Fatalf("unexpected proxied deb precheck script:\n%s", preDeb)
-	}
-	// apt bypasses exact host names only.
-	if !strings.Contains(preDeb, `Acquire::http::Proxy::mirror.internal "DIRECT";`) ||
-		!strings.Contains(preDeb, `Acquire::https::Proxy::mirror.internal "DIRECT";`) ||
-		strings.Contains(preDeb, `Proxy::.corp`) || strings.Contains(preDeb, `10.0.0.0/8`) ||
-		strings.Contains(preDeb, `*.lan`) || strings.Contains(preDeb, `repo:8080`) {
-		t.Fatalf("unexpected apt DIRECT entries:\n%s", preDeb)
-	}
-	if strings.Index(preDeb, `apt-get -c "$apt_proxy_conf" update`) > strings.Index(preDeb, `apt-get -c "$apt_proxy_conf" install --simulate`) {
-		t.Fatalf("apt-get update should run before install --simulate:\n%s", preDeb)
-	}
-
-	instDeb := dockerInstallScript("deb", dir, proxy, false)
-	if !strings.Contains(instDeb, `Acquire::https::Proxy "http://user:nopass@10.2.1.115:9605";`) ||
-		!strings.Contains(instDeb, `apt-get -c "$apt_proxy_conf" install -y`) ||
-		!strings.Contains(instDeb, `trap cleanup_install EXIT`) ||
-		!strings.Contains(instDeb, `restore_policy`) {
-		t.Fatalf("unexpected proxied deb install script:\n%s", instDeb)
-	}
-
-	preDirect := dockerPrecheckScript("deb", dir, pkgProxy{})
-	if strings.Contains(preDirect, "Acquire::http::Proxy") || strings.Contains(preDirect, "apt_proxy_conf") ||
-		!strings.Contains(preDirect, "apt-get update") {
-		t.Fatalf("direct precheck should run apt-get update without configuring apt proxy:\n%s", preDirect)
-	}
-
-	preRPM := dockerPrecheckScript("rpm", dir, proxy)
-	if !strings.Contains(preRPM, "export http_proxy=") || !strings.Contains(preRPM, "dnf makecache --refresh") ||
-		!strings.Contains(preRPM, "export no_proxy='mirror.internal,.corp,10.0.0.0/8,*.lan,repo:8080'") ||
-		!strings.Contains(preRPM, "dnf install --assumeno") {
-		t.Fatalf("unexpected proxied rpm precheck script:\n%s", preRPM)
-	}
-	if strings.Index(preRPM, "dnf makecache --refresh") > strings.Index(preRPM, "dnf install --assumeno") {
-		t.Fatalf("dnf makecache should run before dnf install --assumeno:\n%s", preRPM)
-	}
-
-	instRPM := dockerInstallScript("rpm", dir, proxy, false)
-	if !strings.Contains(instRPM, "export http_proxy=") || !strings.Contains(instRPM, "HTTPS_PROXY=") {
-		t.Fatalf("unexpected proxied rpm install script:\n%s", instRPM)
-	}
-}
-
 func TestDockerInspectScriptSurfacesErrors(t *testing.T) {
 	dir := t.TempDir()
 	fakeDocker := filepath.Join(dir, "docker")
@@ -565,7 +353,7 @@ func TestDockerInspectScriptSurfacesErrors(t *testing.T) {
 	}
 
 	missingCfg := filepath.Join(dir, "missing-daemon.json")
-	cmd := exec.Command("sh", "-c", dockerInspectScript(missingCfg))
+	cmd := exec.Command("sh", "-c", docker.InspectScript(missingCfg))
 	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -574,7 +362,7 @@ func TestDockerInspectScriptSurfacesErrors(t *testing.T) {
 		t.Fatalf("absent config file should not cause non-zero exit when trailing cat is guarded: %v (stderr=%s)", err, stderr.String())
 	}
 
-	gotErr := dedupInspectStderr(stderr.String())
+	gotErr := docker.DedupInspectStderr(stderr.String())
 	if gotErr != errMsg {
 		t.Fatalf("dedupInspectStderr() = %q, want %q", gotErr, errMsg)
 	}
@@ -584,7 +372,7 @@ func TestDockerInspectScriptSurfacesErrors(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(`{"live-restore":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd2 := exec.Command("sh", "-c", dockerInspectScript(cfgPath))
+	cmd2 := exec.Command("sh", "-c", docker.InspectScript(cfgPath))
 	cmd2.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	var out2, err2 bytes.Buffer
 	cmd2.Stdout = &out2
@@ -596,80 +384,8 @@ func TestDockerInspectScriptSurfacesErrors(t *testing.T) {
 	if strings.TrimSpace(parsed.ActualConfig) != `{"live-restore":true}` {
 		t.Fatalf("ActualConfig = %q", parsed.ActualConfig)
 	}
-	if dedupInspectStderr(err2.String()) != errMsg {
-		t.Fatalf("dedupInspectStderr(err2) = %q, want %q", dedupInspectStderr(err2.String()), errMsg)
-	}
-}
-
-// 通过隔离的 Docker 命令替身验证实际执行分支，避免触碰宿主机资源。
-func TestDockerSelectiveCleanupGuards(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		mode         string
-		input        DockerPruneInput
-		want         string
-		wantError    bool
-		wantMutation bool
-	}{
-		{"unused volume", "unused", DockerPruneInput{Volumes: []string{"data"}}, "volume\tremoved\tdata", false, true},
-		{"stopped container reference", "referenced", DockerPruneInput{Volumes: []string{"data"}}, "volume\tskipped\tdata\treferenced", false, false},
-		{"unknown references", "references_failed", DockerPruneInput{Volumes: []string{"data"}}, "volume\tfailed\tdata\treference_check_failed", true, false},
-		{"unknown volume", "inspect_failed", DockerPruneInput{Volumes: []string{"data"}}, "volume\tfailed\tdata\tinspection_failed", true, false},
-		{"external driver", "external", DockerPruneInput{Volumes: []string{"data"}}, "volume\tskipped\tdata\tunsupported_driver", false, false},
-		{"volume became busy", "remove_failed", DockerPruneInput{Volumes: []string{"data"}}, "volume\tfailed\tdata\tremove_failed", true, true},
-		{"running container", "running", DockerPruneInput{Containers: []string{"abcdef123456"}}, "container\tskipped\tabcdef123456\tactive_or_unknown_state", false, false},
-		{"paused container", "paused", DockerPruneInput{Containers: []string{"abcdef123456"}}, "container\tskipped\tabcdef123456\tactive_or_unknown_state", false, false},
-		{"stopped container", "exited", DockerPruneInput{Containers: []string{"abcdef123456"}}, "container\tremoved\tabcdef123456", false, true},
-		{"image reference", "referenced", DockerPruneInput{Images: []string{"redis:7"}}, "image\tskipped\tredis:7\treferenced", false, false},
-		{"image check failed", "references_failed", DockerPruneInput{Images: []string{"redis:7"}}, "image\tfailed\tredis:7\treference_check_failed", true, false},
-		{"unused image", "unused", DockerPruneInput{Images: []string{"redis:7"}}, "image\tremoved\tredis:7", false, true},
-		{"partial failure continues", "image_failed", DockerPruneInput{Images: []string{"redis:7"}, Volumes: []string{"data"}}, "Cleanup summary: removed=1 skipped=0 failed=1", true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			fake := `#!/bin/sh
-case "$1 $2" in
-  'system df') exit 0 ;;
-  'volume inspect')
-    if [ "$ND_MODE" = inspect_failed ]; then exit 1; fi
-    if [ "$ND_MODE" = external ]; then echo nfs; else echo local; fi ;;
-  'container inspect') echo "$ND_MODE" ;;
-  'image inspect') echo sha256:abc123 ;;
-  'ps -aq')
-    if [ "$ND_MODE" = references_failed ]; then exit 1; fi
-    if [ "$ND_MODE" = referenced ]; then echo abcdef123456; fi ;;
-  'volume rm'|'container rm'|'image rm')
-    echo "$*" >> "$ND_MUTATIONS"
-    if [ "$ND_MODE" = remove_failed ]; then exit 1; fi
-    if [ "$ND_MODE" = image_failed ] && [ "$1" = image ]; then exit 1; fi ;;
-  *) echo "Unexpected command: $*" >&2; exit 42 ;;
-esac
-`
-			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0700); err != nil {
-				t.Fatal(err)
-			}
-			mutations := filepath.Join(dir, "mutations")
-			cmd := exec.Command("sh", "-c", buildDockerPruneScript(tc.input))
-			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "ND_MODE="+tc.mode, "ND_MUTATIONS="+mutations)
-			out, err := cmd.CombinedOutput()
-			if (err != nil) != tc.wantError {
-				t.Fatalf("error=%v output=%s", err, out)
-			}
-			if !strings.Contains(string(out), tc.want) {
-				t.Fatalf("missing %q in %s", tc.want, out)
-			}
-			results := parseDockerCleanupResults(string(out))
-			if len(results) != len(tc.input.Images)+len(tc.input.Containers)+len(tc.input.Volumes) {
-				t.Fatalf("incomplete structured results: %+v", results)
-			}
-			calls, readErr := os.ReadFile(mutations)
-			if tc.wantMutation != (readErr == nil && len(calls) > 0) {
-				t.Fatalf("unexpected mutations: %s (error=%v)", calls, readErr)
-			}
-			if strings.Contains(string(calls), " -f") || strings.Contains(string(calls), " -v") {
-				t.Fatalf("unsafe flags: %s", calls)
-			}
-		})
+	if docker.DedupInspectStderr(err2.String()) != errMsg {
+		t.Fatalf("dedupInspectStderr(err2) = %q, want %q", docker.DedupInspectStderr(err2.String()), errMsg)
 	}
 }
 
@@ -681,15 +397,15 @@ func TestDockerCleanupTargetValidation(t *testing.T) {
 		{"--force", true}, {"data;id", true}, {"../data", true}, {"data/name", true}, {"", true},
 		{"--force", false}, {"not-a-container", false}, {"abc123", false},
 	} {
-		pattern := reDockerContainerID
+		pattern := docker.ReContainerID
 		if tc.volume {
-			pattern = reDockerVolumeName
+			pattern = docker.ReVolumeName
 		}
 		if _, err := validateDockerResourceTargets([]string{tc.target}, pattern); err == nil {
 			t.Errorf("accepted %q", tc.target)
 		}
 	}
-	got, err := validateDockerResourceTargets([]string{" data ", "data", "cache-vol_1.2"}, reDockerVolumeName)
+	got, err := validateDockerResourceTargets([]string{" data ", "data", "cache-vol_1.2"}, docker.ReVolumeName)
 	if err != nil || !slices.Equal(got, []string{"data", "cache-vol_1.2"}) {
 		t.Fatalf("got=%v error=%v", got, err)
 	}

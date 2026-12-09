@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"nomad-deck/internal/docker"
 	"path"
 	"strconv"
 	"strings"
@@ -48,7 +49,7 @@ type dockerVolumeInspectInfo struct {
 
 func validateSingleDockerVolumeName(name string) (string, error) {
 	name = strings.TrimSpace(name)
-	if !reDockerVolumeName.MatchString(name) {
+	if !docker.ReVolumeName.MatchString(name) {
 		return "", badRequest("数据卷名称 %q 不合法（仅支持字母、数字、点、下划线与连字符）", name)
 	}
 	return name, nil
@@ -140,7 +141,7 @@ func parseDockerVolumeProbeOutput(raw string) (*dockerVolumeInspectInfo, error) 
 		case "__ND_CONTAINER__":
 			if len(parts) >= 4 {
 				cname := strings.TrimSpace(parts[1])
-				cid := shortContainerID(parts[2])
+				cid := docker.ShortContainerID(parts[2])
 				if cname == "" {
 					cname = cid
 				}
@@ -491,7 +492,7 @@ func (s *Service) ImportDockerVolume(ctx context.Context, actor audit.Actor, nod
 				runErr = fmt.Errorf("数据卷 %q 正被运行中容器占用（%s），已中止导入", volName, strings.Join(curInfo.RunningContainers, "、"))
 				return runErr
 			}
-			step.Logf("目标挂载目录：%s（模式：%s，条目：%d，解压约 %s）", curInfo.Mountpoint, mode, staged.EntryCount, formatDockerBytes(staged.UncompressedBytes))
+			step.Logf("目标挂载目录：%s（模式：%s，条目：%d，解压约 %s）", curInfo.Mountpoint, mode, staged.EntryCount, docker.FormatBytes(staged.UncompressedBytes))
 			script := buildVolumeExtractScript(curInfo.Mountpoint, staged, mode, opToken, false, false)
 			res, execErr := sc.Run(ctx, script, sshx.RunOptions{Sudo: true})
 			if res != nil {

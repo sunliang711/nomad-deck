@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"nomad-deck/internal/docker"
 	"path"
 	"strconv"
 	"strings"
@@ -400,7 +401,7 @@ func ValidateTarArchiveStream(r io.Reader, maxUncompressed int64, maxEntries int
 		}
 		if err != nil {
 			if errors.Is(err, errUploadTooLarge) {
-				return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", formatDockerBytes(maxUncompressed))}
+				return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", docker.FormatBytes(maxUncompressed))}
 			}
 			return nil, badRequest("归档内容不是合法的 tar 文件或已损坏：%v", err)
 		}
@@ -414,16 +415,16 @@ func ValidateTarArchiveStream(r io.Reader, maxUncompressed int64, maxEntries int
 		if hdr.Size > 0 {
 			remaining := maxUncompressed - summary.UncompressedBytes
 			if remaining < 0 {
-				return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", formatDockerBytes(maxUncompressed))}
+				return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", docker.FormatBytes(maxUncompressed))}
 			}
 			n, copyErr := io.Copy(io.Discard, io.LimitReader(tr, remaining+1))
 			summary.UncompressedBytes += n
 			if summary.UncompressedBytes > maxUncompressed {
-				return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", formatDockerBytes(maxUncompressed))}
+				return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", docker.FormatBytes(maxUncompressed))}
 			}
 			if copyErr != nil {
 				if errors.Is(copyErr, errUploadTooLarge) {
-					return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", formatDockerBytes(maxUncompressed))}
+					return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", docker.FormatBytes(maxUncompressed))}
 				}
 				return nil, badRequest("读取归档数据失败，文件可能已损坏：%v", copyErr)
 			}
@@ -438,7 +439,7 @@ func ValidateTarArchiveStream(r io.Reader, maxUncompressed int64, maxEntries int
 		const maxTrailingPadding int64 = 1 << 20
 		tailN, tailErr := io.Copy(io.Discard, io.LimitReader(gzLimit, maxTrailingPadding+1))
 		if errors.Is(tailErr, errUploadTooLarge) || tailN > maxTrailingPadding {
-			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档包含异常超长尾部解压数据，已超过安全上限（%s）", formatDockerBytes(maxUncompressed))}
+			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档包含异常超长尾部解压数据，已超过安全上限（%s）", docker.FormatBytes(maxUncompressed))}
 		}
 		if tailErr != nil {
 			return nil, badRequest("gzip 归档校验失败，文件可能已损坏：%v", tailErr)
@@ -533,7 +534,7 @@ func stageArchiveStream(ctx context.Context, c *sshx.Client, opID string, src io
 	head, err := br.Peek(4)
 	if err != nil {
 		if errors.Is(err, errUploadTooLarge) {
-			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("上传归档体积超过上限（%s）", formatDockerBytes(maxInputBytes))}
+			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("上传归档体积超过上限（%s）", docker.FormatBytes(maxInputBytes))}
 		}
 		return nil, badRequest("无法读取归档文件头：%v", err)
 	}
@@ -568,7 +569,7 @@ func stageArchiveStream(ctx context.Context, c *sshx.Client, opID string, src io
 			return nil, badRequest("归档解密失败，请检查解密口令是否正确")
 		}
 		if errors.Is(err, errUploadTooLarge) {
-			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("上传归档体积超过上限（%s）", formatDockerBytes(maxInputBytes))}
+			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("上传归档体积超过上限（%s）", docker.FormatBytes(maxInputBytes))}
 		}
 		return nil, badRequest("无法读取归档内容：%v", err)
 	}
@@ -634,7 +635,7 @@ trap - EXIT
 
 	if limited.n > maxInputBytes {
 		cleanupRemoteStagingFile(c, stagePath)
-		return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("上传归档体积超过上限（%s）", formatDockerBytes(maxInputBytes))}
+		return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("上传归档体积超过上限（%s）", docker.FormatBytes(maxInputBytes))}
 	}
 	if vr.err != nil {
 		cleanupRemoteStagingFile(c, stagePath)
@@ -850,7 +851,7 @@ func validateGNUTarListing(listing io.Reader, maxUncompressed int64, maxEntries 
 		}
 		summary.UncompressedBytes += sz
 		if summary.UncompressedBytes > maxUncompressed {
-			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", formatDockerBytes(maxUncompressed))}
+			return nil, &auth.Error{Status: 413, Code: "archive_too_large", Message: fmt.Sprintf("归档解压后体积超过上限（%s）", docker.FormatBytes(maxUncompressed))}
 		}
 	}
 	if err := sc.Err(); err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"nomad-deck/internal/docker"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,7 +157,7 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 
 	// Node override "none" excludes it from sync preview and disables proxy.
 	mc := memberConfig(members[0])
-	mc.ArtifactProxy = &PullProxy{Mode: "none"}
+	mc.ArtifactProxy = &docker.PullProxy{Mode: "none"}
 	setMemberConfig(members[0], mc)
 	if err := db.UpdateClusterNodeInstall(ctx, d.Writer, members[0], d.Now()); err != nil {
 		t.Fatal(err)
@@ -172,7 +173,7 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 
 	// Custom node override decrypts password with NodeArtifactProxyAAD and includes custom no_proxy.
 	customPass := "node-secret"
-	customProxy := &PullProxy{Mode: "custom", URL: "http://10.8.0.1:8080", Username: "bob", NoProxy: []string{"192.168.10.0/24"}}
+	customProxy := &docker.PullProxy{Mode: "custom", URL: "http://10.8.0.1:8080", Username: "bob", NoProxy: []string{"192.168.10.0/24"}}
 	if err := applyProxyPassword(&customProxy, nil, &customPass, db.NodeArtifactProxyAAD(members[0].ID), keys); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 	}
 
 	// Clearing username removes encrypted password cleanly.
-	noUser := &PullProxy{Mode: "custom", URL: "http://10.8.0.1:8080"}
+	noUser := &docker.PullProxy{Mode: "custom", URL: "http://10.8.0.1:8080"}
 	if err := applyProxyPassword(&noUser, customProxy, nil, db.NodeArtifactProxyAAD(members[0].ID), keys); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 	if err := svc.saveSettings(ctx, cl); err != nil {
 		t.Fatal(err)
 	}
-	mc.ArtifactProxy = &PullProxy{Mode: "system"}
+	mc.ArtifactProxy = &docker.PullProxy{Mode: "system"}
 	setMemberConfig(members[0], mc)
 	if err := db.UpdateClusterNodeInstall(ctx, d.Writer, members[0], d.Now()); err != nil {
 		t.Fatal(err)
@@ -254,7 +255,7 @@ func TestEffectiveArtifactProxyAndPreviewSync(t *testing.T) {
 	}
 
 	// The host default outbound proxy wins over the cluster proxy.
-	cl.Settings.Proxy = &PullProxy{Mode: "system"}
+	cl.Settings.Proxy = &docker.PullProxy{Mode: "system"}
 	if proxyURL, _, err = svc.effectiveArtifactProxy(ctx, cl, members, members[0]); err != nil || proxyURL != "http://hu:host-art-pw@10.7.7.7:3128" {
 		t.Fatalf("host outbound proxy should win over the cluster proxy, got %q err=%v", proxyURL, err)
 	}

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"nomad-deck/internal/docker"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,14 +211,14 @@ func TestE2EIntegration(t *testing.T) {
 	if got := sh(ids[1], "docker version --format '{{.Server.Version}}'"); got != prev {
 		t.Fatalf("docker version %q", got)
 	}
-	if !strings.Contains(sh(ids[1], "cat "+nomad.DockerDaemonJSON), `"live-restore": true`) {
+	if !strings.Contains(sh(ids[1], "cat "+docker.DaemonJSONPath), `"live-restore": true`) {
 		t.Fatal("managed daemon.json must enable live-restore")
 	}
 	if !strings.Contains(sh(ids[1], "apt-mark showhold"), "docker-ce") {
 		t.Fatal("docker packages must be held")
 	}
-	e.ok(ns.UpdateDockerConfig(ctx, actor, ids[1], nomad.DockerConfigInput{DockerConfig: nomad.DockerConfig{LogMaxSize: "20m", LogMaxFile: 2}}))
-	if !strings.Contains(sh(ids[1], "cat "+nomad.DockerDaemonJSON), `"max-size": "20m"`) {
+	e.ok(ns.UpdateDockerConfig(ctx, actor, ids[1], docker.ConfigInput{Config: docker.Config{LogMaxSize: "20m", LogMaxFile: 2}}))
+	if !strings.Contains(sh(ids[1], "cat "+docker.DaemonJSONPath), `"max-size": "20m"`) {
 		t.Fatal("config change not applied")
 	}
 	sh(ids[1], "docker run -d --name keep busybox:1.36 sleep 3600 >/dev/null")

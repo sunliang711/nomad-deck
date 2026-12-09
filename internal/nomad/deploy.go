@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"nomad-deck/internal/docker"
 	"strings"
 	"sync"
 	"time"
@@ -419,7 +420,7 @@ type artifacts struct {
 // autoDocker returns the cluster default Docker version when clients
 // without Docker get it installed automatically ("" otherwise).
 func autoDocker(cl *nomadCluster) string {
-	var dc DockerConfig
+	var dc docker.Config
 	_ = json.Unmarshal(cl.Settings.DockerDefaults, &dc)
 	if dc.AutoInstall {
 		if dc.Version == "" {
@@ -909,7 +910,7 @@ func (s *Service) finishDeploy(ctx context.Context, t *ops.Task, clusterID strin
 func artsVersion(arts []*release.Artifact) string {
 	for _, a := range arts {
 		if a.Product == "docker-ce" {
-			return reVersionIn.FindString(a.Version)
+			return docker.ReVersionIn.FindString(a.Version)
 		}
 	}
 	return ""

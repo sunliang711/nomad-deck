@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"nomad-deck/internal/docker"
 	"strings"
 	"sync"
 
@@ -31,11 +32,11 @@ const (
 
 type proxyLayer struct {
 	source string
-	p      *PullProxy
+	p      *docker.PullProxy
 	aad    string
 }
 
-func (l proxyLayer) normalized() *PullProxy { return netx.NormalizeProxyMode(l.p) }
+func (l proxyLayer) normalized() *docker.PullProxy { return netx.NormalizeProxyMode(l.p) }
 
 // pickProxy returns the first layer that sets a mode.
 func pickProxy(layers ...proxyLayer) proxyLayer {
@@ -81,7 +82,7 @@ func artifactLayer(m *db.ClusterNode) proxyLayer {
 }
 
 func (d *dockerHost) pullLayer() proxyLayer {
-	return proxyLayer{source: ProxySourceSelf, p: d.host.PullProxy, aad: nodeProxyAAD(d.node.ID)}
+	return proxyLayer{source: ProxySourceSelf, p: d.host.PullProxy, aad: docker.NodeProxyAAD(d.node.ID)}
 }
 
 // pullSource is the Docker pull proxy of the host.
@@ -262,7 +263,7 @@ type HostProxySaveResult struct {
 
 // prepareScopedProxy validates a proxy setting, carries over or encrypts its
 // password and checks that a referenced control-plane proxy is usable.
-func (s *Service) prepareScopedProxy(ctx context.Context, raw, old *PullProxy, pass *string, aad, label string) (*PullProxy, error) {
+func (s *Service) prepareScopedProxy(ctx context.Context, raw, old *docker.PullProxy, pass *string, aad, label string) (*docker.PullProxy, error) {
 	p := normalizeProxyMode(raw)
 	if p != nil && p.Mode == "none" {
 		p.NoProxy = nil
@@ -281,7 +282,7 @@ func (s *Service) prepareScopedProxy(ctx context.Context, raw, old *PullProxy, p
 	return p, nil
 }
 
-func scopedProxyJSON(p *PullProxy) (string, error) {
+func scopedProxyJSON(p *docker.PullProxy) (string, error) {
 	if p == nil {
 		return "{}", nil
 	}
@@ -290,7 +291,7 @@ func scopedProxyJSON(p *PullProxy) (string, error) {
 }
 
 // proxySummary describes a proxy setting for audit logs without credentials.
-func proxySummary(p *PullProxy) string {
+func proxySummary(p *docker.PullProxy) string {
 	p = netx.NormalizeProxyMode(p)
 	switch {
 	case p == nil:
@@ -368,10 +369,10 @@ func orDefaultJSON(raw string) string {
 // HostProxyTestInput tests an unsaved host-level proxy from the host itself.
 type HostProxyTestInput struct {
 	// Scope is outbound (host default) or pkg_manager.
-	Scope     string     `json:"scope"`
-	Proxy     *PullProxy `json:"proxy"`
-	Password  *string    `json:"password"`
-	TargetURL string     `json:"target_url,omitempty"`
+	Scope     string            `json:"scope"`
+	Proxy     *docker.PullProxy `json:"proxy"`
+	Password  *string           `json:"password"`
+	TargetURL string            `json:"target_url,omitempty"`
 }
 
 func testTargetURL(raw, def string) (string, error) {
@@ -412,7 +413,7 @@ func defaultPkgTestURL(n *db.Node) string {
 // TestHostProxy checks, from the host itself, that an unsaved host default
 // outbound proxy or package manager proxy reaches a target. Leaving the
 // proxy unset tests what it would inherit.
-func (s *Service) TestHostProxy(ctx context.Context, actor audit.Actor, nodeID string, in HostProxyTestInput) (*ProxyTestResult, error) {
+func (s *Service) TestHostProxy(ctx context.Context, actor audit.Actor, nodeID string, in HostProxyTestInput) (*docker.ProxyTestResult, error) {
 	n, err := db.GetNode(ctx, s.DB.Reader, nodeID)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, badRequest("主机不存在")
@@ -470,7 +471,7 @@ func (s *Service) TestHostProxy(ctx context.Context, actor audit.Actor, nodeID s
 // unsavedProxy validates an unsaved proxy and fills its password from the
 // input or the stored setting (without checking the control-plane proxy,
 // which resolving reports).
-func (s *Service) unsavedProxy(raw, old *PullProxy, pass *string, aad, label string) (*PullProxy, error) {
+func (s *Service) unsavedProxy(raw, old *docker.PullProxy, pass *string, aad, label string) (*docker.PullProxy, error) {
 	p := normalizeProxyMode(raw)
 	if err := validateProxySetting(p, label); err != nil {
 		return nil, err
@@ -483,9 +484,9 @@ func (s *Service) unsavedProxy(raw, old *PullProxy, pass *string, aad, label str
 
 // ClusterProxyTestInput tests an unsaved Nomad cluster proxy.
 type ClusterProxyTestInput struct {
-	Proxy     *PullProxy `json:"proxy"`
-	Password  *string    `json:"password"`
-	TargetURL string     `json:"target_url,omitempty"`
+	Proxy     *docker.PullProxy `json:"proxy"`
+	Password  *string           `json:"password"`
+	TargetURL string            `json:"target_url,omitempty"`
 }
 
 // ClusterProxyTestRow is the outcome of a cluster proxy test on one member.
@@ -494,9 +495,9 @@ type ClusterProxyTestRow struct {
 	NodeName string `json:"node_name"`
 	// HostOverride is true when the host default outbound proxy is set, so
 	// the host does not use the cluster proxy.
-	HostOverride bool             `json:"host_override"`
-	Result       *ProxyTestResult `json:"result,omitempty"`
-	Error        string           `json:"error,omitempty"`
+	HostOverride bool                    `json:"host_override"`
+	Result       *docker.ProxyTestResult `json:"result,omitempty"`
+	Error        string                  `json:"error,omitempty"`
 }
 
 // TestClusterProxy checks an unsaved cluster proxy from every member host.
@@ -557,7 +558,7 @@ func (s *Service) TestClusterProxy(ctx context.Context, actor audit.Actor, clust
 
 // clusterProxyMode maps "none" to unset: a cluster proxy is either
 // referenced, custom, or absent (direct).
-func clusterProxyMode(p *PullProxy) *PullProxy {
+func clusterProxyMode(p *docker.PullProxy) *docker.PullProxy {
 	p = normalizeProxyMode(p)
 	if p != nil && p.Mode == "none" {
 		return nil
@@ -566,7 +567,7 @@ func clusterProxyMode(p *PullProxy) *PullProxy {
 }
 
 // prepareClusterProxy validates and stores the password of a cluster proxy.
-func (s *Service) prepareClusterProxy(ctx context.Context, raw, old *PullProxy, pass *string, clusterID string) (*PullProxy, error) {
+func (s *Service) prepareClusterProxy(ctx context.Context, raw, old *docker.PullProxy, pass *string, clusterID string) (*docker.PullProxy, error) {
 	return s.prepareScopedProxy(ctx, clusterProxyMode(raw), old, pass, db.ClusterProxyAAD(clusterID), "集群代理")
 }
 
@@ -577,7 +578,7 @@ func (s *Service) prepareClusterProxy(ctx context.Context, raw, old *PullProxy, 
 // package manager proxies, Docker pull and Nomad Artifact settings.
 func (s *Service) SystemProxyReferences(ctx context.Context) (int, error) {
 	count := 0
-	isSystem := func(p *PullProxy) bool {
+	isSystem := func(p *docker.PullProxy) bool {
 		p = netx.NormalizeProxyMode(p)
 		return p != nil && p.Mode == "system"
 	}
@@ -608,9 +609,9 @@ func (s *Service) SystemProxyReferences(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, n := range nodes {
-		var dc DockerConfig
+		var dc docker.Config
 		_ = json.Unmarshal([]byte(n.DockerConfigJSON), &dc)
-		for _, p := range []*PullProxy{netx.ParseScopedProxyJSON(n.OutboundProxyJSON), netx.ParseScopedProxyJSON(n.PkgProxyJSON), dc.PullProxy} {
+		for _, p := range []*docker.PullProxy{netx.ParseScopedProxyJSON(n.OutboundProxyJSON), netx.ParseScopedProxyJSON(n.PkgProxyJSON), dc.PullProxy} {
 			if isSystem(p) {
 				count++
 			}
@@ -621,7 +622,7 @@ func (s *Service) SystemProxyReferences(ctx context.Context) (int, error) {
 
 // ---- Revealing stored passwords ----
 
-func (s *Service) decryptProxyPassword(p *PullProxy, aad string) (string, error) {
+func (s *Service) decryptProxyPassword(p *docker.PullProxy, aad string) (string, error) {
 	p = netx.NormalizeProxyMode(p)
 	if p == nil || p.Mode != "custom" || p.PasswordEncrypted == "" {
 		return "", nil
@@ -639,7 +640,7 @@ func (s *Service) RevealHostProxyPassword(ctx context.Context, actor audit.Actor
 	}
 	n := d.node
 	var (
-		p   *PullProxy
+		p   *docker.PullProxy
 		aad string
 	)
 	switch scope {
@@ -648,7 +649,7 @@ func (s *Service) RevealHostProxyPassword(ctx context.Context, actor audit.Actor
 	case "pkg_manager":
 		p, aad = netx.ParseScopedProxyJSON(n.PkgProxyJSON), db.NodePkgProxyAAD(n.ID)
 	case "docker_pull":
-		p, aad = d.host.PullProxy, nodeProxyAAD(n.ID)
+		p, aad = d.host.PullProxy, docker.NodeProxyAAD(n.ID)
 	case "artifact":
 		if d.member == nil {
 			return "", badRequest("主机不是 Nomad 集群成员")

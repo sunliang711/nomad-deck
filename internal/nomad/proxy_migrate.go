@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"nomad-deck/internal/docker"
 	"strings"
 
 	"nomad-deck/internal/db"
@@ -16,11 +17,11 @@ var legacyHostProxySwitches = []string{netx.SettingUseForDockerPull, netx.Settin
 
 // legacyProxy is a stored proxy setting with the AAD of its password.
 type legacyProxy struct {
-	p   *PullProxy
+	p   *docker.PullProxy
 	aad string
 }
 
-var systemProxy = legacyProxy{p: &PullProxy{Mode: "system"}}
+var systemProxy = legacyProxy{p: &docker.PullProxy{Mode: "system"}}
 
 // key identifies what a proxy setting resolves to, so that settings stored
 // under different owners compare equal ("direct" for none and unset).
@@ -44,15 +45,15 @@ func (s *Service) proxyKey(lp legacyProxy) (string, error) {
 
 // moveProxy copies a proxy setting to a new owner, re-encrypting its
 // password with aad. Direct becomes nil, or {mode: none} when explicit.
-func (s *Service) moveProxy(lp legacyProxy, aad string, explicitDirect bool) (*PullProxy, error) {
+func (s *Service) moveProxy(lp legacyProxy, aad string, explicitDirect bool) (*docker.PullProxy, error) {
 	p := netx.NormalizeProxyMode(lp.p)
 	if p == nil || p.Mode == "none" {
 		if explicitDirect {
-			return &PullProxy{Mode: "none"}, nil
+			return &docker.PullProxy{Mode: "none"}, nil
 		}
 		return nil, nil
 	}
-	cp := PullProxy{Mode: p.Mode, NoProxy: append([]string(nil), p.NoProxy...)}
+	cp := docker.PullProxy{Mode: p.Mode, NoProxy: append([]string(nil), p.NoProxy...)}
 	if p.Mode == "custom" {
 		cp.URL, cp.Username = p.URL, p.Username
 		if p.PasswordEncrypted != "" {
@@ -177,7 +178,7 @@ func (s *Service) MigrateProxyScopes(ctx context.Context) error {
 		now := s.DB.Now()
 		inCluster := map[string]bool{}
 		for _, cl := range loaded {
-			var dd DockerConfig
+			var dd docker.Config
 			_ = json.Unmarshal(cl.Settings.DockerDefaults, &dd)
 			inhD := inherit(legacyProxy{p: dd.PullProxy, aad: db.ClusterPullProxyAAD(cl.ID)}, netx.SettingUseForDockerPull)
 			inhA := inherit(legacyProxy{p: cl.Settings.ArtifactProxy, aad: db.ClusterArtifactProxyAAD(cl.ID)}, netx.SettingUseForNomadArtifact)
@@ -256,7 +257,7 @@ func (s *Service) MigrateProxyScopes(ctx context.Context) error {
 			}
 			dockerOn, pkgOn := on[netx.SettingUseForDockerPull], on[netx.SettingUseForPkgManager]
 			if dockerOn && pkgOn {
-				b, _ := json.Marshal(PullProxy{Mode: "system"})
+				b, _ := json.Marshal(docker.PullProxy{Mode: "system"})
 				if err := db.UpdateNodeProxies(ctx, tx, n.ID, string(b), n.PkgProxyJSON, now); err != nil {
 					return err
 				}
@@ -286,7 +287,7 @@ func clusterLayerLegacy(cl *nomadCluster) legacyProxy {
 // pinDockerPull gives a host without its own pull proxy an explicit one
 // when what it used to inherit differs from what it inherits now.
 func (s *Service) pinDockerPull(ctx context.Context, tx *sql.Tx, n *db.Node, was legacyProxy, nowKey string) error {
-	var dc DockerConfig
+	var dc docker.Config
 	_ = json.Unmarshal([]byte(n.DockerConfigJSON), &dc)
 	if netx.NormalizeProxyMode(dc.PullProxy) != nil {
 		return nil

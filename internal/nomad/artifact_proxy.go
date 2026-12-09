@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"nomad-deck/internal/docker"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,15 +53,15 @@ func wrapProxyErr(err error) error {
 	return err
 }
 
-func normalizeProxyMode(p *PullProxy) *PullProxy {
+func normalizeProxyMode(p *docker.PullProxy) *docker.PullProxy {
 	return netx.NormalizeProxyMode(p)
 }
 
-func validateProxySetting(p *PullProxy, label string) error {
+func validateProxySetting(p *docker.PullProxy, label string) error {
 	return wrapProxyErr(netx.ValidateProxySetting(p, label))
 }
 
-func applyProxyPassword(p **PullProxy, old *PullProxy, pass *string, aad string, keys *crypto.Keyring) error {
+func applyProxyPassword(p **docker.PullProxy, old *docker.PullProxy, pass *string, aad string, keys *crypto.Keyring) error {
 	return netx.ApplyProxyPassword(p, old, pass, aad, keys)
 }
 
@@ -170,8 +171,8 @@ func (s *Service) applyProxyDropIn(ctx context.Context, cl *nomadCluster, member
 	return s.writeProxyDropIn(ctx, nc, RenderProxyDropIn(proxyURL, noProxy))
 }
 
-func (s *Service) probeProxyFromHost(ctx context.Context, nodeID, targetURL, proxyURL, errStatusFmt string) (*ProxyTestResult, error) {
-	res := &ProxyTestResult{Registry: targetURL, Via: netx.RedactProxyURL(proxyURL)}
+func (s *Service) probeProxyFromHost(ctx context.Context, nodeID, targetURL, proxyURL, errStatusFmt string) (*docker.ProxyTestResult, error) {
+	res := &docker.ProxyTestResult{Registry: targetURL, Via: netx.RedactProxyURL(proxyURL)}
 	n, c, err := s.remote().Connect(ctx, nodeID)
 	if err != nil {
 		return nil, err
@@ -213,7 +214,7 @@ func (s *Service) probeProxyFromHost(ctx context.Context, nodeID, targetURL, pro
 		if r != nil && len(r.Stderr) > 0 {
 			msg = strings.TrimSpace(string(r.Stderr))
 		}
-		res.Error = audit.RedactString(reURLCreds.ReplaceAllString(msg, "${1}***@"))
+		res.Error = audit.RedactString(docker.ReURLCreds.ReplaceAllString(msg, "${1}***@"))
 	default:
 		res.Error = fmt.Sprintf(errStatusFmt, res.StatusCode)
 	}
@@ -222,14 +223,14 @@ func (s *Service) probeProxyFromHost(ctx context.Context, nodeID, targetURL, pro
 
 // ArtifactProxyTestInput tests an unsaved cluster or node artifact proxy config.
 type ArtifactProxyTestInput struct {
-	ArtifactProxy         *PullProxy `json:"artifact_proxy"`
-	ArtifactProxyPassword *string    `json:"artifact_proxy_password"`
-	TargetURL             string     `json:"target_url,omitempty"`
+	ArtifactProxy         *docker.PullProxy `json:"artifact_proxy"`
+	ArtifactProxyPassword *string           `json:"artifact_proxy_password"`
+	TargetURL             string            `json:"target_url,omitempty"`
 }
 
 // TestArtifactProxy probes an outbound HTTPS target from a cluster member
 // using the supplied (unsaved) artifact proxy configuration.
-func (s *Service) TestArtifactProxy(ctx context.Context, actor audit.Actor, clusterID, nodeID string, in ArtifactProxyTestInput) (*ProxyTestResult, error) {
+func (s *Service) TestArtifactProxy(ctx context.Context, actor audit.Actor, clusterID, nodeID string, in ArtifactProxyTestInput) (*docker.ProxyTestResult, error) {
 	cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
 	if err != nil {
 		return nil, err
@@ -273,12 +274,12 @@ func (s *Service) TestArtifactProxy(ctx context.Context, actor audit.Actor, clus
 	_ = s.Audit.Record(ctx, nil, audit.Event{
 		Actor: actor, Action: "cluster.artifact_proxy_test", ResourceType: "cluster",
 		ResourceID: clusterID, ResourceName: cl.Name,
-		Summary: map[string]any{"node": m.NodeName, "ok": res.OK, "status": res.StatusCode, "mode": proxyMode(p)},
+		Summary: map[string]any{"node": m.NodeName, "ok": res.OK, "status": res.StatusCode, "mode": docker.ProxyMode(p)},
 	})
 	return res, nil
 }
 
-func (s *Service) prepareArtifactProxyInput(ctx context.Context, raw *PullProxy, old *PullProxy, pass *string, aad string) (*PullProxy, error) {
+func (s *Service) prepareArtifactProxyInput(ctx context.Context, raw *docker.PullProxy, old *docker.PullProxy, pass *string, aad string) (*docker.PullProxy, error) {
 	return s.prepareScopedProxy(ctx, raw, old, pass, aad, "Artifact 拉取代理")
 }
 

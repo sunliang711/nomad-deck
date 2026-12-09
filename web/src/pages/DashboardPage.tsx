@@ -17,7 +17,8 @@ import {
   Shield,
   ShieldCheck,
 } from 'lucide-react';
-import { apiGet, fmtTime } from '../lib/api';
+import { getDashboardSummary } from '../api/dashboard.ts';
+import { fmtTime } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
 import { Badge, Button, Card, EmptyState, ErrorAlert, LoadingState, PageHeader, StatusBadge } from '../components/UI';
@@ -153,7 +154,7 @@ export function DashboardPage() {
     setLoading(true);
     setErr('');
     try {
-      const res = await apiGet<DashboardSummary>('/api/v1/dashboard/summary');
+      const res = await getDashboardSummary();
       if (currentRequest !== requestId.current) return;
       setData(res);
       setUpdatedAt(new Date().toISOString());

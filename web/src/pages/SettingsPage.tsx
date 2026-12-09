@@ -1,7 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, RefreshCw, RotateCw, Search, X, XCircle } from 'lucide-react';
-import { apiGet, apiPost, apiPut } from '../lib/api';
+import {
+  getMasterKeyStatus,
+  getProxy,
+  getSettings,
+  getSMTP,
+  previewArtifactProxySync,
+  putProxy,
+  putSettings,
+  putSMTP,
+  revealProxyPassword,
+  rotateMasterKey,
+  syncArtifactProxy,
+  syncDockerProxy,
+  testProxy as runProxyTest,
+  type MasterKeyStatus,
+} from '../api/settings.ts';
 import { useAuth } from '../lib/auth';
 import { buildTabSearchParams, resolveTabParam } from '../lib/selectionMemory';
 import { useI18n } from '../lib/i18n';
@@ -112,7 +127,7 @@ export function SettingsPage() {
     exit_ip?: string;
     results: Array<{ name: string; ok: boolean; status_code?: number; latency_ms?: number; error?: string }>;
   } | null>(null);
-  const [masterKey, setMasterKey] = useState<any>(null);
+  const [masterKey, setMasterKey] = useState<MasterKeyStatus | null>(null);
   const [showRotatePw, setShowRotatePw] = useState(false);
   const [err, setErr] = useState('');
   const [vimEnabled, setVimEnabled] = useState<boolean>(loadVimPreference);
@@ -174,9 +189,9 @@ export function SettingsPage() {
     setErr('');
     try {
       const [sRes, pRes, nRes] = await Promise.all([
-        apiGet('/api/v1/settings'),
-        apiGet('/api/v1/settings/proxy'),
-        apiGet('/api/v1/settings/smtp'),
+        getSettings(),
+        getProxy(),
+        getSMTP(),
       ]);
       const nextSettings = { ...(sRes.settings || {}) };
       if (typeof nextSettings['release.cni_checksums'] !== 'string') {
@@ -210,7 +225,7 @@ export function SettingsPage() {
       setSavedSMTPSnap(buildSMTPSnap(nextSMTP));
 
       if (isAdmin) {
-        const mkRes = await apiGet('/api/v1/settings/master-key');
+        const mkRes = await getMasterKeyStatus();
         setMasterKey(mkRes.master_key);
       }
     } catch (ex: any) {
@@ -261,7 +276,7 @@ export function SettingsPage() {
     setErr('');
     setSavingSMTP(true);
     try {
-      const res = await apiPut('/api/v1/settings/smtp', buildSMTPPayload(smtp));
+      const res = await putSMTP(buildSMTPPayload(smtp));
       const nextSMTP = hydrateSMTPConfigState(res?.smtp);
       setSmtp(nextSMTP);
       setSavedSMTPSnap(buildSMTPSnap(nextSMTP));
@@ -296,7 +311,7 @@ export function SettingsPage() {
           payload[m.key] = settings[m.key];
         }
       }
-      const res = await apiPut('/api/v1/settings', payload);
+      const res = await putSettings(payload);
       const next = { ...(res.settings || {}) };
       if (typeof next['release.cni_checksums'] !== 'string') {
         next['release.cni_checksums'] = JSON.stringify(next['release.cni_checksums'] || {}, null, 2);
@@ -381,7 +396,7 @@ export function SettingsPage() {
   const syncNomadArtifactIfNeeded = async (shouldSync: boolean): Promise<string> => {
     if (!shouldSync) return '';
     try {
-      const pv = await apiGet('/api/v1/settings/proxy/sync-nomad-artifact/preview');
+      const pv = await previewArtifactProxySync();
       const count = Number(pv?.count || 0);
       if (count === 0) return '';
       const clusterList = Array.isArray(pv?.clusters) && pv.clusters.length > 0 ? `（${pv.clusters.join('、')}）` : '';
@@ -401,7 +416,7 @@ export function SettingsPage() {
       if (!ok) {
         return tr('；Nomad Artifact 代理将在下次节点配置下发时生效', '; Nomad Artifact proxy will apply on next node config rollout');
       }
-      const res = await apiPost('/api/v1/settings/proxy/sync-nomad-artifact', { confirm_single_node: true });
+      const res = await syncArtifactProxy(true);
       const tasks = Array.isArray(res?.task_ids) ? res.task_ids : [];
       if (tasks.length === 1) {
         openTask(tasks[0], tr('同步 Nomad Artifact 代理', 'Sync Nomad Artifact Proxy'));
@@ -431,12 +446,12 @@ export function SettingsPage() {
         prev.no_proxy !== (proxy.no_proxy || '').trim();
 
       if (proxy.mode === 'direct') {
-        await apiPut('/api/v1/settings/proxy', { enabled: false });
-        await apiPut('/api/v1/settings', disabledProxySwitches);
+        await putProxy({ enabled: false });
+        await putSettings(disabledProxySwitches);
         toast.success(tr('已切换为直连模式（已关闭控制面代理）', 'Switched to Direct mode (control-plane proxy disabled)'));
       } else {
-        await apiPut('/api/v1/settings/proxy', proxyPayload(true));
-        await apiPut('/api/v1/settings', {
+        await putProxy(proxyPayload(true));
+        await putSettings({
           'proxy.use_for_releases': Boolean(proxy.use_for_nomad || proxy.use_for_vault || proxy.use_for_docker_install),
           'proxy.use_for_nomad': Boolean(proxy.use_for_nomad),
           'proxy.use_for_vault': Boolean(proxy.use_for_vault),
@@ -447,7 +462,7 @@ export function SettingsPage() {
         // new address only after their Docker / Nomad config is re-applied.
         let syncMsg = '';
         if (proxyEndpointChanged) {
-          const syncRes = await apiPost('/api/v1/settings/proxy/sync-docker', {});
+          const syncRes = await syncDockerProxy();
           if (syncRes.count > 0) {
             syncMsg += tr(`，已向 ${syncRes.count} 台引用控制面代理的 Docker 主机下发新配置`, `; re-applied ${syncRes.count} Docker host(s) using the control-plane proxy`);
           }
@@ -492,8 +507,8 @@ export function SettingsPage() {
     setErr('');
     setClearingProxy(true);
     try {
-      await apiPut('/api/v1/settings/proxy', { enabled: false });
-      await apiPut('/api/v1/settings', disabledProxySwitches);
+      await putProxy({ enabled: false });
+      await putSettings(disabledProxySwitches);
       toast.success(tr('已清空控制面代理配置', 'Control-plane proxy config cleared'));
       await load();
     } catch (ex: any) {
@@ -507,15 +522,9 @@ export function SettingsPage() {
     setErr('');
     setTestingProxy(true);
     try {
-      const res = await apiPost('/api/v1/settings/proxy/test', proxyPayload(true));
-      const rep = res.report || {};
-      const results = (rep.results || []) as Array<{
-        name: string;
-        ok: boolean;
-        status_code?: number;
-        latency_ms?: number;
-        error?: string;
-      }>;
+      const res = await runProxyTest(proxyPayload(true));
+      const rep = res.report;
+      const results = rep.results || [];
       const okCount = results.filter((r) => r.ok).length;
       const details = results.map((r) =>
         r.ok
@@ -1061,7 +1070,7 @@ export function SettingsPage() {
                             onRevealStored={
                               isAdmin
                                 ? async () => {
-                                    const r = await apiPost('/api/v1/settings/proxy/reveal', {});
+                                    const r = await revealProxyPassword();
                                     return r.password || '';
                                   }
                                 : undefined
@@ -1309,7 +1318,7 @@ export function SettingsPage() {
         title={tr('发起主密钥在线轮换', 'Confirm Master Key Rotation')}
         onClose={() => setShowRotatePw(false)}
         onConfirm={async (pw) => {
-          await apiPost('/api/v1/settings/master-key/rotate', { current_password: pw });
+          await rotateMasterKey(pw);
           toast.success(tr('主密钥轮换已启动，请刷新查看进度', 'Master key rotation started; refresh to view progress'));
           await load();
         }}

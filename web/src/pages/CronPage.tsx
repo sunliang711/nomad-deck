@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, Play, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
-import { apiDelete, apiGet, apiPost, apiPut, fmtTime } from '../lib/api';
+import { getBackupConfig, putBackupConfig, revealBackupSecret, testBackupTarget, type BackupConfigInput, type BackupTargetInput } from '../api/backup.ts';
+import { listClusters } from '../api/clusters.ts';
+import { createCronJob, deleteCronJob, listCronJobs, listCronRuns, previewCronSchedule, runCronJob, updateCronJob, type CronJobInput } from '../api/cron.ts';
+import { listIntegrations } from '../api/integrations.ts';
+import { fmtTime } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { describeCron } from '../lib/cron';
 import { useI18n } from '../lib/i18n';
@@ -265,13 +269,12 @@ export function CronPage() {
   const load = useCallback(async () => {
     setErr('');
     try {
-      const reqs: Array<Promise<any>> = [
-        apiGet('/api/v1/cron-jobs'),
-        apiGet('/api/v1/clusters'),
-        apiGet('/api/v1/integrations'),
-      ];
-      if (isAdmin) reqs.push(apiGet('/api/v1/backup/config'));
-      const [cRes, clRes, intRes, bRes] = await Promise.all(reqs);
+      const [cRes, clRes, intRes, bRes] = await Promise.all([
+        listCronJobs(),
+        listClusters(),
+        listIntegrations(),
+        isAdmin ? getBackupConfig() : Promise.resolve(null),
+      ]);
       setJobs(cRes.cron_jobs || []);
       setClusters(clRes.clusters || []);
       setIntegrations(intRes.integrations || []);
@@ -334,7 +337,7 @@ export function CronPage() {
       setPreviewLoading(true);
       const run = async () => {
         try {
-          const res = await apiPost<{ next_runs: string[]; timezone?: string }>('/api/v1/cron-jobs/preview', {
+          const res = await previewCronSchedule({
             schedule_type: draft.schedule_type,
             cron_expression: expr,
             timezone: tz,
@@ -504,7 +507,7 @@ export function CronPage() {
         } else {
           payload.cluster_id = form.cluster_id;
         }
-        await apiPost('/api/v1/cron-jobs', {
+        await createCronJob({
           name: form.name.trim(),
           schedule_type: form.schedule_type,
           cron_expr: expr,
@@ -517,7 +520,7 @@ export function CronPage() {
         });
         toast.success(tr('自定义定时任务已创建', 'Custom cron job created'));
       } else if (editing) {
-        const body: any = {
+        const body: CronJobInput = {
           schedule_type: form.schedule_type,
           cron_expr: expr,
           timezone: form.timezone.trim(),
@@ -549,7 +552,7 @@ export function CronPage() {
           if (ignoreJobPrefixes.length > 0) cfg.ignore_job_prefixes = ignoreJobPrefixes;
           body.config = cfg;
         }
-        await apiPut(`/api/v1/cron-jobs/${editing.id}`, body);
+        await updateCronJob(editing.id, body);
         toast.success(tr('定时任务配置已保存', 'Cron job settings saved'));
       }
       setDrawerOpen(false);
@@ -567,7 +570,7 @@ export function CronPage() {
     if (togglingId) return;
     setTogglingId(j.id);
     try {
-      await apiPut(`/api/v1/cron-jobs/${j.id}`, { enabled: nextEnabled });
+      await updateCronJob(j.id, { enabled: nextEnabled });
       toast.success(
         isEn
           ? `${j.name} ${nextEnabled ? 'enabled' : 'disabled'}`
@@ -586,12 +589,7 @@ export function CronPage() {
     setRunsError('');
     setRunsLoading(true);
     try {
-      const qs = new URLSearchParams({
-        page: String(page),
-        page_size: String(runsPageSize),
-        failed_only: failedOnly ? 'true' : 'false',
-      });
-      const res = await apiGet(`/api/v1/cron-jobs/${job.id}/runs?${qs.toString()}`);
+      const res = await listCronRuns(job.id, { page, page_size: runsPageSize, failed_only: failedOnly });
       if (runsSeq.current !== seq) return;
       setRuns(res.items || res.runs || []);
       setRunsTotal(Number(res.total ?? (res.items || res.runs || []).length));
@@ -624,8 +622,8 @@ export function CronPage() {
     setRunningId(j.id);
     toast.info(tr(`正在执行 ${j.name}...`, `Running ${j.name}...`));
     try {
-      const res = await apiPost(`/api/v1/cron-jobs/${j.id}/run`);
-      const runId = res?.run?.id as string | undefined;
+      const res = await runCronJob(j.id);
+      const runId = res?.run?.id;
       if (!runId) {
         toast.info(tr(`${j.name} 已进入执行队列`, `${j.name} queued`));
         await load();
@@ -638,8 +636,8 @@ export function CronPage() {
       for (let i = 0; i < 30; i++) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         try {
-          const runsRes = await apiGet(`/api/v1/cron-jobs/${j.id}/runs?page=1&page_size=20`);
-          const found = (runsRes?.items || runsRes?.runs || []).find((r: any) => r.id === runId);
+          const runsRes = await listCronRuns(j.id, { page: 1, page_size: 20 });
+          const found = (runsRes?.items || runsRes?.runs || []).find((r) => r.id === runId);
           if (found && found.status !== 'running') {
             finalRun = found;
             break;
@@ -679,7 +677,7 @@ export function CronPage() {
       return;
     }
     try {
-      await apiDelete(`/api/v1/cron-jobs/${j.id}`);
+      await deleteCronJob(j.id);
       toast.success(tr(`已删除定时任务 ${j.name}`, `Deleted cron job ${j.name}`));
       await load();
     } catch (ex: any) {
@@ -698,8 +696,8 @@ export function CronPage() {
     setShowDrModal(true);
   };
 
-  const buildBackupTargetPayload = (t: any) => {
-    const out: any = {
+  const buildBackupTargetPayload = (t: any): BackupTargetInput => {
+    const out: BackupTargetInput = {
       id: t.id,
       name: t.name,
       type: 'safekeep',
@@ -739,7 +737,7 @@ export function CronPage() {
     setErr('');
     setSkTest(null);
     try {
-      const res = await apiPost('/api/v1/backup/targets/test', buildBackupTargetPayload({ ...skForm, type: 'safekeep' }));
+      const res = await testBackupTarget(buildBackupTargetPayload({ ...skForm, type: 'safekeep' }));
       setSkTest(res.result);
     } catch (ex: any) {
       toast.error(ex?.message || tr('SafeKeep 测试失败', 'SafeKeep connection test failed'));
@@ -756,7 +754,7 @@ export function CronPage() {
     setPwAction({
       title: tr('保存 SafeKeep 与灾备定时配置', 'Save SafeKeep & DR Schedule Settings'),
       run: async (pw) => {
-        const payload: any = {
+        const payload: BackupConfigInput = {
           current_password: pw,
           enabled: updatedTargets.length > 0,
           include_history: backupCfg?.include_history || [],
@@ -764,7 +762,7 @@ export function CronPage() {
           targets: updatedTargets.map(buildBackupTargetPayload),
         };
         if (bkPassTouched) payload.passphrase = bkPass;
-        await apiPut('/api/v1/backup/config', payload);
+        await putBackupConfig(payload);
         setBkPass('');
         setBkPassTouched(false);
         setShowDrModal(false);
@@ -1437,7 +1435,7 @@ export function CronPage() {
               setBkPassTouched(true);
             }}
             onRevealStored={async () => {
-              const r = await apiPost('/api/v1/backup/secrets/reveal', { kind: 'passphrase' });
+              const r = await revealBackupSecret({ kind: 'passphrase' });
               return r.secret || '';
             }}
           />
@@ -1487,7 +1485,7 @@ export function CronPage() {
                 onRevealStored={
                   skForm.id && skForm.safekeep_api_key_set
                     ? async () => {
-                        const r = await apiPost('/api/v1/backup/secrets/reveal', {
+                        const r = await revealBackupSecret({
                           kind: 'target_secret',
                           target_id: skForm.id,
                         });

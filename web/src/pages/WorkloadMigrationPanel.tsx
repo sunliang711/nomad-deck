@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, apiUpload } from '../lib/api';
+import { listClusters } from '../api/clusters.ts';
+import { listIntegrations } from '../api/integrations.ts';
+import { applyWorkloadImport, previewWorkloadImport, type WorkloadTarget } from '../api/migration.ts';
 import { useI18n } from '../lib/i18n';
 import { workloadScopeType } from '../components/BundleSelection';
 import type { WorkloadScopeType } from '../lib/bundleSelection';
@@ -258,10 +260,8 @@ export function WorkloadMigrationPanel({
     const controller = new AbortController();
     const options = { signal: controller.signal };
     const req = needIntegrations
-      ? api<{ integrations: Array<{ id: string; name: string }> }>('/api/v1/integrations', options).then((data) =>
-          setIntegrations(data.integrations || []),
-        )
-      : api<{ clusters: Array<{ id: string; name: string; type: 'nomad' | 'vault' }> }>('/api/v1/clusters', options).then(
+      ? listIntegrations(options).then((data) => setIntegrations(data.integrations || []))
+      : listClusters(options).then(
           (data) =>
             setClusters(
               (data.clusters || []).map((cluster) => ({
@@ -285,13 +285,9 @@ export function WorkloadMigrationPanel({
   const inspectOrigin = async (key: string, sourceId?: string) => {
     const current = getState(key);
     patchState(key, (prev) => ({ ...prev, busy: true, preview: null, overwrite: [], result: null, error: '' }));
-    const fields: Array<[string, string]> = [
-      ['integration_id', current.target],
-      ['passphrase', passphrase],
-    ];
-    if (sourceId) fields.push(['source_cluster_id', sourceId]);
+    const target: WorkloadTarget = { integration_id: current.target, passphrase, source_cluster_id: sourceId };
     try {
-      const preview = await apiUpload<WorkloadPreview>('/api/v1/workload-migration/import/preview', fields, file);
+      const preview = await previewWorkloadImport(file, target);
       patchState(key, (prev) => ({ ...prev, busy: false, preview }));
     } catch (err: any) {
       patchState(key, (prev) => ({ ...prev, busy: false, error: err?.message || tr('预检失败', 'Preview failed') }));
@@ -302,16 +298,13 @@ export function WorkloadMigrationPanel({
     const current = getState(key);
     const token = current.preview?.preview_token;
     if (!token) return;
-    const fields: Array<[string, string]> = [
-      ['integration_id', current.target],
-      ['passphrase', passphrase],
-      ['preview_token', token],
-      ['overwrite', JSON.stringify(current.overwrite)],
-      ['stop_jobs', current.stopJobs ? 'true' : 'false'],
-      ['current_password', password],
-    ];
-    if (sourceId) fields.push(['source_cluster_id', sourceId]);
-    const result = await apiUpload<WorkloadApplyResult>('/api/v1/workload-migration/import/apply', fields, file);
+    const target: WorkloadTarget = { integration_id: current.target, passphrase, source_cluster_id: sourceId };
+    const result = await applyWorkloadImport(file, target, {
+      preview_token: token,
+      overwrite: current.overwrite,
+      stop_jobs: current.stopJobs,
+      current_password: password,
+    });
     patchState(key, (prev) => ({ ...prev, preview: null, result, error: '' }));
   };
 

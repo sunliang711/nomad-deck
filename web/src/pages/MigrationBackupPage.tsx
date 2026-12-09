@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Download, ShieldCheck, Upload } from 'lucide-react';
-import { apiDownload, apiPost, apiUpload } from '../lib/api';
+import { activateControlPlane, applyImport, exportBundle, previewImport, type ImportReport } from '../api/migration.ts';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useToast } from '../components/Toast';
@@ -29,7 +29,7 @@ export function MigrationBackupPage() {
   const [impPass, setImpPass] = useState('');
   const [impStrategy, setImpStrategy] = useState<'replace' | 'merge'>('replace');
   const [impFile, setImpFile] = useState<File | null>(null);
-  const [previewRep, setPreviewRep] = useState<any>(null);
+  const [previewRep, setPreviewRep] = useState<ImportReport | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
 
   const [pwAction, setPwAction] = useState<{ title: string; description?: string; run: (pw: string) => Promise<void> } | null>(null);
@@ -49,14 +49,7 @@ export function MigrationBackupPage() {
     setErr('');
     setPreviewBusy(true);
     try {
-      const res = await apiUpload(
-        '/api/v1/migration/import/preview',
-        [
-          ['passphrase', impPass],
-          ['strategy', impStrategy],
-        ],
-        impFile,
-      );
+      const res = await previewImport(impFile, { passphrase: impPass, strategy: impStrategy });
       setPreviewRep(res.report);
       toast.info(tr('迁移包解析与 Dry-Run 预检完成', 'Bundle parsed and dry-run preview completed'));
     } catch (ex: any) {
@@ -107,15 +100,11 @@ export function MigrationBackupPage() {
                   setPwAction({
                     title: tr('验证当前密码并导出迁移包', 'Verify Password & Export Bundle'),
                     run: async (pw) => {
-                      await apiDownload(
-                        '/api/v1/migration/export',
-                        {
-                          current_password: pw,
-                          passphrase: expPass,
-                          selection: expSelection,
-                        },
-                        'nomad-deck.ndbundle',
-                      );
+                      await exportBundle({
+                        current_password: pw,
+                        passphrase: expPass,
+                        selection: expSelection,
+                      });
                       toast.success(tr('迁移包已导出并开始下载', 'Migration bundle exported and download started'));
                     },
                   });
@@ -138,7 +127,7 @@ export function MigrationBackupPage() {
                     title: tr('激活控制面自动调度与解封', 'Activate Auto-Scheduling & Unseal'),
                     description: tr('请确认旧控制面已下线，避免双活冲突。', 'Confirm the previous control plane is stopped to avoid split-brain conflicts.'),
                     run: async (pw) => {
-                      await apiPost('/api/v1/migration/activate', { current_password: pw });
+                      await activateControlPlane(pw);
                       toast.success(tr('控制面已激活，定时任务与自动解封已恢复', 'Control plane activated; cron jobs and auto-unseal resumed'));
                     },
                   })
@@ -190,7 +179,7 @@ export function MigrationBackupPage() {
                       {tr('导入后可登录账号：', 'Accounts after import: ')}
                       {(previewRep.login_accounts || []).map((a: any) => `${a.username}(${a.role})`).join(isEn ? ', ' : '、')}
                     </div>
-                    {(previewRep.warnings?.length > 0 || previewRep.renamed?.length > 0 || previewRep.reused?.length > 0) && (
+                    {(previewRep.warnings?.length > 0 || (previewRep.renamed?.length ?? 0) > 0 || (previewRep.reused?.length ?? 0) > 0) && (
                       <div className="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
                         {(previewRep.warnings || []).map((w: string, i: number) => (
                           <div key={`w-${i}`}>• {w}</div>
@@ -213,7 +202,7 @@ export function MigrationBackupPage() {
                           title: tr(`确认执行 ${previewRep.strategy} 还原`, `Confirm ${previewRep.strategy} Restore`),
                           description: tr('还原后现有会话将全部失效，需重新登录并激活控制面。', 'All active sessions will be invalidated after restore; sign in again and activate the control plane.'),
                           run: async (pw) => {
-                            await apiPost('/api/v1/migration/import/apply', {
+                            await applyImport({
                               preview_token: previewRep.preview_token,
                               current_password: pw,
                             });

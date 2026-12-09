@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Mail, Send, X, XCircle } from 'lucide-react';
-import { apiPost } from '../lib/api';
+import { revealSMTPPassword, testSMTP } from '../api/settings.ts';
 import { copyText } from '../lib/clipboard';
 import { useI18n } from '../lib/i18n';
 import { useToast } from './Toast';
@@ -66,7 +66,7 @@ export function SmtpSettingsTab({
     try {
       let secret = smtp.password;
       if (!secret && smtp.password_set) {
-        const res = await apiPost('/api/v1/settings/smtp/reveal', {});
+        const res = await revealSMTPPassword();
         secret = res?.password || '';
       }
       if (!secret) {
@@ -104,7 +104,7 @@ export function SmtpSettingsTab({
     setTesting(true);
     setTestBanner(null);
     try {
-      const res = await apiPost('/api/v1/settings/smtp/test', buildSMTPPayload(smtp, true));
+      const res = await testSMTP(buildSMTPPayload(smtp, true));
       const msg = res?.message || tr('测试邮件发送成功，请检查收件箱', 'Test email sent successfully');
       setTestBanner({ ok: true, message: msg });
       toast.success(msg);
@@ -269,7 +269,7 @@ export function SmtpSettingsTab({
                         onRevealStored={
                           isAdmin && !smtp.clear_password
                             ? async () => {
-                                const r = await apiPost('/api/v1/settings/smtp/reveal', {});
+                                const r = await revealSMTPPassword();
                                 return r.password || '';
                               }
                             : undefined

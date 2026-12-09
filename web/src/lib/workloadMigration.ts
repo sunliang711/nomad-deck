@@ -1,32 +1,7 @@
+import type { WorkloadApplyResult, WorkloadOrigin, WorkloadPreview } from '../api/migration.ts';
 import type { WorkloadScopeType } from './bundleSelection';
 
-export type WorkloadOrigin = {
-  id: string;
-  name: string;
-  type: 'nomad' | 'vault';
-};
-
-export type WorkloadPreview = {
-  preview_token?: string;
-  items: Array<{
-    key: string;
-    name: string;
-    kind: string;
-    status?: string;
-    parent_id?: string;
-    conflict?: boolean;
-    skip?: boolean;
-    stopped?: boolean;
-  }>;
-  blocked: string[];
-  warnings: string[];
-};
-
-export type WorkloadApplyResult = {
-  applied: string[];
-  skipped: string[];
-  failed?: string;
-};
+export type { WorkloadApplyResult, WorkloadOrigin, WorkloadPreview };
 
 export type OriginImportState = {
   target: string;

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint . --max-warnings=528",
+    "lint": "eslint . --max-warnings=521",
     "build": "node scripts/build.mjs",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test test/*.test.mjs",

@@ -435,6 +435,7 @@ export function NomadNodeConfigModal({
             clusterNetworkInterface={cluster?.settings?.client_network_interface || ''}
             clusterPreferredAddressFamily={normalizeClusterPreferredFamily(cluster?.settings?.client_preferred_address_family)}
             customHCL={customHCL}
+            resetKey={`${cluster?.id || ''}:${member?.node_id || ''}:${open ? 1 : 0}`}
             inherit={
               hasDefaults
                 ? {

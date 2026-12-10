@@ -89,7 +89,7 @@ func hostVolumeDirProblem(v HostVolume, state string) string {
 	case "ok":
 		return ""
 	case "missing":
-		return fmt.Sprintf("Host Volume %q 的宿主机目录 %s 不存在（未开启自动创建目录），请先在宿主机预先创建该目录，或在配置中开启「目录不存在时自动创建」", v.Name, v.Path)
+		return fmt.Sprintf("Host Volume %q 的宿主机目录 %s 不存在（未开启自动创建目录），请先在宿主机预先创建该目录，或在配置中开启「自动创建」", v.Name, v.Path)
 	case "not_dir":
 		return fmt.Sprintf("Host Volume %q 的宿主机路径 %s 不是目录，Nomad Client 无法启动挂载", v.Name, v.Path)
 	default:

@@ -44,6 +44,7 @@ export function NomadClusterSettingsPanel({
   const [confirmSingle, setConfirmSingle] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [resetVersion, setResetVersion] = useState(0);
 
   const isSingleDeployed = cluster?.mode === 'single' && cluster?.init_state === 'initialized';
 
@@ -67,6 +68,7 @@ export function NomadClusterSettingsPanel({
     setClientDefaults(clientPluginDraftFromConfig(st.client_defaults));
     setConfirmSingle(false);
     setErr('');
+    setResetVersion((v) => v + 1);
   }, [cluster]);
 
   useEffect(() => {
@@ -249,6 +251,7 @@ export function NomadClusterSettingsPanel({
             cniVersionEditable={false}
             hideClientNetwork
             overrideCounts={overrideCounts}
+            resetKey={`${cluster?.id || ''}:${resetVersion}`}
           />
         </section>
         <CustomHCLSection scope="cluster" value={customHCL} onChange={setCustomHCL} />

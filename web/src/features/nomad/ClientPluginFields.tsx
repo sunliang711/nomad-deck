@@ -4,6 +4,7 @@ import { normalizeNodePreferredFamily, type ClusterPreferredAddressFamily } from
 import { type OverrideGroup } from '../../lib/clientInheritance';
 import { Badge, Button, Input, Select, TermLabel } from '../../components/ui';
 import { ClientNetworkFields } from './ClientNetworkFields';
+import { HostNetworksSection, HostVolumesSection } from './HostStorageSections';
 import { ClientPluginDraft, COMMON_DRIVERS, COMMON_DOCKER_EXTRA_LABELS } from './clientConfig';
 
 export type NodeConfigTab = 'plugins' | 'storage' | 'node' | 'proxy' | 'advanced';
@@ -26,6 +27,7 @@ export function ClientPluginFields({
   customHCL,
   inherit,
   overrideCounts,
+  resetKey,
 }: {
   value: ClientPluginDraft;
   onChange: (next: ClientPluginDraft) => void;
@@ -46,6 +48,7 @@ export function ClientPluginFields({
   inherit?: { defaults: ClientPluginDraft; overrides: OverrideGroup[]; onToggle: (group: OverrideGroup, on: boolean) => void };
   // overrideCounts 用于集群默认配置表单：显示每组有多少节点已覆盖。
   overrideCounts?: Record<string, number>;
+  resetKey?: string;
 }) {
   const { locale, tr } = useI18n();
   const locked = (g: OverrideGroup) => Boolean(inherit && !inherit.overrides.includes(g));
@@ -166,237 +169,25 @@ export function ClientPluginFields({
       )}
 
       {/* Host Volumes */}
-      <div hidden={Boolean(section && section !== 'storage')} data-node-config-section="storage" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-semibold text-slate-800 dark:text-slate-100">
-            <TermLabel
-              term={tr('Host Volumes（宿主机挂载卷）', 'Host Volumes')}
-              tip={tr('在 Client 节点生成 70-host-volume-<name>.hcl，Job 可通过 volume 块按名称挂载宿主机目录。禁止使用 /etc、/usr 等系统目录。', 'Generates 70-host-volume-<name>.hcl on Client nodes so Jobs can mount host paths by volume name. System dirs like /etc and /usr are disallowed.')}
-            />
-          </div>
-          <Button
-            size="sm"
-            onClick={() =>
-              onChange({
-                ...value,
-                host_volumes: [
-                  ...value.host_volumes,
-                  { name: '', path: '/opt/nomad-deck/nomad/volumes/', read_only: false, create: true, customPath: false },
-                ],
-              })
-            }
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{tr('添加卷', 'Add Volume')}</span>
-          </Button>
-        </div>
-        {inheritedVolumes.map((hv) =>
-          inheritedRow(`iv-${hv.name}`, `${hv.name} → ${hv.path}${hv.read_only ? tr(' · 只读', ' · read-only') : ''}`, value.host_volumes.some((v) => v.name === hv.name)),
-        )}
-        {value.host_volumes.length === 0 ? (
-          <p className="text-slate-500">{inherit ? tr('本节点没有额外的 Host Volume。', 'No node-specific Host Volumes.') : tr('未配置 Host Volume。', 'No Host Volumes configured.')}</p>
-        ) : (
-          <div className="space-y-2.5">
-            {value.host_volumes.map((hv, idx) => (
-              <div key={idx} className="rounded-lg border border-slate-200/80 dark:border-slate-800 p-2.5 space-y-2 bg-slate-50/50 dark:bg-slate-950/30">
-                <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr_auto] gap-2 items-end">
-                  <Input
-                    label={tr('卷名称', 'Volume Name')}
-                    required
-                    placeholder={tr('例：data', 'e.g. data')}
-                    pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
-                    value={hv.name}
-                    onChange={(e) => {
-                      const nextName = e.target.value;
-                      onChange({
-                        ...value,
-                        host_volumes: value.host_volumes.map((item, i) => {
-                          if (i !== idx) return item;
-                          const autoPath = nextName.trim() ? `/opt/nomad-deck/nomad/volumes/${nextName.trim()}` : '/opt/nomad-deck/nomad/volumes/';
-                          return {
-                            ...item,
-                            name: nextName,
-                            path: item.customPath ? item.path : autoPath,
-                          };
-                        }),
-                      });
-                    }}
-                  />
-                  <Input
-                    label={tr('宿主机路径', 'Host Path')}
-                    required
-                    placeholder={tr('例：/opt/nomad-deck/nomad/volumes/data', 'e.g. /opt/nomad-deck/nomad/volumes/data')}
-                    value={hv.path}
-                    onChange={(e) => {
-                      const nextPath = e.target.value;
-                      onChange({
-                        ...value,
-                        host_volumes: value.host_volumes.map((item, i) =>
-                          i === idx ? { ...item, path: nextPath, customPath: true } : item,
-                        ),
-                      });
-                    }}
-                  />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title={tr('移除该 Host Volume', 'Remove Host Volume')}
-                    onClick={() =>
-                      onChange({
-                        ...value,
-                        host_volumes: value.host_volumes.filter((_, i) => i !== idx),
-                      })
-                    }
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-rose-500" />
-                  </Button>
-                </div>
-                <div className="flex flex-wrap gap-4 text-slate-600 dark:text-slate-300">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={hv.read_only}
-                      onChange={(e) =>
-                        onChange({
-                          ...value,
-                          host_volumes: value.host_volumes.map((item, i) =>
-                            i === idx ? { ...item, read_only: e.target.checked } : item,
-                          ),
-                        })
-                      }
-                    />
-                    <span>{tr('只读（read_only）', 'Read-only (read_only)')}</span>
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={hv.create}
-                      onChange={(e) =>
-                        onChange({
-                          ...value,
-                          host_volumes: value.host_volumes.map((item, i) =>
-                            i === idx ? { ...item, create: e.target.checked } : item,
-                          ),
-                        })
-                      }
-                    />
-                    <span>{tr('目录不存在时自动创建', 'Create directory if missing')}</span>
-                  </label>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <HostVolumesSection
+        value={value}
+        onChange={onChange}
+        hidden={Boolean(section && section !== 'storage')}
+        inherit={Boolean(inherit)}
+        inheritedVolumes={inheritedVolumes}
+        inheritedRow={inheritedRow}
+        resetKey={resetKey}
+      />
 
       {/* Host Networks */}
-      <div hidden={Boolean(section && section !== 'storage')} data-node-config-section="storage" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-semibold text-slate-800 dark:text-slate-100">
-            <TermLabel
-              term={tr('Host Networks（宿主机网络）', 'Host Networks')}
-              tip={tr('在 Client 节点生成 71-host-network-<name>.hcl（client { host_network }），需至少填写 CIDR 或网卡名，Job 端口可通过 host_network 绑定指定网络。', 'Generates 71-host-network-<name>.hcl (client { host_network }) on Client nodes. Specify cidr and/or interface so Job ports can bind via host_network.')}
-            />
-          </div>
-          <Button
-            size="sm"
-            onClick={() =>
-              onChange({
-                ...value,
-                host_networks: [
-                  ...value.host_networks,
-                  { name: '', cidr: '', interface: '', reserved_ports: '' },
-                ],
-              })
-            }
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{tr('添加网络', 'Add Network')}</span>
-          </Button>
-        </div>
-        {inheritedNetworks.map((hn) =>
-          inheritedRow(`in-${hn.name}`, `${hn.name} · ${[hn.cidr, hn.interface, hn.reserved_ports].filter(Boolean).join(' / ')}`, value.host_networks.some((n) => n.name === hn.name)),
-        )}
-        {value.host_networks.length === 0 ? (
-          <p className="text-slate-500">{inherit ? tr('本节点没有额外的 Host Network。', 'No node-specific Host Networks.') : tr('未配置 Host Network（默认使用宿主机主网卡）。', 'No Host Networks configured.')}</p>
-        ) : (
-          <div className="space-y-2.5">
-            {value.host_networks.map((hn, idx) => (
-              <div key={idx} className="rounded-lg border border-slate-200/80 dark:border-slate-800 p-2.5 space-y-2 bg-slate-50/50 dark:bg-slate-950/30">
-                <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr_1fr_1fr_auto] gap-2 items-end">
-                  <Input
-                    label={tr('网络名称', 'Name')}
-                    required
-                    placeholder={tr('例：loopback', 'e.g. loopback')}
-                    pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
-                    value={hn.name}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        host_networks: value.host_networks.map((item, i) =>
-                          i === idx ? { ...item, name: e.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <Input
-                    label="CIDR"
-                    placeholder={tr('例：127.0.0.1/32', 'e.g. 127.0.0.1/32')}
-                    value={hn.cidr}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        host_networks: value.host_networks.map((item, i) =>
-                          i === idx ? { ...item, cidr: e.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <Input
-                    label={tr('网卡接口 (interface)', 'Interface')}
-                    placeholder={tr('例：lo / eth0', 'e.g. lo / eth0')}
-                    value={hn.interface}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        host_networks: value.host_networks.map((item, i) =>
-                          i === idx ? { ...item, interface: e.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <Input
-                    label={tr('保留端口 (reserved_ports)', 'Reserved Ports')}
-                    placeholder={tr('例：22,80-85', 'e.g. 22,80-85')}
-                    value={hn.reserved_ports}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        host_networks: value.host_networks.map((item, i) =>
-                          i === idx ? { ...item, reserved_ports: e.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title={tr('移除该 Host Network', 'Remove Host Network')}
-                    onClick={() =>
-                      onChange({
-                        ...value,
-                        host_networks: value.host_networks.filter((_, i) => i !== idx),
-                      })
-                    }
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-rose-500" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <HostNetworksSection
+        value={value}
+        onChange={onChange}
+        hidden={Boolean(section && section !== 'storage')}
+        inherit={Boolean(inherit)}
+        inheritedNetworks={inheritedNetworks}
+        inheritedRow={inheritedRow}
+      />
 
       {/* Task Drivers: Docker / raw_exec / Denylist */}
       <div hidden={Boolean(section && section !== 'plugins')} data-node-config-section="plugins" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">

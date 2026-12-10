@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FolderPlus, Loader2, Server, Terminal } from 'lucide-react';
 import { getCluster, type Cluster, type ClusterMember } from '../api/clusters.ts';
 import { addHostVolume } from '../api/nomad.ts';
+import { HOST_VOLUME_CHECKBOX_LABELS } from '../features/nomad/clientStorage';
 import { isTaskActiveStatus, isTaskFailureStatus } from '../lib/actionLabels';
 import { useI18n } from '../lib/i18n';
 import { useOpsDrawer } from '../lib/opsDrawer';
@@ -248,7 +249,7 @@ export function HostVolumeCreateModal({
               checked={createDir}
               onChange={(e) => setCreateDir(e.target.checked)}
             />
-            <span>{tr('目录不存在时自动创建', 'Create directory if missing')}</span>
+            <span>{tr(HOST_VOLUME_CHECKBOX_LABELS.autoCreate.zh, HOST_VOLUME_CHECKBOX_LABELS.autoCreate.en)}</span>
           </label>
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
@@ -257,7 +258,7 @@ export function HostVolumeCreateModal({
               checked={readOnly}
               onChange={(e) => setReadOnly(e.target.checked)}
             />
-            <span>{tr('只读（read_only）', 'Read-only (read_only)')}</span>
+            <span>{tr(HOST_VOLUME_CHECKBOX_LABELS.readOnly.zh, HOST_VOLUME_CHECKBOX_LABELS.readOnly.en)}</span>
           </label>
         </div>
 

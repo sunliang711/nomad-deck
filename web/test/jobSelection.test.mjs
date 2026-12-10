@@ -2,6 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_JOB_STATUS_FILTER,
+  isJobStopped,
   jobEffectiveStatus,
   jobSelectionKey,
   partitionSelectedJobs,
@@ -12,6 +13,10 @@ import {
 
 it('defaults Job Center status filter to running and buckets job statuses accurately', () => {
   assert.equal(DEFAULT_JOB_STATUS_FILTER, 'running');
+  assert.equal(isJobStopped({ status: 'running', stop: false }), false);
+  assert.equal(isJobStopped({ status: 'running', stop: true }), true);
+  assert.equal(isJobStopped({ status: 'dead', stop: false }), true);
+  assert.equal(isJobStopped({ status: 'purged', stop: false }), true);
   assert.equal(jobEffectiveStatus({ status: 'running', stop: false }), 'running');
   assert.equal(jobEffectiveStatus({ status: 'running', stop: true }), 'stopped');
   assert.equal(jobEffectiveStatus({ status: 'dead', stop: false }), 'stopped');

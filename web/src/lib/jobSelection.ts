@@ -10,10 +10,17 @@ export interface JobLike {
 }
 
 /**
+ * Returns true when a job is already stopped or finished (`stop` flag, `dead`, or `purged`).
+ */
+export function isJobStopped(job: Pick<JobLike, 'status' | 'stop'>): boolean {
+  return Boolean(job.stop || job.status === 'dead' || job.status === 'purged');
+}
+
+/**
  * Returns the normalized lifecycle status bucket used by Job Center filters.
  */
 export function jobEffectiveStatus(job: Pick<JobLike, 'status' | 'stop'>): Exclude<JobStatusFilter, 'all'> {
-  if (job.stop || job.status === 'dead') return 'stopped';
+  if (isJobStopped(job)) return 'stopped';
   if (job.status === 'running') return 'running';
   return 'pending';
 }

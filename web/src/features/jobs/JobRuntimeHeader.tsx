@@ -1,6 +1,7 @@
 import { ArrowLeft, ChevronRight, CircleStop, Pencil, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { dispatchJob, forcePeriodicJob } from '../../api/jobs.ts';
 import { Badge, Button, StatusBadge } from '../../components/ui';
+import { isJobStopped } from '../../lib/jobSelection';
 import type { JobRuntimeState } from './useJobRuntime';
 
 /** Breadcrumb, job status and lifecycle actions. */
@@ -69,7 +70,13 @@ export function JobRuntimeHeader({ r }: { r: JobRuntimeState }) {
                 <span>{tr('启动', 'Start')}</span>
               </Button>
             ) : (
-              <Button size="sm" loading={busyAction === 'stop'} onClick={() => void handleLifecycle('stop')}>
+              <Button
+                size="sm"
+                disabled={isJobStopped(selectedJob) || !selectedJob.status}
+                title={isJobStopped(selectedJob) ? tr('Job 已停止', 'Job is already stopped') : undefined}
+                loading={busyAction === 'stop'}
+                onClick={() => void handleLifecycle('stop')}
+              >
                 <CircleStop className="h-3.5 w-3.5" />
                 <span>{tr('停止', 'Stop')}</span>
               </Button>

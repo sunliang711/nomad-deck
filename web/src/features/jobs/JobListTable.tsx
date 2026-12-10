@@ -1,6 +1,6 @@
 import { Activity, CircleStop, FilePlus2, Pencil, Play, Search, Sparkles, Trash2 } from 'lucide-react';
 import { jobLifecycle } from '../../api/jobs.ts';
-import { jobSelectionKey, toggleAllVisibleJobs } from '../../lib/jobSelection';
+import { isJobStopped, jobSelectionKey, toggleAllVisibleJobs } from '../../lib/jobSelection';
 import { Badge, Button, Card, EmptyState, Select, StatusBadge } from '../../components/ui';
 import { driverTone } from './useJobCenterPage';
 import type { JobCenterPageState } from './useJobCenterPage';
@@ -128,6 +128,7 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
                 const rowKey = jobSelectionKey(j, effectiveBuilderNamespace);
                 const isRowSelected = selectedKeySet.has(rowKey);
                 const isEditing = isEditingJob(clusterId, jobNs, j.id);
+                const jobStopped = isJobStopped(j);
                 const drivers: string[] = Array.isArray(j.drivers) ? j.drivers : [];
                 return (
                   <tr
@@ -225,9 +226,9 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
                             </button>
                             <button
                               type="button"
-                              title={tr('停止 Job', 'Stop Job')}
+                              title={jobStopped ? tr('Job 已停止', 'Job is already stopped') : tr('停止 Job', 'Stop Job')}
                               aria-label={tr(`停止 ${j.id}`, `Stop ${j.id}`)}
-                              disabled={j.stop}
+                              disabled={jobStopped}
                               onClick={async () => {
                                 if (
                                   !(await askConfirm(tr(`确认停止运行中的 Job「${j.id}」（Namespace: ${jobNs}）吗？`, `Stop running Job "${j.id}" (Namespace: ${jobNs})?`), {

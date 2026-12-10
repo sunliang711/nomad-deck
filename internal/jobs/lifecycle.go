@@ -56,6 +56,14 @@ func (s *Service) revisionVars(r *db.JobRevision) map[string]string {
 	return m
 }
 
+// isJobStopped reports whether a Nomad job definition is already stopped or dead.
+func isJobStopped(j Job) bool {
+	if stop, _ := j["Stop"].(bool); stop {
+		return true
+	}
+	return strings.EqualFold(str(j["Status"]), "dead")
+}
+
 // ---- Start / stop / purge ----
 
 // Start resubmits a stopped job from its remote definition. When Nomad no
@@ -120,6 +128,9 @@ func (s *Service) Stop(ctx context.Context, actor audit.Actor, clusterID, ns, jo
 	j, err := getJob(ctx, c, ns, jobID)
 	if err != nil {
 		return "", nomadErr(err)
+	}
+	if isJobStopped(j) {
+		return "", conflict("job_stopped", "Job 已停止")
 	}
 	ver := u64(j["Version"])
 	rev := &db.JobRevision{ID: db.NewID(), ClusterID: clusterID, Namespace: ns, JobID: jobID, Source: "stop_archive", EditMode: "json",

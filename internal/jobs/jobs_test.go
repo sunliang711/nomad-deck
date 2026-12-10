@@ -220,6 +220,9 @@ func TestPlanApplyLifecycle(t *testing.T) {
 	if !d.Stop || d.Archived == nil || d.Archived.Source != "stop_archive" {
 		t.Fatalf("after stop: %+v", d)
 	}
+	if _, err := s.Stop(ctx, e.caller.Actor, e.cl.ID, "default", "web"); code(err) != "job_stopped" {
+		t.Fatalf("expected job_stopped when stopping an already stopped job, got %v", err)
+	}
 	if _, err := s.Start(ctx, e.caller.Actor, e.cl.ID, "default", "web"); err != nil {
 		t.Fatal(err)
 	}
@@ -733,6 +736,21 @@ func TestPopulateDriversAndCache(t *testing.T) {
 	}
 	if webFetches.Load() != 2 {
 		t.Fatalf("expected 2 total fetches after index change, got %d", webFetches.Load())
+	}
+}
+
+func TestIsJobStopped(t *testing.T) {
+	if isJobStopped(Job{"Status": "running", "Stop": false}) {
+		t.Fatal("running non-stopped job must not be reported as stopped")
+	}
+	if !isJobStopped(Job{"Status": "running", "Stop": true}) {
+		t.Fatal("job with Stop=true must be reported as stopped")
+	}
+	if !isJobStopped(Job{"Status": "dead", "Stop": false}) {
+		t.Fatal("dead job without Stop=true must be reported as stopped")
+	}
+	if !isJobStopped(Job{"Status": "DEAD"}) {
+		t.Fatal("case-insensitive dead status must be reported as stopped")
 	}
 }
 

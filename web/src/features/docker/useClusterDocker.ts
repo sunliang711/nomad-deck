@@ -15,6 +15,7 @@ import { useConfirm } from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
 import { useI18n } from '../../lib/i18n';
 import { jobMaintenanceRisks } from '../../lib/jobMaintenance';
+import { isJobStopped } from '../../lib/jobSelection';
 import { useOpsDrawer } from '../../lib/opsDrawer';
 import { buildDockerConfigPayload, dockerConfigDraftFrom, emptyDockerConfigDraft, formatExtraDaemonJSONError, parseExtraDaemonJSON, type DockerConfigDraft } from './config';
 import type { DockerBatch } from './DockerBatchProgress';
@@ -111,7 +112,7 @@ export function useClusterDocker({
     if (!selectedCluster) return false;
     try {
       const response = await listJobs(selectedCluster.id, { namespace: '*' });
-      const activeJobs = (response.jobs || []).filter((job) => !job.stop && job.status !== 'dead');
+      const activeJobs = (response.jobs || []).filter((job) => !isJobStopped(job));
       const risks: string[] = [];
       // 限制并发请求，完整读取每个 Job 后再允许进入维护确认。
       for (let offset = 0; offset < activeJobs.length; offset += 6) {

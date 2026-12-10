@@ -1,6 +1,8 @@
+import { isJobStopped } from './jobSelection.ts';
+
 export function jobMaintenanceRisks(detail: any, english = false): string[] {
   const value = detail?.job;
-  if (value?.stop || value?.status === 'dead' || !value?.summary) return [];
+  if (!value?.summary || isJobStopped(value)) return [];
   const summary = value.summary;
   const rawGroups = value.job?.TaskGroups || [];
   const risks: string[] = [];

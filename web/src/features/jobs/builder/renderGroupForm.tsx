@@ -388,7 +388,7 @@ export function renderGroupForm(b: BuilderContext, gPath: NodePath): ReactNode {
           </div>
           {volumes.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-[11px] text-slate-400 dark:border-slate-800">
-              {tr('暂未声明 volume 块。若需挂载宿主机目录（host）或外部存储（csi），点击右上角「声明卷」后即可在 Task 的 ', 'No volumes declared. Click "Add Volume" for host paths or CSI storage, then mount via ')}<code className="font-mono">volume_mount</code>{tr(' 中引用。', ' in a Task.')}
+              {tr('暂未声明 volume 块。若需挂载宿主机目录（host）或外部存储（csi），点击右上角「声明卷」后即可在 Task 的 ', 'No volumes declared. Click "Add Volume" for host paths or CSI storage, then mount via ')}<code className="font-mono">volume_mount</code>{tr(' 中引用；如需挂载 Docker 命名卷，请前往对应 Docker Task 的「存储」页签配置 ', ' in a Task. For Docker named volumes, configure ')}<code className="font-mono">mount</code>{tr('。', ' in the Docker Task’s Storage tab.')}
             </div>
           ) : (
             <div className="space-y-2">

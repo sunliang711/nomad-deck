@@ -10,6 +10,7 @@ import (
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/jobspec"
+	"nomad-deck/internal/nomad"
 )
 
 func init() {
@@ -150,6 +151,8 @@ type BuilderOptions struct {
 	// HostNetworks maps host network names to the clients that offer them.
 	HostNetworks map[string][]string `json:"host_networks"`
 	Drivers      []string            `json:"drivers"`
+	// DockerVolumesNodes lists client nodes where driver.docker.volumes.enabled is true.
+	DockerVolumesNodes []string `json:"docker_volumes_nodes"`
 }
 
 // Options lists namespaces, node pools, datacenters, client host volumes,
@@ -159,8 +162,13 @@ func (s *Service) Options(ctx context.Context, clusterID string) (*BuilderOption
 	if err != nil {
 		return nil, err
 	}
+	return optionsFromClient(ctx, c), nil
+}
+
+func optionsFromClient(ctx context.Context, c *nomad.Client) *BuilderOptions {
 	o := &BuilderOptions{Namespaces: []string{}, NodePools: []string{}, Datacenters: []string{},
-		HostVolumes: map[string][]string{}, HostNetworks: map[string][]string{}, Drivers: []string{}}
+		HostVolumes: map[string][]string{}, HostNetworks: map[string][]string{}, Drivers: []string{},
+		DockerVolumesNodes: []string{}}
 	var nss []struct {
 		Name string `json:"Name"`
 	}
@@ -182,10 +190,12 @@ func (s *Service) Options(ctx context.Context, clusterID string) (*BuilderOption
 	for _, n := range nodes {
 		dcs[n.Datacenter] = true
 		var d struct {
-			HostVolumes  map[string]any `json:"HostVolumes"`
-			HostNetworks map[string]any `json:"HostNetworks"`
+			HostVolumes  map[string]any    `json:"HostVolumes"`
+			HostNetworks map[string]any    `json:"HostNetworks"`
+			Attributes   map[string]string `json:"Attributes"`
 			Drivers      map[string]struct {
-				Healthy bool `json:"Healthy"`
+				Healthy    bool              `json:"Healthy"`
+				Attributes map[string]string `json:"Attributes"`
 			} `json:"Drivers"`
 		}
 		if err := c.Request(ctx, http.MethodGet, "node/"+url.PathEscape(n.ID), nil, &d); err == nil {
@@ -200,6 +210,15 @@ func (s *Service) Options(ctx context.Context, clusterID string) (*BuilderOption
 					drivers[name] = true
 				}
 			}
+			if dr, ok := d.Drivers["docker"]; ok && dr.Healthy {
+				raw := dr.Attributes["driver.docker.volumes.enabled"]
+				if raw == "" {
+					raw = d.Attributes["driver.docker.volumes.enabled"]
+				}
+				if raw == "true" || raw == "1" {
+					o.DockerVolumesNodes = append(o.DockerVolumesNodes, n.Name)
+				}
+			}
 		}
 	}
 	for k := range dcs {
@@ -210,5 +229,6 @@ func (s *Service) Options(ctx context.Context, clusterID string) (*BuilderOption
 	}
 	sort.Strings(o.Datacenters)
 	sort.Strings(o.Drivers)
-	return o, nil
+	sort.Strings(o.DockerVolumesNodes)
+	return o
 }

@@ -378,6 +378,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 	needVolumes := false
 	needBridge := false
 	needDockerBinds := false
+	needDockerVolumes := false
 	needStaticPorts := false
 	for _, g := range groups {
 		if len(g.hostVolumes) > 0 {
@@ -388,6 +389,10 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 		}
 		if len(g.dockerHostBinds) > 0 {
 			needDockerBinds = true
+			needDockerVolumes = true
+		}
+		if len(g.dockerNamedVolumes) > 0 {
+			needDockerVolumes = true
 		}
 		if len(g.staticPorts) > 0 {
 			needStaticPorts = true
@@ -396,7 +401,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 
 	nodeVolumes := map[string]map[string]bool{}
 	nodeDetails := map[string]*nomad.NodeDetail{}
-	if needVolumes || needDockerBinds {
+	if needVolumes || needDockerVolumes {
 		for _, n := range scoped {
 			nd, nerr := c.Node(ctx, n.ID)
 			if nerr != nil || nd == nil {
@@ -415,7 +420,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 	dockerVolsByNodeID := map[string]bool{}
 	dockerVolsByNodeName := map[string]bool{}
 	hasManagedMembers := false
-	if (needBridge || needDockerBinds) && s.DB != nil {
+	if (needBridge || needDockerVolumes) && s.DB != nil {
 		if members, merr := db.ListClusterNodes(ctx, s.DB.Reader, clusterID); merr == nil && len(members) > 0 {
 			hasManagedMembers = true
 			cniByNodeID = map[string]bool{}
@@ -714,7 +719,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 			}
 		}
 
-		if len(g.dockerHostBinds) > 0 {
+		if len(g.dockerHostBinds) > 0 || len(g.dockerNamedVolumes) > 0 {
 			allowCount := 0
 			for _, n := range scoped {
 				if nodeAllowsDockerVolumes(n) {
@@ -723,23 +728,42 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 			}
 			if allowCount == 0 {
 				groupMissingSingle = true
-				msg := add("Task %q 在 docker volumes 使用了宿主机路径挂载（%s），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）", g.dockerHostBinds[0].task, g.dockerHostBinds[0].src)
-				addCheck(PreflightCheck{
-					ID:       "docker_volumes",
-					Kind:     "docker_volumes",
-					Status:   "error",
-					Title:    "未开启 Docker 宿主机卷挂载",
-					TitleEn:  "Docker host volume mounts disabled",
-					Detail:   msg,
-					DetailEn: fmt.Sprintf("Task %q bind-mounts host path %s, but docker.volumes.enabled is false on eligible nodes.", g.dockerHostBinds[0].task, g.dockerHostBinds[0].src),
-					FixAction: &PreflightFixAction{
-						Type:    "link",
-						Path:    nomadConfigLink,
-						Label:   "前往开启卷挂载",
-						LabelEn: "Enable Docker Volumes",
-					},
-				})
-			} else {
+				if len(g.dockerHostBinds) > 0 {
+					msg := add("Task %q 在 docker volumes 使用了宿主机路径挂载（%s），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）", g.dockerHostBinds[0].task, g.dockerHostBinds[0].src)
+					addCheck(PreflightCheck{
+						ID:       "docker_volumes",
+						Kind:     "docker_volumes",
+						Status:   "error",
+						Title:    "未开启 Docker 宿主机卷挂载",
+						TitleEn:  "Docker host volume mounts disabled",
+						Detail:   msg,
+						DetailEn: fmt.Sprintf("Task %q bind-mounts host path %s, but docker.volumes.enabled is false on eligible nodes.", g.dockerHostBinds[0].task, g.dockerHostBinds[0].src),
+						FixAction: &PreflightFixAction{
+							Type:    "link",
+							Path:    nomadConfigLink,
+							Label:   "前往开启卷挂载",
+							LabelEn: "Enable Docker Volumes",
+						},
+					})
+				} else {
+					msg := add("Task %q 使用了 Docker 命名卷（%s），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）", g.dockerNamedVolumes[0].task, g.dockerNamedVolumes[0].src)
+					addCheck(PreflightCheck{
+						ID:       "docker_volumes",
+						Kind:     "docker_volumes",
+						Status:   "error",
+						Title:    "未开启 Docker 卷挂载",
+						TitleEn:  "Docker volume mounts disabled",
+						Detail:   msg,
+						DetailEn: fmt.Sprintf("Task %q mounts Docker volume %s, but docker.volumes.enabled is false on eligible nodes.", g.dockerNamedVolumes[0].task, g.dockerNamedVolumes[0].src),
+						FixAction: &PreflightFixAction{
+							Type:    "link",
+							Path:    nomadConfigLink,
+							Label:   "前往开启卷挂载",
+							LabelEn: "Enable Docker Volumes",
+						},
+					})
+				}
+			} else if len(g.dockerHostBinds) > 0 {
 				addCheck(PreflightCheck{
 					ID:       "docker_volumes",
 					Kind:     "docker_volumes",
@@ -748,6 +772,16 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 					TitleEn:  "Docker host volume mounts enabled",
 					Detail:   fmt.Sprintf("%d 个可用 Client 节点允许宿主机路径挂载。", allowCount),
 					DetailEn: fmt.Sprintf("Docker host bind mounts enabled on %d eligible Client node(s).", allowCount),
+				})
+			} else {
+				addCheck(PreflightCheck{
+					ID:       "docker_volumes",
+					Kind:     "docker_volumes",
+					Status:   "ok",
+					Title:    "Docker 卷挂载已开启",
+					TitleEn:  "Docker volume mounts enabled",
+					Detail:   fmt.Sprintf("%d 个可用 Client 节点允许挂载 Docker 命名卷。", allowCount),
+					DetailEn: fmt.Sprintf("Docker volume mounts enabled on %d eligible Client node(s).", allowCount),
 				})
 			}
 		}
@@ -869,7 +903,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 				if g.needsBridge && !nodeHasCNI(n) {
 					continue
 				}
-				if len(g.dockerHostBinds) > 0 && !nodeAllowsDockerVolumes(n) {
+				if (len(g.dockerHostBinds) > 0 || len(g.dockerNamedVolumes) > 0) && !nodeAllowsDockerVolumes(n) {
 					continue
 				}
 				driversOK := true
@@ -938,12 +972,13 @@ type dockerBindRef struct {
 }
 
 type groupRequirements struct {
-	name            string
-	drivers         []taskDriverRef
-	needsBridge     bool
-	hostVolumes     []string
-	dockerHostBinds []dockerBindRef
-	staticPorts     []int
+	name               string
+	drivers            []taskDriverRef
+	needsBridge        bool
+	hostVolumes        []string
+	dockerHostBinds    []dockerBindRef
+	dockerNamedVolumes []dockerBindRef
+	staticPorts        []int
 }
 
 func parseGroupRequirements(j Job) []groupRequirements {
@@ -1005,13 +1040,48 @@ func parseGroupRequirements(j Job) []groupRequirements {
 			}
 			if drv == "docker" {
 				if cfg := obj(t["Config"]); cfg != nil {
+					volDriver := strings.TrimSpace(str(cfg["volume_driver"]))
 					for _, vRaw := range list(cfg["volumes"]) {
 						s := strings.TrimSpace(str(vRaw))
-						if parts := strings.Split(s, ":"); len(parts) >= 2 && strings.HasPrefix(parts[0], "/") {
+						parts := strings.Split(s, ":")
+						if len(parts) < 2 {
+							continue
+						}
+						if strings.HasPrefix(parts[0], "/") {
 							g.dockerHostBinds = append(g.dockerHostBinds, dockerBindRef{
 								task: taskName,
 								src:  parts[0],
 							})
+						} else if volDriver != "" {
+							g.dockerNamedVolumes = append(g.dockerNamedVolumes, dockerBindRef{
+								task: taskName,
+								src:  parts[0],
+							})
+						}
+					}
+					for _, key := range []string{"mounts", "mount"} {
+						for _, mRaw := range list(cfg[key]) {
+							m := obj(mRaw)
+							if m == nil {
+								continue
+							}
+							mType := strings.ToLower(strings.TrimSpace(str(m["type"])))
+							mSrc := strings.TrimSpace(str(m["source"]))
+							mTarget := strings.TrimSpace(str(m["target"]))
+							switch mType {
+							case "bind":
+								if strings.HasPrefix(mSrc, "/") {
+									g.dockerHostBinds = append(g.dockerHostBinds, dockerBindRef{
+										task: taskName,
+										src:  mSrc,
+									})
+								}
+							case "volume", "":
+								g.dockerNamedVolumes = append(g.dockerNamedVolumes, dockerBindRef{
+									task: taskName,
+									src:  orDefault(mSrc, orDefault(mTarget, "(anonymous)")),
+								})
+							}
 						}
 					}
 				}

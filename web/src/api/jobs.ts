@@ -183,6 +183,8 @@ export interface BuilderOptions {
   host_volumes: Record<string, string[]>;
   /** Host network names mapped to the clients that offer them. */
   host_networks: Record<string, string[]>;
+  /** Client node names where Docker volume mounts are enabled. */
+  docker_volumes_nodes?: string[];
 }
 
 /** Builder options plus the Vault roles and integrations bound to the cluster. */

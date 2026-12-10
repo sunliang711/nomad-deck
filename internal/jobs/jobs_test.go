@@ -663,6 +663,78 @@ func TestPreflightDockerBindAndStaticPortConflicts(t *testing.T) {
 	}
 }
 
+func TestPreflightDockerNamedVolumeMountAndOptions(t *testing.T) {
+	volumesEnabled := "false"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/namespaces":
+			_, _ = w.Write([]byte(`[{"Name":"default"}]`))
+		case "/v1/node/pools":
+			_, _ = w.Write([]byte(`[{"Name":"default"}]`))
+		case "/v1/nodes":
+			_, _ = w.Write([]byte(`[{"ID":"node-1","Name":"n1","Datacenter":"dc1","NodePool":"default","Status":"ready","SchedulingEligibility":"eligible","Drivers":{"docker":{"Detected":true,"Healthy":true}}}]`))
+		case "/v1/node/node-1":
+			_, _ = fmt.Fprintf(w, `{"ID":"node-1","Drivers":{"docker":{"Detected":true,"Healthy":true,"Attributes":{"driver.docker.volumes.enabled":%q}}}}`, volumesEnabled)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := nomad.NewClient(srv.URL, "", "", nil, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{}
+	ctx := context.Background()
+
+	opts := optionsFromClient(ctx, c)
+	if len(opts.DockerVolumesNodes) != 0 {
+		t.Fatalf("expected 0 docker volume nodes when disabled, got %v", opts.DockerVolumesNodes)
+	}
+
+	job := Job{
+		"ID":          "pg",
+		"Namespace":   "default",
+		"Datacenters": []any{"dc1"},
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "db",
+				"Tasks": []any{
+					map[string]any{
+						"Name":   "postgres",
+						"Driver": "docker",
+						"Config": map[string]any{
+							"mounts": []any{
+								map[string]any{
+									"type":   "volume",
+									"source": "pgdata",
+									"target": "/var/lib/postgresql/data",
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	issues := strings.Join(s.Preflight(ctx, c, "c", job), "\n")
+	if !strings.Contains(issues, "Docker 命名卷（pgdata）") {
+		t.Fatalf("expected docker named volume error, got:\n%s", issues)
+	}
+
+	volumesEnabled = "true"
+	opts = optionsFromClient(ctx, c)
+	if len(opts.DockerVolumesNodes) != 1 || opts.DockerVolumesNodes[0] != "n1" {
+		t.Fatalf("expected n1 in DockerVolumesNodes, got %v", opts.DockerVolumesNodes)
+	}
+	if got := s.Preflight(ctx, c, "c", job); len(got) != 0 {
+		t.Fatalf("expected no preflight blockers when docker volumes enabled, got %v", got)
+	}
+}
+
 func TestPopulateDriversAndCache(t *testing.T) {
 	var webFetches atomic.Int32
 	var webDriver atomic.Value

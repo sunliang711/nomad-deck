@@ -1120,3 +1120,134 @@ export function addTopLevelVariable(
   });
   return { document: next, path: [insertIdx] };
 }
+
+export function listTaskDockerMounts(doc: HCLDocument, taskPath: NodePath): IndexedBlock[] {
+  const cfg = findChildBlock(doc, taskPath, 'config');
+  if (!cfg || !cfg.node.body) return [];
+  const out: IndexedBlock[] = [];
+  cfg.node.body.nodes.forEach((node, idx) => {
+    if (node.kind === 'block' && (node.name === 'mount' || node.name === 'mounts')) {
+      out.push({
+        path: [...cfg.path, idx],
+        node,
+        name: node.name,
+        label: node.labels?.[0] || '',
+      });
+    }
+  });
+  return out;
+}
+
+export function addTaskDockerMount(
+  doc: HCLDocument,
+  taskPath: NodePath,
+  opts: { type?: 'volume' | 'bind' | 'tmpfs'; source?: string; target?: string; readonly?: boolean } = {},
+): HCLDocument {
+  const type = opts.type || 'volume';
+  return editDocument(doc, (draft) => {
+    const cfg = ensureChildBlockInDraft(draft, taskPath, 'config');
+    const nodes: HCLNode[] = [
+      { kind: 'attribute', name: 'type', expression: JSON.stringify(type), leading: '\n' },
+      ...(type === 'tmpfs'
+        ? []
+        : [{ kind: 'attribute' as const, name: 'source', expression: JSON.stringify(opts.source ?? ''), leading: '\n' }]),
+      { kind: 'attribute', name: 'target', expression: JSON.stringify(opts.target ?? ''), leading: '\n' },
+      { kind: 'attribute', name: 'readonly', expression: opts.readonly ? 'true' : 'false', leading: '\n' },
+    ];
+    cfg.body!.nodes.push({
+      kind: 'block',
+      name: 'mount',
+      labels: [],
+      leading: '\n',
+      body: { nodes, trailing: '\n' },
+    });
+  });
+}
+
+export function setTaskDockerMountType(
+  doc: HCLDocument,
+  mountPath: NodePath,
+  nextType: 'volume' | 'bind' | 'tmpfs',
+): HCLDocument {
+  return editDocument(doc, (draft) => {
+    const blk = nodeAt(draft, mountPath);
+    if (!blk || blk.kind !== 'block' || !blk.body) return;
+    const body = blk.body;
+    upsertAttrInBody(body, 'type', JSON.stringify(nextType));
+    if (nextType === 'tmpfs') {
+      upsertAttrInBody(body, 'source', null);
+    } else if (!getAttrNode(body, 'source')) {
+      // Keep source adjacent to type when switching from tmpfs back to volume/bind.
+      const typeIdx = body.nodes.findIndex((n) => n.kind === 'attribute' && n.name === 'type');
+      const sourceNode: HCLNode = { kind: 'attribute', name: 'source', expression: '""', leading: '\n' };
+      body.nodes.splice(typeIdx >= 0 ? typeIdx + 1 : 0, 0, sourceNode);
+    }
+    const incompatible = nextType === 'volume'
+      ? new Set(['bind_options', 'tmpfs_options'])
+      : nextType === 'bind'
+        ? new Set(['volume_options', 'tmpfs_options'])
+        : new Set(['volume_options', 'bind_options']);
+    body.nodes = body.nodes.filter((n) => !(n.kind === 'block' && incompatible.has(n.name)));
+  });
+}
+
+export function setTaskDockerMountVolumeOptions(
+  doc: HCLDocument,
+  mountPath: NodePath,
+  patch: { noCopy?: boolean; driverName?: string },
+): HCLDocument {
+  return editDocument(doc, (draft) => {
+    const blk = nodeAt(draft, mountPath);
+    if (!blk || blk.kind !== 'block' || !blk.body) return;
+    const body = blk.body;
+    let volOpts = body.nodes.find((n) => n.kind === 'block' && n.name === 'volume_options');
+    const needsBlock = Boolean(patch.noCopy) || Boolean(patch.driverName?.trim());
+    if (!volOpts) {
+      if (!needsBlock) return;
+      volOpts = {
+        kind: 'block',
+        name: 'volume_options',
+        labels: [],
+        leading: '\n',
+        body: { nodes: [], trailing: '\n' },
+      };
+      body.nodes.push(volOpts);
+    }
+    const optsBody = volOpts.body || (volOpts.body = { nodes: [], trailing: '\n' });
+    if (patch.noCopy !== undefined) {
+      upsertAttrInBody(optsBody, 'no_copy', patch.noCopy ? 'true' : null);
+    }
+    if (patch.driverName !== undefined) {
+      const trimmed = patch.driverName.trim();
+      const drvIdx = optsBody.nodes.findIndex((n) => n.kind === 'block' && n.name === 'driver_config');
+      if (trimmed) {
+        const drvBlk = drvIdx >= 0
+          ? optsBody.nodes[drvIdx]
+          : {
+              kind: 'block' as const,
+              name: 'driver_config',
+              labels: [],
+              leading: '\n',
+              body: { nodes: [], trailing: '\n' },
+            };
+        if (drvIdx < 0) optsBody.nodes.push(drvBlk);
+        drvBlk.body = drvBlk.body || { nodes: [], trailing: '\n' };
+        upsertAttrInBody(drvBlk.body, 'name', JSON.stringify(trimmed));
+      } else if (drvIdx >= 0) {
+        const drvBody = optsBody.nodes[drvIdx].body;
+        if (drvBody) {
+          upsertAttrInBody(drvBody, 'name', null);
+          if (drvBody.nodes.length === 0) {
+            optsBody.nodes.splice(drvIdx, 1);
+          }
+        } else {
+          optsBody.nodes.splice(drvIdx, 1);
+        }
+      }
+    }
+    if (optsBody.nodes.length === 0) {
+      const idx = body.nodes.indexOf(volOpts);
+      if (idx >= 0) body.nodes.splice(idx, 1);
+    }
+  });
+}

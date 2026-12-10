@@ -9,6 +9,7 @@ import {
   addReadyGroup,
   addReadyTask,
   addServiceCheck,
+  addTaskDockerMount,
   addTaskEnvRow,
   addTaskTemplateBlock,
   addTopLevelVariable,
@@ -21,6 +22,7 @@ import {
   inspectTaskImage,
   listChildBlocks,
   listGroupPorts,
+  listTaskDockerMounts,
   listTaskEnvRows,
   listTopLevelVariables,
   listUnhandledBlocks,
@@ -29,8 +31,10 @@ import {
   setGroupEphemeralDisk,
   setJobPeriodic,
   setJobUpdateStrategy,
-  setTaskDriver,
   setTaskDockerLogging,
+  setTaskDockerMountType,
+  setTaskDockerMountVolumeOptions,
+  setTaskDriver,
   setTaskResources,
   setTaskVault,
   toggleTaskDockerPort,
@@ -382,4 +386,56 @@ test('inspectTaskImage parses literal images, var references, and arbitrary HCL 
   const empty = inspectTaskImage(withNoDefaultVar, undefined);
   assert.equal(empty.isExpression, false);
   assert.equal(empty.summary, '');
+});
+
+test('Docker mount 命名卷支持新增、volume_options 管理、类型切换和不可变保留', () => {
+  const { document: d0, path: gp } = addReadyGroup(baseDoc(), [0]);
+  const taskPath = listChildBlocks(d0, gp, 'task')[0].path;
+  const before = structuredClone(d0);
+
+  const d1 = addTaskDockerMount(d0, taskPath, {
+    type: 'volume',
+    source: 'pgdata',
+    target: '/var/lib/postgresql/data',
+    readonly: false,
+  });
+  assert.deepEqual(d0, before);
+
+  const mounts1 = listTaskDockerMounts(d1, taskPath);
+  assert.equal(mounts1.length, 1);
+  assert.equal(getAttrExpr(d1, mounts1[0].path, 'type'), '"volume"');
+  assert.equal(getAttrExpr(d1, mounts1[0].path, 'source'), '"pgdata"');
+  assert.equal(getAttrExpr(d1, mounts1[0].path, 'target'), '"/var/lib/postgresql/data"');
+  assert.equal(getAttrExpr(d1, mounts1[0].path, 'readonly'), 'false');
+
+  const d2 = setTaskDockerMountVolumeOptions(d1, mounts1[0].path, { noCopy: true, driverName: 'local' });
+  const volOpts = findChildBlock(d2, mounts1[0].path, 'volume_options');
+  assert.ok(volOpts);
+  assert.equal(getAttrExpr(d2, volOpts.path, 'no_copy'), 'true');
+  const drvCfg = findChildBlock(d2, volOpts.path, 'driver_config');
+  assert.ok(drvCfg);
+  assert.equal(getAttrExpr(d2, drvCfg.path, 'name'), '"local"');
+
+  // Preserve custom labels while clearing no_copy and driver_config.name.
+  const d2WithLabels = setAttrExpr(d2, volOpts.path, 'labels', '{ app = "db" }');
+  const d3 = setTaskDockerMountVolumeOptions(d2WithLabels, mounts1[0].path, { noCopy: false, driverName: '' });
+  const volOptsAfter = findChildBlock(d3, mounts1[0].path, 'volume_options');
+  assert.ok(volOptsAfter);
+  assert.equal(getAttrExpr(d3, volOptsAfter.path, 'no_copy'), undefined);
+  assert.equal(findChildBlock(d3, volOptsAfter.path, 'driver_config'), null);
+  assert.equal(getAttrExpr(d3, volOptsAfter.path, 'labels'), '{ app = "db" }');
+
+  // Without extra attributes, clearing volume_options removes the empty block cleanly.
+  const d4 = setTaskDockerMountVolumeOptions(d2, mounts1[0].path, { noCopy: false, driverName: '' });
+  assert.equal(findChildBlock(d4, mounts1[0].path, 'volume_options'), null);
+
+  // Switching to tmpfs removes source and volume_options; switching back to bind restores source.
+  const d5 = setTaskDockerMountType(d2, mounts1[0].path, 'tmpfs');
+  assert.equal(getAttrExpr(d5, mounts1[0].path, 'type'), '"tmpfs"');
+  assert.equal(getAttrExpr(d5, mounts1[0].path, 'source'), undefined);
+  assert.equal(findChildBlock(d5, mounts1[0].path, 'volume_options'), null);
+
+  const d6 = setTaskDockerMountType(d5, mounts1[0].path, 'bind');
+  assert.equal(getAttrExpr(d6, mounts1[0].path, 'type'), '"bind"');
+  assert.equal(getAttrExpr(d6, mounts1[0].path, 'source'), '""');
 });

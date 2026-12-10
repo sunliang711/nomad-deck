@@ -921,10 +921,8 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 					return err
 				}
 			}
-			if vols := EffectiveClient(cl.Settings, next).HostVolumes; len(vols) > 0 {
-				if _, err := nc.Run(ctx, HostVolumeScript(vols)); err != nil {
-					return err
-				}
+			if err := prepareHostVolumeDirs(ctx, nc, EffectiveClient(cl.Settings, next).HostVolumes); err != nil {
+				return err
 			}
 			if err := s.gateFor(ctx, cl, m, in.ConfirmSingle, nc.Step.Logf); err != nil {
 				return err
@@ -1105,10 +1103,8 @@ func (s *Service) addHostVolumeToMember(ctx context.Context, t *ops.Task, cl *Cl
 		return err
 	}
 	defer func() { nc.Done(ctx, err) }()
-	if vol.Create {
-		if _, err := nc.Run(ctx, HostVolumeScript([]HostVolume{vol})); err != nil {
-			return err
-		}
+	if err := prepareHostVolumeDirs(ctx, nc, []HostVolume{vol}); err != nil {
+		return err
 	}
 	if err := s.gateFor(ctx, cl, m, confirmSingle, nc.Step.Logf); err != nil {
 		return err
@@ -1343,10 +1339,8 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 					}
 				}
 				if IsClient(m.Role) {
-					if vols := cl.client(m).HostVolumes; len(vols) > 0 {
-						if _, err := nc.Run(ctx, HostVolumeScript(vols)); err != nil {
-							return err
-						}
+					if err := prepareHostVolumeDirs(ctx, nc, cl.client(m).HostVolumes); err != nil {
+						return err
 					}
 				}
 				return s.applyAndVerify(ctx, cl, nc, gi, m)

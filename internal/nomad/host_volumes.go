@@ -2,6 +2,7 @@ package nomad
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -167,4 +168,50 @@ func (s *Service) NodeHostVolumeAllocs(ctx context.Context, cl *Cluster, mc Memb
 		return map[string][]HostVolumeAllocRef{}, false, "查询节点运行实例失败：" + err.Error()
 	}
 	return extractHostVolumeAllocs(allocs), true, ""
+}
+
+// scriptRunner runs a shell script on a host as root and returns its stdout;
+// *cluster.NodeCtx satisfies it.
+type scriptRunner interface {
+	Run(ctx context.Context, script string) (string, error)
+}
+
+// prepareHostVolumeDirs creates the directories of volumes marked Create and
+// checks that every other volume's directory exists. It runs before the
+// configuration that references them is written: Nomad will not start when a
+// static host volume path is missing, so the change stops here, while the
+// running agent is still untouched, instead of failing after the restart.
+func prepareHostVolumeDirs(ctx context.Context, nc scriptRunner, vols []HostVolume) error {
+	if len(vols) == 0 {
+		return nil
+	}
+	var staticVols []HostVolume
+	for _, v := range vols {
+		if !v.Create {
+			staticVols = append(staticVols, v)
+		}
+	}
+	if len(staticVols) < len(vols) {
+		if _, err := nc.Run(ctx, HostVolumeScript(vols)); err != nil {
+			return fmt.Errorf("创建 Host Volume 目录失败：%w", err)
+		}
+	}
+	if len(staticVols) == 0 {
+		return nil
+	}
+	out, err := nc.Run(ctx, buildHostVolumeDirCheckScript(staticVols))
+	if err != nil {
+		return fmt.Errorf("检查静态 Host Volume 目录失败：%w", err)
+	}
+	states := parseHostVolumeDirCheckOutput(out)
+	var problems []string
+	for _, v := range staticVols {
+		if msg := hostVolumeDirProblem(v, states[v.Name]); msg != "" {
+			problems = append(problems, msg)
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "；") + "。未改动节点配置，Nomad 未重启")
+	}
+	return nil
 }

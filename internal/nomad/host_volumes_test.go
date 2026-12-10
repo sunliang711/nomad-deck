@@ -199,3 +199,61 @@ func TestPreflightStaticHostVolumeMissingDirectoryBlocks(t *testing.T) {
 		t.Fatalf("expected no blocking issues once dir exists, got %v (%+v)", err, issues)
 	}
 }
+
+type fakeScriptRunner struct {
+	scripts []string
+	states  map[string]string
+}
+
+func (f *fakeScriptRunner) Run(_ context.Context, script string) (string, error) {
+	f.scripts = append(f.scripts, script)
+	if !strings.Contains(script, "__ND_HV_CHK__") {
+		return "", nil
+	}
+	var b strings.Builder
+	for name, st := range f.states {
+		fmt.Fprintf(&b, "__ND_HV_CHK__\t%s\t%s\n", name, st)
+	}
+	return b.String(), nil
+}
+
+func TestPrepareHostVolumeDirsStopsOnMissingStaticDirectory(t *testing.T) {
+	ctx := context.Background()
+	static := HostVolume{Name: "hv-static", Path: "/srv/hv-static"}
+	created := HostVolume{Name: "hv-auto", Path: "/srv/hv-auto", Create: true}
+
+	r := &fakeScriptRunner{states: map[string]string{"hv-static": "missing"}}
+	err := prepareHostVolumeDirs(ctx, r, []HostVolume{static})
+	if err == nil || !strings.Contains(err.Error(), "hv-static") || !strings.Contains(err.Error(), "/srv/hv-static") || !strings.Contains(err.Error(), "Nomad 未重启") {
+		t.Fatalf("missing static directory: err = %v", err)
+	}
+	if len(r.scripts) != 1 || strings.Contains(r.scripts[0], "install -d") {
+		t.Fatalf("a static volume alone must only be checked, ran %q", r.scripts)
+	}
+
+	r = &fakeScriptRunner{states: map[string]string{"hv-static": "not_dir"}}
+	if err := prepareHostVolumeDirs(ctx, r, []HostVolume{static}); err == nil || !strings.Contains(err.Error(), "不是目录") {
+		t.Fatalf("static path that is a file: err = %v", err)
+	}
+
+	r = &fakeScriptRunner{}
+	if err := prepareHostVolumeDirs(ctx, r, []HostVolume{created}); err != nil {
+		t.Fatalf("create-only volume: %v", err)
+	}
+	if len(r.scripts) != 1 || !strings.Contains(r.scripts[0], "install -d -m 0755 '/srv/hv-auto'") {
+		t.Fatalf("create-only volume must only run the create script, ran %q", r.scripts)
+	}
+
+	r = &fakeScriptRunner{states: map[string]string{"hv-static": "ok"}}
+	if err := prepareHostVolumeDirs(ctx, r, []HostVolume{created, static}); err != nil {
+		t.Fatalf("existing static directory: %v", err)
+	}
+	if len(r.scripts) != 2 || strings.Contains(r.scripts[1], "hv-auto") {
+		t.Fatalf("mixed volumes must create, then check only the static one, ran %q", r.scripts)
+	}
+
+	r = &fakeScriptRunner{}
+	if err := prepareHostVolumeDirs(ctx, r, nil); err != nil || len(r.scripts) != 0 {
+		t.Fatalf("no volumes: err = %v, ran %q", err, r.scripts)
+	}
+}

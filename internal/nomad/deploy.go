@@ -76,15 +76,24 @@ func (s *Service) preflightHostVolumes(ctx context.Context, n *db.Node, vols []H
 	}
 	states := parseHostVolumeDirCheckOutput(string(res.Stdout))
 	for _, v := range staticVols {
-		switch states[v.Name] {
-		case "ok":
-		case "missing":
-			add("block", "Host Volume %q 的宿主机目录 %s 不存在（未开启自动创建目录），请先在宿主机预先创建该目录，或在配置中开启「目录不存在时自动创建」", v.Name, v.Path)
-		case "not_dir":
-			add("block", "Host Volume %q 的宿主机路径 %s 不是目录，Nomad Client 无法启动挂载", v.Name, v.Path)
-		default:
-			add("block", "无法确认 Host Volume %q 的宿主机目录 %s 状态", v.Name, v.Path)
+		if msg := hostVolumeDirProblem(v, states[v.Name]); msg != "" {
+			add("block", "%s", msg)
 		}
+	}
+}
+
+// hostVolumeDirProblem describes a static host volume whose directory check
+// did not report "ok"; it returns "" when the directory is usable.
+func hostVolumeDirProblem(v HostVolume, state string) string {
+	switch state {
+	case "ok":
+		return ""
+	case "missing":
+		return fmt.Sprintf("Host Volume %q 的宿主机目录 %s 不存在（未开启自动创建目录），请先在宿主机预先创建该目录，或在配置中开启「目录不存在时自动创建」", v.Name, v.Path)
+	case "not_dir":
+		return fmt.Sprintf("Host Volume %q 的宿主机路径 %s 不是目录，Nomad Client 无法启动挂载", v.Name, v.Path)
+	default:
+		return fmt.Sprintf("无法确认 Host Volume %q 的宿主机目录 %s 状态", v.Name, v.Path)
 	}
 }
 
@@ -813,9 +822,9 @@ func (s *Service) installNode(ctx context.Context, t *ops.Task, gi *genInput, m 
 			return fmt.Errorf("自动安装 Docker 失败：%w", err)
 		}
 	}
-	if IsClient(m.Role) && len(mc.HostVolumes) > 0 {
-		if _, err := nc.Run(ctx, HostVolumeScript(mc.HostVolumes)); err != nil {
-			return fmt.Errorf("create host volume directories: %w", err)
+	if IsClient(m.Role) {
+		if err := prepareHostVolumeDirs(ctx, nc, mc.HostVolumes); err != nil {
+			return err
 		}
 	}
 	if err := s.applyProxyDropIn(ctx, gi.cl, gi.members, nc, m); err != nil {

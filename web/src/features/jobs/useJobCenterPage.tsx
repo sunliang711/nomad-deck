@@ -6,6 +6,7 @@ import { getBuilderOptions, jobLifecycle, listJobs, listJobTemplates, validateJo
 import { nomadWatchPath } from '../../api/nomad.ts';
 import { INTEGRATION_DRAFT_JOB_STORAGE_KEY } from '../../lib/vaultHelpers';
 import { DEFAULT_JOB_STATUS_FILTER, type JobStatusFilter, jobEffectiveStatus, jobSelectionKey, partitionSelectedJobs, pruneSelectedJobKeys, runBatchWithConcurrency } from '../../lib/jobSelection';
+import { type JobSortField, type JobSortState, readStoredJobSort, sortJobs, toggleJobSort, writeStoredJobSort } from '../../lib/jobSorting';
 import { useAuth } from '../../lib/auth';
 import { useI18n } from '../../lib/i18n';
 import { buildTabSearchParams, JOB_CENTER_CLUSTER_KEY, type JobCenterTab, readStoredSelection, resolveClusterSelection, resolveJobCenterTab, writeStoredSelection } from '../../lib/selectionMemory';
@@ -87,6 +88,7 @@ export function useJobCenterPage() {
   };
   const [statusFilter, setStatusFilter] = useState<JobStatusFilter>(DEFAULT_JOB_STATUS_FILTER);
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortState, setSortState] = useState<JobSortState>(() => readStoredJobSort());
   const [selectedJobKeys, setSelectedJobKeys] = useState<string[]>([]);
   const [batchPurging, setBatchPurging] = useState(false);
   const [blueprintQuery, setBlueprintQuery] = useState('');
@@ -320,9 +322,17 @@ export function useJobCenterPage() {
     return { total: jobs.length, running, pending, stopped };
   }, [jobs]);
 
+  useEffect(() => {
+    writeStoredJobSort(sortState);
+  }, [sortState]);
+
+  const toggleSort = useCallback((field: JobSortField) => {
+    setSortState((prev) => toggleJobSort(prev, field));
+  }, []);
+
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return jobs.filter((j) => {
+    const matching = jobs.filter((j) => {
       const effectiveStatus = jobEffectiveStatus(j);
       if (statusFilter !== 'all' && effectiveStatus !== statusFilter) return false;
       if (!q) return true;
@@ -334,7 +344,8 @@ export function useJobCenterPage() {
         drivers.some((d) => String(d).toLowerCase().includes(q))
       );
     });
-  }, [jobs, searchQuery, statusFilter]);
+    return sortJobs(matching, sortState);
+  }, [jobs, searchQuery, statusFilter, sortState]);
 
   useEffect(() => {
     setSelectedJobKeys((prev) => {
@@ -473,6 +484,9 @@ export function useJobCenterPage() {
     setStatusFilter,
     searchQuery,
     setSearchQuery,
+    sortState,
+    setSortState,
+    toggleSort,
     selectedJobKeys,
     setSelectedJobKeys,
     batchPurging,

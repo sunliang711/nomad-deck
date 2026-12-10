@@ -1,13 +1,53 @@
-import { Activity, CircleStop, FilePlus2, Pencil, Play, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, CircleStop, FilePlus2, Pencil, Play, Sparkles, Trash2 } from 'lucide-react';
 import { jobLifecycle } from '../../api/jobs.ts';
 import { isJobStopped, jobSelectionKey, toggleAllVisibleJobs } from '../../lib/jobSelection';
-import { Badge, Button, Card, EmptyState, Select, StatusBadge } from '../../components/ui';
+import type { JobSortField, JobSortState } from '../../lib/jobSorting';
+import { Badge, Button, Card, EmptyState, StatusBadge } from '../../components/ui';
 import { driverTone } from './useJobCenterPage';
 import type { JobCenterPageState } from './useJobCenterPage';
 
+function SortableHeader({
+  label,
+  field,
+  sortState,
+  onToggle,
+}: {
+  label: string;
+  field: JobSortField;
+  sortState: JobSortState;
+  onToggle: (field: JobSortField) => void;
+}) {
+  const active = sortState.field === field;
+  return (
+    <th
+      className="py-2.5 pr-4 font-medium"
+      aria-sort={active ? (sortState.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        type="button"
+        onClick={() => onToggle(field)}
+        className={`inline-flex items-center gap-1 transition hover:text-slate-800 dark:hover:text-slate-200 ${
+          active ? 'text-indigo-600 dark:text-indigo-400' : ''
+        }`}
+      >
+        <span>{label}</span>
+        {active ? (
+          sortState.direction === 'asc' ? (
+            <ArrowUp className="h-3 w-3" />
+          ) : (
+            <ArrowDown className="h-3 w-3" />
+          )
+        ) : (
+          <ArrowUpDown className="h-3 w-3 opacity-45" />
+        )}
+      </button>
+    </th>
+  );
+}
+
 /** Job list with selection, batch and per-job actions. */
 export function JobListTable({ v }: { v: JobCenterPageState }) {
-  const { clusterId, namespace, jobs, templates, statusFilter, setStatusFilter, searchQuery, setSearchQuery, setSelectedJobKeys, batchPurging, setErr, toast, askConfirm, updatePageTab, setInspectingJob, effectiveBuilderNamespace, loadJobs, loadJobForEdit, jobStats, filteredJobs, selectedKeySet, selectedPartitions, allVisibleSelected, selectAllRef, handleBatchPurge, startFreshDraft, isAdmin, isEditingJob, tr } = v;
+  const { clusterId, jobs, statusFilter, setStatusFilter, searchQuery, setSearchQuery, sortState, toggleSort, setSelectedJobKeys, batchPurging, setErr, toast, askConfirm, updatePageTab, setInspectingJob, effectiveBuilderNamespace, loadJobs, loadJobForEdit, jobStats, filteredJobs, selectedKeySet, selectedPartitions, allVisibleSelected, selectAllRef, handleBatchPurge, startFreshDraft, isAdmin, isEditingJob, tr } = v;
   return (
     <Card
       title={tr(`运行态 Jobs (${filteredJobs.length})`, `Runtime Jobs (${filteredJobs.length})`)}
@@ -114,11 +154,11 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
                     />
                   </th>
                 )}
-                <th className="py-2.5 pr-4 font-medium">{tr('Job 名称', 'Job Name')}</th>
-                <th className="py-2.5 pr-4 font-medium">{tr('运行状态', 'Status')}</th>
-                <th className="py-2.5 pr-4 font-medium">{tr('类型', 'Type')}</th>
-                <th className="py-2.5 pr-4 font-medium">{tr('驱动', 'Driver')}</th>
-                <th className="py-2.5 pr-4 font-medium">{tr('命名空间', 'Namespace')}</th>
+                <SortableHeader label={tr('Job 名称', 'Job Name')} field="id" sortState={sortState} onToggle={toggleSort} />
+                <SortableHeader label={tr('运行状态', 'Status')} field="status" sortState={sortState} onToggle={toggleSort} />
+                <SortableHeader label={tr('类型', 'Type')} field="type" sortState={sortState} onToggle={toggleSort} />
+                <SortableHeader label={tr('驱动', 'Driver')} field="driver" sortState={sortState} onToggle={toggleSort} />
+                <SortableHeader label={tr('命名空间', 'Namespace')} field="namespace" sortState={sortState} onToggle={toggleSort} />
                 <th className="py-2.5 text-right font-medium">{tr('操作', 'Actions')}</th>
               </tr>
             </thead>

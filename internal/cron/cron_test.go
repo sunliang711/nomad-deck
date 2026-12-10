@@ -533,3 +533,113 @@ func TestBuiltinCronStaggerOffsets(t *testing.T) {
 		t.Fatalf("expected next health check after 06:40:26Z at 06:45:25Z, got %s", got)
 	}
 }
+
+func TestAbnormalIntervalValidationAndScheduling(t *testing.T) {
+	ctx := context.Background()
+	d, engine := testDB(t)
+	s := newScheduler(t, d, engine)
+
+	var nowUnix atomic.Int64
+	scheduledAt := time.Date(2026, 12, 10, 10, 0, 25, 0, time.UTC)
+	nowUnix.Store(scheduledAt.Unix())
+	s.Now = func() time.Time { return time.Unix(nowUnix.Load(), 0).UTC() }
+
+	var isBad atomic.Bool
+	s.Register("cluster_health_check", func(ctx context.Context, r *Run) (string, error) {
+		r.SetAbnormal(isBad.Load())
+		if isBad.Load() {
+			return "1 problem", nil
+		}
+		return "all good", nil
+	})
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	disableAll(t, s)
+
+	health := jobByKey(t, s, "cluster_health_check")
+	other := jobByKey(t, s, "cert_expiry_check")
+
+	// Non-health-check jobs reject abnormal_interval.
+	if _, err := s.Update(ctx, admin, other.ID, JobInput{
+		Config: json.RawMessage(`{"abnormal_interval":"1m"}`),
+	}); err == nil {
+		t.Fatal("expected non-health job to reject abnormal_interval")
+	}
+
+	// Below minimum (< 1m) or above normal schedule (> 5m) must be rejected.
+	for _, bad := range []string{`{"abnormal_interval":"30s"}`, `{"abnormal_interval":"6m"}`, `{"abnormal_interval":"notaduration"}`} {
+		if _, err := s.Update(ctx, admin, health.ID, JobInput{Config: json.RawMessage(bad)}); err == nil {
+			t.Fatalf("expected %s to fail validation", bad)
+		}
+	}
+
+	// Equal to normal schedule (5m <= 5m) and smaller (1m <= 5m) are valid.
+	enabled := true
+	if _, err := s.Update(ctx, admin, health.ID, JobInput{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"abnormal_interval":"5m"}`),
+	}); err != nil {
+		t.Fatalf("expected 5m abnormal_interval to succeed on */5 cron: %v", err)
+	}
+	// Shrinking normal schedule below stored abnormal_interval must be rejected.
+	if _, err := s.Update(ctx, admin, health.ID, JobInput{
+		ScheduleType: "every_minute",
+		CronExpr:     "* * * * *",
+	}); err == nil {
+		t.Fatal("expected shrinking cron_expr below stored abnormal_interval to fail")
+	}
+
+	// Configure normal */5 and abnormal 1m.
+	if _, err := s.Update(ctx, admin, health.ID, JobInput{
+		Config: json.RawMessage(`{"abnormal_interval":"1m"}`),
+	}); err != nil {
+		t.Fatalf("update abnormal_interval=1m: %v", err)
+	}
+
+	// 1. Trigger a run when abnormal -> NextRunAt must switch to +1m (10:01:25Z) and JobView.Abnormal = true.
+	isBad.Store(true)
+	run1, err := s.fire(s.base, jobByKey(t, s, "cluster_health_check"), scheduledAt, "scheduled", ActorCronForTest())
+	if err != nil || run1 == nil {
+		t.Fatalf("fire run1: %v", err)
+	}
+	waitFinished(t, s, run1.ID)
+
+	j1 := jobByKey(t, s, "cluster_health_check")
+	if want := scheduledAt.Add(time.Minute); !j1.NextRunAt.Equal(want) {
+		t.Fatalf("expected next run at %s during abnormal state, got %s", want, j1.NextRunAt)
+	}
+	views, err := s.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundAbnormal := false
+	for _, v := range views {
+		if v.ID == health.ID {
+			foundAbnormal = v.Abnormal
+		}
+	}
+	if !foundAbnormal {
+		t.Fatal("expected JobView.Abnormal to be true while abnormal state persists")
+	}
+
+	// 2. Run at 10:01:25Z and recover -> NextRunAt must revert to normal */5 (10:05:25Z).
+	nextScheduled := scheduledAt.Add(time.Minute)
+	nowUnix.Store(nextScheduled.Unix() - 1)
+	isBad.Store(false)
+	run2, err := s.fire(s.base, j1, nextScheduled, "scheduled", ActorCronForTest())
+	if err != nil || run2 == nil {
+		t.Fatalf("fire run2: %v", err)
+	}
+	waitFinished(t, s, run2.ID)
+
+	j2 := jobByKey(t, s, "cluster_health_check")
+	wantNormal := time.Date(2026, 12, 10, 10, 5, 25, 0, time.UTC)
+	if !j2.NextRunAt.Equal(wantNormal) {
+		t.Fatalf("expected recovered next run at %s, got %s", wantNormal, j2.NextRunAt)
+	}
+	if s.isAbnormal(health.ID) {
+		t.Fatal("expected abnormal flag to clear after recovery")
+	}
+}

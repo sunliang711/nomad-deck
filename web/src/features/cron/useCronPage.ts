@@ -17,6 +17,7 @@ import { RETENTION_JOBS } from './cronConstants';
 import { HEALTH_REMINDER_JOBS } from './cronConstants';
 import { parseIgnoreList } from './cronConstants';
 import { resolveScheduleType } from './cronConstants';
+import { validateAbnormalIntervalDraft } from './cronConstants';
 
 /**
  * State of the scheduled tasks page: task list, the create / edit drawer,
@@ -56,6 +57,7 @@ export function useCronPage() {
     enabled: true,
     retention: '',
     reminder_interval: 'none',
+    abnormal_interval: '',
     ignore_namespaces: '',
     ignore_job_prefixes: '',
     payload_type: 'cluster_snapshot',
@@ -235,6 +237,7 @@ export function useCronPage() {
       enabled: true,
       retention: '',
       reminder_interval: 'none',
+      abnormal_interval: '',
       ignore_namespaces: '',
       ignore_job_prefixes: '',
       payload_type: 'cluster_snapshot',
@@ -266,6 +269,7 @@ export function useCronPage() {
       enabled: Boolean(j.enabled),
       retention: j.config?.retention || '',
       reminder_interval: j.config?.reminder_interval === 'hourly' || j.config?.reminder_interval === 'daily' ? j.config.reminder_interval : 'none',
+      abnormal_interval: typeof j.config?.abnormal_interval === 'string' ? j.config.abnormal_interval : '',
       ignore_namespaces: Array.isArray(j.config?.ignore_namespaces) ? j.config.ignore_namespaces.join(', ') : '',
       ignore_job_prefixes: Array.isArray(j.config?.ignore_job_prefixes) ? j.config.ignore_job_prefixes.join(', ') : '',
       payload_type: j.payload?.type || 'cluster_snapshot',
@@ -366,20 +370,22 @@ export function useCronPage() {
         if (RETENTION_JOBS.has(editing.job_key)) {
           body.config = form.retention.trim() ? { retention: form.retention.trim() } : {};
         }
-        if (editing.job_key === 'cluster_health_check') {
-          body.config = form.reminder_interval && form.reminder_interval !== 'none'
-            ? { reminder_interval: form.reminder_interval }
-            : {};
-        }
-        if (editing.job_key === 'job_health_check') {
-          const ignoreNamespaces = parseIgnoreList(form.ignore_namespaces);
-          const ignoreJobPrefixes = parseIgnoreList(form.ignore_job_prefixes);
+        if (HEALTH_REMINDER_JOBS.has(editing.job_key)) {
+          const abnErr = validateAbnormalIntervalDraft(form.abnormal_interval, form.schedule_type, expr, tr);
+          if (abnErr) throw new Error(abnErr);
           const cfg: Record<string, any> = {};
           if (form.reminder_interval && form.reminder_interval !== 'none') {
             cfg.reminder_interval = form.reminder_interval;
           }
-          if (ignoreNamespaces.length > 0) cfg.ignore_namespaces = ignoreNamespaces;
-          if (ignoreJobPrefixes.length > 0) cfg.ignore_job_prefixes = ignoreJobPrefixes;
+          if (form.abnormal_interval.trim()) {
+            cfg.abnormal_interval = form.abnormal_interval.trim();
+          }
+          if (editing.job_key === 'job_health_check') {
+            const ignoreNamespaces = parseIgnoreList(form.ignore_namespaces);
+            const ignoreJobPrefixes = parseIgnoreList(form.ignore_job_prefixes);
+            if (ignoreNamespaces.length > 0) cfg.ignore_namespaces = ignoreNamespaces;
+            if (ignoreJobPrefixes.length > 0) cfg.ignore_job_prefixes = ignoreJobPrefixes;
+          }
           body.config = cfg;
         }
         await updateCronJob(editing.id, body);

@@ -166,3 +166,73 @@ func ParseDuration(raw string) (time.Duration, error) {
 	}
 	return time.ParseDuration(s)
 }
+
+// SupportsAbnormalInterval reports whether jobKey allows an abnormal-state
+// polling interval override.
+func SupportsAbnormalInterval(jobKey string) bool {
+	return jobKey == "cluster_health_check" || jobKey == "job_health_check"
+}
+
+// MinNormalInterval computes the shortest gap between consecutive runs of
+// cronExpr over up to 24 transitions starting after ref.
+func MinNormalInterval(cronExpr string, ref time.Time) (time.Duration, error) {
+	sch, err := ParseExpr(cronExpr)
+	if err != nil {
+		return 0, err
+	}
+	cur := sch.Next(ref.UTC())
+	if cur.IsZero() {
+		return 0, errors.New("该执行规则在未来没有有效触发时间")
+	}
+	var minGap time.Duration
+	for i := 0; i < 24; i++ {
+		next := sch.Next(cur)
+		if next.IsZero() {
+			break
+		}
+		gap := next.Sub(cur)
+		if gap > 0 && (minGap == 0 || gap < minGap) {
+			minGap = gap
+		}
+		cur = next
+	}
+	return minGap, nil
+}
+
+// FormatShortDuration formats a duration compactly for validation messages.
+func FormatShortDuration(d time.Duration) string {
+	if d <= 0 {
+		return "0s"
+	}
+	if d%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+	}
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	}
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	return d.String()
+}
+
+// ValidateAbnormalInterval checks that raw is empty or a valid duration >= 1m
+// and <= the shortest gap of cronExpr.
+func ValidateAbnormalInterval(raw, cronExpr string, ref time.Time) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	dur, err := ParseDuration(s)
+	if err != nil || dur < time.Minute {
+		return "", badRequest("异常巡检间隔需为合法时长且不小于 1m（例如 1m、2m、5m）")
+	}
+	minGap, err := MinNormalInterval(cronExpr, ref)
+	if err != nil {
+		return "", err
+	}
+	if minGap > 0 && dur > minGap {
+		return "", badRequest("异常巡检间隔（%s）不能大于正常计划间隔（%s）", s, FormatShortDuration(minGap))
+	}
+	return s, nil
+}

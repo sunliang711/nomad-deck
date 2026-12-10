@@ -1,5 +1,5 @@
-import { fmtTime } from '../../lib/api';
-import type { Locale } from '../../lib/locale';
+import { fmtTime } from '../../lib/api.ts';
+import type { Locale } from '../../lib/locale.ts';
 
 export const defaultSafeKeepTarget = {
   id: '',
@@ -45,6 +45,93 @@ export const RETENTION_CHIPS = [
   { label: '90 天', labelEn: '90 days', value: '90d' },
   { label: '180 天', labelEn: '180 days', value: '180d' },
 ];
+
+export const ABNORMAL_INTERVAL_CHIPS = [
+  { label: '不启用', labelEn: 'Off', value: '' },
+  { label: '1 分钟', labelEn: '1m', value: '1m' },
+  { label: '2 分钟', labelEn: '2m', value: '2m' },
+  { label: '3 分钟', labelEn: '3m', value: '3m' },
+  { label: '5 分钟', labelEn: '5m', value: '5m' },
+  { label: '10 分钟', labelEn: '10m', value: '10m' },
+];
+
+const SCHEDULE_INTERVAL_SECONDS: Record<string, number> = {
+  every_minute: 60,
+  every_5_minutes: 300,
+  every_10_minutes: 600,
+  hourly: 3600,
+  daily: 86400,
+  weekly: 7 * 86400,
+  monthly: 28 * 86400,
+};
+
+/** Parses durations like `1m`, `90s`, `1h`, `1d` into seconds, or null if invalid. */
+export function parseDurationSeconds(raw: string): number | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const dayMatch = /^(\d+)d$/.exec(s);
+  if (dayMatch) {
+    const days = Number(dayMatch[1]);
+    return days > 0 ? days * 86400 : null;
+  }
+  const tokenRe = /(\d+(?:\.\d+)?)(h|m|s)/g;
+  let total = 0;
+  let matched = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(s)) !== null) {
+    if (m.index !== matched) return null;
+    matched += m[0].length;
+    const val = Number(m[1]);
+    if (!Number.isFinite(val) || val < 0) return null;
+    const unit = m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1;
+    total += val * unit;
+  }
+  return matched === s.length && total > 0 ? total : null;
+}
+
+/** Infers the normal trigger interval in seconds for preset or simple step cron expressions. */
+export function inferNormalCronIntervalSeconds(scheduleType: string, cronExpr: string): number | null {
+  if (scheduleType !== 'cron' && SCHEDULE_INTERVAL_SECONDS[scheduleType]) {
+    return SCHEDULE_INTERVAL_SECONDS[scheduleType];
+  }
+  const fields = String(cronExpr || '').trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const [min, hour, dom, month, dow] = fields;
+  if (month !== '*') return null;
+  if (hour === '*' && dom === '*' && dow === '*') {
+    if (min === '*') return 60;
+    const minStep = /^\*\/(\d+)$/.exec(min);
+    if (minStep && Number(minStep[1]) > 0) return Number(minStep[1]) * 60;
+    if (/^\d+$/.test(min)) return 3600;
+  }
+  if (/^\d+$/.test(min) && dom === '*' && dow === '*') {
+    if (hour === '*') return 3600;
+    const hourStep = /^\*\/(\d+)$/.exec(hour);
+    if (hourStep && Number(hourStep[1]) > 0) return Number(hourStep[1]) * 3600;
+    if (/^\d+$/.test(hour)) return 86400;
+  }
+  return null;
+}
+
+/** Validates an optional abnormal_interval draft against the normal schedule interval. */
+export function validateAbnormalIntervalDraft(
+  raw: string,
+  scheduleType: string,
+  cronExpr: string,
+  tr: (zh: string, en: string) => string,
+): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const sec = parseDurationSeconds(s);
+  if (sec === null || sec < 60) {
+    return tr('异常巡检间隔需为合法时长且不小于 1m（例如 1m、2m、5m）', 'Abnormal check interval must be at least 1m (e.g. 1m, 2m, 5m)');
+  }
+  const normalSec = inferNormalCronIntervalSeconds(scheduleType, cronExpr);
+  if (normalSec !== null && sec > normalSec) {
+    return tr('异常巡检间隔不能大于正常计划间隔', 'Abnormal check interval cannot exceed the normal schedule interval');
+  }
+  return '';
+}
 
 export const COMMON_TIMEZONES = ['Asia/Singapore', 'Asia/Shanghai', 'UTC', 'America/New_York', 'Europe/London'];
 

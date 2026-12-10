@@ -364,6 +364,7 @@ func (p *Platform) healthCheck(s *cron.Scheduler) cron.Handler {
 				s.Notify.ClearCooldown("cron:disk_space")
 			}
 		}
+		r.SetAbnormal(len(problems) > 0 || len(diskAlerts) > 0)
 		parts := []string{fmt.Sprintf("主机在线 %d/%d", online, len(nodes))}
 		keys := make([]string, 0, len(health))
 		for k := range health {

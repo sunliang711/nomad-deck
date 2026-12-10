@@ -167,8 +167,33 @@ func (in *JobInput) apply(s *Scheduler, ctx context.Context, j *db.CronJob) erro
 				return badRequest("持续异常提醒频率仅支持 none（不重复）、hourly（每小时）或 daily（每天）")
 			}
 		}
+		if rawAbn, ok := cfg["abnormal_interval"]; ok {
+			abnStr, ok := rawAbn.(string)
+			if !ok {
+				return badRequest("异常巡检间隔 abnormal_interval 需为时长字符串（例如 1m、2m、5m）")
+			}
+			abnStr = strings.TrimSpace(abnStr)
+			if abnStr == "" {
+				delete(cfg, "abnormal_interval")
+			} else {
+				if !SupportsAbnormalInterval(j.JobKey) {
+					return badRequest("仅健康巡检任务支持配置异常巡检间隔")
+				}
+				normAbn, err := ValidateAbnormalInterval(abnStr, j.CronExpr, s.CurrentTime())
+				if err != nil {
+					return err
+				}
+				cfg["abnormal_interval"] = normAbn
+			}
+		}
 		b, _ := json.Marshal(cfg)
 		j.ConfigJSON = string(b)
+	}
+	// If cron_expr changed without touching config, ensure an existing abnormal_interval still fits.
+	if rawAbn := abnormalIntervalStr(j); rawAbn != "" {
+		if _, err := ValidateAbnormalInterval(rawAbn, j.CronExpr, s.CurrentTime()); err != nil {
+			return err
+		}
 	}
 	if len(in.Payload) > 0 && string(in.Payload) != "null" {
 		if j.IsBuiltin {
@@ -240,6 +265,15 @@ func (s *Scheduler) Update(ctx context.Context, actor audit.Actor, id string, in
 	if err := db.UpdateCronJob(ctx, s.DB.Writer, j); err != nil {
 		return nil, err
 	}
+	if !j.Enabled || !SupportsAbnormalInterval(j.JobKey) || abnormalInterval(j) <= 0 {
+		s.setAbnormal(j.ID, false)
+	}
+	if j.Enabled && s.isAbnormal(j.ID) {
+		if dur := abnormalInterval(j); dur > 0 {
+			j.NextRunAt = s.CurrentTime().UTC().Add(dur)
+			_ = db.SetCronNext(ctx, s.DB.Writer, j.ID, j.NextRunAt)
+		}
+	}
 	if j.JobKey == "job_health_check" && !j.Enabled {
 		s.clearJobAlerts()
 		if s.OnJobHealthToggle != nil {
@@ -283,6 +317,7 @@ type JobView struct {
 	Payload           json.RawMessage `json:"payload"`
 	Config            json.RawMessage `json:"config"`
 	Running           bool            `json:"running"`
+	Abnormal          bool            `json:"abnormal"`
 }
 
 // List returns all jobs.
@@ -313,6 +348,7 @@ func (s *Scheduler) List(ctx context.Context) ([]JobView, error) {
 			Payload:           json.RawMessage(payload),
 			Config:            json.RawMessage(cfg),
 			Running:           s.Running(j.ID),
+			Abnormal:          s.isAbnormal(j.ID),
 		})
 	}
 	return out, nil

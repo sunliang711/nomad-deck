@@ -58,6 +58,7 @@ type Scheduler struct {
 	mu       sync.Mutex
 	running  map[string]bool
 	queued   map[string]queuedRun
+	abnormal map[string]bool
 	wake     chan struct{}
 	cancel   context.CancelFunc
 	base     context.Context
@@ -85,12 +86,80 @@ func (s *Scheduler) CurrentTime() time.Time {
 
 func (s *Scheduler) init() {
 	if s.running == nil {
-		s.running, s.queued = map[string]bool{}, map[string]queuedRun{}
+		s.running, s.queued, s.abnormal = map[string]bool{}, map[string]queuedRun{}, map[string]bool{}
 		s.wake = make(chan struct{}, 1)
 	}
 	if s.handlers == nil {
 		s.handlers, s.customs = map[string]Handler{}, map[string]CustomType{}
 	}
+}
+
+func (s *Scheduler) isAbnormal(jobID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.abnormal[jobID]
+}
+
+func (s *Scheduler) setAbnormal(jobID string, v bool) {
+	s.mu.Lock()
+	if s.abnormal == nil {
+		s.abnormal = map[string]bool{}
+	}
+	if v {
+		s.abnormal[jobID] = true
+	} else {
+		delete(s.abnormal, jobID)
+	}
+	s.mu.Unlock()
+}
+
+func abnormalIntervalStr(j *db.CronJob) string {
+	if j == nil || !SupportsAbnormalInterval(j.JobKey) {
+		return ""
+	}
+	raw := strings.TrimSpace(j.ConfigJSON)
+	if raw == "" || raw == "{}" {
+		return ""
+	}
+	var cfg struct {
+		AbnormalInterval string `json:"abnormal_interval"`
+	}
+	if json.Unmarshal([]byte(raw), &cfg) != nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.AbnormalInterval)
+}
+
+func abnormalInterval(j *db.CronJob) time.Duration {
+	s := abnormalIntervalStr(j)
+	if s == "" {
+		return 0
+	}
+	dur, err := ParseDuration(s)
+	if err != nil || dur < time.Minute {
+		return 0
+	}
+	return dur
+}
+
+func nextAbnormalRun(lastScheduled, now time.Time, dur time.Duration, trigger string) time.Time {
+	nowUTC := now.UTC()
+	if trigger == "scheduled" && !lastScheduled.IsZero() {
+		cand := lastScheduled.UTC().Add(dur)
+		if cand.After(nowUTC) {
+			return cand
+		}
+	}
+	return nowUTC.Add(dur)
+}
+
+func (s *Scheduler) nextForJob(ctx context.Context, j *db.CronJob, now, lastScheduled time.Time) time.Time {
+	if s.isAbnormal(j.ID) {
+		if dur := abnormalInterval(j); dur > 0 {
+			return nextAbnormalRun(lastScheduled, now, dur, "scheduled")
+		}
+	}
+	return s.next(ctx, j, now)
 }
 
 // Register installs the handler of a built-in job key.
@@ -337,7 +406,7 @@ func (s *Scheduler) tick(ctx context.Context) time.Duration {
 		}
 		if !j.NextRunAt.After(now) {
 			s.fire(ctx, j, j.NextRunAt, "scheduled", audit.ActorCron)
-			j.NextRunAt = s.next(ctx, j, now)
+			j.NextRunAt = s.nextForJob(ctx, j, now, j.NextRunAt)
 			_ = db.SetCronNext(ctx, s.DB.Writer, j.ID, j.NextRunAt)
 		}
 		if d := j.NextRunAt.Sub(now); d < wait {
@@ -472,11 +541,33 @@ func (s *Scheduler) execute(parent context.Context, j *db.CronJob, rec *db.CronR
 	}
 	s.recordExecutionAudit(bg, j, rec, actor, status, cleanSummary, r.Detail())
 	s.notifyRunOutcome(j, rec, status, cleanSummary, r.Detail())
+	abnormal := false
+	switch status {
+	case db.RunFailed, db.RunTimeout:
+		abnormal = true
+	case db.RunSuccess:
+		abnormal = r.isAbnormal()
+	}
 	s.mu.Lock()
 	delete(s.running, j.ID)
 	q, again := s.queued[j.ID]
 	delete(s.queued, j.ID)
 	s.mu.Unlock()
+	if fresh, err := db.GetCronJob(bg, s.DB.Reader, j.ID); err == nil {
+		dur := abnormalInterval(fresh)
+		wasAbnormal := s.isAbnormal(fresh.ID)
+		isAbn := fresh.Enabled && SupportsAbnormalInterval(fresh.JobKey) && dur > 0 && abnormal
+		s.setAbnormal(fresh.ID, isAbn)
+		if fresh.Enabled && SupportsAbnormalInterval(fresh.JobKey) && (dur > 0 || wasAbnormal) {
+			curNow := s.CurrentTime()
+			next := s.next(bg, fresh, curNow)
+			if isAbn {
+				next = nextAbnormalRun(rec.ScheduledFor, curNow, dur, rec.TriggerType)
+			}
+			_ = db.SetCronNext(bg, s.DB.Writer, fresh.ID, next)
+			s.poke()
+		}
+	}
 	if again && parent.Err() == nil {
 		if fresh, err := db.GetCronJob(bg, s.DB.Reader, j.ID); err == nil && (fresh.Enabled || q.trigger == "manual") {
 			a := q.actor
@@ -554,8 +645,29 @@ type Run struct {
 	Job    *db.CronJob
 	Record *db.CronRun
 
-	mu  sync.Mutex
-	buf strings.Builder
+	mu       sync.Mutex
+	buf      strings.Builder
+	abnormal bool
+}
+
+// SetAbnormal marks whether this run detected an abnormal condition so the
+// scheduler switches to the configured abnormal_interval while problems persist.
+func (r *Run) SetAbnormal(v bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.abnormal = v
+	r.mu.Unlock()
+}
+
+func (r *Run) isAbnormal() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.abnormal
 }
 
 // Logf appends a timestamped, redacted line to the run's detail log.

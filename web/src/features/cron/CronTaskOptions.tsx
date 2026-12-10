@@ -1,10 +1,15 @@
 import { Button, InfoTip, Input, Select } from '../../components/ui';
-import { RETENTION_CHIPS } from './cronConstants';
+import { ABNORMAL_INTERVAL_CHIPS, PLAN_PRESETS, RETENTION_CHIPS, inferNormalCronIntervalSeconds, parseDurationSeconds, validateAbnormalIntervalDraft } from './cronConstants';
 import type { CronPageState } from './useCronPage';
 
 /** Task-specific options: retention, health reminders and backup. */
 export function CronTaskOptions({ v }: { v: CronPageState }) {
   const { jobs, backupCfg, editing, form, safekeepTargets, safeKeepSyncTip, safeKeepAsyncTip, updateDraft, openDrConfig, isCleanupEditing, isHealthReminderEditing, isJobHealthEditing, isBackupEditing, isEn, tr } = v;
+  const activeExpr = (PLAN_PRESETS[form.schedule_type] || form.cron_expr).trim();
+  const normalIntervalSec = inferNormalCronIntervalSeconds(form.schedule_type, activeExpr);
+  const abnormalIntervalErr = isHealthReminderEditing
+    ? validateAbnormalIntervalDraft(form.abnormal_interval, form.schedule_type, activeExpr, tr)
+    : '';
   return (
     <>
                 {isCleanupEditing && (
@@ -54,6 +59,42 @@ export function CronTaskOptions({ v }: { v: CronPageState }) {
                         'How often to re-send email reminders while an issue remains unresolved. Defaults to initial alert and recovery only.',
                       )}
                     </p>
+
+                    <div className="pt-2 space-y-2">
+                      <Input
+                        label={tr('异常巡检间隔（可选）', 'Abnormal Check Interval (Optional)')}
+                        placeholder={tr('默认：不启用（沿用正常计划，例：1m）', 'Default: off (normal schedule, e.g. 1m)')}
+                        hint={tr(
+                          '发现健康异常后按此频率加密巡检（最小 1m，且需小于等于正常计划间隔），全部恢复后自动切回正常计划；留空则不启用。',
+                          'Speeds up polling to this interval while issues persist (min 1m, <= normal interval), returning to normal once clear; leave blank to disable.',
+                        )}
+                        value={form.abnormal_interval}
+                        onChange={(e) => updateDraft({ abnormal_interval: e.target.value })}
+                      />
+                      {abnormalIntervalErr && (
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400">{abnormalIntervalErr}</p>
+                      )}
+                      <div className="flex flex-wrap gap-1.5">
+                        {ABNORMAL_INTERVAL_CHIPS.map((chip) => {
+                          const chipSec = chip.value ? parseDurationSeconds(chip.value) : null;
+                          const exceedsNormal = Boolean(
+                            chipSec !== null && normalIntervalSec !== null && chipSec > normalIntervalSec,
+                          );
+                          const selected = form.abnormal_interval.trim() === chip.value;
+                          return (
+                            <Button
+                              key={chip.value || 'off'}
+                              size="sm"
+                              disabled={exceedsNormal}
+                              variant={selected ? 'primary' : 'secondary'}
+                              onClick={() => updateDraft({ abnormal_interval: chip.value })}
+                            >
+                              {isEn ? chip.labelEn : chip.label}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
 

@@ -30,6 +30,7 @@ export interface CronJobView extends CronJob {
   payload: Record<string, unknown>;
   config: Record<string, unknown>;
   running: boolean;
+  abnormal: boolean;
 }
 
 export interface CronRun {

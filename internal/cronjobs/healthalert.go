@@ -227,6 +227,13 @@ func (t *healthTracker) sinceOf(key string) time.Time {
 	return time.Time{}
 }
 
+// activeCount reports how many unresolved problems are currently tracked.
+func (t *healthTracker) activeCount() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.active)
+}
+
 // forgetMatching silently removes tracked keys for which drop(key) is true
 // without emitting a recovery email (used when a cluster enters maintenance
 // mode or is removed).

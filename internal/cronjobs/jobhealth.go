@@ -377,6 +377,7 @@ func (p *Platform) jobHealthCheck(s *cron.Scheduler) cron.Handler {
 				ResourceName: "job_health_check",
 			})
 		}
+		r.SetAbnormal(len(problems) > 0 || len(unreachableSet) > 0 || p.jobAlerts.activeCount() > 0)
 
 		if checkedClusters == 0 && len(clusters) == 0 {
 			return "", cron.Skip("尚无受管 Nomad 集群")

@@ -73,6 +73,19 @@ export function CronJobTable({ v }: { v: CronPageState }) {
                       <code className="mt-1 inline-block font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded">
                         {j.cron_expr}
                       </code>
+                      {typeof j.config?.abnormal_interval === 'string' && j.config.abnormal_interval && (
+                        <div className="mt-1">
+                          {j.abnormal ? (
+                            <span className="inline-flex items-center rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                              {tr(`异常加速 · 每 ${j.config.abnormal_interval}`, `Abnormal · every ${j.config.abnormal_interval}`)}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              {tr(`异常间隔：${j.config.abnormal_interval}`, `On abnormal: ${j.config.abnormal_interval}`)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="text-[11px] text-slate-400 mt-1 truncate">{tz}</div>
                     </td>
                     <td className="px-4 py-4 align-middle text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">

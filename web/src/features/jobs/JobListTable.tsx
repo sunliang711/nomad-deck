@@ -1,5 +1,6 @@
 import { Activity, ArrowDown, ArrowUp, ArrowUpDown, CircleStop, FilePlus2, Pencil, Play, Sparkles, Trash2 } from 'lucide-react';
 import { jobLifecycle } from '../../api/jobs.ts';
+import { fmtUnixNanoTime } from '../../lib/api';
 import { isJobStopped, jobSelectionKey, toggleAllVisibleJobs } from '../../lib/jobSelection';
 import type { JobSortField, JobSortState } from '../../lib/jobSorting';
 import { Badge, Button, Card, EmptyState, StatusBadge } from '../../components/ui';
@@ -47,7 +48,7 @@ function SortableHeader({
 
 /** Job list with selection, batch and per-job actions. */
 export function JobListTable({ v }: { v: JobCenterPageState }) {
-  const { clusterId, jobs, statusFilter, setStatusFilter, searchQuery, setSearchQuery, sortState, toggleSort, setSelectedJobKeys, batchPurging, setErr, toast, askConfirm, updatePageTab, setInspectingJob, effectiveBuilderNamespace, loadJobs, loadJobForEdit, jobStats, filteredJobs, selectedKeySet, selectedPartitions, allVisibleSelected, selectAllRef, handleBatchPurge, startFreshDraft, isAdmin, isEditingJob, tr } = v;
+  const { clusterId, jobs, statusFilter, setStatusFilter, searchQuery, setSearchQuery, sortState, toggleSort, setSelectedJobKeys, batchPurging, setErr, toast, askConfirm, updatePageTab, setInspectingJob, effectiveBuilderNamespace, loadJobs, loadJobForEdit, jobStats, filteredJobs, selectedKeySet, selectedPartitions, allVisibleSelected, selectAllRef, handleBatchPurge, startFreshDraft, isAdmin, isEditingJob, locale, tr } = v;
   return (
     <Card
       title={tr(`运行态 Jobs (${filteredJobs.length})`, `Runtime Jobs (${filteredJobs.length})`)}
@@ -133,7 +134,7 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[700px] text-left text-xs whitespace-nowrap">
+          <table className="w-full min-w-[820px] text-left text-xs whitespace-nowrap">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 {isAdmin && (
@@ -159,6 +160,7 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
                 <SortableHeader label={tr('类型', 'Type')} field="type" sortState={sortState} onToggle={toggleSort} />
                 <SortableHeader label={tr('驱动', 'Driver')} field="driver" sortState={sortState} onToggle={toggleSort} />
                 <SortableHeader label={tr('命名空间', 'Namespace')} field="namespace" sortState={sortState} onToggle={toggleSort} />
+                <SortableHeader label={tr('更新时间', 'Updated')} field="updated" sortState={sortState} onToggle={toggleSort} />
                 <th className="py-2.5 text-right font-medium">{tr('操作', 'Actions')}</th>
               </tr>
             </thead>
@@ -229,6 +231,7 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
                       )}
                     </td>
                     <td className="py-3 pr-4 font-mono text-slate-600 dark:text-slate-300">{jobNs}</td>
+                    <td className="py-3 pr-4 text-slate-500 dark:text-slate-400 tabular-nums">{fmtUnixNanoTime(j.submit_time, locale)}</td>
                     <td className="py-3 text-right">
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <Button

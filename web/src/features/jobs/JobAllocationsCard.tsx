@@ -1,5 +1,5 @@
 import { Copy, Terminal } from 'lucide-react';
-import { fmtTime } from '../../lib/api';
+import { fmtUnixNanoTime } from '../../lib/api';
 import { copyText } from '../../lib/clipboard';
 import { Badge, Button, Card, StatusBadge, TermLabel, statusLabelOf } from '../../components/ui';
 import { extractAllocPorts } from '../../lib/allocResourceChart';
@@ -144,15 +144,9 @@ export function JobAllocationsCard({ r }: { r: JobRuntimeState }) {
                           ))}
                         </div>
                       </td>
-                      {[a.CreateTime, a.ModifyTime].map((value, index) => {
-                        // Nomad 返回纳秒时间戳，转换为毫秒后按本地时间展示。
-                        const timestamp = Number(value);
-                        const date = new Date(timestamp / 1_000_000);
-                        const time = timestamp > 0 && !Number.isNaN(date.getTime()) ? fmtTime(date.toISOString(), locale) : '-';
-                        return (
-                          <td key={index} className="whitespace-nowrap px-3 py-2.5 text-slate-600 dark:text-slate-300">{time}</td>
-                        );
-                      })}
+                      {[a.CreateTime, a.ModifyTime].map((value, index) => (
+                        <td key={index} className="whitespace-nowrap px-3 py-2.5 text-slate-600 dark:text-slate-300">{fmtUnixNanoTime(value, locale)}</td>
+                      ))}
                       <td className="px-3 py-2.5 text-right">
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <Button size="sm" onClick={() => void inspectAlloc(a, 'logs')}>

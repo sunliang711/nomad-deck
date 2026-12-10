@@ -11,6 +11,7 @@ import {
   toggleJobSort,
   writeStoredJobSort,
 } from '../src/lib/jobSorting.ts';
+import { fmtUnixNanoTime } from '../src/lib/api.ts';
 
 function withMemoryStorage(run) {
   const store = new Map();
@@ -112,4 +113,13 @@ it('toggles directions per column defaults and persists valid preferences', () =
     assert.equal(formatStoredJobSort({ field: 'status', direction: 'asc' }), 'status:asc');
     assert.deepEqual(readStoredJobSort(), { field: 'status', direction: 'asc' });
   });
+});
+
+it('formats Nomad nanosecond submit timestamps safely', () => {
+  assert.equal(fmtUnixNanoTime(0, 'zh'), '-');
+  assert.equal(fmtUnixNanoTime(null, 'zh'), '-');
+  assert.equal(fmtUnixNanoTime(undefined, 'en'), '-');
+  const formatted = fmtUnixNanoTime(1_700_000_000_000_000_000, 'en');
+  assert.notEqual(formatted, '-');
+  assert.ok(formatted.includes('2023'));
 });

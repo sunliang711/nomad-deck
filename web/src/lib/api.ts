@@ -226,6 +226,15 @@ export function fmtTime(v?: string | null, locale: Locale = getLocale()): string
   return d.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN', { hour12: false });
 }
 
+/** Formats a Nomad Unix nanosecond timestamp as a local date-time string, or '-' when missing. */
+export function fmtUnixNanoTime(ns?: number | string | null, locale: Locale = getLocale()): string {
+  const timestamp = Number(ns);
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return '-';
+  const date = new Date(timestamp / 1_000_000);
+  if (Number.isNaN(date.getTime())) return '-';
+  return fmtTime(date.toISOString(), locale);
+}
+
 export function fmtBytes(n?: number): string {
   if (!n || n <= 0) return '0 B';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];

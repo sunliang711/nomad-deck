@@ -32,27 +32,6 @@ func (s *Service) ListServices(ctx context.Context, clusterID string) ([]Service
 	if err != nil {
 		return nil, err
 	}
-	checks, _ := c.HealthAny(ctx)
-	type counts struct{ passing, warning, critical int }
-	bySvc := map[string]*counts{}
-	for _, ch := range checks {
-		if ch.ServiceName == "" {
-			continue
-		}
-		ct := bySvc[ch.ServiceName]
-		if ct == nil {
-			ct = &counts{}
-			bySvc[ch.ServiceName] = ct
-		}
-		switch ch.Status {
-		case "passing":
-			ct.passing++
-		case "warning":
-			ct.warning++
-		case "critical":
-			ct.critical++
-		}
-	}
 	names := make([]string, 0, len(cat))
 	for name := range cat {
 		names = append(names, name)
@@ -71,14 +50,37 @@ func (s *Service) ListServices(ctx context.Context, clusterID string) ([]Service
 				if e.Service.Kind != "" && sum.ConnectKind == "" {
 					sum.ConnectKind = e.Service.Kind
 				}
+				switch instanceStatus(e.Checks) {
+				case "passing":
+					sum.Passing++
+				case "warning":
+					sum.Warning++
+				default:
+					sum.Critical++
+				}
 			}
-		}
-		if ct := bySvc[name]; ct != nil {
-			sum.Passing, sum.Warning, sum.Critical = ct.passing, ct.warning, ct.critical
 		}
 		out = append(out, sum)
 	}
 	return out, nil
+}
+
+// instanceStatus is the worst status among an instance's node and service
+// checks; an instance without any check counts as passing.
+func instanceStatus(checks []HealthCheck) string {
+	status := "passing"
+	for _, ch := range checks {
+		switch ch.Status {
+		case "critical":
+			return "critical"
+		case "warning":
+			status = "warning"
+		case "passing":
+		default:
+			return "critical"
+		}
+	}
+	return status
 }
 
 // GetServiceHealth returns detailed instances and checks for one service.

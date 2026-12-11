@@ -701,12 +701,6 @@ func (c *Client) HealthService(ctx context.Context, name string) ([]ServiceHealt
 	return out, c.Request(ctx, http.MethodGet, "health/service/"+url.PathEscape(name), nil, &out)
 }
 
-// HealthAny lists all health checks in the datacenter.
-func (c *Client) HealthAny(ctx context.Context) ([]HealthCheck, error) {
-	var out []HealthCheck
-	return out, c.Request(ctx, http.MethodGet, "health/state/any", nil, &out)
-}
-
 // ---- KV ----
 
 // KVEntry is one Consul KV item.

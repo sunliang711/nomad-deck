@@ -201,3 +201,21 @@ func TestCreateConsulClusterAndDriverStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInstanceStatusUsesWorstNodeOrServiceCheck(t *testing.T) {
+	cases := []struct {
+		checks []HealthCheck
+		want   string
+	}{
+		{nil, "passing"},
+		{[]HealthCheck{{Status: "passing"}}, "passing"},
+		{[]HealthCheck{{Status: "passing"}, {Status: "warning"}}, "warning"},
+		{[]HealthCheck{{Status: "warning"}, {Status: "critical"}}, "critical"},
+		{[]HealthCheck{{Status: "maintenance"}}, "critical"},
+	}
+	for _, c := range cases {
+		if got := instanceStatus(c.checks); got != c.want {
+			t.Fatalf("instanceStatus(%v) = %q, want %q", c.checks, got, c.want)
+		}
+	}
+}

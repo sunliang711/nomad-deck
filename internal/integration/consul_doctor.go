@@ -28,7 +28,11 @@ func (s *Service) doctorConsul(ctx context.Context, actor audit.Actor, l *loaded
 		return nil, err
 	}
 	for _, w := range warns {
-		add("1-nomad-jwks", "ha_endpoint", "WARN", w, "为 Nomad 集群配置 public_api_url")
+		hint := "为 Nomad 集群配置 public_api_url"
+		if strings.HasPrefix(w, "Consul") {
+			hint = "为 Consul 集群配置 public_api_url"
+		}
+		add("1-nomad-jwks", "ha_endpoint", "WARN", w, hint)
 	}
 
 	// Stage 1: Nomad JWKS.

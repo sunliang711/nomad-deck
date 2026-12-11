@@ -364,7 +364,7 @@ func ConsulJobExample(r RoleSpec, opt JobExampleOptions) string {
       driver = "docker"
 
       identity {
-        name = "consul_task"
+        name = "consul_default"
         aud  = ["consul.io"]
         ttl  = "1h"
         file = true

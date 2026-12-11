@@ -188,7 +188,7 @@ func ownClientSettings(defaults ClientSettings, in ClientSettings, overrides []s
 	if ov[OverrideNodePool] {
 		out.NodePool = in.NodePool
 	}
-	if in.CPUTotalCompute != defaults.CPUTotalCompute && ov[OverrideCPU] {
+	if ov[OverrideCPU] {
 		out.CPUTotalCompute = in.CPUTotalCompute
 	}
 	for k, v := range in.Meta {

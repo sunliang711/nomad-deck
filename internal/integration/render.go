@@ -34,8 +34,17 @@ type Config struct {
 	VaultAddr   string   `json:"vault_address,omitempty"`
 	DefaultRole string   `json:"default_role,omitempty"`
 	IdentityTTL string   `json:"identity_ttl"`
+	// Consul integration fields (used when integration_type = nomad_consul).
+	ConsulAddr                 string `json:"consul_address,omitempty"`
+	ServiceAuthMethod          string `json:"service_auth_method,omitempty"`
+	TaskAuthMethod             string `json:"task_auth_method,omitempty"`
+	ConnectMode                string `json:"connect_mode,omitempty"` // prefer_colocated (Option A) | remote_only
+	ConsulServerTokenAccessor  string `json:"consul_server_token_accessor,omitempty"`
+	ConsulServerTokenEncrypted string `json:"consul_server_token_encrypted,omitempty"`
+	ConsulClientTokenAccessor  string `json:"consul_client_token_accessor,omitempty"`
+	ConsulClientTokenEncrypted string `json:"consul_client_token_encrypted,omitempty"`
 	// AppliedJWKSURL and AppliedJWKSCASHA256 snapshot the last Nomad JWKS
-	// endpoint and CA pushed to Vault's JWT auth config so external CA/URL
+	// endpoint and CA pushed to Vault/Consul's JWT auth config so external CA/URL
 	// changes surface as drift on the integration view.
 	AppliedJWKSURL      string `json:"applied_jwks_url,omitempty"`
 	AppliedJWKSCASHA256 string `json:"applied_jwks_ca_sha256,omitempty"`
@@ -51,9 +60,13 @@ type StaticKey struct {
 	LastSeen string `json:"last_seen"`
 }
 
-func (c *Config) defaults() {
+func (c *Config) defaultsForType(typ string) {
 	if len(c.Audience) == 0 {
-		c.Audience = []string{"vault.io"}
+		if typ == TypeNomadConsul {
+			c.Audience = []string{"consul.io"}
+		} else {
+			c.Audience = []string{"vault.io"}
+		}
 	}
 	if c.JWKSMode == "" {
 		c.JWKSMode = "url"
@@ -61,6 +74,14 @@ func (c *Config) defaults() {
 	if c.IdentityTTL == "" {
 		c.IdentityTTL = "1h"
 	}
+}
+
+// ConsulConnectMode returns the effective Nomad <-> Consul connectivity strategy.
+func (c *Config) ConsulConnectMode() string {
+	if c.ConnectMode == "remote_only" {
+		return "remote_only"
+	}
+	return "prefer_colocated"
 }
 
 // RoleSpec is a workload role ready to render.

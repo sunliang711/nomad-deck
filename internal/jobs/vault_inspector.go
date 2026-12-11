@@ -41,7 +41,7 @@ func NewVaultInspector(d *db.DB, ints *integration.Service, vlt *vault.Service) 
 		}
 		var refs []VaultIntegrationRef
 		for _, i := range is {
-			if i.SourceClusterID != clusterID {
+			if i.SourceClusterID != clusterID || i.Type != integration.TypeNomadVault {
 				continue
 			}
 			ref := VaultIntegrationRef{

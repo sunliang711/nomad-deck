@@ -87,7 +87,7 @@ func (role workloadRole) item() WorkloadItem {
 
 // validateWorkloadSources checks source identities and validates each cluster's resources in isolation.
 func validateWorkloadSources(a *workloadArchive) error {
-	if a.Namespace != "" || a.MountAccessor != "" || len(a.Jobs)+len(a.Secrets)+len(a.Roles)+len(a.Policies)+len(a.AuthMounts)+len(a.Records.Accounts) != 0 || a.Records.History != nil {
+	if a.Namespace != "" || a.MountAccessor != "" || len(a.Jobs)+len(a.Secrets)+len(a.ConsulSecrets)+len(a.Roles)+len(a.Policies)+len(a.AuthMounts)+len(a.Records.Accounts) != 0 || a.Records.History != nil {
 		return badRequest("工作负载迁移包含有无法归属到集群的数据")
 	}
 	seen := map[string]bool{}
@@ -99,12 +99,16 @@ func validateWorkloadSources(a *workloadArchive) error {
 		seen[group.ID] = true
 		switch group.Type {
 		case "nomad":
-			if len(w.Secrets)+len(w.Roles)+len(w.Policies)+len(w.AuthMounts) != 0 {
-				return badRequest("Nomad 源集群包含 Vault 数据")
+			if len(w.Secrets)+len(w.ConsulSecrets)+len(w.Roles)+len(w.Policies)+len(w.AuthMounts) != 0 {
+				return badRequest("Nomad 源集群包含 Vault/Consul 数据")
 			}
 		case "vault":
-			if len(w.Jobs) != 0 || len(w.Policies) > 0 && len(w.AuthMounts) == 0 {
+			if len(w.Jobs)+len(w.ConsulSecrets) != 0 || len(w.Policies) > 0 && len(w.AuthMounts) == 0 {
 				return badRequest("Vault 源集群包含无法恢复的数据")
+			}
+		case "consul":
+			if len(w.Jobs)+len(w.Secrets)+len(w.Roles)+len(w.Policies)+len(w.AuthMounts) != 0 {
+				return badRequest("Consul 源集群包含无法恢复的数据")
 			}
 		default:
 			return badRequest("工作负载迁移包含有未知的集群类型")
@@ -142,6 +146,11 @@ func (s *Workloads) collectAllWorkloads(ctx context.Context, selection Selection
 			}
 		case cluster.Type == "vault" && (selection.has(SelectKV) || selection.has(SelectRoles)):
 			err = s.collectVaultWorkloads(ctx, cluster, &group.Workload, selection, budget)
+		case cluster.Type == "consul" && selection.has(SelectConsulKV):
+			if s.Consul == nil {
+				continue
+			}
+			err = s.collectConsulWorkloads(ctx, cluster, &group.Workload, &budget)
 		default:
 			continue
 		}
@@ -196,6 +205,29 @@ func (s *Workloads) collectVaultWorkloads(ctx context.Context, cluster *db.Clust
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// collectConsulWorkloads exports all Consul KV entries under one Consul cluster.
+func (s *Workloads) collectConsulWorkloads(ctx context.Context, cluster *db.Cluster, a *workloadArchive, budget *int) error {
+	client, err := s.Consul.AdminClient(ctx, cluster.ID)
+	if err != nil {
+		return badRequest("无法连接源 Consul 集群 %s", cluster.Name)
+	}
+	entries, err := client.KVListRecursive(ctx, "")
+	if err != nil {
+		return badRequest("无法列出 Consul 集群 %s 的 KV 数据", cluster.Name)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Key, "/") {
+			continue
+		}
+		item := workloadConsulKV{Key: e.Key, Value: e.Value, Flags: e.Flags}
+		if err := consumeWorkloadBudget(budget, item); err != nil {
+			return err
+		}
+		a.ConsulSecrets = append(a.ConsulSecrets, item)
 	}
 	return nil
 }

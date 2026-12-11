@@ -134,6 +134,14 @@ func (s *Service) vaultInspectJob(ctx context.Context, clusterID string, j Job) 
 	return AnalyzeJobRequirements(j, igs, str(j["Namespace"]), checkKV, nomadACL), igs
 }
 
+func (s *Service) consulInspectJob(ctx context.Context, clusterID string, j Job) (JobValidationReport, *ConsulIntegrationRef) {
+	if s == nil || s.ConsulInspector == nil || j == nil {
+		return JobValidationReport{}, nil
+	}
+	ref, intents := s.ConsulInspector(ctx, clusterID)
+	return AnalyzeConsulJobRequirements(j, ref, intents), ref
+}
+
 // InspectJobWarnings returns advisory warnings for Vault/Traefik pairing and
 // privileged host static ports (e.g. 80/443).
 func (s *Service) InspectJobWarnings(ctx context.Context, clusterID string, j Job) []string {
@@ -208,15 +216,22 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 		nomadConfigLink = nomadClusterLink + "&tab=ops&sub=config"
 	}
 
-	// Run Vault integration, KV mount/secret/key and paired gateway config blockers first.
+	// Run Vault & Consul integration, KV/Intention and paired gateway config checks first.
 	vaultRep, igs := s.vaultInspectJob(ctx, clusterID, j)
+	consulRep, consulRef := s.consulInspectJob(ctx, clusterID, j)
 	for _, msg := range vaultRep.Blocking {
 		add("%s", msg)
 	}
-	// Vault checks are appended after cluster/driver checks for natural top-down reading,
+	for _, msg := range consulRep.Blocking {
+		add("%s", msg)
+	}
+	// Integration checks are appended after cluster/driver checks for natural top-down reading,
 	// so we attach them right before returning.
 	finalize := func() ([]string, []PreflightCheck) {
 		for _, chk := range vaultRep.Checks {
+			addCheck(chk)
+		}
+		for _, chk := range consulRep.Checks {
 			addCheck(chk)
 		}
 		return issues, checks
@@ -377,6 +392,7 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 	groups := parseGroupRequirements(j)
 	needVolumes := false
 	needBridge := false
+	needConnect := false
 	needDockerBinds := false
 	needDockerVolumes := false
 	needStaticPorts := false
@@ -386,6 +402,9 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 		}
 		if g.needsBridge {
 			needBridge = true
+		}
+		if g.needsConnect {
+			needConnect = true
 		}
 		if len(g.dockerHostBinds) > 0 {
 			needDockerBinds = true
@@ -417,14 +436,17 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 	}
 
 	var cniByNodeID, cniByNodeName map[string]bool
+	var colocatedByNodeID, colocatedByNodeName map[string]bool
 	dockerVolsByNodeID := map[string]bool{}
 	dockerVolsByNodeName := map[string]bool{}
 	hasManagedMembers := false
-	if (needBridge || needDockerVolumes) && s.DB != nil {
+	if (needBridge || needConnect || needDockerVolumes) && s.DB != nil {
 		if members, merr := db.ListClusterNodes(ctx, s.DB.Reader, clusterID); merr == nil && len(members) > 0 {
 			hasManagedMembers = true
 			cniByNodeID = map[string]bool{}
 			cniByNodeName = map[string]bool{}
+			colocatedByNodeID = map[string]bool{}
+			colocatedByNodeName = map[string]bool{}
 			// Client settings are inherited from the cluster client defaults
 			// unless a node overrides them: judge each node by its effective
 			// configuration, the same one that is rendered on the node.
@@ -441,20 +463,37 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 					_ = json.Unmarshal([]byte(m.NodeConfigJSON), &mc)
 				}
 				eff := nomad.EffectiveClient(settings, mc)
+				colocated := consulRef != nil && consulRef.ColocatedHostIDs[m.NodeID]
 				if mc.ClientNodeID != "" {
 					cniByNodeID[mc.ClientNodeID] = eff.CNI
 					dockerVolsByNodeID[mc.ClientNodeID] = eff.Docker.Volumes
+					colocatedByNodeID[mc.ClientNodeID] = colocated
 				}
 				if mc.NodeName != "" {
 					cniByNodeName[mc.NodeName] = eff.CNI
 					dockerVolsByNodeName[mc.NodeName] = eff.Docker.Volumes
+					colocatedByNodeName[mc.NodeName] = colocated
 				}
 				if m.NodeName != "" {
 					cniByNodeName[m.NodeName] = eff.CNI
 					dockerVolsByNodeName[m.NodeName] = eff.Docker.Volumes
+					colocatedByNodeName[m.NodeName] = colocated
 				}
 			}
 		}
+	}
+
+	nodeHasColocatedConsul := func(n nomad.NodeStub) bool {
+		if !hasManagedMembers || consulRef == nil {
+			return false
+		}
+		if v, ok := colocatedByNodeID[n.ID]; ok {
+			return v
+		}
+		if v, ok := colocatedByNodeName[n.Name]; ok {
+			return v
+		}
+		return false
 	}
 
 	nodeHasCNI := func(n nomad.NodeStub) bool {
@@ -536,6 +575,37 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 								TitleEn:  "Vault CA certificate present on nodes",
 								Detail:   fmt.Sprintf("已启用带 TLS 的 Nomad-Vault 联动，节点存在 %s。", bind.src),
 								DetailEn: fmt.Sprintf("TLS Nomad-Vault integration is active; %s is provisioned on nodes.", bind.src),
+							})
+						}
+					}
+				case "/opt/nomad-deck/nomad/etc/nomad.d/tls/consul-ca.crt":
+					if consulRef != nil || s.ConsulInspector != nil {
+						if consulRef == nil || consulRef.Status != "applied" || !consulRef.NomadSideEnabled || !consulRef.ConsulTLSEnabled {
+							msg := add("Task %q 在 docker volumes 挂载了 Consul CA（%s），但当前 Nomad 集群尚未应用带 TLS 的 Nomad-Consul 联动，节点上不存在该文件。", bind.task, bind.src)
+							addCheck(PreflightCheck{
+								ID:       "ca_mount:consul-ca",
+								Kind:     "ca_mount",
+								Status:   "error",
+								Title:    "节点缺少 Consul CA 证书文件",
+								TitleEn:  "Consul CA file missing on nodes",
+								Detail:   msg,
+								DetailEn: fmt.Sprintf("Task %q mounts Consul CA (%s), but no TLS-enabled Nomad-Consul integration is applied yet.", bind.task, bind.src),
+								FixAction: &PreflightFixAction{
+									Type:    "link",
+									Path:    "/integrations",
+									Label:   "前往集群联动",
+									LabelEn: "Open Integrations",
+								},
+							})
+						} else {
+							addCheck(PreflightCheck{
+								ID:       "ca_mount:consul-ca",
+								Kind:     "ca_mount",
+								Status:   "ok",
+								Title:    "节点 Consul CA 证书已分发",
+								TitleEn:  "Consul CA certificate present on nodes",
+								Detail:   fmt.Sprintf("已启用带 TLS 的 Nomad-Consul 联动，节点存在 %s。", bind.src),
+								DetailEn: fmt.Sprintf("TLS Nomad-Consul integration is active; %s is provisioned on nodes.", bind.src),
 							})
 						}
 					}
@@ -715,6 +785,44 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 					TitleEn:  "CNI plugin ready (bridge network)",
 					Detail:   fmt.Sprintf("%d 个可用 Client 节点已启用 CNI。", cniCount),
 					DetailEn: fmt.Sprintf("CNI is enabled on %d eligible Client node(s).", cniCount),
+				})
+			}
+		}
+
+		if g.needsConnect && hasManagedMembers && consulRef != nil && consulRef.Status == "applied" && consulRef.NomadSideEnabled && consulRef.ConnectEnabled {
+			colocatedCount := 0
+			for _, n := range scoped {
+				if nodeHasColocatedConsul(n) {
+					colocatedCount++
+				}
+			}
+			if colocatedCount == 0 {
+				groupMissingSingle = true
+				msg := add("任务组 %q 使用了 Consul Connect Sidecar，但目标范围内的可用 Nomad Client 节点均未同机部署 Consul Client（仅支持远端直连的节点无法运行 Envoy Sidecar，请先为至少 1 台对应主机加入 Consul Client 节点）", g.name)
+				addCheck(PreflightCheck{
+					ID:       "consul_connect_colocated",
+					Kind:     "consul_connect",
+					Status:   "error",
+					Title:    "缺少同机 Consul Client（Connect Sidecar）",
+					TitleEn:  "No co-located Consul Client for Connect",
+					Detail:   msg,
+					DetailEn: fmt.Sprintf("Group %q requires Consul Connect, but none of the eligible Nomad Client nodes have a co-located Consul agent.", g.name),
+					FixAction: &PreflightFixAction{
+						Type:    "link",
+						Path:    "/consul?id=" + consulRef.TargetClusterID,
+						Label:   "加入 Consul Client",
+						LabelEn: "Join Consul Client",
+					},
+				})
+			} else {
+				addCheck(PreflightCheck{
+					ID:       "consul_connect_colocated",
+					Kind:     "consul_connect",
+					Status:   "ok",
+					Title:    "Connect 同机 Consul Client 就绪",
+					TitleEn:  "Co-located Consul Client ready for Connect",
+					Detail:   fmt.Sprintf("%d 个可用 Nomad Client 节点已同机运行 Consul（gRPC TLS 就绪）。", colocatedCount),
+					DetailEn: fmt.Sprintf("%d eligible Nomad Client node(s) have a co-located Consul agent.", colocatedCount),
 				})
 			}
 		}
@@ -903,6 +1011,9 @@ func (s *Service) PreflightDetailed(ctx context.Context, c *nomad.Client, cluste
 				if g.needsBridge && !nodeHasCNI(n) {
 					continue
 				}
+				if g.needsConnect && consulRef != nil && consulRef.Status == "applied" && consulRef.NomadSideEnabled && consulRef.ConnectEnabled && !nodeHasColocatedConsul(n) {
+					continue
+				}
 				if (len(g.dockerHostBinds) > 0 || len(g.dockerNamedVolumes) > 0) && !nodeAllowsDockerVolumes(n) {
 					continue
 				}
@@ -975,6 +1086,7 @@ type groupRequirements struct {
 	name               string
 	drivers            []taskDriverRef
 	needsBridge        bool
+	needsConnect       bool
 	hostVolumes        []string
 	dockerHostBinds    []dockerBindRef
 	dockerNamedVolumes []dockerBindRef
@@ -989,6 +1101,12 @@ func parseGroupRequirements(j Job) []groupRequirements {
 			continue
 		}
 		g := groupRequirements{name: orDefault(str(tg["Name"]), "group")}
+		for _, sRaw := range list(tg["Services"]) {
+			if svc := obj(sRaw); svc != nil && obj(svc["Connect"]) != nil {
+				g.needsConnect = true
+				g.needsBridge = true
+			}
+		}
 		portSeen := map[int]bool{}
 		for _, netRaw := range list(tg["Networks"]) {
 			netObj := obj(netRaw)

@@ -22,6 +22,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclparse"
 
 	"nomad-deck/internal/audit"
+	"nomad-deck/internal/consul"
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/integration"
@@ -45,7 +46,7 @@ var (
 	workloadSecretRef = regexp.MustCompile(`\bsecret\s+"([^"]+)"`)
 )
 
-// Workloads transfers Jobs and their Vault dependencies between existing clusters.
+// Workloads transfers Jobs and their Vault/Consul dependencies between existing clusters.
 type Workloads struct {
 	DB           *db.DB
 	Keys         *crypto.Keyring
@@ -54,6 +55,7 @@ type Workloads struct {
 	Jobs         *jobs.Service
 	Nomad        *nomad.Service
 	Vault        *vault.Service
+	Consul       *consul.Service
 	Integrations *integration.Service
 
 	mu       sync.Mutex
@@ -61,12 +63,13 @@ type Workloads struct {
 	previews map[string]workloadConfirmation
 }
 
-// WorkloadScope binds a migration to a Nomad/Vault integration and namespace.
+// WorkloadScope binds a migration to a Nomad/Vault integration or cluster and namespace.
 type WorkloadScope struct {
-	IntegrationID  string `json:"integration_id,omitempty"`
-	NomadClusterID string `json:"nomad_cluster_id,omitempty"`
-	VaultClusterID string `json:"vault_cluster_id,omitempty"`
-	Namespace      string `json:"namespace"`
+	IntegrationID   string `json:"integration_id,omitempty"`
+	NomadClusterID  string `json:"nomad_cluster_id,omitempty"`
+	VaultClusterID  string `json:"vault_cluster_id,omitempty"`
+	ConsulClusterID string `json:"consul_cluster_id,omitempty"`
+	Namespace       string `json:"namespace"`
 }
 
 // WorkloadExport chooses exact Vault KV paths and optional records.
@@ -90,12 +93,23 @@ type workloadRole struct {
 	Data  map[string]any `json:"data"`
 }
 
+type workloadConsulKV struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	Flags uint64 `json:"flags,omitempty"`
+}
+
+func (kv workloadConsulKV) item() WorkloadItem {
+	return workloadItem("consul_kv", kv.Key)
+}
+
 type workloadArchive struct {
 	Version       int                          `json:"version"`
 	Namespace     string                       `json:"namespace"`
 	MountAccessor string                       `json:"mount_accessor"`
 	Jobs          []jobs.MigrationJob          `json:"jobs"`
 	Secrets       []workloadKV                 `json:"secrets"`
+	ConsulSecrets []workloadConsulKV           `json:"consul_secrets,omitempty"`
 	Roles         []workloadRole               `json:"roles"`
 	Policies      map[string]string            `json:"policies"`
 	Records       workloadRecords              `json:"records"`
@@ -567,6 +581,14 @@ func validateWorkloadResources(a *workloadArchive, all bool) error {
 			return badRequest("工作负载迁移包包含无效或重复 KV 路径")
 		}
 		seen[key] = true
+	}
+	for _, ckv := range a.ConsulSecrets {
+		k := strings.TrimSpace(ckv.Key)
+		itemKey := ckv.item().Key
+		if k == "" || strings.Contains(k, "..") || len(k) > 4096 || seen[itemKey] {
+			return badRequest("工作负载迁移包包含无效或重复 Consul KV 路径")
+		}
+		seen[itemKey] = true
 	}
 	for name := range a.Policies {
 		if all && !validWorkloadSegment(name) || !all && (!workloadName.MatchString(name) || protectedWorkloadPolicy(name)) {

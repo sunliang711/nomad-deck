@@ -248,11 +248,26 @@ func (s *Service) nodeConfig(gi *genInput, m *db.ClusterNode, gen int) NodeConfi
 	for _, sv := range servers(gi.members) {
 		addrs = append(addrs, sv.ClusterHost())
 	}
+	meta := mergeMeta(eff.Meta, nil)
+	if IsClient(m.Role) {
+		if eff.ConnectSidecarImage != "" && meta["connect.sidecar_image"] == "" {
+			if meta == nil {
+				meta = map[string]string{}
+			}
+			meta["connect.sidecar_image"] = eff.ConnectSidecarImage
+		}
+		if eff.ConnectGatewayImage != "" && meta["connect.gateway_image"] == "" {
+			if meta == nil {
+				meta = map[string]string{}
+			}
+			meta["connect.gateway_image"] = eff.ConnectGatewayImage
+		}
+	}
 	return NodeConfig{Region: cl.Region, Datacenter: cl.Datacenter, NodeName: mc.NodeName, Role: m.Role, Advertise: m.AdvertiseAddr,
 		ClusterAdvertise: m.ClusterHost(), HTTPPort: cl.Settings.HTTPPort, RPCPort: cl.Settings.RPCPort, SerfPort: cl.Settings.SerfPort, Generation: gen,
 		Servers: addrs, BootstrapN: len(addrs), GossipKey: gi.gossip, TLS: cl.TLSEnabled, VerifyHTTPS: cl.Settings.VerifyHTTPSClient,
 		UI: cl.Settings.UI, Telemetry: !cl.Settings.DisableTelemetry, TelemetryOptions: cl.Settings.Telemetry,
-		JobGC: cl.Settings.JobGCThreshold, NodePool: eff.NodePool, Meta: eff.Meta, HostVolumes: eff.HostVolumes,
+		JobGC: cl.Settings.JobGCThreshold, NodePool: eff.NodePool, Meta: meta, HostVolumes: eff.HostVolumes,
 		HostNetworks: eff.HostNetworks, NetworkInterface: netIface, PreferredAddressFamily: prefFamily,
 		Docker: eff.Docker, RawExec: eff.RawExec, Denylist: eff.Denylist, CNI: eff.CNI,
 		CPUTotal: eff.CPUTotalCompute, ClusterCustomHCL: cl.Settings.CustomHCL, NodeCustomHCL: mc.CustomHCL}

@@ -88,6 +88,13 @@ func TestEverySecretRoundTrips(t *testing.T) {
 			[]any{enc("root", db.VaultRootTokenAAD("c1")), enc("vault-admin", db.VaultAdminTokenAAD("c1")), now}},
 		{`INSERT INTO vault_unseal_key_generations (cluster_id, generation, key_shares, key_threshold, unseal_keys_encrypted, state, created_at)
 			VALUES ('c1', 2, 5, 3, ?, 'active', ?)`, []any{enc(`["k1","k2"]`, db.VaultUnsealKeysAAD("c1", 2)), now}},
+		{`INSERT INTO consul_cluster_secrets (cluster_id, dns_token_accessor, dns_token_encrypted, updated_at)
+			VALUES ('c1', 'acc-dns', ?, ?)`, []any{enc("consul-dns", db.ConsulDNSTokenAAD("c1")), now}},
+		{`INSERT INTO consul_node_tokens (cluster_id, node_id, accessor_id, token_encrypted, updated_at)
+			VALUES ('c1', 'n1', 'acc-node', ?, ?)`, []any{enc("consul-node", db.ConsulNodeTokenAAD("c1", "n1")), now}},
+		{`INSERT INTO cluster_integrations (id, name, integration_type, source_cluster_id, target_cluster_id, auth_path, config_json, created_at, updated_at)
+			VALUES ('ig1', 'nc1', 'nomad_consul', 'c1', 'c1', 'nomad-workloads', ?, ?, ?)`,
+			[]any{`{"consul_server_token_encrypted":"` + enc("csrv", db.IntegrationConsulServerTokenAAD("ig1")) + `","consul_client_token_encrypted":"` + enc("ccli", db.IntegrationConsulClientTokenAAD("ig1")) + `"}`, now, now}},
 		{`INSERT INTO job_revisions (id, cluster_id, namespace, job_id, revision_no, source, edit_mode, variables_encrypted, job_json_encrypted,
 			submit_status, created_at) VALUES ('r1', 'c1', 'default', 'web', 1, 'workbench', 'hcl', ?, ?, 'confirmed', ?)`,
 			[]any{enc("vars", db.JobVariablesAAD("r1")), enc("{}", db.JobJSONAAD("r1")), now}},

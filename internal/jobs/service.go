@@ -44,6 +44,9 @@ type Service struct {
 	// VaultInspector supplies Nomad-Vault integration refs and live KV lookups
 	// for job validation, planning and start preflight checks.
 	VaultInspector func(ctx context.Context, clusterID string) ([]VaultIntegrationRef, KVSecretChecker)
+	// ConsulInspector supplies Nomad-Consul integration status, co-located host IDs
+	// and Connect Intention allow rules when a Job uses Consul features.
+	ConsulInspector func(ctx context.Context, clusterID string) (*ConsulIntegrationRef, map[string]bool)
 	// PlanTTL is how long a plan record stays valid (default 15 minutes).
 	PlanTTL time.Duration
 

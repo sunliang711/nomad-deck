@@ -18,6 +18,7 @@ import (
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/cluster"
+	"nomad-deck/internal/consul"
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/nomad"
@@ -30,13 +31,14 @@ const TypeNomadVault = "nomad_vault_jwt"
 
 // Service manages integrations.
 type Service struct {
-	DB    *db.DB
-	Keys  *crypto.Keyring
-	Audit *audit.Recorder
-	Ops   *ops.Engine
-	Nomad *nomad.Service
-	Vault *vault.Service
-	Log   *slog.Logger
+	DB     *db.DB
+	Keys   *crypto.Keyring
+	Audit  *audit.Recorder
+	Ops    *ops.Engine
+	Nomad  *nomad.Service
+	Vault  *vault.Service
+	Consul *consul.Service
+	Log    *slog.Logger
 	// PollEvery and ProbeTimeout tune the Doctor login probe (tests).
 	PollEvery    time.Duration
 	ProbeTimeout time.Duration
@@ -59,8 +61,14 @@ func (s *Service) Wire() {
 	s.Nomad.ExtraFiles = s.extraFiles
 	s.Nomad.InUse = s.inUse
 	s.Nomad.OnCAChange = s.onNomadCA
-	s.Vault.InUse = s.inUse
-	s.Vault.OnCAChange = s.onVaultCA
+	if s.Vault != nil {
+		s.Vault.InUse = s.inUse
+		s.Vault.OnCAChange = s.onVaultCA
+	}
+	if s.Consul != nil {
+		s.Consul.InUse = s.inUse
+		s.Consul.OnCAChange = s.onConsulCA
+	}
 }
 
 func (s *Service) inUse(ctx context.Context, clusterID string) string {
@@ -91,7 +99,7 @@ func (s *Service) load(ctx context.Context, id string) (*loaded, error) {
 	}
 	l := &loaded{Integration: i}
 	_ = json.Unmarshal([]byte(i.ConfigJSON), &l.cfg)
-	l.cfg.defaults()
+	l.cfg.defaultsForType(i.Type)
 	if l.src, err = db.GetCluster(ctx, s.DB.Reader, i.SourceClusterID); err != nil {
 		return nil, err
 	}
@@ -129,6 +137,7 @@ type View struct {
 	NomadConfigSHA256 string          `json:"nomad_config_sha256"`
 	ConfigDrifted     bool            `json:"config_drifted"`
 	DriftReasons      []string        `json:"drift_reasons,omitempty"`
+	ConsulTokensReady bool            `json:"consul_tokens_ready,omitempty"`
 	LastAppliedAt     *time.Time      `json:"last_applied_at"`
 	LastDoctor        json.RawMessage `json:"last_doctor"`
 	Roles             []RoleView      `json:"roles"`
@@ -158,8 +167,12 @@ func tp(t time.Time) *time.Time {
 func (l *loaded) view() View {
 	v := View{ID: l.ID, Name: l.Name, Type: l.Type, SourceClusterID: l.src.ID, SourceCluster: l.src.Name, TargetClusterID: l.dst.ID,
 		TargetCluster: l.dst.Name, AuthPath: l.AuthPath, Config: l.cfg, Status: l.Status, NomadSideEnabled: l.NomadSideEnabled,
-		NomadConfigSHA256: l.NomadConfigSHA256, LastAppliedAt: tp(l.LastAppliedAt), LastDoctor: json.RawMessage(l.LastDoctorJSON),
+		NomadConfigSHA256: l.NomadConfigSHA256,
+		ConsulTokensReady: l.cfg.ConsulServerTokenEncrypted != "" && l.cfg.ConsulClientTokenEncrypted != "",
+		LastAppliedAt:     tp(l.LastAppliedAt), LastDoctor: json.RawMessage(l.LastDoctorJSON),
 		Roles: []RoleView{}}
+	v.Config.ConsulServerTokenEncrypted = ""
+	v.Config.ConsulClientTokenEncrypted = ""
 	for i := range v.Config.StaticKeys {
 		v.Config.StaticKeys[i].PEM = ""
 	}
@@ -186,20 +199,38 @@ func (s *Service) computeDrift(ctx context.Context, l *loaded) []string {
 	}
 	var reasons []string
 	jwksURL, vaultAddr, _, err := s.addresses(ctx, l)
-	if err == nil {
-		wantNomadSHA := NomadSHA256(s.vaultSide(l, vaultAddr), l.dst.CACertPEM)
+	if err != nil {
+		return nil
+	}
+	if l.Type == TypeNomadConsul {
+		wantSHA, shaErr := s.nomadConsulClusterSHA(ctx, l)
 		if !l.NomadSideEnabled {
-			reasons = append(reasons, "Nomad 侧联动配置尚未下发，请重新应用联动")
-		} else if l.NomadConfigSHA256 != wantNomadSHA {
-			reasons = append(reasons, "Vault 集群 CA 证书或接入地址已变更，Nomad 节点所持 vault-ca.crt / 60-vault.hcl 仍是旧配置")
+			reasons = append(reasons, "Nomad 侧 Consul 联动配置尚未下发，请重新应用联动")
+		} else if shaErr == nil && l.NomadConfigSHA256 != wantSHA {
+			reasons = append(reasons, "Consul 集群 CA、接入地址、Token 或节点同机拓扑已变更，Nomad 节点所持 consul-ca.crt / 65-consul.hcl 仍是旧配置")
 		}
 		if l.cfg.JWKSMode != "static" {
 			if l.src.TLSEnabled && l.cfg.AppliedJWKSCASHA256 != "" && caSHA256(l.src.CACertPEM) != l.cfg.AppliedJWKSCASHA256 {
-				reasons = append(reasons, "Nomad 集群 CA 证书已变更，Vault JWT Auth 中的 jwks_ca_pem 仍是旧证书")
+				reasons = append(reasons, "Nomad 集群 CA 证书已变更，Consul JWT Auth Method 中的 JWKSCACert 仍是旧证书")
 			}
 			if l.cfg.AppliedJWKSURL != "" && jwksURL != l.cfg.AppliedJWKSURL {
-				reasons = append(reasons, "Nomad 集群 JWKS 访问地址已变更，Vault JWT Auth 配置需同步更新")
+				reasons = append(reasons, "Nomad 集群 JWKS 访问地址已变更，Consul JWT Auth Method 配置需同步更新")
 			}
+		}
+		return reasons
+	}
+	wantNomadSHA := NomadSHA256(s.vaultSide(l, vaultAddr), l.dst.CACertPEM)
+	if !l.NomadSideEnabled {
+		reasons = append(reasons, "Nomad 侧联动配置尚未下发，请重新应用联动")
+	} else if l.NomadConfigSHA256 != wantNomadSHA {
+		reasons = append(reasons, "Vault 集群 CA 证书或接入地址已变更，Nomad 节点所持 vault-ca.crt / 60-vault.hcl 仍是旧配置")
+	}
+	if l.cfg.JWKSMode != "static" {
+		if l.src.TLSEnabled && l.cfg.AppliedJWKSCASHA256 != "" && caSHA256(l.src.CACertPEM) != l.cfg.AppliedJWKSCASHA256 {
+			reasons = append(reasons, "Nomad 集群 CA 证书已变更，Vault JWT Auth 中的 jwks_ca_pem 仍是旧证书")
+		}
+		if l.cfg.AppliedJWKSURL != "" && jwksURL != l.cfg.AppliedJWKSURL {
+			reasons = append(reasons, "Nomad 集群 JWKS 访问地址已变更，Vault JWT Auth 配置需同步更新")
 		}
 	}
 	return reasons
@@ -246,19 +277,24 @@ func (s *Service) Get(ctx context.Context, id string) (*View, error) {
 
 // Input creates or edits an integration.
 type Input struct {
-	Name            string   `json:"name"`
-	SourceClusterID string   `json:"source_cluster_id"`
-	TargetClusterID string   `json:"target_cluster_id"`
-	AuthPath        string   `json:"auth_path"`
-	Audience        []string `json:"aud"`
-	JWKSMode        string   `json:"jwks_mode"`
-	JWKSURL         string   `json:"jwks_url"`
-	VaultAddr       string   `json:"vault_address"`
-	DefaultRole     string   `json:"default_role"`
-	IdentityTTL     string   `json:"identity_ttl"`
+	Type              string   `json:"integration_type"`
+	Name              string   `json:"name"`
+	SourceClusterID   string   `json:"source_cluster_id"`
+	TargetClusterID   string   `json:"target_cluster_id"`
+	AuthPath          string   `json:"auth_path"`
+	Audience          []string `json:"aud"`
+	JWKSMode          string   `json:"jwks_mode"`
+	JWKSURL           string   `json:"jwks_url"`
+	VaultAddr         string   `json:"vault_address"`
+	ConsulAddr        string   `json:"consul_address"`
+	ServiceAuthMethod string   `json:"service_auth_method"`
+	TaskAuthMethod    string   `json:"task_auth_method"`
+	ConnectMode       string   `json:"connect_mode"`
+	DefaultRole       string   `json:"default_role"`
+	IdentityTTL       string   `json:"identity_ttl"`
 }
 
-func (in *Input) apply(cfg *Config) error {
+func (in *Input) applyForType(cfg *Config, typ string) error {
 	if in.Audience != nil {
 		cfg.Audience = in.Audience
 	}
@@ -266,12 +302,24 @@ func (in *Input) apply(cfg *Config) error {
 		cfg.JWKSMode = in.JWKSMode
 	}
 	cfg.JWKSURL, cfg.VaultAddr, cfg.DefaultRole = in.JWKSURL, in.VaultAddr, in.DefaultRole
+	cfg.ConsulAddr, cfg.ServiceAuthMethod, cfg.TaskAuthMethod = in.ConsulAddr, in.ServiceAuthMethod, in.TaskAuthMethod
+	if in.ConnectMode != "" {
+		cfg.ConnectMode = in.ConnectMode
+	}
 	if in.IdentityTTL != "" {
 		cfg.IdentityTTL = in.IdentityTTL
 	}
-	cfg.defaults()
+	cfg.defaultsForType(typ)
 	if cfg.JWKSMode != "url" && cfg.JWKSMode != "static" {
 		return badRequest("jwks_mode 需为 url 或 static")
+	}
+	if cfg.ConnectMode != "" && cfg.ConnectMode != "prefer_colocated" && cfg.ConnectMode != "remote_only" {
+		return badRequest("connect_mode 需为 prefer_colocated 或 remote_only")
+	}
+	for _, m := range []string{cfg.ServiceAuthMethod, cfg.TaskAuthMethod} {
+		if m != "" && !reRoleName.MatchString(m) {
+			return badRequest("Consul Auth Method 名称 %q 不合法", m)
+		}
 	}
 	for _, a := range cfg.Audience {
 		if a == "" || len(a) > 256 || strings.ContainsAny(a, "\"\n") {
@@ -281,7 +329,7 @@ func (in *Input) apply(cfg *Config) error {
 	if d, err := time.ParseDuration(cfg.IdentityTTL); err != nil || d < time.Minute {
 		return badRequest("identity_ttl 格式不正确")
 	}
-	for _, u := range []string{cfg.JWKSURL, cfg.VaultAddr} {
+	for _, u := range []string{cfg.JWKSURL, cfg.VaultAddr, cfg.ConsulAddr} {
 		if u == "" {
 			continue
 		}
@@ -306,37 +354,52 @@ func (s *Service) Create(ctx context.Context, actor audit.Actor, in Input) (*Vie
 		return nil, badRequest("源集群需为 Nomad 集群")
 	}
 	dst, err := db.GetCluster(ctx, s.DB.Reader, in.TargetClusterID)
-	if err != nil || dst.Type != "vault" {
-		return nil, badRequest("目标集群需为 Vault 集群")
+	if err != nil || (dst.Type != "vault" && dst.Type != "consul") {
+		return nil, badRequest("目标集群需为 Vault 或 Consul 集群")
+	}
+	typ := in.Type
+	if typ == "" {
+		if dst.Type == "consul" {
+			typ = TypeNomadConsul
+		} else {
+			typ = TypeNomadVault
+		}
+	}
+	if (typ == TypeNomadVault && dst.Type != "vault") || (typ == TypeNomadConsul && dst.Type != "consul") || (typ != TypeNomadVault && typ != TypeNomadConsul) {
+		return nil, badRequest("联动类型与目标集群类型不匹配")
 	}
 	if in.AuthPath == "" {
-		in.AuthPath = defaultAuthPath(src.Name)
+		if typ == TypeNomadConsul {
+			in.AuthPath = defaultConsulAuthPath(src.Name)
+		} else {
+			in.AuthPath = defaultAuthPath(src.Name)
+		}
 	}
 	if !reAuthPath.MatchString(in.AuthPath) {
 		return nil, badRequest("auth_path 只能包含字母、数字、下划线与连字符")
 	}
 	var cfg Config
-	if err := in.apply(&cfg); err != nil {
+	if err := in.applyForType(&cfg, typ); err != nil {
 		return nil, err
 	}
-	if err := s.checkCreateConflict(ctx, in.Name, src, dst, in.AuthPath); err != nil {
+	if err := s.checkCreateConflict(ctx, typ, in.Name, src, dst, in.AuthPath); err != nil {
 		return nil, err
 	}
 	b, _ := json.Marshal(cfg)
 	now := s.DB.Now()
-	i := &db.Integration{ID: db.NewID(), Name: in.Name, Type: TypeNomadVault, SourceClusterID: src.ID, TargetClusterID: dst.ID,
+	i := &db.Integration{ID: db.NewID(), Name: in.Name, Type: typ, SourceClusterID: src.ID, TargetClusterID: dst.ID,
 		AuthPath: in.AuthPath, ConfigJSON: string(b), CreatedAt: now, UpdatedAt: now}
 	if err := db.InsertIntegration(ctx, s.DB.Writer, i); err != nil {
 		if errors.Is(err, db.ErrUnique) {
-			if cerr := s.checkCreateConflict(ctx, in.Name, src, dst, in.AuthPath); cerr != nil {
+			if cerr := s.checkCreateConflict(ctx, typ, in.Name, src, dst, in.AuthPath); cerr != nil {
 				return nil, cerr
 			}
-			return nil, conflict("integration_conflict", "名称已存在、该 Vault 集群上的 Auth 路径已被占用，或该 Nomad 集群已绑定另一个 Vault 集群")
+			return nil, conflict("integration_conflict", "名称已存在、目标集群上的 Auth 路径已被占用，或该 Nomad 集群已绑定同类型集群")
 		}
 		return nil, err
 	}
 	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "integration.create", ResourceType: "integration", ResourceID: i.ID,
-		ResourceName: i.Name, Summary: map[string]any{"source": src.Name, "target": dst.Name, "auth_path": i.AuthPath}})
+		ResourceName: i.Name, Summary: map[string]any{"type": typ, "source": src.Name, "target": dst.Name, "auth_path": i.AuthPath}})
 	return s.Get(ctx, i.ID)
 }
 
@@ -357,24 +420,36 @@ func defaultAuthPath(srcName string) string {
 	return p
 }
 
-func (s *Service) checkCreateConflict(ctx context.Context, name string, src, dst *db.Cluster, authPath string) error {
+func defaultConsulAuthPath(srcName string) string {
+	p := "nomad-consul-" + authSlug(srcName)
+	if len(p) > 63 {
+		p = strings.TrimRight(p[:63], "-_")
+	}
+	return p
+}
+
+func (s *Service) checkCreateConflict(ctx context.Context, typ, name string, src, dst *db.Cluster, authPath string) error {
 	existing, err := db.ListIntegrations(ctx, s.DB.Reader, "")
 	if err != nil {
 		return nil
 	}
 	for _, e := range existing {
-		if e.SourceClusterID == src.ID && e.Type == TypeNomadVault {
+		if e.SourceClusterID == src.ID && e.Type == typ {
 			targetName := e.TargetClusterID
 			if tc, err := db.GetCluster(ctx, s.DB.Reader, e.TargetClusterID); err == nil {
 				targetName = tc.Name
 			}
-			return conflict("integration_source_bound", "Nomad 集群「%s」已绑定联动「%s」（目标 Vault：%s），每个 Nomad 集群只能绑定一个 Vault 集群", src.Name, e.Name, targetName)
+			label := "Vault"
+			if typ == TypeNomadConsul {
+				label = "Consul"
+			}
+			return conflict("integration_source_bound", "Nomad 集群「%s」已绑定联动「%s」（目标 %s：%s），每个 Nomad 集群只能绑定一个 %s 集群", src.Name, e.Name, label, targetName, label)
 		}
 		if e.Name == name {
 			return conflict("integration_name_taken", "联动名称「%s」已存在，请换一个名称", name)
 		}
 		if e.TargetClusterID == dst.ID && e.AuthPath == authPath {
-			return conflict("integration_auth_path_taken", "Vault 集群「%s」上的 Auth 路径「%s」已被联动「%s」占用，请在高级参数中改用其他路径（例如 %s）", dst.Name, authPath, e.Name, defaultAuthPath(src.Name))
+			return conflict("integration_auth_path_taken", "目标集群「%s」上的 Auth 路径「%s」已被联动「%s」占用，请在高级参数中改用其他路径", dst.Name, authPath, e.Name)
 		}
 	}
 	return nil
@@ -397,10 +472,14 @@ func (s *Service) Update(ctx context.Context, actor audit.Actor, id string, in I
 		l.Name = in.Name
 	}
 	keys := l.cfg.StaticKeys
-	if err := in.apply(&l.cfg); err != nil {
+	srvAcc, srvEnc := l.cfg.ConsulServerTokenAccessor, l.cfg.ConsulServerTokenEncrypted
+	cliAcc, cliEnc := l.cfg.ConsulClientTokenAccessor, l.cfg.ConsulClientTokenEncrypted
+	if err := in.applyForType(&l.cfg, l.Type); err != nil {
 		return nil, err
 	}
 	l.cfg.StaticKeys = keys
+	l.cfg.ConsulServerTokenAccessor, l.cfg.ConsulServerTokenEncrypted = srvAcc, srvEnc
+	l.cfg.ConsulClientTokenAccessor, l.cfg.ConsulClientTokenEncrypted = cliAcc, cliEnc
 	b, _ := json.Marshal(l.cfg)
 	l.ConfigJSON = string(b)
 	if err := db.UpdateIntegrationConfig(ctx, s.DB.Writer, l.Integration, s.DB.Now()); err != nil {
@@ -426,6 +505,10 @@ type RoleInput struct {
 }
 
 func (in *RoleInput) validate(integrationName string) error {
+	return in.validateForType(TypeNomadVault, integrationName)
+}
+
+func (in *RoleInput) validateForType(typ, integrationName string) error {
 	if !reRoleName.MatchString(in.RoleName) {
 		return badRequest("Role 名称只能包含字母、数字、下划线与连字符")
 	}
@@ -438,24 +521,39 @@ func (in *RoleInput) validate(integrationName string) error {
 	if in.PolicyMode == "" {
 		in.PolicyMode = "explicit"
 	}
-	switch in.PolicyMode {
-	case "explicit":
+	if typ == TypeNomadConsul {
+		if in.PolicyMode != "explicit" && in.PolicyMode != "templated" {
+			return badRequest("policy_mode 需为 explicit（只读 KV）或 templated（读写 KV）")
+		}
 		if len(in.SecretPaths) == 0 && strings.TrimSpace(in.CustomPolicyHCL) == "" {
-			return badRequest("explicit 模式至少需要一个密钥路径（格式 <KV 挂载>/<路径>）")
+			return badRequest("Consul 工作负载 Role 至少需要配置一个 KV 前缀或自定义 HCL 规则")
 		}
 		for _, p := range in.SecretPaths {
-			if !reKVPath.MatchString(strings.Trim(p, "/")) || strings.Contains(p, "..") {
-				return badRequest("密钥路径 %q 不合法（格式 <KV 挂载>/<路径>）", p)
+			trimmed := strings.Trim(p, "/")
+			if trimmed == "" || strings.Contains(p, "..") || strings.ContainsAny(trimmed, "\"\n") {
+				return badRequest("Consul KV 前缀 %q 不合法", p)
 			}
 		}
-	case "templated":
-		for _, m := range in.SecretPaths {
-			if !reKVMount.MatchString(strings.Trim(m, "/")) {
-				return badRequest("templated 模式的 KV 挂载 %q 不合法", m)
+	} else {
+		switch in.PolicyMode {
+		case "explicit":
+			if len(in.SecretPaths) == 0 && strings.TrimSpace(in.CustomPolicyHCL) == "" {
+				return badRequest("explicit 模式至少需要一个密钥路径（格式 <KV 挂载>/<路径>）")
 			}
+			for _, p := range in.SecretPaths {
+				if !reKVPath.MatchString(strings.Trim(p, "/")) || strings.Contains(p, "..") {
+					return badRequest("密钥路径 %q 不合法（格式 <KV 挂载>/<路径>）", p)
+				}
+			}
+		case "templated":
+			for _, m := range in.SecretPaths {
+				if !reKVMount.MatchString(strings.Trim(m, "/")) {
+					return badRequest("templated 模式的 KV 挂载 %q 不合法", m)
+				}
+			}
+		default:
+			return badRequest("policy_mode 需为 explicit 或 templated")
 		}
-	default:
-		return badRequest("policy_mode 需为 explicit 或 templated")
 	}
 	if in.BoundClaims["nomad_namespace"] == "" {
 		return badRequest("bound_claims 必须包含 nomad_namespace")
@@ -474,14 +572,14 @@ func (in *RoleInput) validate(integrationName string) error {
 	return nil
 }
 
-// PutRole creates (empty roleID) or edits a role; the change reaches Vault
-// with the next Apply and never restarts Nomad.
+// PutRole creates (empty roleID) or edits a role; the change reaches the target
+// cluster with the next Apply and never restarts Nomad.
 func (s *Service) PutRole(ctx context.Context, actor audit.Actor, id, roleID string, in RoleInput) (*View, error) {
 	l, err := s.load(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if err := in.validate(l.Name); err != nil {
+	if err := in.validateForType(l.Type, l.Name); err != nil {
 		return nil, err
 	}
 	now := s.DB.Now()
@@ -528,15 +626,36 @@ func (s *Service) DeleteRole(ctx context.Context, actor audit.Actor, id, roleID 
 		return &auth.Error{Status: 404, Code: "not_found", Message: "Role 不存在"}
 	}
 	if r.Status != "draft" {
-		vc, err := s.Vault.AdminClient(ctx, l.TargetClusterID)
-		if err != nil {
-			return err
-		}
-		if err := vc.Request(ctx, http.MethodDelete, "auth/"+l.AuthPath+"/role/"+r.RoleName, nil, nil); err != nil && vault.StatusOf(err) != 404 {
-			return fmt.Errorf("删除 Vault Role 失败：%w", err)
-		}
-		if err := vc.DeletePolicy(ctx, r.PolicyName); err != nil && vault.StatusOf(err) != 404 {
-			return fmt.Errorf("删除 Vault Policy 失败：%w", err)
+		if l.Type == TypeNomadConsul {
+			cc, err := s.Consul.AdminClient(ctx, l.TargetClusterID)
+			if err != nil {
+				return err
+			}
+			_, taskMethod := s.consulMethods(l)
+			if rules, err := cc.ListBindingRules(ctx, taskMethod); err == nil {
+				for _, br := range rules {
+					if br.BindType == "role" && br.BindName == r.RoleName && strings.Contains(br.Description, ownerTag(l.ID)) {
+						_ = cc.DeleteBindingRule(ctx, br.ID)
+					}
+				}
+			}
+			if err := cc.DeleteACLRoleByName(ctx, r.RoleName); err != nil && consul.StatusOf(err) != 404 {
+				return fmt.Errorf("删除 Consul Role 失败：%w", err)
+			}
+			if err := cc.DeleteACLPolicyByName(ctx, r.PolicyName); err != nil && consul.StatusOf(err) != 404 {
+				return fmt.Errorf("删除 Consul Policy 失败：%w", err)
+			}
+		} else {
+			vc, err := s.Vault.AdminClient(ctx, l.TargetClusterID)
+			if err != nil {
+				return err
+			}
+			if err := vc.Request(ctx, http.MethodDelete, "auth/"+l.AuthPath+"/role/"+r.RoleName, nil, nil); err != nil && vault.StatusOf(err) != 404 {
+				return fmt.Errorf("删除 Vault Role 失败：%w", err)
+			}
+			if err := vc.DeletePolicy(ctx, r.PolicyName); err != nil && vault.StatusOf(err) != 404 {
+				return fmt.Errorf("删除 Vault Policy 失败：%w", err)
+			}
 		}
 	}
 	if err := db.DeleteRole(ctx, s.DB.Writer, roleID); err != nil {
@@ -581,12 +700,23 @@ func (s *Service) addresses(ctx context.Context, l *loaded) (jwksURL, vaultAddr 
 			warnings = append(warnings, "Nomad 集群未配置统一入口（public_api_url），jwks_url 回退为单台 Server 地址，存在单点故障")
 		}
 	}
-	vaultAddr = l.cfg.VaultAddr
-	if vaultAddr == "" {
-		base, ha := endpoint(l.dst, vm, func(*db.ClusterNode) bool { return true })
-		vaultAddr = base
-		if !ha && len(vm) > 1 {
-			warnings = append(warnings, "Vault 集群未配置统一入口（public_api_url），vault.address 回退为单台节点地址，存在单点故障")
+	if l.Type == TypeNomadConsul {
+		vaultAddr = l.cfg.ConsulAddr
+		if vaultAddr == "" {
+			base, ha := endpoint(l.dst, vm, func(m *db.ClusterNode) bool { return consul.IsServer(m.Role) })
+			vaultAddr = base
+			if !ha && len(vm) > 1 {
+				warnings = append(warnings, "Consul 集群未配置统一入口（public_api_url），远端直连地址回退为单台 Server 地址，存在单点故障")
+			}
+		}
+	} else {
+		vaultAddr = l.cfg.VaultAddr
+		if vaultAddr == "" {
+			base, ha := endpoint(l.dst, vm, func(*db.ClusterNode) bool { return true })
+			vaultAddr = base
+			if !ha && len(vm) > 1 {
+				warnings = append(warnings, "Vault 集群未配置统一入口（public_api_url），vault.address 回退为单台节点地址，存在单点故障")
+			}
 		}
 	}
 	if jwksURL == "" || vaultAddr == "" {
@@ -607,13 +737,14 @@ func nomadSettings(c *db.Cluster) nomad.Settings {
 
 // ---- Hooks ----
 
-// extraFiles returns the Nomad-side fragments of the source cluster's
-// active integration for one member.
+// extraFiles returns the Nomad-side fragments across all active integrations
+// (e.g. Vault 60-vault.hcl and Consul 65-consul.hcl) for one member.
 func (s *Service) extraFiles(ctx context.Context, c *db.Cluster, m *db.ClusterNode, gen int) (map[string]string, error) {
 	is, err := db.ListIntegrations(ctx, s.DB.Reader, c.ID)
 	if err != nil {
 		return nil, err
 	}
+	out := map[string]string{}
 	for _, i := range is {
 		if i.SourceClusterID != c.ID || !i.NomadSideEnabled {
 			continue
@@ -622,22 +753,30 @@ func (s *Service) extraFiles(ctx context.Context, c *db.Cluster, m *db.ClusterNo
 		if err != nil {
 			return nil, err
 		}
+		if i.Type == TypeNomadConsul {
+			if err := s.extraFilesForConsul(ctx, l, m, gen, out); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		_, vaultAddr, _, err := s.addresses(ctx, l)
 		if err != nil {
 			return nil, err
 		}
 		caPath := nomad.GenerationDir(gen) + "/tls/vault-ca.crt"
-		out := map[string]string{"60-vault.hcl": RenderNomadVault(s.vaultSide(l, vaultAddr), m.Role, caPath)}
+		out["60-vault.hcl"] = RenderNomadVault(s.vaultSide(l, vaultAddr), m.Role, caPath)
 		if l.dst.TLSEnabled {
 			out["tls/vault-ca.crt"] = l.dst.CACertPEM
 		}
-		return out, nil
 	}
-	return nil, nil
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
-// onNomadCA pushes the source cluster's CA bundle to the jwks_ca_pem of
-// every applied integration it feeds.
+// onNomadCA pushes the source cluster's CA bundle to the jwks_ca_pem / JWKSCACert
+// of every applied integration it feeds.
 func (s *Service) onNomadCA(ctx context.Context, clusterID string, log func(string, ...any)) error {
 	is, err := db.ListIntegrations(ctx, s.DB.Reader, clusterID)
 	if err != nil {
@@ -650,6 +789,13 @@ func (s *Service) onNomadCA(ctx context.Context, clusterID string, log func(stri
 		l, err := s.load(ctx, i.ID)
 		if err != nil {
 			return err
+		}
+		if i.Type == TypeNomadConsul {
+			if err := s.writeConsulAuthMethods(ctx, l, log); err != nil {
+				return fmt.Errorf("更新联动 %s 的 Consul JWT Auth 配置失败：%w", l.Name, err)
+			}
+			log("联动 %s：已将 Nomad CA 信任链写入 Consul JWT Auth Method", l.Name)
+			continue
 		}
 		if err := s.writeAuthConfig(ctx, l, log); err != nil {
 			return fmt.Errorf("更新联动 %s 的 jwks_ca_pem 失败：%w", l.Name, err)
@@ -726,6 +872,14 @@ func (s *Service) markNomadSHA(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if l.Type == TypeNomadConsul {
+		sha, err := s.nomadConsulClusterSHA(ctx, l)
+		if err != nil {
+			return err
+		}
+		l.NomadConfigSHA256 = sha
+		return db.UpdateIntegrationState(ctx, s.DB.Writer, l.Integration, s.DB.Now())
+	}
 	_, vaultAddr, _, err := s.addresses(ctx, l)
 	if err != nil {
 		return err
@@ -738,26 +892,34 @@ func (s *Service) markNomadSHA(ctx context.Context, id string) error {
 
 // Plan is the preview of an Apply.
 type Plan struct {
-	Scope             string                    `json:"scope"` // vault_only | vault_and_nomad
-	Errors            []string                  `json:"errors"`
-	Warnings          []string                  `json:"warnings"`
-	AuthPath          string                    `json:"auth_path"`
-	JWKSURL           string                    `json:"jwks_url"`
-	VaultAddress      string                    `json:"vault_address"`
-	AuthConfig        map[string]any            `json:"auth_config"`
-	Policies          map[string]string         `json:"policies"`
-	Roles             map[string]map[string]any `json:"roles"`
-	NomadServerHCL    string                    `json:"nomad_server_hcl"`
-	NomadClientHCL    string                    `json:"nomad_client_hcl"`
-	NomadConfigSHA256 string                    `json:"nomad_config_sha256"`
-	MountAccessor     string                    `json:"mount_accessor,omitempty"`
+	Scope               string                    `json:"scope"` // vault_only | vault_and_nomad | consul_only | consul_and_nomad
+	Errors              []string                  `json:"errors"`
+	Warnings            []string                  `json:"warnings"`
+	AuthPath            string                    `json:"auth_path"`
+	JWKSURL             string                    `json:"jwks_url"`
+	VaultAddress        string                    `json:"vault_address"`
+	ConsulAddress       string                    `json:"consul_address,omitempty"`
+	ServiceAuthMethod   string                    `json:"service_auth_method,omitempty"`
+	TaskAuthMethod      string                    `json:"task_auth_method,omitempty"`
+	ColocatedNomadNodes int                       `json:"colocated_nomad_nodes,omitempty"`
+	RemoteNomadNodes    int                       `json:"remote_nomad_nodes,omitempty"`
+	AuthConfig          map[string]any            `json:"auth_config"`
+	Policies            map[string]string         `json:"policies"`
+	Roles               map[string]map[string]any `json:"roles"`
+	NomadServerHCL      string                    `json:"nomad_server_hcl"`
+	NomadClientHCL      string                    `json:"nomad_client_hcl"`
+	NomadConfigSHA256   string                    `json:"nomad_config_sha256"`
+	MountAccessor       string                    `json:"mount_accessor,omitempty"`
 }
 
-// ownerTag marks the JWT auth mount as owned by an integration.
+// ownerTag marks the JWT auth mount/method as owned by an integration.
 func ownerTag(id string) string { return "Managed by NomadDeck integration " + id }
 
 // plan computes the preview and the checks; it does not change anything.
 func (s *Service) plan(ctx context.Context, l *loaded) (*Plan, error) {
+	if l.Type == TypeNomadConsul {
+		return s.planConsul(ctx, l)
+	}
 	p := &Plan{Errors: []string{}, Warnings: []string{}, AuthPath: l.AuthPath, Policies: map[string]string{},
 		Roles: map[string]map[string]any{}}
 	fail := func(format string, args ...any) { p.Errors = append(p.Errors, fmt.Sprintf(format, args...)) }
@@ -887,6 +1049,42 @@ func (s *Service) authConfigPreview(l *loaded, jwksURL string) map[string]any {
 	return cfg
 }
 
+func (s *Service) resolveStaticPubKeys(ctx context.Context, l *loaded, jwksURL string) ([]string, error) {
+	doc, err := s.fetchJWKS(ctx, l, jwksURL)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := JWKSToPEM(doc)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	known := map[string]bool{}
+	var merged []StaticKey
+	for _, k := range sortedKeys(keys) {
+		merged = append(merged, StaticKey{KeyID: k, PEM: keys[k], LastSeen: now})
+		known[k] = true
+	}
+	ttl, _ := time.ParseDuration(l.cfg.IdentityTTL)
+	for _, old := range l.cfg.StaticKeys {
+		seen, _ := time.Parse(time.RFC3339, old.LastSeen)
+		if !known[old.KeyID] && time.Since(seen) < ttl+time.Hour {
+			merged = append(merged, old) // retiring key: keep until its tokens expire
+		}
+	}
+	pems := make([]string, 0, len(merged))
+	for _, k := range merged {
+		pems = append(pems, k.PEM)
+	}
+	l.cfg.StaticKeys = merged
+	b, _ := json.Marshal(l.cfg)
+	l.ConfigJSON = string(b)
+	if err := db.UpdateIntegrationConfig(ctx, s.DB.Writer, l.Integration, s.DB.Now()); err != nil {
+		return nil, err
+	}
+	return pems, nil
+}
+
 // writeAuthConfig writes the JWT auth configuration (jwks_url with the
 // Nomad CA, or static public keys merged with the previously published
 // ones so tokens signed by a retiring key stay valid until they expire).
@@ -901,39 +1099,11 @@ func (s *Service) writeAuthConfig(ctx context.Context, l *loaded, log func(strin
 	}
 	cfg := map[string]any{"jwt_supported_algs": []string{"RS256", "EdDSA"}, "default_role": l.cfg.DefaultRole}
 	if l.cfg.JWKSMode == "static" {
-		doc, err := s.fetchJWKS(ctx, l, jwksURL)
+		pems, err := s.resolveStaticPubKeys(ctx, l, jwksURL)
 		if err != nil {
 			return err
-		}
-		keys, err := JWKSToPEM(doc)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC().Format(time.RFC3339)
-		known := map[string]bool{}
-		var merged []StaticKey
-		for _, k := range sortedKeys(keys) {
-			merged = append(merged, StaticKey{KeyID: k, PEM: keys[k], LastSeen: now})
-			known[k] = true
-		}
-		ttl, _ := time.ParseDuration(l.cfg.IdentityTTL)
-		for _, old := range l.cfg.StaticKeys {
-			seen, _ := time.Parse(time.RFC3339, old.LastSeen)
-			if !known[old.KeyID] && time.Since(seen) < ttl+time.Hour {
-				merged = append(merged, old) // retiring key: keep until its tokens expire
-			}
-		}
-		var pems []string
-		for _, k := range merged {
-			pems = append(pems, k.PEM)
 		}
 		cfg["jwt_validation_pubkeys"] = pems
-		l.cfg.StaticKeys = merged
-		b, _ := json.Marshal(l.cfg)
-		l.ConfigJSON = string(b)
-		if err := db.UpdateIntegrationConfig(ctx, s.DB.Writer, l.Integration, s.DB.Now()); err != nil {
-			return err
-		}
 		log("已同步 %d 个 Nomad 签名公钥（含保留中的退休公钥）", len(pems))
 	} else {
 		cfg["jwks_url"] = jwksURL
@@ -967,6 +1137,9 @@ func (s *Service) SyncStaticKeys(ctx context.Context, id string, log func(string
 	}
 	if l.cfg.JWKSMode != "static" || l.Status == "draft" {
 		return nil
+	}
+	if l.Type == TypeNomadConsul {
+		return s.writeConsulAuthMethods(ctx, l, log)
 	}
 	return s.writeAuthConfig(ctx, l, log)
 }
@@ -1030,6 +1203,9 @@ func (s *Service) runApply(ctx context.Context, t *ops.Task, id string, in Apply
 	l, err := s.load(ctx, id)
 	if err != nil {
 		return err
+	}
+	if l.Type == TypeNomadConsul {
+		return s.runApplyConsul(ctx, t, l, in)
 	}
 	step, err := t.Step("Vault 侧：JWT Auth 挂载与配置", "")
 	if err != nil {
@@ -1153,6 +1329,9 @@ func (s *Service) Delete(ctx context.Context, actor audit.Actor, id string, in A
 			if err != nil {
 				return err
 			}
+			if l.Type == TypeNomadConsul {
+				return s.runDeleteConsul(ctx, t, l, in)
+			}
 			if l.NomadSideEnabled {
 				l.NomadSideEnabled = false
 				if err := db.UpdateIntegrationState(ctx, s.DB.Writer, l.Integration, s.DB.Now()); err != nil {
@@ -1211,20 +1390,30 @@ func (s *Service) JobExample(ctx context.Context, id, roleID, secretPath string)
 
 // JobExampleWithOptions renders an example job for a role with delivery options.
 func (s *Service) JobExampleWithOptions(ctx context.Context, id, roleID string, opt JobExampleOptions) (string, error) {
-	switch opt.TemplateKind {
-	case "", "probe", "docker_env", "docker_file":
-	default:
-		return "", badRequest("template_kind 需为 probe、docker_env 或 docker_file")
-	}
 	l, err := s.load(ctx, id)
 	if err != nil {
 		return "", err
+	}
+	switch opt.TemplateKind {
+	case "", "probe", "docker_env", "docker_file":
+	case "connect":
+		if l.Type != TypeNomadConsul {
+			return "", badRequest("仅 Consul 联动支持 connect 模板")
+		}
+	default:
+		return "", badRequest("template_kind 需为 probe、docker_env、docker_file 或 connect")
+	}
+	if l.Type == TypeNomadConsul && (roleID == "_connect" || roleID == "") && opt.TemplateKind == "connect" {
+		return ConsulJobExample(RoleSpec{BoundClaims: map[string]string{"nomad_namespace": "default"}}, opt), nil
 	}
 	for _, r := range l.roles {
 		if r.ID == roleID || r.RoleName == roleID {
 			sp := specOf(r)
 			if opt.SecretPath == "" && sp.Mode == "explicit" && len(sp.SecretPaths) > 0 && !strings.Contains(sp.SecretPaths[0], "*") {
 				opt.SecretPath = sp.SecretPaths[0]
+			}
+			if l.Type == TypeNomadConsul {
+				return ConsulJobExample(sp, opt), nil
 			}
 			return JobExampleWithOptions(sp, opt), nil
 		}

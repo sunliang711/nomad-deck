@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"nomad-deck/internal/audit"
+	"nomad-deck/internal/consul"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/nomad"
 	"nomad-deck/internal/vault"
@@ -53,6 +54,7 @@ type workloadConfirmation struct {
 type workloadTarget struct {
 	integration  *db.Integration
 	vault        *vault.Client
+	consul       *consul.Client
 	accessor     string
 	accessors    map[string]string
 	createMounts []string
@@ -81,6 +83,8 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 		scope = WorkloadScope{NomadClusterID: id}
 	} else if id, ok := strings.CutPrefix(target, "vault:"); ok {
 		scope = WorkloadScope{VaultClusterID: id}
+	} else if id, ok := strings.CutPrefix(target, "consul:"); ok {
+		scope = WorkloadScope{ConsulClusterID: id}
 	}
 	// Empty exports still retain their requested standalone target type.
 	withJobs := len(a.Jobs) > 0 || scope.NomadClusterID != ""
@@ -91,6 +95,26 @@ func (s *Workloads) inspectWorkload(ctx context.Context, target string, a *workl
 	}
 	rep := &WorkloadPreview{Items: []WorkloadItem{}, Warnings: []string{}, Blocked: []string{}, History: map[string]int{}}
 	t := &workloadTarget{integration: i}
+	if len(a.ConsulSecrets) > 0 {
+		if s.Consul == nil {
+			return nil, nil, badRequest("未启用 Consul 服务，无法导入 Consul KV")
+		}
+		t.consul, err = s.Consul.AdminClient(ctx, i.TargetClusterID)
+		if err != nil {
+			return nil, nil, badRequest("无法连接目标 Consul")
+		}
+		for _, ckv := range a.ConsulSecrets {
+			item := ckv.item()
+			existing, getErr := t.consul.KVGet(ctx, ckv.Key)
+			if getErr == nil && existing != nil {
+				item.Conflict = true
+				item.state = workloadFingerprint(existing)
+			} else if getErr != nil && consul.StatusOf(getErr) != http.StatusNotFound {
+				return nil, nil, badRequest("无法检查目标 Consul KV 路径 %s", ckv.Key)
+			}
+			rep.Items = append(rep.Items, item)
+		}
+	}
 	if a.MountAccessor != "" {
 		if err := s.Integrations.CheckMigrationTrust(ctx, target); err != nil {
 			rep.Blocked = append(rep.Blocked, "目标 Vault JWT 信任检查未通过，请先检查联动状态和配置")
@@ -468,6 +492,19 @@ func (s *Workloads) writeWorkload(ctx context.Context, actor audit.Actor, a *wor
 				return err
 			}
 			return s.syncImportedRole(ctx, integrationsByMount[mount], rolesByIntegration, a, t, role)
+		}) {
+			return out
+		}
+	}
+	for _, ckv := range a.ConsulSecrets {
+		key := ckv.item().Key
+		if !write(key, func() error {
+			item := items[key]
+			current, err := t.consul.KVGet(ctx, ckv.Key)
+			if item.Conflict && (err != nil || item.state != workloadFingerprint(current)) || !item.Conflict && consul.StatusOf(err) != http.StatusNotFound {
+				return conflict("preview_stale", "目标 Consul KV 已变化")
+			}
+			return t.consul.KVPut(ctx, ckv.Key, []byte(ckv.Value), ckv.Flags)
 		}) {
 			return out
 		}

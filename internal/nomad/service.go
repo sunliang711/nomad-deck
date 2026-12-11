@@ -130,7 +130,9 @@ type ClientSettings struct {
 	ArtifactProxy          *docker.PullProxy `json:"artifact_proxy,omitempty"`
 	// CPUTotalCompute overrides the fingerprinted CPU capacity (MHz) on
 	// hosts where Nomad cannot detect the CPU frequency.
-	CPUTotalCompute int `json:"cpu_total_compute,omitempty"`
+	CPUTotalCompute     int    `json:"cpu_total_compute,omitempty"`
+	ConnectSidecarImage string `json:"connect_sidecar_image,omitempty"`
+	ConnectGatewayImage string `json:"connect_gateway_image,omitempty"`
 }
 
 // MemberConfig is stored in cluster_nodes.node_config_json.
@@ -411,6 +413,13 @@ func validateClient(c *ClientSettings) error {
 	}
 	if c.CPUTotalCompute < 0 || c.CPUTotalCompute > 10_000_000 {
 		return badRequest("cpu_total_compute 不合法")
+	}
+	c.ConnectSidecarImage = strings.TrimSpace(c.ConnectSidecarImage)
+	c.ConnectGatewayImage = strings.TrimSpace(c.ConnectGatewayImage)
+	for _, img := range []string{c.ConnectSidecarImage, c.ConnectGatewayImage} {
+		if img != "" && (len(img) > 512 || strings.ContainsAny(img, " \t\n\r\"")) {
+			return badRequest("Envoy 镜像 %q 不合法", img)
+		}
 	}
 	if c.Docker.ImageGCDelay != "" {
 		if d, err := time.ParseDuration(c.Docker.ImageGCDelay); err != nil || d < 0 {

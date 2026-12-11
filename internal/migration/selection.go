@@ -14,6 +14,7 @@ import (
 const (
 	SelectJobs     = "nomad_jobs"
 	SelectKV       = "vault_kv"
+	SelectConsulKV = "consul_kv"
 	SelectRoles    = "vault_jwt_roles"
 	SelectSafeKeep = "safekeep_config"
 	SelectSMTP     = "smtp_config"
@@ -32,7 +33,7 @@ var selectableTables = map[string][]string{
 	"system_settings": {"system_settings"},
 	SelectSafeKeep:    {"system_settings"},
 	SelectSMTP:        {"system_settings"},
-	"infrastructure":  {"ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations", "cluster_integrations", "integration_roles"},
+	"infrastructure":  {"ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations", "consul_cluster_secrets", "consul_node_tokens", "cluster_integrations", "integration_roles"},
 	"job_templates":   {"job_templates"},
 	"job_revisions":   {"job_revisions"},
 	"cron_jobs":       {"cron_jobs"},
@@ -85,9 +86,9 @@ func settingSQLFilter(items []string) string {
 // has reports whether the requested category is selected.
 func (s Selection) has(item string) bool { return slices.Contains(s.Items, item) }
 
-// HasWorkloads reports whether live Nomad or Vault data is included.
+// HasWorkloads reports whether live Nomad, Vault or Consul data is included.
 func (s Selection) HasWorkloads() bool {
-	return s.has(SelectJobs) || s.has(SelectKV) || s.has(SelectRoles)
+	return s.has(SelectJobs) || s.has(SelectKV) || s.has(SelectConsulKV) || s.has(SelectRoles)
 }
 
 // selectedTables resolves explicit selections without implicitly adding tables.
@@ -98,7 +99,7 @@ func selectedTables(items []string) ([]string, error) {
 	want := map[string]bool{}
 	for _, item := range items {
 		switch item {
-		case SelectJobs, SelectKV, SelectRoles:
+		case SelectJobs, SelectKV, SelectConsulKV, SelectRoles:
 			continue
 		}
 		tables, ok := selectableTables[item]
@@ -143,6 +144,13 @@ func (s *Workloads) resolveWorkloadScope(ctx context.Context, scope WorkloadScop
 			return nil, badRequest("请选择 Nomad 集群")
 		}
 		return &db.Integration{SourceClusterID: cluster.ID}, nil
+	}
+	if scope.ConsulClusterID != "" {
+		cluster, err := db.GetCluster(ctx, s.DB.Reader, scope.ConsulClusterID)
+		if err != nil || cluster.Type != "consul" {
+			return nil, badRequest("请选择 Consul 集群")
+		}
+		return &db.Integration{TargetClusterID: cluster.ID}, nil
 	}
 	if withKV {
 		cluster, err := db.GetCluster(ctx, s.DB.Reader, scope.VaultClusterID)
@@ -192,6 +200,7 @@ func decodeWorkloadEntry(r io.Reader, selection Selection) (*workloadArchive, er
 	for _, entry := range entries {
 		if !selection.has(SelectJobs) && len(entry.Jobs) > 0 ||
 			!selection.has(SelectKV) && len(entry.Secrets) > 0 ||
+			!selection.has(SelectConsulKV) && len(entry.ConsulSecrets) > 0 ||
 			!selection.has(SelectRoles) && (len(entry.AuthMounts) > 0 || len(entry.Roles) > 0 || len(entry.Policies) > 0) ||
 			len(entry.Records.Accounts) > 0 || entry.Records.History != nil {
 			return nil, badRequest("迁移包包含未声明的工作负载数据")

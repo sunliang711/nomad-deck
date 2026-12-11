@@ -55,6 +55,9 @@ func (s *Service) Doctor(ctx context.Context, actor audit.Actor, id string, in D
 	if err != nil {
 		return nil, err
 	}
+	if l.Type == TypeNomadConsul {
+		return s.doctorConsul(ctx, actor, l, in)
+	}
 	rep := &cluster.DoctorReport{Cluster: l.Name, RanAt: time.Now().UTC(), Checks: []cluster.Check{}}
 	add := func(stage, name, status, msg, hint string) {
 		rep.Checks = append(rep.Checks, cluster.Check{Node: stage, Name: name, Status: status, Message: msg, Hint: hint})

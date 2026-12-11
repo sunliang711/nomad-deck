@@ -150,6 +150,12 @@ func EffectiveClient(st Settings, mc MemberConfig) ClientSettings {
 	out.Meta = mergeMeta(d.Meta, mc.Meta)
 	out.HostVolumes = mergeVolumes(d.HostVolumes, mc.HostVolumes)
 	out.HostNetworks = mergeNetworks(d.HostNetworks, mc.HostNetworks)
+	if mc.ConnectSidecarImage != "" {
+		out.ConnectSidecarImage = mc.ConnectSidecarImage
+	}
+	if mc.ConnectGatewayImage != "" {
+		out.ConnectGatewayImage = mc.ConnectGatewayImage
+	}
 	out.NetworkInterface, out.PreferredAddressFamily, out.ArtifactProxy = mc.NetworkInterface, mc.PreferredAddressFamily, mc.ArtifactProxy
 	return out
 }
@@ -182,7 +188,7 @@ func ownClientSettings(defaults ClientSettings, in ClientSettings, overrides []s
 	if ov[OverrideNodePool] {
 		out.NodePool = in.NodePool
 	}
-	if ov[OverrideCPU] {
+	if in.CPUTotalCompute != defaults.CPUTotalCompute && ov[OverrideCPU] {
 		out.CPUTotalCompute = in.CPUTotalCompute
 	}
 	for k, v := range in.Meta {
@@ -205,6 +211,12 @@ func ownClientSettings(defaults ClientSettings, in ClientSettings, overrides []s
 			continue
 		}
 		out.HostNetworks = append(out.HostNetworks, n)
+	}
+	if in.ConnectSidecarImage != "" && in.ConnectSidecarImage != defaults.ConnectSidecarImage {
+		out.ConnectSidecarImage = in.ConnectSidecarImage
+	}
+	if in.ConnectGatewayImage != "" && in.ConnectGatewayImage != defaults.ConnectGatewayImage {
+		out.ConnectGatewayImage = in.ConnectGatewayImage
 	}
 	return out
 }

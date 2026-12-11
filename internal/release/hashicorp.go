@@ -37,7 +37,7 @@ var builtinHashiCorpKey string
 const HashiCorpKeyFingerprint = "C874011F0AB405110D02105534365D9472D7468F"
 
 // Minimum supported versions.
-var MinVersions = map[string]string{"nomad": "1.9.0", "vault": "1.15.0"}
+var MinVersions = map[string]string{"nomad": "1.9.0", "vault": "1.15.0", "consul": "1.18.0"}
 
 // DefaultBaseURL is the official HashiCorp release site.
 const DefaultBaseURL = "https://releases.hashicorp.com"

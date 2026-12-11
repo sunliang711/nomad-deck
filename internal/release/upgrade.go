@@ -19,6 +19,8 @@ type UpgradeNotice struct {
 // versions with breaking changes or special upgrade steps are listed.
 var UpgradeNotices = []UpgradeNotice{
 	{Product: "nomad", Version: "1.10", Note: "Nomad 1.10 移除了基于 Token 的旧版 Vault 集成方式，只支持 Workload Identity"},
+	{Product: "consul", Version: "1.19", Note: "Consul 1.19+ 调整了 Connect Envoy 支持矩阵，升级后请确认 Nomad 节点未固定不兼容的 Envoy 镜像"},
+	{Product: "consul", Version: "1.20", Note: "Consul 1.20+ 调整了 Connect Envoy 支持矩阵，升级后请确认 Nomad 节点未固定不兼容的 Envoy 镜像"},
 }
 
 // UpgradeCheck is the outcome of the version span rules.

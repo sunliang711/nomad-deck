@@ -38,10 +38,10 @@ var secretPatterns = []*regexp.Regexp{
 	// Vault service/batch/recovery tokens and legacy tokens.
 	regexp.MustCompile(`\bhv[sbr]\.[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`\b[sbr]\.[A-Za-z0-9]{24}\b`),
-	// Nomad / Vault token headers followed by a value.
-	regexp.MustCompile(`(?i)(x-(?:nomad|vault)-token\s*[:=]\s*)\S+`),
+	// Nomad / Vault / Consul token headers followed by a value.
+	regexp.MustCompile(`(?i)(x-(?:nomad|vault|consul)-token\s*[:=]\s*)\S+`),
 	// key=value or key: value pairs with sensitive names.
-	regexp.MustCompile(`(?i)\b((?:[a-z0-9_-]*)(?:password|passphrase|secret|token|unseal_key|gossip_key|private_key|api_key)[a-z0-9_-]*\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)`),
+	regexp.MustCompile(`(?i)\b((?:[a-z0-9_-]*)(?:password|passphrase|secret|token|unseal_key|gossip_key|private_key|api_key|bootstrapsecret|secretid)[a-z0-9_-]*\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)`),
 	// CLI flags carrying secrets.
 	regexp.MustCompile(`(?i)(--?(?:password|passphrase|secret|token|key-shares-file|unseal-key)[= ])\S+`),
 }

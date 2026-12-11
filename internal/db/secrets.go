@@ -107,6 +107,16 @@ var SecretColumns = []SecretColumn{
 			gen, _ := strconv.Atoi(RowString(r, "generation"))
 			return VaultUnsealKeysAAD(RowString(r, "cluster_id"), gen)
 		}},
+	{Field: "consul_cluster_secrets.dns_token_encrypted", Table: "consul_cluster_secrets", Column: "dns_token_encrypted",
+		AAD: func(r map[string]any) string { return ConsulDNSTokenAAD(RowString(r, "cluster_id")) }},
+	{Field: "consul_node_tokens.token_encrypted", Table: "consul_node_tokens", Column: "token_encrypted",
+		AAD: func(r map[string]any) string {
+			return ConsulNodeTokenAAD(RowString(r, "cluster_id"), RowString(r, "node_id"))
+		}},
+	{Field: "cluster_integrations.config_json.consul_server_token_encrypted", Table: "cluster_integrations", Column: "config_json",
+		JSONPath: []string{"consul_server_token_encrypted"}, AAD: byID(IntegrationConsulServerTokenAAD)},
+	{Field: "cluster_integrations.config_json.consul_client_token_encrypted", Table: "cluster_integrations", Column: "config_json",
+		JSONPath: []string{"consul_client_token_encrypted"}, AAD: byID(IntegrationConsulClientTokenAAD)},
 	{Field: "job_revisions.variables_encrypted", Table: "job_revisions", Column: "variables_encrypted", AAD: byID(JobVariablesAAD)},
 	{Field: "job_revisions.job_json_encrypted", Table: "job_revisions", Column: "job_json_encrypted", AAD: byID(JobJSONAAD)},
 }

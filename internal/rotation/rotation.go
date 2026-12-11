@@ -458,10 +458,12 @@ func pkSelectFor(table string) string {
 	switch table {
 	case "system_settings":
 		return "key, is_secret"
-	case "vault_secrets_custody":
+	case "vault_secrets_custody", "consul_cluster_secrets":
 		return "cluster_id"
 	case "vault_unseal_key_generations":
 		return "cluster_id, generation"
+	case "consul_node_tokens":
+		return "cluster_id, node_id"
 	default:
 		return "id"
 	}
@@ -490,7 +492,7 @@ func (s *Service) rotateSecretColumn(ctx context.Context, sqlDB *sql.DB, sc db.S
 				return err
 			}
 			row["key"], row["is_secret"] = k, strconv.Itoa(sec)
-		case "vault_secrets_custody":
+		case "vault_secrets_custody", "consul_cluster_secrets":
 			var cid string
 			if err := rows.Scan(&cid, &val); err != nil {
 				rows.Close()
@@ -505,6 +507,13 @@ func (s *Service) rotateSecretColumn(ctx context.Context, sqlDB *sql.DB, sc db.S
 				return err
 			}
 			row["cluster_id"], row["generation"] = cid, strconv.Itoa(gen)
+		case "consul_node_tokens":
+			var cid, nid string
+			if err := rows.Scan(&cid, &nid, &val); err != nil {
+				rows.Close()
+				return err
+			}
+			row["cluster_id"], row["node_id"] = cid, nid
 		default:
 			var id string
 			if err := rows.Scan(&id, &val); err != nil {
@@ -584,10 +593,16 @@ func readSecretRow(ctx context.Context, tx *sql.Tx, sc db.SecretColumn, row map[
 	case "vault_secrets_custody":
 		q = fmt.Sprintf(`SELECT %s FROM vault_secrets_custody WHERE cluster_id = ?`, sc.Column)
 		args = []any{db.RowString(row, "cluster_id")}
+	case "consul_cluster_secrets":
+		q = fmt.Sprintf(`SELECT %s FROM consul_cluster_secrets WHERE cluster_id = ?`, sc.Column)
+		args = []any{db.RowString(row, "cluster_id")}
 	case "vault_unseal_key_generations":
 		gen, _ := strconv.Atoi(db.RowString(row, "generation"))
 		q = `SELECT unseal_keys_encrypted FROM vault_unseal_key_generations WHERE cluster_id = ? AND generation = ?`
 		args = []any{db.RowString(row, "cluster_id"), gen}
+	case "consul_node_tokens":
+		q = `SELECT token_encrypted FROM consul_node_tokens WHERE cluster_id = ? AND node_id = ?`
+		args = []any{db.RowString(row, "cluster_id"), db.RowString(row, "node_id")}
 	default:
 		q = fmt.Sprintf(`SELECT %s FROM %s WHERE id = ?`, sc.Column, sc.Table)
 		args = []any{db.RowString(row, "id")}
@@ -606,10 +621,12 @@ func rowIDLabel(table string, row map[string]any) string {
 	switch table {
 	case "system_settings":
 		return db.RowString(row, "key")
-	case "vault_secrets_custody":
+	case "vault_secrets_custody", "consul_cluster_secrets":
 		return db.RowString(row, "cluster_id")
 	case "vault_unseal_key_generations":
 		return db.RowString(row, "cluster_id") + ":" + db.RowString(row, "generation")
+	case "consul_node_tokens":
+		return db.RowString(row, "cluster_id") + ":" + db.RowString(row, "node_id")
 	default:
 		return db.RowString(row, "id")
 	}
@@ -624,10 +641,18 @@ func updateSecretRow(ctx context.Context, tx *sql.Tx, sc db.SecretColumn, row ma
 		_, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE vault_secrets_custody SET %s = ? WHERE cluster_id = ?`, sc.Column),
 			updated, db.RowString(row, "cluster_id"))
 		return err
+	case "consul_cluster_secrets":
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE consul_cluster_secrets SET %s = ? WHERE cluster_id = ?`, sc.Column),
+			updated, db.RowString(row, "cluster_id"))
+		return err
 	case "vault_unseal_key_generations":
 		gen, _ := strconv.Atoi(db.RowString(row, "generation"))
 		_, err := tx.ExecContext(ctx, `UPDATE vault_unseal_key_generations SET unseal_keys_encrypted = ? WHERE cluster_id = ? AND generation = ?`,
 			updated, db.RowString(row, "cluster_id"), gen)
+		return err
+	case "consul_node_tokens":
+		_, err := tx.ExecContext(ctx, `UPDATE consul_node_tokens SET token_encrypted = ? WHERE cluster_id = ? AND node_id = ?`,
+			updated, db.RowString(row, "cluster_id"), db.RowString(row, "node_id"))
 		return err
 	default:
 		_, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET %s = ? WHERE id = ?`, sc.Table, sc.Column),

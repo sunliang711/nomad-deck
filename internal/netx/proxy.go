@@ -26,6 +26,7 @@ const (
 	SettingProxyPassword       = "proxy.password"
 	SettingUseForNomad         = "proxy.use_for_nomad"
 	SettingUseForVault         = "proxy.use_for_vault"
+	SettingUseForConsul        = "proxy.use_for_consul"
 	SettingUseForDockerInstall = "proxy.use_for_docker_install"
 	// Legacy switches for managed hosts, folded into the host proxy chain by
 	// the startup migration.

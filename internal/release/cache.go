@@ -196,7 +196,7 @@ func (p *Provider) loadKeeps(ctx context.Context) (*cacheKeeps, error) {
 		return nil, err
 	}
 	for _, c := range clusters {
-		if c.Type != "nomad" && c.Type != "vault" {
+		if c.Type != "nomad" && c.Type != "vault" && c.Type != "consul" {
 			continue
 		}
 		members, err := db.ListClusterNodes(ctx, p.DB.Reader, c.ID)
@@ -231,7 +231,7 @@ func (p *Provider) loadKeeps(ctx context.Context) (*cacheKeeps, error) {
 			k.docker[n.DockerVersion] = appendReason(k.docker[n.DockerVersion], KeepReason{KeepHostDocker, n.Name})
 		}
 	}
-	for _, product := range []string{"nomad", "vault"} {
+	for _, product := range []string{"nomad", "vault", "consul"} {
 		if v := p.str(ctx, "defaults."+product+"_version"); v != "" && v != "latest" {
 			k.addHashi(product, v, KeepReason{KeepDefault, product})
 		}

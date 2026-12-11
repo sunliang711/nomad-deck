@@ -4,7 +4,7 @@ import type { ClusterOpsState } from './useClusterOps';
 
 /** Guidance before deployment and, for Vault, before initialization. */
 export function ClusterSetupSteps({ o }: { o: ClusterOpsState }) {
-  const { cluster, clusterNodes, isAdmin, deployVer, setDeployVer, confirmSwap, setConfirmSwap, onDeploy, onInitVault, onUninstall, onConfigureNode, nodeConfigs, section, onOpenStatusTab, busyKey, showStatusSection, showOpsSubPanel, openClusterConfig, runBusy, clusterVersion, isVault, isNotDeployed, isVaultAwaitInit, blocked, productName, versionPicker, proxyOption, tr } = o;
+  const { cluster, clusterNodes, isAdmin, deployVer, setDeployVer, confirmSwap, setConfirmSwap, onDeploy, onInitVault, onUninstall, onConfigureNode, nodeConfigs, section, onOpenStatusTab, busyKey, showStatusSection, showOpsSubPanel, openClusterConfig, runBusy, clusterVersion, isVault, isNotDeployed, needsRedeploy, isVaultAwaitInit, blocked, productName, versionPicker, proxyOption, tr } = o;
   return (
     <>
           {section === 'ops' && !showOpsSubPanel && isNotDeployed && isAdmin && (
@@ -36,7 +36,7 @@ export function ClusterSetupSteps({ o }: { o: ClusterOpsState }) {
           )}
 
           {/* 阶段 1：尚未部署任何节点 */}
-          {showStatusSection && isNotDeployed && isAdmin && (
+          {showStatusSection && (isNotDeployed || needsRedeploy) && isAdmin && (
             <Card
               title={tr('下一步：部署集群服务', 'Next: Deploy Cluster Services')}
               actions={
@@ -47,7 +47,7 @@ export function ClusterSetupSteps({ o }: { o: ClusterOpsState }) {
                       <span>{tr('集群配置', 'Cluster Config')}</span>
                     </Button>
                   )}
-                  {onUninstall && (
+                  {onUninstall && !needsRedeploy && (
                     <Button size="sm" variant="ghost" disabled={blocked} onClick={() => void runBusy('uninstall', onUninstall)}>
                       <Trash2 className="h-3.5 w-3.5 text-rose-500" />
                       <span className="text-rose-600 dark:text-rose-400">{tr('删除未部署配置', 'Delete Config')}</span>

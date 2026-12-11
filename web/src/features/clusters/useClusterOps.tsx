@@ -218,6 +218,10 @@ export function useClusterOps(props: ClusterOpsSectionProps) {
     (n: any) => Boolean(n.installed_version) || (n.install_state && n.install_state !== 'pending') || n.service_status === 'active',
   );
   const isNotDeployed = needsDeploy && !anyInstalled;
+  // Nomad and Consul bootstrap ACLs inside the deploy task, so installed members
+  // on an uninitialized cluster mean that deploy failed midway: keep offering it.
+  // Vault members are installed before the separate init step.
+  const needsRedeploy = needsDeploy && anyInstalled && !isVault;
   const isVaultAwaitInit = isVault && needsDeploy && anyInstalled;
   const blocked = Boolean(busyKey || activeTask);
   const productName = isVault ? 'Vault' : isConsul ? 'Consul' : 'Nomad';
@@ -385,6 +389,7 @@ export function useClusterOps(props: ClusterOpsSectionProps) {
     healthy,
     anyInstalled,
     isNotDeployed,
+    needsRedeploy,
     isVaultAwaitInit,
     blocked,
     productName,

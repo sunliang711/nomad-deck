@@ -19,6 +19,12 @@ import { type ExampleKind } from './constants';
  * state of the page's dialogs. It stays with the page so drafts survive
  * opening and closing dialogs.
  */
+// vaultTargetOf returns the Vault cluster an integration targets, if any; KV
+// mount hints only exist for Vault (a Consul target has no KV v2 mounts).
+function vaultTargetOf(integration?: { integration_type?: string; target_cluster_id?: string }): string | undefined {
+  return integration?.integration_type === 'nomad_consul' ? undefined : integration?.target_cluster_id;
+}
+
 export function useIntegrationsPage() {
   const { isAdmin } = useAuth();
   const { locale, isEn, tr } = useI18n();
@@ -130,7 +136,7 @@ export function useIntegrationsPage() {
       if (targetId) {
         const fresh = await integrationsApi.getIntegration(targetId);
         setSelected(fresh.integration);
-        void loadClusterHints(fresh.integration?.source_cluster_id, fresh.integration?.target_cluster_id);
+        void loadClusterHints(fresh.integration?.source_cluster_id, vaultTargetOf(fresh.integration));
       } else {
         setSelected(null);
         const readyNomad = clusterList.find((c: any) => c.type === 'nomad' && c.init_state === 'initialized')?.id;
@@ -204,7 +210,7 @@ export function useIntegrationsPage() {
     try {
       const res = await integrationsApi.getIntegration(id);
       setSelected(res.integration);
-      void loadClusterHints(res.integration?.source_cluster_id, res.integration?.target_cluster_id);
+      void loadClusterHints(res.integration?.source_cluster_id, vaultTargetOf(res.integration));
     } catch (ex: any) {
       setErr(ex?.message || tr('加载联动详情失败', 'Failed to load integration details'));
     }

@@ -41,7 +41,9 @@ export function IntegrationRoleModal({ v }: { v: IntegrationsPageState }) {
       <form onSubmit={saveRole} className="space-y-3 text-xs">
         <Input
           label={tr('Role 名称', 'Role Name')}
-          placeholder={tr('例：postgres（在 Job 的 vault.role 中引用）', 'e.g. postgres (referenced in Job vault.role)')}
+          placeholder={isConsul
+            ? tr('例：app-config（绑定到 Task 模板读取的 KV 前缀）', 'e.g. app-config (bound to the KV prefix task templates read)')
+            : tr('例：postgres（在 Job 的 vault.role 中引用）', 'e.g. postgres (referenced in Job vault.role)')}
           hint={editingRole ? tr('Role 名称创建后不可修改。', 'Role name cannot be changed after creation.') : undefined}
           disabled={Boolean(editingRole)}
           required

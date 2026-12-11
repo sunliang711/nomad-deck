@@ -154,7 +154,12 @@ export function IntegrationDetail({ v }: { v: IntegrationsPageState }) {
           )}
         </div>
         {(selected.roles || []).length === 0 ? (
-          <EmptyState title={tr('暂无 Role', 'No Roles')} description={tr('添加至少一个工作负载 Role（例如 postgres），授权它读取 Vault 里的某个密钥路径。', 'Add at least one workload Role (e.g. postgres) authorizing it to read a Vault secret path.')} />
+          <EmptyState
+            title={tr('暂无 Role', 'No Roles')}
+            description={isConsul
+              ? tr('服务注册与 Connect 无需 Role；如 Task 模板需要读写 Consul KV，再添加 Role 授权对应 KV 前缀。', 'Service registration and Connect need no Role; add one only when task templates read or write a Consul KV prefix.')
+              : tr('添加至少一个工作负载 Role（例如 postgres），授权它读取 Vault 里的某个密钥路径。', 'Add at least one workload Role (e.g. postgres) authorizing it to read a Vault secret path.')}
+          />
         ) : (
           <div className="space-y-2 text-xs">
             {selected.roles.map((r: any) => (

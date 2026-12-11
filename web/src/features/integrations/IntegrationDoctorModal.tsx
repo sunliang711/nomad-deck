@@ -21,7 +21,11 @@ export function IntegrationDoctorModal({ v }: { v: IntegrationsPageState }) {
               checked={doctorWithLogin}
               onChange={(e) => setDoctorWithLogin(e.target.checked)}
             />
-            <span>{tr('同时在 Nomad 真实提交一个短探针任务，实测换取 Vault Token 与读取密钥', 'Also submit a short probe job in Nomad to verify live Vault token exchange & secret read')}</span>
+            <span>
+              {selected?.integration_type === 'nomad_consul'
+                ? tr('同时在 Nomad 真实提交一个短探针任务，实测换取 Consul Token 与读取 KV', 'Also submit a short probe job in Nomad to verify live Consul token exchange & KV read')
+                : tr('同时在 Nomad 真实提交一个短探针任务，实测换取 Vault Token 与读取密钥', 'Also submit a short probe job in Nomad to verify live Vault token exchange & secret read')}
+            </span>
           </label>
           {doctorWithLogin && (
             <div className="grid gap-2.5 sm:grid-cols-3">

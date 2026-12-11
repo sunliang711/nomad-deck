@@ -116,7 +116,7 @@ export function useConsulPage() {
         setDeployVer(defVer);
         setUpVer(defVer);
       }
-      setProxyEnabled(Boolean(s['proxy.enabled'] && (s['proxy.use_for_consul'] ?? s['proxy.use_for_releases'])));
+      setProxyEnabled(Boolean(s['proxy.use_for_consul'] ?? s['proxy.use_for_releases']));
       const next = resolveClusterSelection(list, queryId, selectionRef.current, readStoredSelection(CONSUL_CLUSTER_KEY));
       if (next !== selectionRef.current) setSelectedId(next);
     } catch (ex: unknown) {

@@ -64,7 +64,9 @@ export function ClusterSetupSteps({ o }: { o: ClusterOpsState }) {
                   <p className="text-sm leading-6 text-slate-500 dark:text-slate-400">
                     {isVault
                       ? tr('控制面将通过 SSH 下载官方 Vault 程序包、生成 TLS 证书并启动服务。启动完成后，可直接在当前页面一键初始化并自动解封。', 'The control plane will download Vault over SSH, provision TLS certs, and start the service. Once up, initialize and auto-unseal in one click here.')
-                      : tr('控制面将通过 SSH 下载官方 Nomad 程序包、配置 mTLS 加密通信、启动服务并自动完成集群组建与 ACL 初始化。', 'The control plane will download Nomad over SSH, configure mTLS, start the service, form the cluster, and bootstrap ACLs.')}
+                      : productName === 'Consul'
+                        ? tr('控制面将通过 SSH 下载官方 Consul 程序包、配置 TLS 与 Gossip 加密、启动服务并自动完成集群组建、ACL Bootstrap 与 .consul DNS 转发。', 'The control plane will download Consul over SSH, configure TLS and gossip encryption, start the service, form the cluster, bootstrap ACLs, and set up .consul DNS forwarding.')
+                        : tr('控制面将通过 SSH 下载官方 Nomad 程序包、配置 mTLS 加密通信、启动服务并自动完成集群组建与 ACL 初始化。', 'The control plane will download Nomad over SSH, configure mTLS, start the service, form the cluster, and bootstrap ACLs.')}
                   </p>
                   <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-300 space-y-2">
                     <div className="font-medium text-slate-800 dark:text-slate-100">{tr('已选目标主机', 'Target Hosts')} ({clusterNodes.length})</div>

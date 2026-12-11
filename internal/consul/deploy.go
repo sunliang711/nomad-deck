@@ -243,7 +243,7 @@ func (s *Service) buildGeneration(gi *genInput, m *db.ClusterNode, n *db.Node, g
 		files = append(files,
 			GenerationFile{Name: "tls/ca.pem", Content: []byte(gi.caBundle), Mode: "0640"},
 			GenerationFile{Name: "tls/agent.pem", Content: []byte(leaf.CertPEM), Mode: "0640"},
-			GenerationFile{Name: "tls/agent-key.pem", Content: []byte(leaf.KeyPEM), Mode: "0600"},
+			GenerationFile{Name: "tls/agent-key.pem", Content: []byte(leaf.KeyPEM), Mode: "0640"},
 		)
 	}
 	for i := range files {

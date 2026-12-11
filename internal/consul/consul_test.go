@@ -73,7 +73,7 @@ func TestRenderFilesTLSAndConnect(t *testing.T) {
 		}
 	}
 	tokFile := byName["35-tokens.hcl"]
-	if tokFile.Mode != "0600" || !strings.Contains(string(tokFile.Content), `agent = "agent-secret"`) || !strings.Contains(string(tokFile.Content), `dns   = "dns-secret"`) {
+	if tokFile.Mode != "0640" || !strings.Contains(string(tokFile.Content), `agent = "agent-secret"`) || !strings.Contains(string(tokFile.Content), `dns   = "dns-secret"`) {
 		t.Fatalf("35-tokens.hcl invalid: %+v", tokFile)
 	}
 	if !strings.Contains(string(byName["20-connect.hcl"].Content), "enabled = true") {

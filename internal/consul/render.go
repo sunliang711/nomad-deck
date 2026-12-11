@@ -217,7 +217,8 @@ func RenderTLS(c NodeConfig) string {
 	return b.String()
 }
 
-// RenderTokens renders 35-tokens.hcl (written with mode 0600).
+// RenderTokens renders 35-tokens.hcl. Like the TLS key it is written root:consul
+// 0640: the agent runs as the unprivileged consul user and must read it.
 func RenderTokens(c NodeConfig) string {
 	if c.AgentToken == "" && c.DNSToken == "" {
 		return ""
@@ -322,7 +323,7 @@ func RenderFiles(c NodeConfig) ([]GenerationFile, error) {
 		{Name: "45-telemetry.hcl", Content: []byte(RenderTelemetry(c)), Mode: "0640"},
 	}
 	if tok := RenderTokens(c); tok != "" {
-		files = append(files, GenerationFile{Name: "35-tokens.hcl", Content: []byte(tok), Mode: "0600"})
+		files = append(files, GenerationFile{Name: "35-tokens.hcl", Content: []byte(tok), Mode: "0640"})
 	}
 	if strings.TrimSpace(c.ClusterCustomHCL) != "" {
 		if err := ValidateCustomHCL("90-cluster-custom.hcl", c.ClusterCustomHCL); err != nil {
@@ -416,7 +417,12 @@ sha256sum -c --quiet - <<'ND_SUMS_EOF'
 %[2]sND_SUMS_EOF
 chown -R root:%[7]s %[1]s
 find %[1]s -type d -exec chmod 0750 {} +
-%[8]s validate %[1]s >/dev/null
+# Validate as the service user so files it cannot read fail here, before the switch.
+if command -v runuser >/dev/null 2>&1; then
+  runuser -u %[7]s -- %[8]s validate %[1]s >/dev/null
+else
+  %[8]s validate %[1]s >/dev/null
+fi
 ln -sfn releases/%[3]d %[4]s.nd-tmp && mv -Tf %[4]s.nd-tmp %[4]s
 cd %[5]s
 ls -1 | grep -E '^[0-9]+$' | sort -n | head -n -%[6]d | while read -r g; do

@@ -490,6 +490,20 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 		}
 		cl.Settings.CustomHCL = strings.TrimSpace(*in.CustomHCL)
 	}
+	members, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	// Refuse before persisting so a rejected request never leaves settings
+	// stored in the database that were not rolled out to the nodes.
+	if cl.InitState != db.InitUninitialized {
+		if err := s.requireOperable(cl); err != nil {
+			return nil, err
+		}
+		if len(servers(members)) == 1 && !in.ConfirmSingle {
+			return nil, conflict("confirm_single_required", "单 Server 集群更新配置会短暂重启服务，请确认继续")
+		}
+	}
 	if cl.TLSEnabled && cl.Settings.VerifyHTTPSClient && cl.ClientKeyEncrypted == "" {
 		ca, err := s.caSigner(cl)
 		if err != nil {
@@ -508,16 +522,6 @@ func (s *Service) UpdateSettings(ctx context.Context, actor audit.Actor, cluster
 			ResourceID: clusterID, ResourceName: cl.Name, Summary: map[string]any{"deployed": false},
 		})
 		return nil, nil
-	}
-	if err := s.requireOperable(cl); err != nil {
-		return nil, err
-	}
-	members, err := db.ListClusterNodes(ctx, s.DB.Reader, clusterID)
-	if err != nil {
-		return nil, err
-	}
-	if len(servers(members)) == 1 && !in.ConfirmSingle {
-		return nil, conflict("confirm_single_required", "单 Server 集群更新配置会短暂重启服务，请确认继续")
 	}
 	task, err := s.Ops.Submit(ctx, ops.Spec{
 		Action: "cluster.settings", TargetType: "cluster", TargetID: clusterID,
@@ -603,7 +607,7 @@ func (s *Service) UpdateNodeConfig(ctx context.Context, actor audit.Actor, clust
 		Action: "cluster.node_config", TargetType: "cluster", TargetID: clusterID,
 		Locks:       []ops.LockReq{{Key: ops.ClusterLock(clusterID), Mode: ops.Exclusive}, {Key: ops.HostLock(nodeID, "consul"), Mode: ops.Exclusive}},
 		TriggeredBy: actor.Name, Params: map[string]any{"node_id": nodeID},
-		Run: func(ctx context.Context, t *ops.Task) error {
+		Run: func(ctx context.Context, t *ops.Task) (err error) {
 			cl, err := s.loadCluster(ctx, s.DB.Reader, clusterID)
 			if err != nil {
 				return err

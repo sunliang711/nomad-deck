@@ -211,15 +211,11 @@ func (s *Service) CreateCluster(ctx context.Context, actor audit.Actor, in Creat
 		st.SerfLANPort:                          true,
 		st.DNSPort:                              true,
 	}
-	if st.ConnectEnabled() {
-		gp := st.ActiveGRPCPort(!in.AllowInsecureHTTP)
-		if portSet[gp] {
-			return nil, badRequest("Consul 端口不能重复")
-		}
-		portSet[gp] = true
-	}
 	if len(portSet) < 4 {
 		return nil, badRequest("Consul API、Server RPC、Serf LAN 与 DNS 端口不能重复")
+	}
+	if st.ConnectEnabled() && portSet[st.ActiveGRPCPort(!in.AllowInsecureHTTP)] {
+		return nil, badRequest("Consul gRPC 端口不能与 API、Server RPC、Serf LAN 或 DNS 端口重复")
 	}
 
 	srvCount := 0

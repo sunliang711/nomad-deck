@@ -99,7 +99,7 @@ func (s *Service) loadConsulTopology(ctx context.Context, l *loaded) (*consulTop
 	}
 	colocated := make(map[string]bool, len(cm))
 	for _, m := range cm {
-		if m.InstallState != "removing" {
+		if m.InstallState == "installed" {
 			colocated[m.NodeID] = true
 		}
 	}

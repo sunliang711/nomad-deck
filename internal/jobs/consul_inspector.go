@@ -40,7 +40,7 @@ func NewConsulInspector(d *db.DB, ints *integration.Service, csl *consul.Service
 				}
 				if members, err := db.ListClusterNodes(ctx, d.Reader, i.TargetClusterID); err == nil {
 					for _, m := range members {
-						if m.InstallState != "removing" {
+						if m.InstallState == "installed" {
 							ref.ColocatedHostIDs[m.NodeID] = true
 						}
 					}

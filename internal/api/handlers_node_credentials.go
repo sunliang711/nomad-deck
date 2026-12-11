@@ -22,9 +22,12 @@ func (a *API) exportNodeCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	var task *db.OperationTask
 	var err error
-	if c.Type == "nomad" {
+	switch c.Type {
+	case "nomad":
 		task, err = a.Nomad.ExportNodeCredentials(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.Passphrase)
-	} else {
+	case "consul":
+		task, err = a.Consul.ExportNodeCredentials(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.Passphrase)
+	default:
 		task, err = a.Vault.ExportNodeCredentials(r.Context(), a.actor(r), chi.URLParam(r, "id"), in.Passphrase)
 	}
 	if err != nil {

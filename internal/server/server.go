@@ -24,6 +24,7 @@ import (
 	"nomad-deck/internal/backup"
 	"nomad-deck/internal/cluster"
 	"nomad-deck/internal/config"
+	"nomad-deck/internal/consul"
 	"nomad-deck/internal/cron"
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
@@ -80,6 +81,7 @@ type App struct {
 	Pool       *sshx.Pool
 	Vault      *vault.Service
 	Nomad      *nomad.Service
+	Consul     *consul.Service
 	Cron       *cron.Scheduler
 	Backup     *backup.Service
 	Rotation   *rotation.Service
@@ -125,6 +127,8 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		DataDir: cfg.DataDir, Log: log}
 	nomadSvc := &nomad.Service{DB: d, Keys: keys, Audit: rec, Hosts: hostSvc, Ops: engine, Releases: releases, Proxy: proxy,
 		DataDir: cfg.DataDir, Log: log}
+	consulSvc := &consul.Service{DB: d, Keys: keys, Audit: rec, Hosts: hostSvc, Ops: engine, Releases: releases, Proxy: proxy,
+		DataDir: cfg.DataDir, Log: log}
 	// Bring stored Nomad client settings to the current layout, at startup
 	// and again after an environment import.
 	migrateClientDefaults := func(ctx context.Context) {
@@ -136,18 +140,19 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		}
 	}
 	migrateClientDefaults(ctx)
-	integrations := &integration.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Vault: vaultSvc, Log: log}
+	integrations := &integration.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Vault: vaultSvc, Consul: consulSvc, Log: log}
 	integrations.Wire()
 	jobSvc := &jobs.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, Nomad: nomadSvc, Log: log,
-		VaultInspector: jobs.NewVaultInspector(d, integrations, vaultSvc)}
+		VaultInspector:  jobs.NewVaultInspector(d, integrations, vaultSvc),
+		ConsulInspector: jobs.NewConsulInspector(d, integrations, consulSvc)}
 	jobSvc.Init()
 	wb := &workbench.Service{DB: d, Audit: rec, Nomad: nomadSvc, Log: log}
 	wb.Init()
-	drivers := map[string]cluster.Driver{"nomad": nomadSvc.Driver(), "vault": vaultSvc.Driver()}
+	drivers := map[string]cluster.Driver{"nomad": nomadSvc.Driver(), "vault": vaultSvc.Driver(), "consul": consulSvc.Driver()}
 	sched := &cron.Scheduler{DB: d, Audit: rec, Ops: engine, Notify: notifyDisp, Log: log}
 	rotSvc := &rotation.Service{DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log}
 	resched := func() { sched.Reschedule(context.Background()) }
-	workloads := &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Integrations: integrations}
+	workloads := &migration.Workloads{DB: d, Keys: keys, Audit: rec, DataDir: cfg.DataDir, Jobs: jobSvc, Nomad: nomadSvc, Vault: vaultSvc, Consul: consulSvc, Integrations: integrations}
 	mig := &migration.Service{Workloads: workloads, DB: d, Keys: keys, Audit: rec, Ops: engine, DataDir: cfg.DataDir, Log: log,
 		Idle: sched.Idle, ExtraBusy: rotSvc.IsRunning,
 		AfterImport: []func(){authSvc.Revocations.RevokeAll, pool.Close, resched,
@@ -169,13 +174,13 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		ValidateBackupTarget: backupSvc.ValidateTarget, ValidateBackupSelection: mig.ValidateSelection, SelfUpdateCheck: selfUpdateSvc.CronCheck,
 		FirewallSync: fwSvc.SyncAllEnabled})
 	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Ops: engine, Notify: notifyDisp, Pool: pool,
-		Vault: vaultSvc, Nomad: nomadSvc, Cron: sched, Backup: backupSvc, Rotation: rotSvc, SelfUpdate: selfUpdateSvc}
+		Vault: vaultSvc, Nomad: nomadSvc, Consul: consulSvc, Cron: sched, Backup: backupSvc, Rotation: rotSvc, SelfUpdate: selfUpdateSvc}
 	origins, originChecker, err := NewOriginChecker(cfg)
 	if err != nil {
 		d.Close()
 		return nil, err
 	}
-	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc,
+	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc, Consul: consulSvc,
 		Volumes:      &volume.Service{Audit: rec, Ops: engine, Nomad: nomadSvc},
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
 		WorkloadMigration: workloads,

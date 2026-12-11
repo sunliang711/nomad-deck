@@ -110,9 +110,10 @@ var settingDefs = map[string]settingDef{
 		}
 		return v, nil
 	}},
-	"upgrade.max_minor_skip": {Default: 2, Validate: intRange(0, 10)},
-	"defaults.nomad_version": {Default: "", Validate: optProductVersion},
-	"defaults.vault_version": {Default: "", Validate: optProductVersion},
+	"upgrade.max_minor_skip":  {Default: 2, Validate: intRange(0, 10)},
+	"defaults.nomad_version":  {Default: "", Validate: optProductVersion},
+	"defaults.vault_version":  {Default: "", Validate: optProductVersion},
+	"defaults.consul_version": {Default: "", Validate: optProductVersion},
 	"defaults.docker_version": {Default: "", Validate: func(raw json.RawMessage) (any, error) {
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {
@@ -177,6 +178,7 @@ var settingDefs = map[string]settingDef{
 	netx.SettingUseForReleases:      {Default: false, Validate: boolVal},
 	netx.SettingUseForNomad:         {Default: false, Validate: boolVal},
 	netx.SettingUseForVault:         {Default: false, Validate: boolVal},
+	netx.SettingUseForConsul:        {Default: false, Validate: boolVal},
 	netx.SettingUseForDockerInstall: {Default: false, Validate: boolVal},
 	netx.SettingUseForSelfUpdate:    {Default: false, Validate: boolVal},
 	"release.mirror_url":            {Default: "", Validate: optHTTPURL},
@@ -403,6 +405,7 @@ func (a *API) putProxy(w http.ResponseWriter, r *http.Request) {
 				netx.SettingUseForReleases,
 				netx.SettingUseForNomad,
 				netx.SettingUseForVault,
+				netx.SettingUseForConsul,
 				netx.SettingUseForDockerInstall,
 				netx.SettingUseForSelfUpdate,
 			} {
@@ -525,6 +528,8 @@ func (a *API) listReleases(w http.ResponseWriter, r *http.Request) {
 		settingKey = netx.SettingUseForNomad
 	case "vault":
 		settingKey = netx.SettingUseForVault
+	case "consul":
+		settingKey = netx.SettingUseForConsul
 	case "docker":
 		settingKey = netx.SettingUseForDockerInstall
 	}
@@ -536,7 +541,7 @@ func (a *API) listReleases(w http.ResponseWriter, r *http.Request) {
 	case "cni":
 		writeJSON(w, http.StatusOK, map[string]any{"product": product, "versions": a.Releases.CNI(r.Context()).Versions()})
 		return
-	case "nomad", "vault", "docker":
+	case "nomad", "vault", "consul", "docker":
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "不支持的产品")
 		return

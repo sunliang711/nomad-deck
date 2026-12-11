@@ -13,6 +13,7 @@ import (
 
 	"nomad-deck/internal/auth"
 	"nomad-deck/internal/backup"
+	"nomad-deck/internal/consul"
 	"nomad-deck/internal/cron"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/firewall"
@@ -45,6 +46,7 @@ type API struct {
 	Releases          *release.Provider
 	Vault             *vault.Service
 	Nomad             *nomad.Service
+	Consul            *consul.Service
 	Volumes           *volume.Service
 	Integrations      *integration.Service
 	Jobs              *jobs.Service
@@ -150,6 +152,7 @@ func (a *API) Handler() http.Handler {
 			a.mountAuth(session, admin)
 			a.mountBackup(session, admin)
 			a.mountClusters(session, admin)
+			a.mountConsul(session, admin)
 			a.mountCron(session, admin)
 			a.mountDashboard(session, admin)
 			a.mountDocker(session, admin)

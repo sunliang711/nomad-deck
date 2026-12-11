@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"nomad-deck/internal/consul"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/nomad"
 )
@@ -38,15 +39,33 @@ func taskOrNoContent(w http.ResponseWriter, t *db.OperationTask) {
 }
 
 func (a *API) updateCluster(w http.ResponseWriter, r *http.Request) {
-	var in nomad.SettingsInput
-	if !decodeJSON(w, r, &in) {
+	c, err := db.GetCluster(r.Context(), a.DB.Reader, chi.URLParam(r, "id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "集群不存在")
 		return
 	}
-	c, ok := a.nomadCluster(w, r)
-	if !ok {
+	if err != nil {
+		a.writeErr(w, r, err)
 		return
 	}
-	t, err := a.Nomad.UpdateSettings(r.Context(), a.actor(r), c.ID, in)
+	var t *db.OperationTask
+	switch c.Type {
+	case "nomad":
+		var in nomad.SettingsInput
+		if !decodeJSON(w, r, &in) {
+			return
+		}
+		t, err = a.Nomad.UpdateSettings(r.Context(), a.actor(r), c.ID, in)
+	case "consul":
+		var in consul.SettingsInput
+		if !decodeJSON(w, r, &in) {
+			return
+		}
+		t, err = a.Consul.UpdateSettings(r.Context(), a.actor(r), c.ID, in)
+	default:
+		writeError(w, http.StatusBadRequest, "wrong_cluster_type", "该操作只适用于 Nomad 或 Consul 集群")
+		return
+	}
 	if err != nil {
 		a.writeErr(w, r, err)
 		return
@@ -55,15 +74,33 @@ func (a *API) updateCluster(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) updateNodeConfig(w http.ResponseWriter, r *http.Request) {
-	var in nomad.NodeConfigInput
-	if !decodeJSON(w, r, &in) {
+	c, err := db.GetCluster(r.Context(), a.DB.Reader, chi.URLParam(r, "id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "集群不存在")
 		return
 	}
-	c, ok := a.nomadCluster(w, r)
-	if !ok {
+	if err != nil {
+		a.writeErr(w, r, err)
 		return
 	}
-	t, err := a.Nomad.UpdateNodeConfig(r.Context(), a.actor(r), c.ID, chi.URLParam(r, "node_id"), in)
+	var t *db.OperationTask
+	switch c.Type {
+	case "nomad":
+		var in nomad.NodeConfigInput
+		if !decodeJSON(w, r, &in) {
+			return
+		}
+		t, err = a.Nomad.UpdateNodeConfig(r.Context(), a.actor(r), c.ID, chi.URLParam(r, "node_id"), in)
+	case "consul":
+		var in consul.NodeConfigInput
+		if !decodeJSON(w, r, &in) {
+			return
+		}
+		t, err = a.Consul.UpdateNodeConfig(r.Context(), a.actor(r), c.ID, chi.URLParam(r, "node_id"), in)
+	default:
+		writeError(w, http.StatusBadRequest, "wrong_cluster_type", "该操作只适用于 Nomad 或 Consul 集群")
+		return
+	}
 	if err != nil {
 		a.writeErr(w, r, err)
 		return
@@ -109,14 +146,28 @@ func (a *API) rotateGossip(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		CurrentPassword string `json:"current_password"`
 	}
-	if !decodeJSON(w, r, &in) {
+	if !decodeJSON(w, r, &in) || !a.verifyPassword(w, r, in.CurrentPassword) {
 		return
 	}
-	c, ok := a.nomadCluster(w, r)
-	if !ok || !a.verifyPassword(w, r, in.CurrentPassword) {
+	c, err := db.GetCluster(r.Context(), a.DB.Reader, chi.URLParam(r, "id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "集群不存在")
 		return
 	}
-	t, err := a.Nomad.RotateGossip(r.Context(), a.actor(r), c.ID)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	var t *db.OperationTask
+	switch c.Type {
+	case "nomad":
+		t, err = a.Nomad.RotateGossip(r.Context(), a.actor(r), c.ID)
+	case "consul":
+		t, err = a.Consul.RotateGossip(r.Context(), a.actor(r), c.ID)
+	default:
+		writeError(w, http.StatusBadRequest, "wrong_cluster_type", "该操作只适用于 Nomad 或 Consul 集群")
+		return
+	}
 	if err != nil {
 		a.writeErr(w, r, err)
 		return

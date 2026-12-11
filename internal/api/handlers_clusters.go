@@ -20,6 +20,7 @@ import (
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/cluster"
+	"nomad-deck/internal/consul"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/nomad"
 	"nomad-deck/internal/ops"
@@ -158,6 +159,8 @@ func (a *API) driver(w http.ResponseWriter, r *http.Request) (cluster.Driver, *d
 		d = a.Vault.Driver()
 	case "nomad":
 		d = a.Nomad.Driver()
+	case "consul":
+		d = a.Consul.Driver()
 	default:
 		writeError(w, http.StatusNotImplemented, "not_implemented", "不支持的集群类型 "+c.Type)
 		return nil, nil, false
@@ -279,8 +282,16 @@ func (a *API) createCluster(w http.ResponseWriter, r *http.Request) {
 		}{CreateInput: &in}); parseErr == nil {
 			c, err = a.Nomad.CreateCluster(r.Context(), a.actor(r), in)
 		}
+	case "consul":
+		var in consul.CreateInput
+		if parseErr = strictJSON(body, &struct {
+			Type string `json:"type"`
+			*consul.CreateInput
+		}{CreateInput: &in}); parseErr == nil {
+			c, err = a.Consul.CreateCluster(r.Context(), a.actor(r), in)
+		}
 	default:
-		writeError(w, http.StatusBadRequest, "invalid_argument", "type 需为 vault 或 nomad")
+		writeError(w, http.StatusBadRequest, "invalid_argument", "type 需为 vault、nomad 或 consul")
 		return
 	}
 	if parseErr != nil {
@@ -662,6 +673,14 @@ func (a *API) supplyCredentials(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		taskResponse(w, t)
+		return
+	}
+	if c.Type == "consul" {
+		if err := a.Consul.SupplyCredentials(r.Context(), a.actor(r), c.ID, in.ManagementToken); err != nil {
+			a.writeErr(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if err := a.Vault.SupplyCredentials(r.Context(), a.actor(r), c.ID,
@@ -1428,7 +1447,7 @@ func (a *API) streamNodeLogs(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
-	unit := map[string]string{"nomad": "nomad.service", "vault": "vault.service"}[cl.Type]
+	unit := map[string]string{"nomad": "nomad.service", "vault": "vault.service", "consul": "consul.service"}[cl.Type]
 	if unit == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "不支持的集群类型："+cl.Type)
 		return

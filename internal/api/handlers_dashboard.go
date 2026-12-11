@@ -96,7 +96,7 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 	clusterByID := map[string]*db.Cluster{}
 	byHealth := map[string]int{}
 	clusterItems := make([]clusterItem, 0, len(clusters))
-	nomadCount, vaultCount := 0, 0
+	nomadCount, vaultCount, consulCount := 0, 0, 0
 	for _, c := range clusters {
 		clusterByID[c.ID] = c
 		byHealth[c.HealthStatus]++
@@ -105,6 +105,8 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 			nomadCount++
 		case "vault":
 			vaultCount++
+		case "consul":
+			consulCount++
 		}
 		clusterItems = append(clusterItems, clusterItem{
 			ID: c.ID, Name: c.Name, Type: c.Type, Mode: c.Mode, InitState: c.InitState,
@@ -259,6 +261,7 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 			"total":     len(clusters),
 			"nomad":     nomadCount,
 			"vault":     vaultCount,
+			"consul":    consulCount,
 			"by_health": byHealth,
 			"items":     clusterItems,
 		},

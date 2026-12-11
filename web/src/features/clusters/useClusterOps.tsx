@@ -13,7 +13,7 @@ import { Input, Select } from '../../components/ui';
 export const CLUSTER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
 export interface ClusterOpsSectionProps {
-  product: 'nomad' | 'vault';
+  product: 'nomad' | 'vault' | 'consul';
   cluster: any;
   status: any;
   clusterNodes: any[];
@@ -205,6 +205,8 @@ export function useClusterOps(props: ClusterOpsSectionProps) {
     '-';
 
   const isVault = product === 'vault';
+  const isNomad = product === 'nomad';
+  const isConsul = product === 'consul';
   const serverCount = clusterNodes.filter((n: any) => n.role === 'server' || n.role === 'server_client').length;
   const clientCount = clusterNodes.filter((n: any) => n.role === 'client' || n.role === 'server_client').length;
 
@@ -218,7 +220,7 @@ export function useClusterOps(props: ClusterOpsSectionProps) {
   const isNotDeployed = needsDeploy && !anyInstalled;
   const isVaultAwaitInit = isVault && needsDeploy && anyInstalled;
   const blocked = Boolean(busyKey || activeTask);
-  const productName = isVault ? 'Vault' : 'Nomad';
+  const productName = isVault ? 'Vault' : isConsul ? 'Consul' : 'Nomad';
   const isSingleMode = cluster.mode === 'single';
 
   const versionPicker = (value: string, onChange: (v: string) => void, label: string) => (
@@ -373,6 +375,8 @@ export function useClusterOps(props: ClusterOpsSectionProps) {
     fetchVersions,
     clusterVersion,
     isVault,
+    isNomad,
+    isConsul,
     serverCount,
     clientCount,
     initState,

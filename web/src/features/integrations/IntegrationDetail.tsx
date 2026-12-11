@@ -20,7 +20,8 @@ import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** Selected integration: settings, roles and actions. */
 export function IntegrationDetail({ v }: { v: IntegrationsPageState }) {
-  const { deleting, applying, items, selected, setPlan, toast, deletePending, applyPending, applyIntegration, openEditIntegration, openAddRole, openEditRole, deleteIntegration, deleteRole, openDoctorModal, openExampleForRole, needsApply, integrationDisplayStatus, isAdmin, tr } = v;
+  const { deleting, applying, items, selected, setPlan, toast, deletePending, applyPending, applyIntegration, openEditIntegration, openAddRole, openEditRole, deleteIntegration, deleteRole, openDoctorModal, openExampleForRole, openConnectExample, needsApply, integrationDisplayStatus, isAdmin, tr } = v;
+  const isConsul = selected?.integration_type === 'nomad_consul';
   return (
     <div className="space-y-4">
       <Card
@@ -32,6 +33,12 @@ export function IntegrationDetail({ v }: { v: IntegrationsPageState }) {
                 <Pencil className="h-3.5 w-3.5" />
                 <span>{tr('编辑', 'Edit')}</span>
               </Button>
+              {isConsul && (
+                <Button size="sm" onClick={openConnectExample}>
+                  <Play className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>{tr('Connect 示例 Job', 'Connect Example Job')}</span>
+                </Button>
+              )}
               <Button
                 size="sm"
                 title={tr('对比 Nomad 联动配置、Vault JWT Auth 挂载、Role 与 Policy 期望状态与当前线上状态的差异', 'Preview changes across Nomad config, Vault JWT Auth mount, Roles, and Policies')}
@@ -71,7 +78,12 @@ export function IntegrationDetail({ v }: { v: IntegrationsPageState }) {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
             <div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                <TermLabel term="Auth Mount" tip={tr('Vault 中启用 JWT 认证引擎的挂载路径，用于校验 Nomad 签发给工作负载的身份 JWT（OIDC / JWKS）。', 'Vault JWT Auth mount path used to verify workload identity JWTs issued by Nomad.')} />
+                <TermLabel
+                  term={isConsul ? 'Auth Prefix / Method' : 'Auth Mount'}
+                  tip={isConsul
+                    ? tr('Consul JWT Auth Method 的命名前缀（自动生成 Service 与 Task 两套方法）。', 'Prefix for Consul JWT Auth Methods (auto-creates Service & Task methods).')
+                    : tr('Vault 中启用 JWT 认证引擎的挂载路径，用于校验 Nomad 签发给工作负载的身份 JWT（OIDC / JWKS）。', 'Vault JWT Auth mount path used to verify workload identity JWTs issued by Nomad.')}
+                />
               </div>
               <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">{selected.auth_path}</div>
             </div>
@@ -81,17 +93,20 @@ export function IntegrationDetail({ v }: { v: IntegrationsPageState }) {
             </div>
             <div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">Audience</div>
-              <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">{(selected.config?.aud || ['vault.io']).join(', ')}</div>
+              <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">{(selected.config?.aud || [isConsul ? 'consul.io' : 'vault.io']).join(', ')}</div>
             </div>
             <div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('身份 TTL', 'Identity TTL')}</div>
-              <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100">{selected.config?.identity_ttl || '1h'}</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">{isConsul ? tr('连接策略', 'Connect Mode') : tr('身份 TTL', 'Identity TTL')}</div>
+              <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                {isConsul ? (selected.config?.connect_mode === 'remote_only' ? 'remote_only' : 'prefer_colocated') : (selected.config?.identity_ttl || '1h')}
+              </div>
             </div>
             <div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('当前状态', 'Status')}</div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <StatusBadge value={integrationDisplayStatus(selected)} />
-                {selected.config?.default_role && (
+                {isConsul && selected.consul_tokens_ready && <Badge tone="green">Tokens OK</Badge>}
+                {!isConsul && selected.config?.default_role && (
                   <Badge>{tr('默认', 'Default')} {selected.config.default_role}</Badge>
                 )}
               </div>
@@ -106,10 +121,10 @@ export function IntegrationDetail({ v }: { v: IntegrationsPageState }) {
               <ArrowUpRight className="h-3 w-3" />
             </Link>
             <Link
-              to={`/vault?id=${encodeURIComponent(selected.target_cluster_id)}`}
+              to={`/${isConsul ? 'consul' : 'vault'}?id=${encodeURIComponent(selected.target_cluster_id)}`}
               className="inline-flex items-center gap-0.5 font-medium text-indigo-600 hover:underline dark:text-indigo-400"
             >
-              <span>{tr('查看 Vault 集群', 'Open Vault Cluster')}</span>
+              <span>{tr(`查看 ${isConsul ? 'Consul' : 'Vault'} 集群`, `Open ${isConsul ? 'Consul' : 'Vault'} Cluster`)}</span>
               <ArrowUpRight className="h-3 w-3" />
             </Link>
             <Link
@@ -125,7 +140,11 @@ export function IntegrationDetail({ v }: { v: IntegrationsPageState }) {
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <div>
             <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">{tr('工作负载 Roles', 'Workload Roles')}</span>
-            <span className="ml-2 text-[11px] text-slate-500">{tr('每个 Role 决定 Job 的 vault.role 能读 Vault 里哪几条路径', 'Each Role controls which Vault secret paths a Job referencing vault.role may access')}</span>
+            <span className="ml-2 text-[11px] text-slate-500">
+              {isConsul
+                ? tr('服务注册与 Connect 默认由 Nomad Service Identity 自动绑定；此处可额外为 Task 模板读写 Consul KV 配置 Bind Rule', 'Services auto-bind via Nomad Service Identity; add Task Roles here to grant KV/ACL access to task templates.')
+                : tr('每个 Role 决定 Job 的 vault.role 能读 Vault 里哪几条路径', 'Each Role controls which Vault secret paths a Job referencing vault.role may access')}
+            </span>
           </div>
           {isAdmin && (
             <Button size="sm" onClick={openAddRole}>

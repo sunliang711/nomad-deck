@@ -93,7 +93,8 @@ export interface DashboardAttention {
 
 /** 总览、详情侧栏及证书待办共用同一集群入口，避免丢失集群或运维标签。 */
 export function dashboardClusterPath(cluster: Pick<DashboardCluster, 'id' | 'type'>, ops = false): string {
-  return `${cluster.type === 'nomad' ? '/nomad' : '/vault'}?id=${encodeURIComponent(cluster.id)}${ops ? '&tab=ops' : ''}`;
+  const base = cluster.type === 'nomad' ? '/nomad' : cluster.type === 'consul' ? '/consul' : '/vault';
+  return `${base}?id=${encodeURIComponent(cluster.id)}${ops ? '&tab=ops' : ''}`;
 }
 
 /** 未部署集群显示待部署，不将初次无法连接误报为运行故障。 */

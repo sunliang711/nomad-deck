@@ -1,7 +1,7 @@
 import type { Locale } from './locale.ts';
 
 export interface BlueprintRequirementBadge {
-  kind: 'driver' | 'vault' | 'port' | 'network';
+  kind: 'driver' | 'vault' | 'consul' | 'port' | 'network';
   label: string;
   labelEn: string;
 }
@@ -2229,6 +2229,163 @@ EOT
         command = "/bin/sh"
         args    = ["-c", "while true; do echo 'NomadDeck shell-daemon at '$(date); sleep 15; done"]
       }
+      resources {
+        cpu    = 50
+        memory = 64
+      }
+    }
+  }
+}
+`,
+  },
+  {
+    id: 'consul-connect-demo',
+    label: 'Consul Connect 服务网格演示',
+    labelEn: 'Consul Connect Mesh Demo',
+    tags: ['Consul', 'Connect', 'Docker'],
+    tagsEn: ['Consul', 'Connect', 'Docker'],
+    desc: '基于 Nomad + Consul Connect Envoy Sidecar 的 mTLS 零信任服务间通信（Frontend 通过 127.0.0.1:9001 调用 Backend）。',
+    descEn: 'Zero-trust mTLS service-to-service traffic via Nomad + Consul Connect Envoy sidecars (frontend connects to backend over 127.0.0.1:9001).',
+    requires: [
+      { kind: 'driver', label: 'Docker', labelEn: 'Docker' },
+      { kind: 'network', label: 'CNI Bridge 网络', labelEn: 'CNI Bridge Network' },
+      { kind: 'consul', label: 'Consul Connect 同机联动', labelEn: 'Consul Connect Integration' },
+    ],
+    notes: [
+      {
+        title: '前置条件：Intention 放行与同机 Consul Client',
+        titleEn: 'Prerequisites: Connect Intention & Co-located Consul Client',
+        detail: '1) 已应用 Nomad-Consul 联动且至少 1 台 Nomad Client 同机部署 Consul；2) 在 Consul「Intentions」放行 demo-frontend → demo-backend。',
+        detailEn: '1) Applied Nomad-Consul integration with co-located Consul on Nomad Client; 2) Add an allow Intention demo-frontend -> demo-backend in Consul.',
+        linkTo: '/integrations',
+        linkLabel: '查看集群联动',
+        linkLabelEn: 'Open Integrations',
+      },
+    ],
+    hcl: `job "consul-connect-demo" {
+  datacenters = ["dc1"]
+  type        = "service"
+
+  group "backend" {
+    count = 1
+
+    network {
+      mode = "bridge"
+    }
+
+    service {
+      name     = "demo-backend"
+      port     = "5678"
+      provider = "consul"
+
+      connect {
+        sidecar_service {}
+      }
+    }
+
+    task "api" {
+      driver = "docker"
+
+      config {
+        image = "hashicorp/http-echo:1.0"
+        args  = ["-listen=:5678", "-text=hello-from-consul-connect"]
+      }
+
+      resources {
+        cpu    = 50
+        memory = 64
+      }
+    }
+  }
+
+  group "frontend" {
+    count = 1
+
+    network {
+      mode = "bridge"
+      port "http" {
+        to = 8080
+      }
+    }
+
+    service {
+      name     = "demo-frontend"
+      port     = "8080"
+      provider = "consul"
+
+      connect {
+        sidecar_service {
+          proxy {
+            upstreams {
+              destination_name = "demo-backend"
+              local_bind_port  = 9001
+            }
+          }
+        }
+      }
+    }
+
+    task "web" {
+      driver = "docker"
+
+      config {
+        image   = "busybox:1.36"
+        command = "/bin/sh"
+        args    = ["-c", "echo 'Serving on :8080 -> upstream :9001'; while true; do { printf 'HTTP/1.1 200 OK\\r\\n\\r\\n'; wget -qO- http://127.0.0.1:9001 || echo upstream-blocked; } | nc -l -p 8080; done"]
+      }
+
+      resources {
+        cpu    = 50
+        memory = 64
+      }
+    }
+  }
+}
+`,
+  },
+  {
+    id: 'consul-kv-app',
+    label: 'Consul KV 动态配置注入',
+    labelEn: 'Consul KV Dynamic Config Injection',
+    tags: ['Consul', 'KV', 'Docker'],
+    tagsEn: ['Consul', 'KV', 'Docker'],
+    desc: '通过 Workload Identity + template 从 Consul KV 读取应用配置（键值变更自动重载）。',
+    descEn: 'Renders live configuration from Consul KV into the container via Nomad Workload Identity and template blocks.',
+    requires: [
+      { kind: 'driver', label: 'Docker', labelEn: 'Docker' },
+      { kind: 'consul', label: 'Nomad-Consul 联动', labelEn: 'Nomad-Consul Integration' },
+    ],
+    hcl: `job "consul-kv-app" {
+  datacenters = ["dc1"]
+  type        = "service"
+
+  group "app" {
+    count = 1
+
+    task "web" {
+      driver = "docker"
+
+      identity {
+        name = "consul_task"
+        aud  = ["consul.io"]
+        ttl  = "1h"
+        file = true
+      }
+
+      config {
+        image   = "alpine:3.20"
+        command = "/bin/sh"
+        args    = ["-c", "cat /local/app.env; sleep 3600"]
+      }
+
+      template {
+        destination = "local/app.env"
+        change_mode = "restart"
+        data        = <<-EOT
+APP_MESSAGE={{ keyOrDefault "apps/demo/message" "hello-consul" }}
+EOT
+      }
+
       resources {
         cpu    = 50
         memory = 64

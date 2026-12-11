@@ -6,7 +6,7 @@ import { Button, ErrorAlert, Modal, SecretInput } from './ui';
 
 export function NodeCredentialsModal({ cluster, product, onClose }: {
   cluster: { id: string; name: string };
-  product: 'nomad' | 'vault';
+  product: 'nomad' | 'vault' | 'consul';
   onClose: () => void;
 }) {
   const { tr } = useI18n();
@@ -58,7 +58,9 @@ export function NodeCredentialsModal({ cluster, product, onClose }: {
           <p className="font-medium text-slate-900 dark:text-slate-100">{cluster.name}</p>
           <p>{product === 'vault'
             ? tr('为本次导出独立签发无过期时间的 Root Token，连同当前解封分片和 CA 一起加密，写入所有已安装的 Vault 节点。', 'Issue a separate non-expiring Root Token and encrypt it with the current unseal shares and CA for all installed Vault nodes.')
-            : tr('将最高权限 Management Token 及连接所需的 TLS 材料加密，写入所有已安装的 Server 节点（含 Server+Client）。', 'Encrypt the highest-privilege Management Token and required TLS material for every installed Server node, including Server+Client nodes.')}</p>
+            : product === 'consul'
+              ? tr('将最高权限 Management Token、Gossip Key 及 TLS 证书材料加密，写入所有已安装的 Consul Server 节点。', 'Encrypt the Management Token, Gossip Key and TLS material for every installed Consul Server node.')
+              : tr('将最高权限 Management Token 及连接所需的 TLS 材料加密，写入所有已安装的 Server 节点（含 Server+Client）。', 'Encrypt the highest-privilege Management Token and required TLS material for every installed Server node, including Server+Client nodes.')}</p>
           <p>{tr('包内 README.md 提供完整的 OpenSSL 解密和 CLI 使用命令。每次执行覆盖节点上的旧包；加密密码仅用于本次生成，不予保存。', 'README.md in the package includes OpenSSL decryption and CLI commands. Each run replaces the previous package; the encryption password is used only for this export and is not saved.')}</p>
           <code className="block break-all rounded-lg bg-slate-100 px-3 py-2 text-[11px] dark:bg-slate-800">{path}</code>
         </div>

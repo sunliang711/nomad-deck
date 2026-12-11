@@ -1,9 +1,9 @@
-// Nomad and Vault clusters.
+// Nomad, Vault and Consul clusters.
 import { api, apiDelete, apiDownload, apiGet, apiPost, apiPut, apiUpload } from '../lib/api.ts';
 import { API, seg, withQuery } from './path.ts';
 import type { TaskAccepted } from './tasks.ts';
 
-export type ClusterType = 'nomad' | 'vault';
+export type ClusterType = 'nomad' | 'vault' | 'consul';
 
 export interface Cluster {
   id: string;

@@ -4,7 +4,7 @@ import type { ClusterOpsState } from './useClusterOps';
 
 /** Remove a member, optionally forced. */
 export function RemoveNodeModal({ o }: { o: ClusterOpsState }) {
-  const { cluster, onRemoveNode, busyKey, removeTarget, setRemoveTarget, forceRemove, setForceRemove, runBusy, isVault, productName, tr } = o;
+  const { cluster, onRemoveNode, busyKey, removeTarget, setRemoveTarget, forceRemove, setForceRemove, runBusy, isVault, isNomad, productName, tr } = o;
   return (
     <Modal
       open={Boolean(removeTarget)}
@@ -21,8 +21,8 @@ export function RemoveNodeModal({ o }: { o: ClusterOpsState }) {
             </div>
             <p className="leading-5 opacity-90">
               {tr(
-                `正常缩容会先执行仲裁门禁${!isVault ? '（Client 会先疏散并 Purge）' : ''}、从 Raft 成员移除，再通过 SSH 停服并擦除节点数据。`,
-                `Normal removal checks quorum safety${!isVault ? ' (draining & purging Client allocations first)' : ''}, leaves Raft, and wipes node data over SSH.`,
+                `正常缩容会先执行仲裁门禁${isNomad ? '（Client 会先疏散并 Purge）' : ''}、从 Raft 成员移除，再通过 SSH 停服并擦除节点数据。`,
+                `Normal removal checks quorum safety${isNomad ? ' (draining & purging Client allocations first)' : ''}, leaves Raft, and wipes node data over SSH.`,
               )}
             </p>
           </div>

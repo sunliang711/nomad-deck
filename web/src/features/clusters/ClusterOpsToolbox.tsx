@@ -4,7 +4,7 @@ import type { ClusterOpsState } from './useClusterOps';
 
 /** Upgrade, certificates, maintenance and uninstall actions. */
 export function ClusterOpsToolbox({ o }: { o: ClusterOpsState }) {
-  const { cluster, status, clusterNodes, isAdmin, upVer, setUpVer, drainClients, setDrainClients, onUpgrade, onRenewCerts, onRotateCA, onRotateGossip, onDoctor, onReconcile, onRevealRootToken, onUninstall, onOpenClusterSettings, busyKey, setCredentialsClusterID, setAddrOpen, showOpsSection, hasClusterConfigTab, showOpsSubPanel, runBusy, clusterVersion, isVault, needsDeploy, initialized, healthy, blocked, versionPicker, proxyOption, tr, tasks } = o;
+  const { cluster, status, clusterNodes, isAdmin, upVer, setUpVer, drainClients, setDrainClients, onUpgrade, onRenewCerts, onRotateCA, onRotateGossip, onDoctor, onReconcile, onRevealRootToken, onUninstall, onOpenClusterSettings, busyKey, setCredentialsClusterID, setAddrOpen, showOpsSection, hasClusterConfigTab, showOpsSubPanel, runBusy, clusterVersion, isVault, isNomad, needsDeploy, initialized, healthy, blocked, versionPicker, proxyOption, tr, tasks } = o;
   return (
     <Card
       title={tr('集群运维', 'Cluster Operations')}
@@ -41,7 +41,7 @@ export function ClusterOpsToolbox({ o }: { o: ClusterOpsState }) {
               {versionPicker(upVer, setUpVer, tr('目标版本', 'Target Version'))}
               <div className="space-y-1.5">
                 {proxyOption}
-                {!isVault && setDrainClients && (
+                {isNomad && setDrainClients && (
                   <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                     <input type="checkbox" checked={drainClients} onChange={(e) => setDrainClients(e.target.checked)} />
                     {tr('升级前疏散 Client，将任务迁移到其他节点', 'Drain Clients before upgrade to migrate workloads')}

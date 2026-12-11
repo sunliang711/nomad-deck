@@ -60,7 +60,14 @@ export function useIntegrationsPage() {
   const [vaultMounts, setVaultMounts] = useState<string[]>([]);
 
   const [showCreate, setShowCreate] = useState(false);
-  const [createForm, setCreateForm] = useState({ name: '', source_cluster_id: '', target_cluster_id: '', auth_path: 'jwt-nomad' });
+  const [createForm, setCreateForm] = useState({
+    integration_type: 'nomad_vault_jwt',
+    name: '',
+    source_cluster_id: '',
+    target_cluster_id: '',
+    auth_path: 'jwt-nomad',
+    connect_mode: 'prefer_colocated' as 'prefer_colocated' | 'remote_only',
+  });
   const [createTouched, setCreateTouched] = useState({ name: false, auth_path: false });
   const [createErr, setCreateErr] = useState('');
   const [showEditIntegration, setShowEditIntegration] = useState(false);
@@ -71,6 +78,8 @@ export function useIntegrationsPage() {
     jwks_mode: 'url',
     jwks_url: '',
     vault_address: '',
+    consul_address: '',
+    connect_mode: 'prefer_colocated' as 'prefer_colocated' | 'remote_only',
     default_role: '',
     identity_ttl: '1h',
   });
@@ -207,25 +216,28 @@ export function useIntegrationsPage() {
       .replace(/[^a-z0-9_-]+/g, '-')
       .replace(/^[-_]+|[-_]+$/g, '') || 'cluster';
 
-  const suggestCreateDefaults = (nomadId: string, vaultId: string) => {
+  const suggestCreateDefaults = (nomadId: string, targetId: string, kind: 'nomad_vault_jwt' | 'nomad_consul' = 'nomad_vault_jwt') => {
     const nomad = clusters.find((c) => c.id === nomadId);
     const nomadSlug = slugify(nomad?.name || 'nomad');
     const usedNames = new Set(items.map((it) => it.name));
-    const usedAuths = new Set(items.filter((it) => it.target_cluster_id === vaultId).map((it) => it.auth_path));
+    const usedAuths = new Set(items.filter((it) => it.target_cluster_id === targetId).map((it) => it.auth_path));
 
-    let name = usedNames.has('nomad-vault') ? `${nomadSlug}-vault` : 'nomad-vault';
+    const baseName = kind === 'nomad_consul' ? 'nomad-consul' : 'nomad-vault';
+    const suffix = kind === 'nomad_consul' ? 'consul' : 'vault';
+    let name = usedNames.has(baseName) ? `${nomadSlug}-${suffix}` : baseName;
     if (usedNames.has(name)) {
       let n = 2;
-      while (usedNames.has(`${nomadSlug}-vault-${n}`)) n++;
-      name = `${nomadSlug}-vault-${n}`;
+      while (usedNames.has(`${nomadSlug}-${suffix}-${n}`)) n++;
+      name = `${nomadSlug}-${suffix}-${n}`;
     }
 
-    let authPath = usedAuths.has('jwt-nomad') ? `jwt-nomad-${nomadSlug}` : 'jwt-nomad';
+    const baseAuth = kind === 'nomad_consul' ? 'nomad-consul' : 'jwt-nomad';
+    let authPath = usedAuths.has(baseAuth) ? `${baseAuth}-${nomadSlug}` : baseAuth;
     if (authPath.length > 63) authPath = authPath.slice(0, 63).replace(/[-_]+$/, '');
     if (usedAuths.has(authPath)) {
       let n = 2;
-      while (usedAuths.has(`jwt-nomad-${nomadSlug}-${n}`)) n++;
-      authPath = `jwt-nomad-${nomadSlug}-${n}`.slice(0, 63).replace(/[-_]+$/, '');
+      while (usedAuths.has(`${baseAuth}-${nomadSlug}-${n}`)) n++;
+      authPath = `${baseAuth}-${nomadSlug}-${n}`.slice(0, 63).replace(/[-_]+$/, '');
     }
 
     return { name, authPath };
@@ -234,11 +246,15 @@ export function useIntegrationsPage() {
   const openCreateModal = () => {
     const nomadClusters = clusters.filter((c) => c.type === 'nomad');
     const vaultClusters = clusters.filter((c) => c.type === 'vault');
-    const boundNomadIds = new Set(items.map((it) => it.source_cluster_id));
+    const consulClusters = clusters.filter((c) => c.type === 'consul');
+    const kind: 'nomad_vault_jwt' | 'nomad_consul' =
+      consulClusters.length > 0 && vaultClusters.length === 0 ? 'nomad_consul' : 'nomad_vault_jwt';
+    const boundNomadIds = new Set(items.filter((it) => it.integration_type === kind).map((it) => it.source_cluster_id));
     const n = nomadClusters.find((c) => !boundNomadIds.has(c.id))?.id || nomadClusters[0]?.id || '';
-    const v = vaultClusters[0]?.id || '';
-    const { name, authPath } = suggestCreateDefaults(n, v);
-    setCreateForm({ name, source_cluster_id: n, target_cluster_id: v, auth_path: authPath });
+    const targetList = kind === 'nomad_consul' ? consulClusters : vaultClusters;
+    const t = targetList[0]?.id || '';
+    const { name, authPath } = suggestCreateDefaults(n, t, kind);
+    setCreateForm({ integration_type: kind, name, source_cluster_id: n, target_cluster_id: t, auth_path: authPath, connect_mode: 'prefer_colocated' });
     setCreateTouched({ name: false, auth_path: false });
     setCreateErr('');
     setShowCreate(true);
@@ -250,14 +266,19 @@ export function useIntegrationsPage() {
     setCreateErr('');
     try {
       const nomadDefault = clusters.find((c) => c.type === 'nomad')?.id || '';
-      const vaultDefault = clusters.find((c) => c.type === 'vault')?.id || '';
+      const targetKind = createForm.integration_type === 'nomad_consul' ? 'consul' : 'vault';
+      const targetDefault = clusters.find((c) => c.type === targetKind)?.id || '';
       const res = await integrationsApi.createIntegration({
         ...createForm,
         source_cluster_id: createForm.source_cluster_id || nomadDefault,
-        target_cluster_id: createForm.target_cluster_id || vaultDefault,
+        target_cluster_id: createForm.target_cluster_id || targetDefault,
       });
       setShowCreate(false);
-      toast.success(tr(`已创建联动 ${createForm.name}，接下来请添加 Role 并点击「应用联动」`, `Integration ${createForm.name} created. Next add a Role and click "Apply Integration".`));
+      toast.success(
+        createForm.integration_type === 'nomad_consul'
+          ? tr(`已创建联动 ${createForm.name}，可直接点击「应用联动」或先添加 KV Role`, `Integration ${createForm.name} created. Apply directly or add KV roles first.`)
+          : tr(`已创建联动 ${createForm.name}，接下来请添加 Role 并点击「应用联动」`, `Integration ${createForm.name} created. Next add a Role and click "Apply Integration".`),
+      );
       await load(res.integration?.id);
     } catch (ex: any) {
       const msg = ex?.message || tr('创建联动失败', 'Failed to create integration');
@@ -268,12 +289,15 @@ export function useIntegrationsPage() {
 
   const openEditIntegration = () => {
     if (!selected) return;
+    const isConsul = selected.integration_type === 'nomad_consul';
     setEditIntegrationForm({
       name: selected.name || '',
-      aud: (selected.config?.aud || ['vault.io']).join(', '),
+      aud: (selected.config?.aud || [isConsul ? 'consul.io' : 'vault.io']).join(', '),
       jwks_mode: selected.config?.jwks_mode || 'url',
       jwks_url: selected.config?.jwks_url || '',
       vault_address: selected.config?.vault_address || '',
+      consul_address: selected.config?.consul_address || '',
+      connect_mode: selected.config?.connect_mode || 'prefer_colocated',
       default_role: selected.config?.default_role || '',
       identity_ttl: selected.config?.identity_ttl || '1h',
     });
@@ -286,16 +310,19 @@ export function useIntegrationsPage() {
     setSavingIntegration(true);
     setErr('');
     try {
+      const isConsul = selected.integration_type === 'nomad_consul';
       const aud = editIntegrationForm.aud
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
       await integrationsApi.updateIntegration(selected.id, {
         name: editIntegrationForm.name.trim(),
-        aud: aud.length > 0 ? aud : ['vault.io'],
+        aud: aud.length > 0 ? aud : [isConsul ? 'consul.io' : 'vault.io'],
         jwks_mode: editIntegrationForm.jwks_mode,
         jwks_url: editIntegrationForm.jwks_url.trim(),
         vault_address: editIntegrationForm.vault_address.trim(),
+        consul_address: editIntegrationForm.consul_address.trim(),
+        connect_mode: isConsul ? editIntegrationForm.connect_mode : undefined,
         default_role: editIntegrationForm.default_role.trim(),
         identity_ttl: editIntegrationForm.identity_ttl.trim(),
       });
@@ -312,11 +339,12 @@ export function useIntegrationsPage() {
 
   const openAddRole = () => {
     setEditingRole(null);
+    const isConsul = selected?.integration_type === 'nomad_consul';
     const defaultMount = vaultMounts[0] || 'secret';
     setRoleForm({
       role_name: '',
       policy_mode: 'explicit',
-      secret_paths: `${defaultMount}/apps/app`,
+      secret_paths: isConsul ? 'apps/app/' : `${defaultMount}/apps/app`,
       custom_policy_hcl: '',
       bound_namespace: nomadNamespaces[0] || 'default',
       token_period: '1h',
@@ -377,13 +405,16 @@ export function useIntegrationsPage() {
     setSavingRole(true);
     setErr('');
     try {
+      const isConsul = selected.integration_type === 'nomad_consul';
       const rawPaths = roleForm.secret_paths
         .split(/[,\r\n]+/)
         .map((s) => s.trim())
         .filter(Boolean);
-      const normalizedPaths = roleForm.policy_mode === 'explicit'
-        ? rawPaths.map((p) => parseKVPath(p, 'secret', locale).rolePath || p)
-        : rawPaths.map((p) => p.replace(/^\/+|\/+$/g, ''));
+      const normalizedPaths = isConsul
+        ? rawPaths.map((p) => p.replace(/^\/+/, ''))
+        : roleForm.policy_mode === 'explicit'
+          ? rawPaths.map((p) => parseKVPath(p, 'secret', locale).rolePath || p)
+          : rawPaths.map((p) => p.replace(/^\/+|\/+$/g, ''));
       const payload: Record<string, any> = {
         role_name: editingRole ? editingRole.role_name : roleForm.role_name.trim(),
         policy_mode: roleForm.policy_mode,
@@ -481,7 +512,9 @@ export function useIntegrationsPage() {
         payload.login_role = doctorLoginRole;
         payload.driver = doctorDriver;
         if (doctorSecretPath.trim()) {
-          payload.secret_path = parseKVPath(doctorSecretPath, 'secret', locale).rolePath;
+          payload.secret_path = selected.integration_type === 'nomad_consul'
+            ? doctorSecretPath.trim().replace(/^\/+/, '')
+            : parseKVPath(doctorSecretPath, 'secret', locale).rolePath;
         }
       }
       const r = await integrationsApi.doctorIntegration(selected.id, payload);
@@ -537,12 +570,23 @@ export function useIntegrationsPage() {
   };
 
   const openExampleForRole = (r: any) => {
+    const isConsul = selected?.integration_type === 'nomad_consul';
+    if (isConsul) {
+      const firstPath = (r.secret_paths || [])[0] || 'apps/demo/config';
+      void fetchExample(r, 'docker_env', firstPath);
+      return;
+    }
     const rawFirst = (r.secret_paths || [])[0] || 'secret/apps/demo';
     const concreteExplicit = rawFirst.includes('*') ? rawFirst.replace(/\*/g, 'demo') : rawFirst;
     const defaultPath = r.policy_mode === 'explicit'
       ? concreteExplicit
       : `${(r.secret_paths || [])[0] || 'secret'}/${r.bound_claims?.nomad_namespace || 'default'}/vault-app`;
     void fetchExample(r, 'docker_env', defaultPath);
+  };
+
+  const openConnectExample = () => {
+    if (!selected) return;
+    void fetchExample({ id: '_connect', role_name: '_connect', status: 'applied', bound_claims: { nomad_namespace: 'default' } }, 'connect', '');
   };
 
   const sendExampleToJobCenter = () => {
@@ -679,6 +723,7 @@ export function useIntegrationsPage() {
     openDoctorModal,
     fetchExample,
     openExampleForRole,
+    openConnectExample,
     sendExampleToJobCenter,
     readyNomad,
     readyVault,

@@ -8,7 +8,7 @@ import { Badge, Button, Modal, Select } from './ui';
 
 interface ClusterAddrModalProps {
   open: boolean;
-  product: 'nomad' | 'vault';
+  product: 'nomad' | 'vault' | 'consul';
   clusterId: string;
   clusterName: string;
   onClose: () => void;
@@ -68,10 +68,12 @@ export function ClusterAddrModal({ open, product, clusterId, clusterName, onClos
 
   const migrate = async () => {
     if (!result?.ok) return;
-    const productName = product === 'nomad' ? 'Nomad' : 'Vault';
+    const productName = product === 'nomad' ? 'Nomad' : product === 'consul' ? 'Consul' : 'Vault';
     const impact = product === 'nomad'
       ? tr('迁移会重启 Nomad 服务，约几十秒内无法调度和提交 Job；已在运行的任务不受影响。', 'Nomad restarts: scheduling and job submission pause for tens of seconds; running tasks keep running.')
-      : tr('迁移会重启 Vault 服务并自动解封，期间约数秒到数十秒无法读取密钥。', 'Vault restarts and is unsealed automatically; secrets are unavailable for a few seconds.');
+      : product === 'consul'
+        ? tr('迁移会重启 Consul 服务，期间短时无法解析服务或读写 KV。', 'Consul restarts; service resolution and KV access pause briefly.')
+        : tr('迁移会重启 Vault 服务并自动解封，期间约数秒到数十秒无法读取密钥。', 'Vault restarts and is unsealed automatically; secrets are unavailable for a few seconds.');
     const ok = await askConfirm(
       tr(
         `将集群「${clusterName}」的集群通信地址从 ${result.current} 改为 ${result.target}。\n\n${impact}\n\n任一步骤失败会自动恢复原地址。`,
@@ -114,7 +116,9 @@ export function ClusterAddrModal({ open, product, clusterId, clusterName, onClos
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
           {product === 'nomad'
             ? tr('集群通信地址是 Nomad 节点之间 RPC（4647）和 Serf（4648）使用的地址；管理地址仅供控制面访问 API。同机部署时使用本机网卡地址，通信不经过网关，也不受公网防火墙影响。', 'The cluster address carries Nomad RPC (4647) and Serf (4648); the management address is only used by the control plane. A local NIC address keeps same-host traffic off the gateway and public firewall.')
-            : tr('集群通信地址是 Vault cluster_addr（8201）使用的地址；管理地址仅供控制面访问 API。同机部署时使用本机网卡地址，通信不经过网关，也不受公网防火墙影响。', 'The cluster address is Vault cluster_addr (8201); the management address is only used by the control plane. A local NIC address keeps traffic off the gateway and public firewall.')}
+            : product === 'consul'
+              ? tr('集群通信地址是 Consul 节点之间 Server RPC（8300）与 Serf LAN（8301）使用的地址；管理地址仅供控制面访问 API。', 'The cluster address carries Consul Server RPC (8300) and Serf LAN (8301); the management address is only used by the control plane.')
+              : tr('集群通信地址是 Vault cluster_addr（8201）使用的地址；管理地址仅供控制面访问 API。同机部署时使用本机网卡地址，通信不经过网关，也不受公网防火墙影响。', 'The cluster address is Vault cluster_addr (8201); the management address is only used by the control plane. A local NIC address keeps traffic off the gateway and public firewall.')}
         </p>
         {!result && (
           <div className="flex items-center gap-2 text-slate-500">

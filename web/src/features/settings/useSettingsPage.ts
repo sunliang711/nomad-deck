@@ -74,6 +74,7 @@ export function useSettingsPage() {
     no_proxy: '',
     use_for_nomad: false,
     use_for_vault: false,
+    use_for_consul: false,
     use_for_docker_install: false,
     use_for_self_update: false,
   });
@@ -137,6 +138,7 @@ export function useSettingsPage() {
       no_proxy: (p.no_proxy || '').trim(),
       use_for_nomad: Boolean(p.use_for_nomad),
       use_for_vault: Boolean(p.use_for_vault),
+      use_for_consul: Boolean(p.use_for_consul),
       use_for_docker_install: Boolean(p.use_for_docker_install),
       use_for_self_update: Boolean(p.use_for_self_update),
     });
@@ -171,6 +173,7 @@ export function useSettingsPage() {
         no_proxy: (pv.no_proxy || []).join(','),
         use_for_nomad: Boolean(nextSettings['proxy.use_for_nomad'] ?? legacyReleases),
         use_for_vault: Boolean(nextSettings['proxy.use_for_vault'] ?? legacyReleases),
+        use_for_consul: Boolean(nextSettings['proxy.use_for_consul'] ?? legacyReleases),
         use_for_docker_install: Boolean(nextSettings['proxy.use_for_docker_install'] ?? legacyReleases),
         use_for_self_update: Boolean(nextSettings['proxy.use_for_self_update']),
       };
@@ -326,6 +329,7 @@ export function useSettingsPage() {
         !prev.configured &&
         !prev.use_for_nomad &&
         !prev.use_for_vault &&
+        !prev.use_for_consul &&
         !prev.use_for_docker_install &&
         !prev.use_for_self_update
       ) {
@@ -334,6 +338,7 @@ export function useSettingsPage() {
           mode: nextMode,
           use_for_nomad: true,
           use_for_vault: true,
+          use_for_consul: true,
           use_for_docker_install: true,
           use_for_self_update: true,
         };
@@ -346,6 +351,7 @@ export function useSettingsPage() {
     'proxy.use_for_releases': false,
     'proxy.use_for_nomad': false,
     'proxy.use_for_vault': false,
+    'proxy.use_for_consul': false,
     'proxy.use_for_docker_install': false,
     'proxy.use_for_self_update': false,
   };
@@ -409,9 +415,10 @@ export function useSettingsPage() {
       } else {
         await putProxy(proxyPayload(true));
         await putSettings({
-          'proxy.use_for_releases': Boolean(proxy.use_for_nomad || proxy.use_for_vault || proxy.use_for_docker_install),
+          'proxy.use_for_releases': Boolean(proxy.use_for_nomad || proxy.use_for_vault || proxy.use_for_consul || proxy.use_for_docker_install),
           'proxy.use_for_nomad': Boolean(proxy.use_for_nomad),
           'proxy.use_for_vault': Boolean(proxy.use_for_vault),
+          'proxy.use_for_consul': Boolean(proxy.use_for_consul),
           'proxy.use_for_docker_install': Boolean(proxy.use_for_docker_install),
           'proxy.use_for_self_update': Boolean(proxy.use_for_self_update),
         });

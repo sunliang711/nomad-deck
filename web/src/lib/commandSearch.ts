@@ -231,6 +231,16 @@ const PAGE_DESTINATIONS: PageDestination[] = [
     primary: true,
   },
   {
+    id: 'page:/consul',
+    to: '/consul',
+    label: 'Consul 集群',
+    labelEn: 'Consul Clusters',
+    group: '集群工作区',
+    groupEn: 'Workspace',
+    keywords: ['consul', 'connect', 'mesh', 'dns', 'kv', 'acl', 'intention', '服务发现', '服务网格'],
+    primary: true,
+  },
+  {
     id: 'page:/integrations',
     to: '/integrations',
     label: '集群联动',
@@ -431,7 +441,7 @@ export function buildEntitySearchEntries(
   const clusterEntries = clusters
     .filter((cluster) => Boolean(cluster?.id && cluster?.name))
     .map((cluster): SearchEntry => {
-      const typeLabel = cluster.type === 'vault' ? 'Vault' : 'Nomad';
+      const typeLabel = cluster.type === 'vault' ? 'Vault' : cluster.type === 'consul' ? 'Consul' : 'Nomad';
       const modeLabel = cluster.mode === 'single' ? trText('单机', 'Single', locale) : cluster.mode ? trText('高可用', 'HA', locale) : '';
       const versionLabel = cluster.version ? `v${cluster.version.replace(/^v/, '')}` : '';
       const subtitle = [typeLabel, modeLabel, versionLabel].filter(Boolean).join(' · ');

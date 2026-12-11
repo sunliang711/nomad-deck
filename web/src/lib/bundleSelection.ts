@@ -1,6 +1,6 @@
 export type BundleSelection = { items: string[] };
 
-export type WorkloadScopeType = 'integration' | 'nomad' | 'vault' | '';
+export type WorkloadScopeType = 'integration' | 'nomad' | 'vault' | 'consul' | '';
 
 export const DEFAULT_BUNDLE_SELECTION_ITEMS = ['nomad_jobs', 'vault_kv', 'vault_jwt_roles', 'safekeep_config', 'smtp_config'] as const;
 
@@ -15,9 +15,11 @@ export const legacySelection = (history: string[] = []): BundleSelection => ({
 export function workloadScopeType(items: string[]): WorkloadScopeType {
   const hasJobs = items.includes('nomad_jobs');
   const hasKV = items.includes('vault_kv');
+  const hasConsulKV = items.includes('consul_kv');
   if (items.includes('vault_jwt_roles') || (hasJobs && hasKV)) return 'integration';
   if (hasJobs) return 'nomad';
   if (hasKV) return 'vault';
+  if (hasConsulKV) return 'consul';
   return '';
 }
 

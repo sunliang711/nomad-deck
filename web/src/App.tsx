@@ -15,6 +15,7 @@ const DockerPage = lazy(() => import('./features/docker/DockerPage').then((modul
 const InfraPage = lazy(() => import('./features/hosts/InfraPage').then((module) => ({ default: module.InfraPage })));
 const NomadPage = lazy(() => import('./features/nomad/NomadPage').then((module) => ({ default: module.NomadPage })));
 const VaultPage = lazy(() => import('./features/vault/VaultPage').then((module) => ({ default: module.VaultPage })));
+const ConsulPage = lazy(() => import('./features/consul/ConsulPage').then((module) => ({ default: module.ConsulPage })));
 const IntegrationsPage = lazy(() => import('./features/integrations/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })));
 const JobCenterPage = lazy(() => import('./features/jobs/JobCenterPage').then((module) => ({ default: module.JobCenterPage })));
 const CronPage = lazy(() => import('./features/cron/CronPage').then((module) => ({ default: module.CronPage })));
@@ -52,6 +53,7 @@ function AppRoutes() {
           <Route path="/docker/hosts/:nodeId" element={<DockerPage />} />
           <Route path="/nomad" element={<NomadPage />} />
           <Route path="/vault" element={<VaultPage />} />
+          <Route path="/consul" element={<ConsulPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
           <Route path="/jobs" element={<JobCenterPage />} />
           <Route path="/operations" element={<Navigate to="/audit" replace />} />

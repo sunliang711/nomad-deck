@@ -8,10 +8,10 @@ export function listCNIVersions() {
 }
 
 /**
- * Nomad or Vault versions from the release index, newest first; use_proxy
+ * Nomad, Vault or Consul versions from the release index, newest first; use_proxy
  * overrides the download-proxy setting for this lookup.
  */
-export function listProductVersions(product: 'nomad' | 'vault', opts: { use_proxy?: boolean } = {}) {
+export function listProductVersions(product: 'nomad' | 'vault' | 'consul', opts: { use_proxy?: boolean } = {}) {
   return apiGet<{ product: string; versions: string[]; min_version: string; used_proxy: boolean }>(
     withQuery(`${API}/releases/${seg(product)}`, {
       use_proxy: opts.use_proxy === undefined ? undefined : String(opts.use_proxy),

@@ -95,7 +95,7 @@ function ClusterRows({ items, onSelect, onNavigate }: {
   return (
     <div className="divide-y divide-slate-100 dark:divide-slate-800">
       {items.map((cluster) => {
-        const Icon = cluster.type === 'vault' ? Shield : Boxes;
+        const Icon = cluster.type === 'vault' ? Shield : cluster.type === 'consul' ? Server : Boxes;
         return (
           <div key={cluster.id} className="flex flex-wrap items-center gap-x-3 px-4 py-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 sm:px-5">
             <button type="button" onClick={() => onSelect(cluster)} className="group flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left">
@@ -103,7 +103,7 @@ function ClusterRows({ items, onSelect, onNavigate }: {
               <span className="min-w-0 flex-1">
                 <span className="block break-all text-sm font-semibold text-slate-900 group-hover:text-indigo-600 dark:text-slate-100 dark:group-hover:text-indigo-300">{cluster.name}</span>
                 <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">
-                  {cluster.type === 'vault' ? 'Vault' : 'Nomad'} · {cluster.mode === 'single' ? tr('单机', 'Single') : tr('高可用', 'HA')}
+                  {cluster.type === 'vault' ? 'Vault' : cluster.type === 'consul' ? 'Consul' : 'Nomad'} · {cluster.mode === 'single' ? tr('单机', 'Single') : tr('高可用', 'HA')}
                   {cluster.maintenance_mode ? ` · ${tr('维护中', 'Maintenance')}` : ''}
                 </span>
               </span>
@@ -143,7 +143,7 @@ export function DashboardPage() {
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState('');
-  const [clusterFilter, setClusterFilter] = useState<'all' | 'nomad' | 'vault'>('all');
+  const [clusterFilter, setClusterFilter] = useState<'all' | 'nomad' | 'vault' | 'consul'>('all');
   const [activityTab, setActivityTab] = useState<'tasks' | 'audit'>('tasks');
   const [detail, setDetail] = useState<DashboardDetail | null>(null);
   const requestId = useRef(0);
@@ -290,9 +290,9 @@ export function DashboardPage() {
         <section aria-label={tr('集群状态', 'Cluster status')} className="min-w-0">
           <Card title={<h2>{tr('集群状态', 'Cluster status')}</h2>} bodyClassName="p-0" actions={
             <div className="inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="group" aria-label={tr('集群类型筛选', 'Filter cluster type')}>
-              {(['all', 'nomad', 'vault'] as const).map((filter) => (
+              {(['all', 'nomad', 'vault', 'consul'] as const).map((filter) => (
                 <button key={filter} type="button" aria-pressed={clusterFilter === filter} onClick={() => setClusterFilter(filter)} className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${clusterFilter === filter ? 'bg-white text-indigo-600 shadow-sm dark:bg-slate-700 dark:text-indigo-300' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'}`}>
-                  {filter === 'all' ? tr('全部', 'All') : filter === 'nomad' ? 'Nomad' : 'Vault'}
+                  {filter === 'all' ? tr('全部', 'All') : filter === 'nomad' ? 'Nomad' : filter === 'consul' ? 'Consul' : 'Vault'}
                 </button>
               ))}
             </div>
@@ -301,8 +301,8 @@ export function DashboardPage() {
               <div className="p-5"><EmptyState
                 icon={<Boxes className="h-6 w-6" />}
                 title={clusterItems.length ? tr('暂无此类型集群', 'No clusters of this type') : tr('尚未创建集群', 'No clusters yet')}
-                description={tr('从主机接入开始，部署并纳管 Nomad 或 Vault 集群。', 'Connect hosts, then deploy and manage Nomad or Vault clusters.')}
-                action={<Link to={hasHosts ? clusterFilter === 'vault' ? '/vault' : '/nomad' : '/infra'} className={secondaryEntryClass}>{hasHosts ? tr('前往创建集群', 'Create a cluster') : tr('先去接入主机', 'Connect hosts first')}<ArrowRight className="h-3 w-3" /></Link>}
+                description={tr('从主机接入开始，部署并纳管 Nomad、Vault 或 Consul 集群。', 'Connect hosts, then deploy and manage Nomad, Vault, or Consul clusters.')}
+                action={<Link to={hasHosts ? clusterFilter === 'vault' ? '/vault' : clusterFilter === 'consul' ? '/consul' : '/nomad' : '/infra'} className={secondaryEntryClass}>{hasHosts ? tr('前往创建集群', 'Create a cluster') : tr('先去接入主机', 'Connect hosts first')}<ArrowRight className="h-3 w-3" /></Link>}
               /></div>
             )}
           </Card>
@@ -421,7 +421,7 @@ export function DashboardPage() {
           {detail.kind === 'cluster' && (selectedCluster ? (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="blue">{selectedCluster.type === 'vault' ? 'Vault' : 'Nomad'}</Badge>
+                <Badge tone="blue">{selectedCluster.type === 'vault' ? 'Vault' : selectedCluster.type === 'consul' ? 'Consul' : 'Nomad'}</Badge>
                 <StatusBadge value={dashboardClusterStatus(selectedCluster)} />
                 {selectedCluster.maintenance_mode && <Badge tone="amber">{tr('维护中', 'Maintenance')}</Badge>}
               </div>

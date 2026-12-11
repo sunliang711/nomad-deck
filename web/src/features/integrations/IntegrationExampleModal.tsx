@@ -16,6 +16,8 @@ import type { IntegrationsPageState } from './useIntegrationsPage';
 /** Example jobs per role, with handing the job to Job Center. */
 export function IntegrationExampleModal({ v }: { v: IntegrationsPageState }) {
   const { items, selected, exampleModal, setExampleModal, toast, fetchExample, sendExampleToJobCenter, isEn, tr } = v;
+  const isConsul = selected?.integration_type === 'nomad_consul';
+  const availableKinds = EXAMPLE_KINDS.filter((k) => (isConsul ? !k.vaultOnly : !k.consulOnly));
   return (
     <Modal
       open={Boolean(exampleModal)}
@@ -25,15 +27,15 @@ export function IntegrationExampleModal({ v }: { v: IntegrationsPageState }) {
     >
       {exampleModal && (
         <div className="space-y-3 text-xs">
-          {(selected?.status !== 'applied' || exampleModal.role?.status !== 'applied') && (
+          {(selected?.status !== 'applied' || (exampleModal.role?.id !== '_connect' && exampleModal.role?.status !== 'applied')) && (
             <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{tr('提示：当前联动或该 Role 尚未点击「应用联动」下发，直接提交此 Job 会鉴权失败。', 'Note: Integration or Role has not been applied yet; submitting this Job will fail Vault auth until applied.')}</span>
+              <span>{tr('提示：当前联动或该 Role 尚未点击「应用联动」下发，直接提交此 Job 会鉴权失败。', 'Note: Integration or Role has not been applied yet; submitting this Job will fail auth until applied.')}</span>
             </div>
           )}
 
           <div className="flex flex-wrap gap-1.5">
-            {EXAMPLE_KINDS.map((k) => (
+            {availableKinds.map((k) => (
               <Button
                 key={k.id}
                 size="sm"
@@ -52,23 +54,25 @@ export function IntegrationExampleModal({ v }: { v: IntegrationsPageState }) {
             })()}
           </p>
 
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Input
-                label={tr('示例要读取的 Secret 路径（格式 <KV挂载>/<路径>，无需写 data/）', 'Secret Path to Read (<mount>/<path>, without data/)')}
-                value={exampleModal.secretPath}
-                onChange={(e) => setExampleModal({ ...exampleModal, secretPath: e.target.value })}
-                placeholder={tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
-              />
+          {exampleModal.kind !== 'connect' && (
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Input
+                  label={isConsul ? tr('示例读取的 Consul KV 路径', 'Consul KV Key Path') : tr('示例要读取的 Secret 路径（格式 <KV挂载>/<路径>，无需写 data/）', 'Secret Path to Read (<mount>/<path>, without data/)')}
+                  value={exampleModal.secretPath}
+                  onChange={(e) => setExampleModal({ ...exampleModal, secretPath: e.target.value })}
+                  placeholder={isConsul ? tr('例：apps/demo/config', 'e.g. apps/demo/config') : tr('例：secret/apps/postgres', 'e.g. secret/apps/postgres')}
+                />
+              </div>
+              <Button
+                size="sm"
+                loading={exampleModal.loading}
+                onClick={() => void fetchExample(exampleModal.role, exampleModal.kind, exampleModal.secretPath)}
+              >
+                {tr('重新生成 HCL', 'Regenerate HCL')}
+              </Button>
             </div>
-            <Button
-              size="sm"
-              loading={exampleModal.loading}
-              onClick={() => void fetchExample(exampleModal.role, exampleModal.kind, exampleModal.secretPath)}
-            >
-              {tr('重新生成 HCL', 'Regenerate HCL')}
-            </Button>
-          </div>
+          )}
 
           <CodeEditor value={exampleModal.hcl} readOnly height="300px" />
 

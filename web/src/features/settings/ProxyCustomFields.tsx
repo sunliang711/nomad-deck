@@ -143,6 +143,18 @@ export function ProxyCustomFields({ v }: { v: SettingsPageState }) {
                               </div>
                               <div className="flex items-center justify-between gap-4 py-2.5">
                                 <div className="min-w-0">
+                                  <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Consul 集群（部署 / 扩容 / 升级 / 版本列表）', 'Consul Clusters (Deploy / Scale / Upgrade / Versions)')}</div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('控制面获取 Consul 官方版本列表、部署、扩容与滚动升级安装包时使用系统代理', 'Control plane uses system proxy for Consul release lists and cluster binaries')}</div>
+                                </div>
+                                <Switch
+                                  checked={Boolean(proxy.use_for_consul)}
+                                  disabled={!isAdmin}
+                                  onChange={(v) => setProxy({ ...proxy, use_for_consul: v })}
+                                  label={tr('Consul 集群使用系统代理', 'Use proxy for Consul')}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between gap-4 py-2.5">
+                                <div className="min-w-0">
                                   <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{tr('Docker 安装 / 升级（获取安装包与版本列表）', 'Docker Install / Upgrade (Fetch Packages & Versions)')}</div>
                                   <div className="text-[11px] text-slate-500 dark:text-slate-400">{tr('控制面拉取 Docker 官方仓库索引及下载安装包时使用系统代理（不影响被控端包管理器）', 'Control plane uses system proxy when fetching Docker APT/RPM indices and packages (does not affect host pkg manager)')}</div>
                                 </div>

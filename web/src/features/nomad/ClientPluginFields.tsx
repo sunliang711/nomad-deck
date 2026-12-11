@@ -431,6 +431,20 @@ export function ClientPluginFields({
             />
           </fieldset>
         </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label={tr('Connect Envoy Sidecar 镜像覆盖（可选）', 'Connect Sidecar Envoy Image Override (optional)')}
+            placeholder={tr('默认：Nomad 自动匹配 Consul 版本', 'Default: Auto-detected from Consul')}
+            value={value.connect_sidecar_image}
+            onChange={(e) => onChange({ ...value, connect_sidecar_image: e.target.value })}
+          />
+          <Input
+            label={tr('Connect Gateway 镜像覆盖（可选）', 'Connect Gateway Image Override (optional)')}
+            placeholder={tr('默认：Nomad 自动匹配 Consul 版本', 'Default: Auto-detected from Consul')}
+            value={value.connect_gateway_image}
+            onChange={(e) => onChange({ ...value, connect_gateway_image: e.target.value })}
+          />
+        </div>
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-medium text-slate-700 dark:text-slate-300">Client Meta（72-client-meta.hcl）</span>

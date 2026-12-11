@@ -5,7 +5,7 @@ import type { ClusterOpsState } from './useClusterOps';
 
 /** Member table with per-node actions. */
 export function ClusterMembersCard({ o }: { o: ClusterOpsState }) {
-  const { product, cluster, status, clusterNodes, isAdmin, onOpenWebUI, onUninstall, onOpenJoin, onOpenLogs, onCheckGate, onRestartNode, onConfigureNode, nodeConfigs, busyKey, setRemoveTarget, setForceRemove, setVolumesNode, askConfirm, runBusy, isVault, serverCount, initialized, isVaultAwaitInit, blocked, productName, locale, tr } = o;
+  const { product, cluster, status, clusterNodes, isAdmin, onOpenWebUI, onUninstall, onOpenJoin, onOpenLogs, onCheckGate, onRestartNode, onConfigureNode, nodeConfigs, busyKey, setRemoveTarget, setForceRemove, setVolumesNode, askConfirm, runBusy, isVault, isNomad, isConsul, serverCount, initialized, isVaultAwaitInit, blocked, productName, locale, tr } = o;
   return (
     <Card
       title={tr('节点成员状态', 'Cluster Members')}
@@ -108,7 +108,7 @@ export function ClusterMembersCard({ o }: { o: ClusterOpsState }) {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge>{n.role === 'server_client' ? 'Server + Client' : n.role === 'server' ? 'Server' : 'Client'}</Badge>
                           <StatusBadge value={n.service_status} />
-                          {(n.role === 'client' || n.role === 'server_client') && (
+                          {isNomad && (n.role === 'client' || n.role === 'server_client') && (
                             <Badge tone={n.client_status === 'ready' ? 'green' : n.client_status === 'down' || n.client_status === 'disconnected' ? 'red' : 'amber'}>
                               {n.client_status === 'ready' ? tr('Client 就绪', 'Client Ready')
                                 : n.client_status === 'down' ? tr('Client 失联', 'Client Down')
@@ -117,6 +117,9 @@ export function ClusterMembersCard({ o }: { o: ClusterOpsState }) {
                                       : n.client_status === 'not_registered' ? tr('Client 未注册', 'Client Not Registered')
                                         : tr('Client 状态未知', 'Client Unknown')}
                             </Badge>
+                          )}
+                          {isConsul && n.serf_status && (
+                            <Badge tone={n.serf_status === 'alive' ? 'green' : 'amber'}>Serf: {n.serf_status}</Badge>
                           )}
                         </div>
                         {hasClientBadges && (
@@ -176,7 +179,7 @@ export function ClusterMembersCard({ o }: { o: ClusterOpsState }) {
                       <Button size="sm" onClick={() => onOpenLogs(n)}>
                         <Terminal className="h-3 w-3" /> {tr('日志', 'Logs')}
                       </Button>
-                      {!isVault && (n.role === 'client' || n.role === 'server_client') && (
+                      {isNomad && (n.role === 'client' || n.role === 'server_client') && (
                         <Button
                           size="sm"
                           title={tr('查看该节点 Host Volumes 并导入导出数据', 'Inspect and export/import Host Volumes on this node')}

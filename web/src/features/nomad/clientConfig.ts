@@ -41,6 +41,8 @@ export interface ClientPluginDraft {
   raw_exec: boolean;
   node_pool: string;
   cpu_total_compute: string;
+  connect_sidecar_image: string;
+  connect_gateway_image: string;
   driver_denylist: string[];
   extra_denylist: string;
   host_volumes: HostVolumeDraft[];
@@ -106,6 +108,8 @@ export function defaultClientPluginDraft(): ClientPluginDraft {
     raw_exec: false,
     node_pool: '',
     cpu_total_compute: '',
+    connect_sidecar_image: '',
+    connect_gateway_image: '',
     driver_denylist: [],
     extra_denylist: '',
     host_volumes: [],
@@ -167,6 +171,8 @@ export function clientPluginDraftFromConfig(cfg: any): ClientPluginDraft {
     raw_exec: Boolean(c.raw_exec),
     node_pool: c.node_pool || '',
     cpu_total_compute: c.cpu_total_compute ? String(c.cpu_total_compute) : '',
+    connect_sidecar_image: c.connect_sidecar_image || '',
+    connect_gateway_image: c.connect_gateway_image || '',
     driver_denylist: knownDeny,
     extra_denylist: extraDeny,
     host_volumes: vols,
@@ -235,6 +241,8 @@ export function buildClientSettingsPayload(draft: ClientPluginDraft) {
     raw_exec: draft.raw_exec,
     node_pool: draft.node_pool.trim() || undefined,
     cpu_total_compute: Number(draft.cpu_total_compute) || 0,
+    connect_sidecar_image: draft.connect_sidecar_image.trim() || undefined,
+    connect_gateway_image: draft.connect_gateway_image.trim() || undefined,
     driver_denylist: denylist.length > 0 ? denylist : undefined,
     host_volumes: hostVolumes.length > 0 ? hostVolumes : undefined,
     host_networks: hostNetworks.length > 0 ? hostNetworks : undefined,

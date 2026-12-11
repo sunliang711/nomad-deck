@@ -28,9 +28,9 @@ export const emptyOriginState = (): OriginImportState => ({
   error: '',
 });
 
-// sortWorkloadOrigins places Vault clusters before Nomad clusters so secrets and roles can be restored first.
+// sortWorkloadOrigins places Vault and Consul clusters before Nomad clusters so secrets and roles can be restored first.
 export function sortWorkloadOrigins(origins: WorkloadOrigin[]): WorkloadOrigin[] {
-  const rank = (type: WorkloadOrigin['type']) => (type === 'vault' ? 0 : 1);
+  const rank = (type: WorkloadOrigin['type']) => (type === 'vault' ? 0 : type === 'consul' ? 1 : 2);
   return [...origins].sort((a, b) => rank(a.type) - rank(b.type));
 }
 
@@ -91,6 +91,15 @@ export function workloadActionLabels(scope: WorkloadScopeType, tr: (zh: string, 
       previewButton: tr('预检目标 Vault', 'Preview Target Vault'),
       applyButton: tr('恢复该 Vault 数据', 'Restore This Vault'),
       confirmTitle: tr('验证密码并恢复 Vault 数据', 'Verify Password & Restore Vault Data'),
+    };
+  }
+  if (scope === 'consul') {
+    return {
+      title: tr('恢复 Consul KV 数据', 'Restore Consul KV Data'),
+      targetLabel: tr('目标 Consul 集群', 'Target Consul Cluster'),
+      previewButton: tr('预检目标 Consul', 'Preview Target Consul'),
+      applyButton: tr('恢复该 Consul KV', 'Restore Consul KV'),
+      confirmTitle: tr('验证密码并恢复 Consul KV', 'Verify Password & Restore Consul KV'),
     };
   }
   if (scope === 'nomad') {

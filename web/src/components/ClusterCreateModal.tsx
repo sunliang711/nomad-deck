@@ -16,7 +16,7 @@ type Member = { node_id: string; role: string; advertise_addr: string; cluster_a
 
 export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }: {
   open: boolean;
-  product: 'nomad' | 'vault';
+  product: 'nomad' | 'vault' | 'consul';
   nodes: any[];
   onClose: () => void;
   onCreated: (id: string) => Promise<void>;
@@ -40,19 +40,30 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
   const [httpPort, setHttpPort] = useState('4646');
   const [rpcPort, setRpcPort] = useState('4647');
   const [serfPort, setSerfPort] = useState('4648');
+  const [consulEnableConnect, setConsulEnableConnect] = useState(true);
+  const [consulDNSForward, setConsulDNSForward] = useState(true);
+  const [consulHTTPSPort, setConsulHTTPSPort] = useState('8501');
+  const [consulGRPCPort, setConsulGRPCPort] = useState('8502');
+  const [consulGRPCTLSPort, setConsulGRPCTLSPort] = useState('8503');
+  const [consulDNSPort, setConsulDNSPort] = useState('8600');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const submitting = useRef(false);
   const formId = useId();
   const isNomad = product === 'nomad';
-  const productName = isNomad ? 'Nomad' : 'Vault';
-  const servers = isNomad ? members.filter((m) => m.role !== 'client').length : members.length;
+  const isConsul = product === 'consul';
+  const productName = isNomad ? 'Nomad' : isConsul ? 'Consul' : 'Vault';
+  const servers = (isNomad || isConsul) ? members.filter((m) => m.role !== 'client').length : members.length;
   const loopbackMembers = mode === 'cluster' ? members.filter((m) => isLoopbackAddress(m.advertise_addr)) : [];
   const selectionError = mode === 'single'
-    ? members.length !== 1 ? tr('单机模式请选择 1 台主机。', 'Select 1 host for single-node mode.') : ''
+    ? members.length !== 1 || (isConsul && members[0]?.role !== 'server')
+      ? tr('单机模式请选择 1 台 Server 主机。', 'Select 1 Server host for single-node mode.')
+      : ''
     : isNomad
       ? servers < 3 || servers % 2 === 0 ? tr('请选择至少 3 台且为奇数台的 Server，推荐 3 台或 5 台。', 'Select an odd number of at least 3 Servers (3 or 5 recommended).') : ''
-      : members.length < 3 ? tr('高可用集群至少需要 3 台主机，推荐 3 台或 5 台。', 'HA cluster requires at least 3 hosts (3 or 5 recommended).') : '';
+      : isConsul
+        ? servers < 3 ? tr('Consul 集群模式至少需要 3 台 Server（推荐 3 或 5 台），可另选主机作为 Consul Client。', 'Consul HA cluster requires at least 3 Servers (3 or 5 recommended); additional hosts can join as Clients.') : ''
+        : members.length < 3 ? tr('高可用集群至少需要 3 台主机，推荐 3 台或 5 台。', 'HA cluster requires at least 3 hosts (3 or 5 recommended).') : '';
   const memberError = selectionError || (loopbackMembers.length > 0 ? tr('多节点集群成员的管理地址（advertise_addr）不能使用 127.0.0.1 或 localhost，请填写真实内网 IP。', 'Cluster members cannot use 127.0.0.1 or localhost as advertise_addr; enter a real private IP.') : '');
 
   useEffect(() => {
@@ -61,9 +72,10 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
     // 当可用主机少于 3 台时默认切换至单机体验，避免刚打开就报错阻塞新手
     const preferSingle = nodes.length > 0 && nodes.length < 3;
     setMode(preferSingle ? 'single' : 'cluster');
+    const defaultRole = isConsul ? 'server' : 'server_client';
     setMembers(
       preferSingle && nodes.length === 1
-        ? [{ node_id: nodes[0].id, role: 'server_client', advertise_addr: nodes[0].host }]
+        ? [{ node_id: nodes[0].id, role: defaultRole, advertise_addr: nodes[0].host }]
         : [],
     );
     setRegion('global');
@@ -77,9 +89,15 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
     setClientDefaults(defaultClientPluginDraft());
     setAllowInsecureHTTP(false);
     setVerifyHTTPSClient(false);
-    setHttpPort('4646');
-    setRpcPort('4647');
-    setSerfPort('4648');
+    setHttpPort(isConsul ? '8500' : '4646');
+    setRpcPort(isConsul ? '8300' : '4647');
+    setSerfPort(isConsul ? '8301' : '4648');
+    setConsulEnableConnect(true);
+    setConsulDNSForward(true);
+    setConsulHTTPSPort('8501');
+    setConsulGRPCPort('8502');
+    setConsulGRPCTLSPort('8503');
+    setConsulDNSPort('8600');
     setErr('');
     if (isNomad) {
       void listCNIVersions()
@@ -90,11 +108,12 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
         })
         .catch(() => setCniVersions([]));
     }
-  }, [open, nodes, isNomad]);
+  }, [open, nodes, isNomad, isConsul]);
 
   const toggleNode = (node: any, checked: boolean) => {
+    const defaultRole = isConsul ? 'server' : 'server_client';
     setMembers((prev) => checked
-      ? [...(mode === 'single' ? [] : prev), { node_id: node.id, role: 'server_client', advertise_addr: node.host }]
+      ? [...(mode === 'single' ? [] : prev), { node_id: node.id, role: defaultRole, advertise_addr: node.host }]
       : prev.filter((m) => m.node_id !== node.id));
   };
 
@@ -105,7 +124,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
     setBusy(true);
     setErr('');
     try {
-      const nomadPayload = isNomad
+      const productPayload = isNomad
         ? {
             region: region.trim() || 'global',
             datacenter: datacenter.trim() || 'dc1',
@@ -121,17 +140,34 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
             client_preferred_address_family: clientPreferredAddressFamily,
             client_defaults: buildClientSettingsPayload(clientDefaults),
           }
-        : {};
+        : isConsul
+          ? {
+              datacenter: datacenter.trim() || 'dc1',
+              allow_insecure_http: allowInsecureHTTP,
+              verify_https_client: allowInsecureHTTP ? false : verifyHTTPSClient,
+              enable_connect: consulEnableConnect,
+              dns_forward_enabled: consulDNSForward,
+              http_port: Number(httpPort) || 8500,
+              https_port: Number(consulHTTPSPort) || 8501,
+              grpc_port: Number(consulGRPCPort) || 8502,
+              grpc_tls_port: Number(consulGRPCTLSPort) || 8503,
+              server_port: Number(rpcPort) || 8300,
+              serf_lan_port: Number(serfPort) || 8301,
+              dns_port: Number(consulDNSPort) || 8600,
+            }
+          : {};
       const normalizedMembers = members.map((m) => {
         const addr = m.advertise_addr.trim();
         const clusterAddr = (m.cluster_addr || '').trim() || undefined;
         return isNomad
           ? { node_id: m.node_id, role: m.role, advertise_addr: addr, cluster_addr: clusterAddr }
-          : { node_id: m.node_id, advertise_addr: addr, cluster_addr: clusterAddr };
+          : isConsul
+            ? { node_id: m.node_id, role: mode === 'single' ? 'server' : m.role, advertise_addr: addr, cluster_addr: clusterAddr }
+            : { node_id: m.node_id, advertise_addr: addr, cluster_addr: clusterAddr };
       });
       const res = await createCluster({
         type: product, name: name.trim(), mode, public_api_url: publicURL.trim(),
-        ...nomadPayload,
+        ...productPayload,
         nodes: normalizedMembers,
       });
       await onCreated(res.cluster.id);
@@ -166,7 +202,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
           <ArrowRight className="h-3 w-3" />
           <span>{tr('2. 一键部署', '2. Deploy')}</span>
           <ArrowRight className="h-3 w-3" />
-          <span>{isNomad ? tr('3. 运行任务', '3. Run Jobs') : tr('3. 初始化托管与解封', '3. Init & Unseal')}</span>
+          <span>{isNomad ? tr('3. 运行任务', '3. Run Jobs') : isConsul ? tr('3. 服务网格与联动', '3. Mesh & Integrations') : tr('3. 初始化托管与解封', '3. Init & Unseal')}</span>
         </div>
 
         <ErrorAlert message={err} onClose={() => setErr('')} />
@@ -179,7 +215,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
               autoComplete="off"
               maxLength={63}
               pattern={'[A-Za-z0-9._\\-]+'}
-              placeholder={isNomad ? (mode === 'single' ? tr('例：nomad-dev', 'e.g. nomad-dev') : tr('例：nomad-ha', 'e.g. nomad-ha')) : (mode === 'single' ? tr('例：vault-dev', 'e.g. vault-dev') : tr('例：vault-ha', 'e.g. vault-ha'))}
+              placeholder={isNomad ? (mode === 'single' ? tr('例：nomad-dev', 'e.g. nomad-dev') : tr('例：nomad-ha', 'e.g. nomad-ha')) : isConsul ? (mode === 'single' ? tr('例：consul-dev', 'e.g. consul-dev') : tr('例：consul-ha', 'e.g. consul-ha')) : (mode === 'single' ? tr('例：vault-dev', 'e.g. vault-dev') : tr('例：vault-ha', 'e.g. vault-ha'))}
               hint={tr('仅支持字母、数字、点、下划线或连字符，最多 63 位。', 'Letters, digits, dots, underscores, or hyphens only (max 63 chars).')}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -211,9 +247,9 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                         if (item.value === 'single') {
                           setMembers((prev) =>
                             prev.length > 0
-                              ? prev.slice(0, 1).map((m) => ({ ...m, role: 'server_client' }))
+                              ? prev.slice(0, 1).map((m) => ({ ...m, role: isConsul ? 'server' : 'server_client' }))
                               : nodes.length === 1
-                                ? [{ node_id: nodes[0].id, role: 'server_client', advertise_addr: nodes[0].host }]
+                                ? [{ node_id: nodes[0].id, role: isConsul ? 'server' : 'server_client', advertise_addr: nodes[0].host }]
                                 : [],
                           );
                         }
@@ -246,7 +282,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                       setMembers(
                         members.length === nodes.length
                           ? []
-                          : nodes.map((n) => ({ node_id: n.id, role: 'server_client', advertise_addr: n.host })),
+                          : nodes.map((n) => ({ node_id: n.id, role: isConsul ? 'server' : 'server_client', advertise_addr: n.host })),
                       )
                     }
                   >
@@ -289,7 +325,7 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                           <StatusBadge value={n.status} />
                         </div>
                         {picked && (
-                          <div className={`mt-3 grid grid-cols-1 gap-2.5 ${isNomad && mode === 'cluster' ? 'sm:grid-cols-2' : ''}`}>
+                          <div className={`mt-3 grid grid-cols-1 gap-2.5 ${(isNomad || isConsul) && mode === 'cluster' ? 'sm:grid-cols-2' : ''}`}>
                             {isNomad && mode === 'cluster' && (
                               <Select
                                 label={tr(`${n.name} 的节点角色`, `Role for ${n.name}`)}
@@ -301,6 +337,18 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                                 <option value="server_client">{tr('Server + Client · 调度并运行任务（入门推荐）', 'Server + Client · Schedule & Run Jobs (Recommended)')}</option>
                                 <option value="server">{tr('Server · 仅负责集群调度', 'Server · Scheduling Only')}</option>
                                 <option value="client">{tr('Client · 仅运行工作负载', 'Client · Workloads Only')}</option>
+                              </Select>
+                            )}
+                            {isConsul && mode === 'cluster' && (
+                              <Select
+                                label={tr(`${n.name} 的节点角色`, `Role for ${n.name}`)}
+                                value={picked.role}
+                                onChange={(e) =>
+                                  setMembers((prev) => prev.map((m) => (m.node_id === n.id ? { ...m, role: e.target.value } : m)))
+                                }
+                              >
+                                <option value="server">{tr('Server · Consul Raft 仲裁节点', 'Server · Consul Raft Quorum')}</option>
+                                <option value="client">{tr('Client · 本机代理（支持 Connect Envoy Sidecar）', 'Client · Local Agent (Connect Sidecar Ready)')}</option>
                               </Select>
                             )}
                             <div>
@@ -359,7 +407,9 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                 <span className="text-xs font-normal text-slate-400">
                   {isNomad
                     ? tr('· Region / Datacenter / CNI / Host Volume / 驱动插件 / TLS 与端口（初次使用保留默认即可）', '· Region / Datacenter / CNI / Host Volume / Drivers / TLS & Ports (defaults work out of the box)')
-                    : tr('· 统一业务入口 URL（初次使用保留默认即可）', '· Public API URL (optional, defaults work out of the box)')}
+                    : isConsul
+                      ? tr('· Datacenter / Connect 网格 / .consul DNS / TLS 与端口（默认已开启 Connect 与 DNS 转发）', '· Datacenter / Connect Mesh / .consul DNS / TLS & Ports (Connect & DNS enabled by default)')
+                      : tr('· 统一业务入口 URL（初次使用保留默认即可）', '· Public API URL (optional, defaults work out of the box)')}
                 </span>
               </summary>
               <div className="mt-4 space-y-4">
@@ -368,6 +418,9 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                     <Input label="Region" required pattern={'[A-Za-z0-9_\\-]+'} value={region} onChange={(e) => setRegion(e.target.value)} />
                     <Input label="Datacenter" required pattern={'[A-Za-z0-9_\\-]+'} value={datacenter} onChange={(e) => setDatacenter(e.target.value)} />
                   </div>
+                )}
+                {isConsul && (
+                  <Input label="Datacenter" required pattern={'[a-z0-9_-]+'} value={datacenter} onChange={(e) => setDatacenter(e.target.value.toLowerCase())} />
                 )}
                 <Input
                   label={tr('统一业务入口 URL（可选）', 'Public API URL (optional)')}
@@ -440,6 +493,38 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                     </div>
                   </>
                 )}
+                {isConsul && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3 text-xs">
+                    <div className="font-semibold text-slate-800 dark:text-slate-100">{tr('Consul Connect 与 DNS 转发', 'Consul Connect & DNS Forwarding')}</div>
+                    <div className="flex flex-col gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={consulEnableConnect} onChange={(e) => setConsulEnableConnect(e.target.checked)} />
+                        <span>{tr('开启 Consul Connect 服务网格（内置 CA + gRPC TLS 8503）', 'Enable Consul Connect service mesh (built-in CA + gRPC TLS 8503)')}</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={consulDNSForward} onChange={(e) => setConsulDNSForward(e.target.checked)} />
+                        <span>{tr('接管宿主机 .consul DNS 转发（自动配置 systemd-resolved / dnsmasq 指向 127.0.0.1:8600）', 'Configure host .consul DNS forwarding (systemd-resolved / dnsmasq -> 127.0.0.1:8600)')}</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                      <Input label={tr('HTTPS 端口', 'HTTPS Port')} type="number" min={1} max={65535} value={consulHTTPSPort} onChange={(e) => setConsulHTTPSPort(e.target.value)} />
+                      <Input label={tr('gRPC TLS 端口', 'gRPC TLS Port')} type="number" min={1} max={65535} value={consulGRPCTLSPort} onChange={(e) => setConsulGRPCTLSPort(e.target.value)} />
+                      <Input label={tr('Server RPC 端口', 'Server RPC')} type="number" min={1} max={65535} value={rpcPort} onChange={(e) => setRpcPort(e.target.value)} />
+                      <Input label={tr('DNS 端口', 'DNS Port')} type="number" min={1} max={65535} value={consulDNSPort} onChange={(e) => setConsulDNSPort(e.target.value)} />
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer text-amber-700 dark:text-amber-300">
+                      <input
+                        type="checkbox"
+                        checked={allowInsecureHTTP}
+                        onChange={(e) => {
+                          setAllowInsecureHTTP(e.target.checked);
+                          if (e.target.checked) setVerifyHTTPSClient(false);
+                        }}
+                      />
+                      <span>{tr('关闭 TLS（allow_insecure_http，仅限非生产测试）', 'Disable TLS (allow_insecure_http, dev/test only)')}</span>
+                    </label>
+                  </div>
+                )}
               </div>
             </details>
           </div>
@@ -448,12 +533,14 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
             <div>
               <Badge tone="blue">{tr(`${productName} 搭建指南`, `${productName} Setup Guide`)}</Badge>
               <h4 className="mt-3 text-base font-semibold text-slate-900 dark:text-slate-100">
-                {isNomad ? tr('让任务有处可运行', 'Ready to Run Workloads') : tr('集中安全托管密钥', 'Centralized Secret Custody')}
+                {isNomad ? tr('让任务有处可运行', 'Ready to Run Workloads') : isConsul ? tr('服务发现、KV 与安全网格', 'Service Discovery, KV & Mesh') : tr('集中安全托管密钥', 'Centralized Secret Custody')}
               </h4>
               <p className="mt-2 text-xs leading-6 text-slate-500 dark:text-slate-400">
                 {isNomad
                   ? tr('Server 负责调度决策，Client 负责执行任务。入门体验时每台主机同时承担两种角色即可。', 'Servers handle scheduling decisions and Clients execute tasks. For quick starts, each host can run both roles.')
-                  : tr('Vault 使用 Raft 存储并自动复制数据。单机适合快速体验，3 台及以上组成高可用集群。', 'Vault uses integrated Raft storage with automatic replication. Single-node is great for evaluation; 3+ nodes form an HA cluster.')}
+                  : isConsul
+                    ? tr('Consul Server 维护 Raft 状态与 Connect CA；Client 作为本机代理支撑服务注册、.consul DNS 与 Connect Envoy Sidecar。', 'Consul Servers run Raft and Connect CA; Clients act as local agents for .consul DNS and Connect Envoy Sidecars.')
+                    : tr('Vault 使用 Raft 存储并自动复制数据。单机适合快速体验，3 台及以上组成高可用集群。', 'Vault uses integrated Raft storage with automatic replication. Single-node is great for evaluation; 3+ nodes form an HA cluster.')}
               </p>
             </div>
             <div className="border-t border-slate-200 dark:border-slate-700 pt-3.5 text-sm space-y-2">
@@ -462,10 +549,10 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
                 <strong>{tr(`${members.length} 台`, `${members.length}`)}</strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">{isNomad ? tr('Server 数量', 'Servers') : tr('Raft 节点', 'Raft Nodes')}</span>
+                <span className="text-slate-500">{(isNomad || isConsul) ? tr('Server 数量', 'Servers') : tr('Raft 节点', 'Raft Nodes')}</span>
                 <strong>{tr(`${servers} 台`, `${servers}`)}</strong>
               </div>
-              {isNomad && (
+              {(isNomad || isConsul) && (
                 <div className="flex justify-between">
                   <span className="text-slate-500">{tr('Client 数量', 'Clients')}</span>
                   <strong>{tr(`${members.filter((m) => m.role !== 'server').length} 台`, `${members.filter((m) => m.role !== 'server').length}`)}</strong>
@@ -477,7 +564,9 @@ export function ClusterCreateModal({ open, product, nodes, onClose, onCreated }:
               <span>
                 {isNomad
                   ? tr('创建后点击「部署集群」，即可自动安装、配置 TLS 并完成 ACL 初始化。', 'After creation, click "Deploy Cluster" to automatically install binaries, configure TLS, and bootstrap ACLs.')
-                  : tr('创建后点击「部署集群」安装并启动服务，随后在页面内一键初始化托管密钥即可使用。', 'After creation, click "Deploy Cluster" to install and start Vault, then initialize key custody in one click.')}
+                  : isConsul
+                    ? tr('创建后点击「部署集群」，自动完成 TLS、Gossip、ACL Bootstrap、Connect CA 与 DNS 转发配置。', 'After creation, click "Deploy Cluster" to configure TLS, Gossip, ACL Bootstrap, Connect CA, and DNS forwarding.')
+                    : tr('创建后点击「部署集群」安装并启动服务，随后在页面内一键初始化托管密钥即可使用。', 'After creation, click "Deploy Cluster" to install and start Vault, then initialize key custody in one click.')}
               </span>
             </p>
           </aside>

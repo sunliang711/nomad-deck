@@ -6,6 +6,7 @@ export { defaultBundleSelection, legacySelection, workloadScopeType, type Bundle
 const options = [
   ['nomad_jobs', 'Nomad Job 当前定义', 'Current Nomad Job definitions'],
   ['vault_kv', 'Vault KV v2 当前值', 'Current Vault KV v2 values'],
+  ['consul_kv', 'Consul KV 当前值', 'Current Consul KV values'],
   ['vault_jwt_roles', 'Vault JWT Role 和关联 Policy', 'Vault JWT roles and policies'],
   ['safekeep_config', 'SafeKeep 灾备配置', 'SafeKeep DR settings'],
   ['smtp_config', 'SMTP 邮件与通知配置', 'SMTP email & notification settings'],

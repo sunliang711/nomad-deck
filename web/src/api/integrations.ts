@@ -15,6 +15,10 @@ export interface IntegrationConfig {
   jwks_mode: 'url' | 'static';
   jwks_url?: string;
   vault_address?: string;
+  consul_address?: string;
+  service_auth_method?: string;
+  task_auth_method?: string;
+  connect_mode?: 'prefer_colocated' | 'remote_only';
   default_role?: string;
   identity_ttl: string;
   applied_jwks_url?: string;
@@ -50,6 +54,7 @@ export interface Integration {
   nomad_config_sha256: string;
   config_drifted: boolean;
   drift_reasons?: string[];
+  consul_tokens_ready?: boolean;
   last_applied_at: string | null;
   /** Result of the last health check, as stored. */
   last_doctor: unknown;
@@ -62,6 +67,7 @@ export function listIntegrations(opts: { signal?: AbortSignal } = {}) {
 
 /** Integration settings; on update, omitted (null) fields keep their value. */
 export interface IntegrationInput {
+  integration_type?: string;
   name?: string;
   source_cluster_id?: string;
   target_cluster_id?: string;
@@ -71,6 +77,10 @@ export interface IntegrationInput {
   jwks_mode?: string;
   jwks_url?: string;
   vault_address?: string;
+  consul_address?: string;
+  service_auth_method?: string;
+  task_auth_method?: string;
+  connect_mode?: 'prefer_colocated' | 'remote_only';
   default_role?: string;
   identity_ttl?: string;
 }
@@ -87,13 +97,18 @@ export interface IntegrationRoleInput {
 
 /** What applying the integration would write to Vault and Nomad. */
 export interface IntegrationPlan {
-  /** vault_only, or vault_and_nomad when the Nomad configuration changes too. */
+  /** vault_only | vault_and_nomad | consul_only | consul_and_nomad. */
   scope: string;
   errors: string[];
   warnings: string[];
   auth_path: string;
   jwks_url: string;
   vault_address: string;
+  consul_address?: string;
+  service_auth_method?: string;
+  task_auth_method?: string;
+  colocated_nomad_nodes?: number;
+  remote_nomad_nodes?: number;
   auth_config: Record<string, unknown>;
   policies: Record<string, string>;
   roles: Record<string, Record<string, unknown>>;

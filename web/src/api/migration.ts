@@ -40,11 +40,11 @@ export interface RetainedImpact {
   reason: string;
 }
 
-/** A Nomad or Vault cluster whose workloads are in the bundle. */
+/** A Nomad, Vault or Consul cluster whose workloads are in the bundle. */
 export interface WorkloadOrigin {
   id: string;
   name: string;
-  type: 'nomad' | 'vault';
+  type: 'nomad' | 'vault' | 'consul';
 }
 
 /** Dry-run report of a control-plane import. */

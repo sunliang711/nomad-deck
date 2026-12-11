@@ -21,7 +21,7 @@ import {
 } from '../lib/workloadMigration';
 import { Badge, Button, ErrorAlert, PasswordConfirmModal, Select } from '../components/ui';
 
-type TargetLink = { id: string; name: string; type?: 'nomad' | 'vault' };
+type TargetLink = { id: string; name: string; type?: 'nomad' | 'vault' | 'consul' };
 
 const LEGACY_KEY = '__legacy__';
 
@@ -253,7 +253,7 @@ export function WorkloadMigrationPanel({
   const [confirmCtx, setConfirmCtx] = useState<{ key: string; sourceId?: string; title: string } | null>(null);
 
   useEffect(() => {
-    const needClusters = isGrouped ? sortedOrigins.length > 0 : legacyScope === 'nomad' || legacyScope === 'vault';
+    const needClusters = isGrouped ? sortedOrigins.length > 0 : legacyScope === 'nomad' || legacyScope === 'vault' || legacyScope === 'consul';
     const needIntegrations = !isGrouped && legacyScope === 'integration';
     if (!needClusters && !needIntegrations) return;
 
@@ -355,8 +355,8 @@ export function WorkloadMigrationPanel({
               key={origin.id}
               header={
                 <>
-                  <Badge tone={origin.type === 'vault' ? 'blue' : 'neutral'}>
-                    {origin.type === 'vault' ? 'Vault' : 'Nomad'}
+                  <Badge tone={origin.type === 'vault' ? 'blue' : origin.type === 'consul' ? 'green' : 'neutral'}>
+                    {origin.type === 'vault' ? 'Vault' : origin.type === 'consul' ? 'Consul' : 'Nomad'}
                   </Badge>
                   <span className="font-medium text-slate-900 dark:text-slate-100 break-all">{origin.name}</span>
                 </>

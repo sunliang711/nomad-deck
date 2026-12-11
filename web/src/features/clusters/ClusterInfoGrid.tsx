@@ -5,7 +5,7 @@ import type { ClusterOpsState } from './useClusterOps';
 
 /** Connection details and quorum health of a deployed cluster. */
 export function ClusterInfoGrid({ o }: { o: ClusterOpsState }) {
-  const { cluster, status, clusterNodes, isAdmin, onOpenWebUI, setShowCACert, isVault, serverCount, clientCount, initState, initialized, healthy, isVaultAwaitInit, productName, isSingleMode, locale, tr } = o;
+  const { cluster, status, clusterNodes, isAdmin, onOpenWebUI, setShowCACert, isVault, isConsul, serverCount, clientCount, initState, initialized, healthy, isVaultAwaitInit, productName, isSingleMode, locale, tr } = o;
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <Card title={tr('连接与运行信息', 'Connection & Runtime')}>
@@ -99,9 +99,13 @@ export function ClusterInfoGrid({ o }: { o: ClusterOpsState }) {
                   ? status
                     ? clusterNodes.filter((n) => n.sealed === false && n.service_status === 'active').length
                     : '—'
-                  : status?.ready_clients ?? '—'}
+                  : isConsul
+                    ? clusterNodes.filter((n) => n.role === 'client' && n.service_status === 'active').length
+                    : status?.ready_clients ?? '—'}
             </div>
-            <div className="mt-2 text-xs text-slate-500">{isVault ? tr('已解封节点', 'Unsealed Nodes') : tr('就绪 Client', 'Ready Clients')}</div>
+            <div className="mt-2 text-xs text-slate-500">
+              {isVault ? tr('已解封节点', 'Unsealed Nodes') : isConsul ? tr('活跃 Client', 'Active Clients') : tr('就绪 Client', 'Ready Clients')}
+            </div>
           </div>
         </div>
         {!isVault && status && (

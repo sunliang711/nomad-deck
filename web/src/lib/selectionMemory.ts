@@ -1,6 +1,7 @@
 export const JOB_CENTER_CLUSTER_KEY = 'nd_job_center_cluster_id';
 export const NOMAD_CLUSTER_KEY = 'nd_nomad_cluster_id';
 export const VAULT_CLUSTER_KEY = 'nd_vault_cluster_id';
+export const CONSUL_CLUSTER_KEY = 'nd_consul_cluster_id';
 
 export function readStoredSelection(key: string): string {
   try {

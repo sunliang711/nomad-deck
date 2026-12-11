@@ -16,16 +16,19 @@ import type { IntegrationsPageState } from './useIntegrationsPage';
 /** Add or edit a workload role with path checks and a live preview. */
 export function IntegrationRoleModal({ v }: { v: IntegrationsPageState }) {
   const { items, selected, nomadNamespaces, vaultMounts, showRole, setShowRole, editingRole, setEditingRole, savingRole, roleForm, setRoleForm, updateRoleSecretPath, applyCustomPolicyPreset, saveRole, locale, tr } = v;
+  const isConsul = selected?.integration_type === 'nomad_consul';
   // Role form live path preview
   const roleSecretPathRows = roleForm.secret_paths.split('\n');
-  const roleParsedPreviews = roleForm.secret_paths
-    .split(/[,\r\n]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((raw) => parseKVPath(raw, vaultMounts[0] || 'secret', locale));
+  const roleParsedPreviews = isConsul
+    ? []
+    : roleForm.secret_paths
+        .split(/[,\r\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((raw) => parseKVPath(raw, vaultMounts[0] || 'secret', locale));
   const validRolePreviews = roleParsedPreviews.filter((p) => p.path);
-  const hasAccidentalDataPrefix = roleForm.policy_mode === 'explicit' && roleParsedPreviews.some((p) => p.hadDataPrefix);
-  const hasTrailingSlashWarning = roleForm.policy_mode === 'explicit' && validRolePreviews.some((p) => p.hasTrailingSlash && !p.isWildcard);
+  const hasAccidentalDataPrefix = !isConsul && roleForm.policy_mode === 'explicit' && roleParsedPreviews.some((p) => p.hadDataPrefix);
+  const hasTrailingSlashWarning = !isConsul && roleForm.policy_mode === 'explicit' && validRolePreviews.some((p) => p.hasTrailingSlash && !p.isWildcard);
   return (
     <Modal
       open={showRole}
@@ -74,12 +77,35 @@ export function IntegrationRoleModal({ v }: { v: IntegrationsPageState }) {
             secret_paths: roleForm.secret_paths.split(/[,\r\n]+/).map((p) => p.trim()).filter(Boolean).join(e.target.value === 'templated' ? ', ' : '\n'),
           })}
         >
-          <option value="explicit">{tr('指定固定密钥路径（推荐新手，按路径精确授权）', 'Explicit secret paths (recommended, grant exact paths)')}</option>
-          <option value="templated">{tr('按任务名自动隔离（读取 挂载/Namespace/Job名 下的密钥）', 'Templated per-job isolation (<mount>/<namespace>/<job>)')}</option>
+          <option value="explicit">{isConsul ? tr('只读 Consul KV 前缀（key_prefix policy = "read"）', 'Read-Only Consul KV Prefix') : tr('指定固定密钥路径（推荐新手，按路径精确授权）', 'Explicit secret paths (recommended, grant exact paths)')}</option>
+          <option value="templated">{isConsul ? tr('读写 Consul KV 前缀（key_prefix policy = "write"）', 'Read/Write Consul KV Prefix') : tr('按任务名自动隔离（读取 挂载/Namespace/Job名 下的密钥）', 'Templated per-job isolation (<mount>/<namespace>/<job>)')}</option>
         </Select>
 
         <div className="space-y-1.5">
-          {roleForm.policy_mode === 'templated' ? (
+          {isConsul ? (
+            <fieldset className="min-w-0 space-y-1.5">
+              <legend className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">{tr('允许访问的 Consul KV 前缀', 'Allowed Consul KV Prefixes')}</legend>
+              {roleSecretPathRows.map((path, index) => (
+                <div key={index} className="flex items-center gap-2">
+                  <input
+                    aria-label={tr(`KV 前缀 ${index + 1}`, `KV Prefix ${index + 1}`)}
+                    className="min-w-0 flex-1 rounded-lg border border-[#dce3ee] bg-white px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    placeholder={tr('例：apps/demo/', 'e.g. apps/demo/')}
+                    required={index === 0 && !roleForm.custom_policy_hcl.trim()}
+                    value={path}
+                    onChange={(e) => updateRoleSecretPath(index, e.target.value)}
+                  />
+                  <Button size="sm" onClick={() => updateRoleSecretPath(index, null)}>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+              ))}
+              <Button size="sm" onClick={() => setRoleForm((prev) => ({ ...prev, secret_paths: `${prev.secret_paths}\n` }))}>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                {tr('添加前缀', 'Add Prefix')}
+              </Button>
+            </fieldset>
+          ) : roleForm.policy_mode === 'templated' ? (
             <Input
               label={tr('KV 存储空间名称', 'KV Mount Name')}
               placeholder={tr('例：secret', 'e.g. secret')}

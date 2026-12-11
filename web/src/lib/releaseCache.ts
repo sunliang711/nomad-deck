@@ -40,12 +40,15 @@ export interface CacheGroup {
 
 type Tr = (zh: string, en: string) => string;
 
-const PRODUCT_TITLES: Record<string, string> = { nomad: 'Nomad', vault: 'Vault' };
+const PRODUCT_TITLES: Record<string, string> = { nomad: 'Nomad', vault: 'Vault', consul: 'Consul' };
 
 function groupOf(e: CacheEntry, tr: Tr): { key: string; title: string; order: number } {
-  if (e.kind === 'hashicorp') return { key: `hashicorp/${e.product}`, title: PRODUCT_TITLES[e.product] || e.product, order: e.product === 'nomad' ? 0 : 1 };
-  if (e.kind === 'cni') return { key: 'cni', title: tr('CNI 插件', 'CNI Plugins'), order: 2 };
-  return { key: `docker/${e.platform}`, title: `Docker · ${e.platform}`, order: 3 };
+  if (e.kind === 'hashicorp') {
+    const order = e.product === 'nomad' ? 0 : e.product === 'vault' ? 1 : 2;
+    return { key: `hashicorp/${e.product}`, title: PRODUCT_TITLES[e.product] || e.product, order };
+  }
+  if (e.kind === 'cni') return { key: 'cni', title: tr('CNI 插件', 'CNI Plugins'), order: 3 };
+  return { key: `docker/${e.platform}`, title: `Docker · ${e.platform}`, order: 4 };
 }
 
 function versionParts(v: string): number[] {

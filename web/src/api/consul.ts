@@ -149,7 +149,7 @@ export function listConsulKVKeys(id: string, prefix = '') {
 }
 
 export function getConsulKV(id: string, key: string) {
-  return apiGet<{ entry: ConsulKVEntry }>(withQuery(`${consul(id)}/kv`, { key }));
+  return apiGet<{ entry: ConsulKVEntry }>(withQuery(`${consul(id)}/kv/item`, { key }));
 }
 
 export function putConsulKV(id: string, key: string, value: string, flags = 0) {

@@ -53,18 +53,11 @@ func (a *API) consulGetServiceHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"instances": out})
 }
 
-func (a *API) consulKVGetOrList(w http.ResponseWriter, r *http.Request) {
+// consulKVList lists key names only; values may hold secrets and are read
+// through the admin-only consulKVGet.
+func (a *API) consulKVList(w http.ResponseWriter, r *http.Request) {
 	c, ok := a.consulCluster(w, r)
 	if !ok {
-		return
-	}
-	if key := r.URL.Query().Get("key"); key != "" {
-		entry, err := a.Consul.KVGet(r.Context(), c.ID, key)
-		if err != nil {
-			a.writeErr(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
 		return
 	}
 	keys, err := a.Consul.KVListKeys(r.Context(), c.ID, r.URL.Query().Get("prefix"))
@@ -73,6 +66,19 @@ func (a *API) consulKVGetOrList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
+}
+
+func (a *API) consulKVGet(w http.ResponseWriter, r *http.Request) {
+	c, ok := a.consulCluster(w, r)
+	if !ok {
+		return
+	}
+	entry, err := a.Consul.KVGet(r.Context(), c.ID, r.URL.Query().Get("key"))
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
 }
 
 func (a *API) consulKVPut(w http.ResponseWriter, r *http.Request) {
@@ -353,7 +359,7 @@ func (a *API) consulUILogin(w http.ResponseWriter, r *http.Request) {
 func (a *API) mountConsul(session, admin chi.Router) {
 	session.Get("/consul/{id}/services", a.consulListServices)
 	session.Get("/consul/{id}/services/{name}", a.consulGetServiceHealth)
-	session.Get("/consul/{id}/kv", a.consulKVGetOrList)
+	session.Get("/consul/{id}/kv", a.consulKVList)
 	session.Get("/consul/{id}/acl/policies", a.consulListPolicies)
 	session.Get("/consul/{id}/acl/policies/{name}", a.consulGetPolicy)
 	session.Get("/consul/{id}/acl/roles", a.consulListRoles)
@@ -361,6 +367,7 @@ func (a *API) mountConsul(session, admin chi.Router) {
 	session.Get("/consul/{id}/connect/intentions", a.consulListIntentions)
 	session.Get("/consul/{id}/connect/ca-roots", a.consulConnectCARoots)
 
+	admin.Get("/consul/{id}/kv/item", a.consulKVGet)
 	admin.Put("/consul/{id}/kv", a.consulKVPut)
 	admin.Delete("/consul/{id}/kv", a.consulKVDelete)
 	admin.Put("/consul/{id}/acl/policies/{name}", a.consulPutPolicy)

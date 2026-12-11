@@ -46,7 +46,8 @@ GET    /api/v1/consul/{id}/acl/roles                                            
 GET    /api/v1/consul/{id}/acl/tokens                                           session        consulListTokens
 GET    /api/v1/consul/{id}/connect/ca-roots                                     session        consulConnectCARoots
 GET    /api/v1/consul/{id}/connect/intentions                                   session        consulListIntentions
-GET    /api/v1/consul/{id}/kv                                                   session        consulKVGetOrList
+GET    /api/v1/consul/{id}/kv                                                   session        consulKVList
+GET    /api/v1/consul/{id}/kv/item                                              session+admin  consulKVGet
 GET    /api/v1/consul/{id}/services                                             session        consulListServices
 GET    /api/v1/consul/{id}/services/{name}                                      session        consulGetServiceHealth
 GET    /api/v1/cron-jobs                                                        session        listCronJobs

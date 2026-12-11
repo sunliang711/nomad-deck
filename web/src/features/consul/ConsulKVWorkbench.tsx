@@ -45,6 +45,13 @@ export function ConsulKVWorkbench({ c }: { c: ConsulPageState }) {
       return;
     }
     setErr('');
+    if (!isAdmin) {
+      // Values may hold secrets; only administrators read them.
+      setEditKey(key);
+      setEditValue(tr('# 仅管理员可查看 KV 值', '# Only administrators can view KV values'));
+      setEditFlags('0');
+      return;
+    }
     try {
       const r = await getConsulKV(selectedId, key);
       setEditKey(r.entry.Key);

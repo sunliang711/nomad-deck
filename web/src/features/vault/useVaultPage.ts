@@ -134,8 +134,14 @@ export function useVaultPage() {
     if (!selectedId) return;
     setErr('');
     try {
+      // Members come from the database and answer at once; live status
+      // probes every node and can take seconds, so show members first.
+      const clusterReq = getCluster(selectedId).then((res) => {
+        if (selectionRef.current === selectedId) setMembers(res.nodes || []);
+        return res;
+      });
       const [clRes, stRes, snRes, gRes] = await Promise.all([
-        getCluster(selectedId),
+        clusterReq,
         getVaultStatus(selectedId),
         listVaultSnapshots(selectedId),
         listKeyGenerations(selectedId),
@@ -231,6 +237,7 @@ export function useVaultPage() {
 
   useEffect(() => {
     setStatus(null);
+    setMembers([]);
   }, [selectedId]);
 
   const cluster = clusters.find((c) => c.id === selectedId);
@@ -263,7 +270,8 @@ export function useVaultPage() {
     if (selectedId && tab === 'manage') void loadManage();
   }, [selectedId, tab, loadDetail, loadManage]);
 
-  const clusterNodes = status?.nodes || [];
+  // Until live status answers, list the member records so the hosts show at once.
+  const clusterNodes = status?.nodes || members;
   const custody = custodyData || {};
 
   const handleIssueRootToken = () => {

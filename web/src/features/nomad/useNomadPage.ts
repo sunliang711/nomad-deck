@@ -181,8 +181,14 @@ export function useNomadPage() {
   const loadOpsTab = useCallback(async () => {
     if (!selectedId) return;
     try {
+      // Members come from the database and answer at once; live status
+      // probes every node and can take seconds, so show members first.
+      const clusterReq = getCluster(selectedId).then((res) => {
+        if (selectionRef.current === selectedId) setMemberRecords(res.nodes || []);
+        return res;
+      });
       const [cRes, stRes, snRes] = await Promise.all([
-        getCluster(selectedId),
+        clusterReq,
         getNomadStatus(selectedId),
         listNomadSnapshots(selectedId),
       ]);
@@ -403,7 +409,8 @@ export function useNomadPage() {
     }
   };
 
-  const clusterNodes = status?.nodes || [];
+  // Until live status answers, list the member records so the hosts show at once.
+  const clusterNodes = status?.nodes || memberRecords;
   // 节点标签展示“生效配置”（集群默认 + 节点覆盖），并保留节点自有字段（覆盖项、自定义 HCL）。
   const nodeConfigs = Object.fromEntries(memberRecords.map((m) => [m.node_id, { ...(m.config || {}), ...(m.effective_client || {}) }]));
 

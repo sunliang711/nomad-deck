@@ -35,7 +35,7 @@ export function ClusterIdentityCard({ o }: { o: ClusterOpsState }) {
               <Badge>{clusterVersion === '-' ? tr('尚未安装', 'Not Installed') : `v${clusterVersion}`}</Badge>
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {productName} · {isSingleMode ? tr('单机体验', 'Single Node') : tr('高可用集群', 'HA Cluster')} · {status ? tr(`${clusterNodes.length} 台主机`, `${clusterNodes.length} host(s)`) : tr('正在读取主机…', 'Loading hosts...')}
+              {productName} · {isSingleMode ? tr('单机体验', 'Single Node') : tr('高可用集群', 'HA Cluster')} · {status || clusterNodes.length > 0 ? tr(`${clusterNodes.length} 台主机`, `${clusterNodes.length} host(s)`) : tr('正在读取主机…', 'Loading hosts...')}
             </p>
           </div>
         </div>

@@ -1,11 +1,68 @@
-import { Container, Copy, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Copy, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { duplicateBlock, nodeAt, type NodePath } from '../../../lib/hclBuilder';
-import { defaultExprForVariableType, findJobPath, getAttrExpr, parseLiteralBool, parseLiteralNumber, parseLiteralString, removeNodeAtPath, setAttrExpr, setBlockLabel, VARIABLE_TYPE_PRESETS } from '../../../lib/hclVisualModel';
+import { defaultExprForVariableType, findJobPath, getAttrExpr, isVariableUsedAsDockerImage, parseLiteralBool, parseLiteralNumber, parseLiteralString, removeNodeAtPath, setAttrExpr, setBlockLabel, VARIABLE_TYPE_PRESETS } from '../../../lib/hclVisualModel';
 import { Button, Input, Select } from '../../../components/ui';
+import { useI18n } from '../../../lib/i18n';
 import { DraftNumberInput } from './ValueEditors';
+import { DockerHubImageModal } from './DockerHubImageModal';
 import { SectionBox } from './SectionBox';
-import type { ReactNode } from 'react';
 import { type BuilderContext } from './builderContext';
+
+function VariableStringDefaultInput({
+  value,
+  readOnly,
+  allowDockerHub,
+  onChange,
+}: {
+  value: string;
+  readOnly: boolean;
+  allowDockerHub: boolean;
+  onChange: (nextValue: string) => void;
+}) {
+  const { tr } = useI18n();
+  const [hubOpen, setHubOpen] = useState(false);
+
+  if (!allowDockerHub) {
+    return (
+      <Input
+        label={tr('默认字符串值', 'Default String')}
+        disabled={readOnly}
+        value={value}
+        placeholder={tr('默认：""', 'Default: ""')}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-end gap-2">
+        <div className="min-w-0 flex-1">
+          <Input
+            label={tr('默认字符串值', 'Default String')}
+            disabled={readOnly}
+            value={value}
+            placeholder={tr('默认：""', 'Default: ""')}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
+        {!readOnly && (
+          <Button size="sm" onClick={() => setHubOpen(true)} className="mb-0.5">
+            <Search className="h-3.5 w-3.5" />
+            <span>{tr('浏览 Docker Hub', 'Browse Docker Hub')}</span>
+          </Button>
+        )}
+      </div>
+      <DockerHubImageModal
+        open={hubOpen}
+        target={{ kind: 'literal', currentImage: value }}
+        onClose={() => setHubOpen(false)}
+        onUseLiteral={(image) => onChange(image)}
+      />
+    </div>
+  );
+}
 
 /** Form for a top-level variable block. Called inline by the builder, not rendered as a component. */
 export function renderVariableForm(b: BuilderContext, vPath: NodePath): ReactNode {
@@ -191,12 +248,11 @@ export function renderVariableForm(b: BuilderContext, vPath: NodePath): ReactNod
                 onCommit={(parsed) => commit(setAttrExpr(document, vPath, 'default', String(parsed)))}
               />
             ) : (!trimmedType || trimmedType === 'string' || trimmedType === 'any') && strDefault !== undefined ? (
-              <Input
-                label={tr('默认字符串值', 'Default String')}
-                disabled={readOnly}
+              <VariableStringDefaultInput
                 value={strDefault}
-                placeholder={tr('默认：""', 'Default: ""')}
-                onChange={(e) => commit(setAttrExpr(document, vPath, 'default', JSON.stringify(e.target.value)))}
+                readOnly={readOnly}
+                allowDockerHub={isVariableUsedAsDockerImage(document, varName) || /(^|_)image$/i.test(varName)}
+                onChange={(nextValue) => commit(setAttrExpr(document, vPath, 'default', JSON.stringify(nextValue)))}
               />
             ) : (
               <div className="space-y-1">

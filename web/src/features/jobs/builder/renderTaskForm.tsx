@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Check, ChevronDown, ChevronRight, Code2, Container, Copy, Cpu, Database, FileCode2, HardDrive, KeyRound, Network, Plus, Shield, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
 import { applyVaultToTask, duplicateBlock, nodeAt, type NodePath } from '../../../lib/hclBuilder';
-import { addTaskEnvRow, findChildBlock, getAttrExpr, getAttrNode, listChildBlocks, listGroupPorts, listTaskEnvRows, listUnhandledBlocks, parseLiteralBool, parseLiteralNumber, parseLiteralString, parseLiteralStringList, removeNodeAtPath, setAttrExpr, setBlockLabel, setTaskConfigAttr, setTaskDockerLogging, setTaskDriver, setTaskResources, setTaskVault, toggleTaskDockerPort, updateTaskEnvRow } from '../../../lib/hclVisualModel';
+import { addTaskEnvRow, findChildBlock, getAttrExpr, getAttrNode, listChildBlocks, listGroupPorts, listTaskEnvRows, listUnhandledBlocks, parseLiteralBool, parseLiteralNumber, parseLiteralString, parseLiteralStringList, removeNodeAtPath, setAttrExpr, setBlockLabel, setTaskConfigAttr, setTaskDockerLogging, setTaskDriver, setTaskResources, setTaskVault, toggleTaskDockerPort, updateTaskEnvRow, upsertVariableDefaultExpr } from '../../../lib/hclVisualModel';
 import { buildTemplateData, parseKVPath } from '../../../lib/vaultHelpers';
 import { Badge, Button, Input, Select, Switch } from '../../../components/ui';
 import { TaskTemplatesEditor } from './TaskTemplatesEditor';
@@ -191,6 +191,9 @@ export function renderTaskForm(b: BuilderContext, tPath: NodePath, gPath: NodePa
               readOnly={readOnly}
               onChange={(nextExpr) => commit(setTaskConfigAttr(document, tPath, 'image', nextExpr))}
               onOpenVariable={(varPath) => selectInForm(varPath)}
+              onUpdateVariableDefault={(varName, nextDefaultExpr) =>
+                commit(upsertVariableDefaultExpr(document, varName, nextDefaultExpr))
+              }
             />
           </div>
         ) : driver === 'exec' || driver === 'raw_exec' ? (

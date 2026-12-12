@@ -1251,3 +1251,66 @@ export function setTaskDockerMountVolumeOptions(
     }
   });
 }
+
+/**
+ * Parses a literal Docker image reference into a Docker Hub repository and tag,
+ * returning null for empty strings or non-Docker-Hub registries (such as ghcr.io).
+ */
+export function parseDockerHubImageRef(ref?: string): { repository: string; tag?: string } | null {
+  let s = (ref || '').trim();
+  if (!s || /\s/.test(s)) return null;
+  const digestIdx = s.indexOf('@');
+  if (digestIdx >= 0) s = s.slice(0, digestIdx);
+  if (!s) return null;
+
+  const firstSlash = s.indexOf('/');
+  if (firstSlash >= 0) {
+    const firstSeg = s.slice(0, firstSlash);
+    if (firstSeg === 'docker.io' || firstSeg === 'index.docker.io') {
+      s = s.slice(firstSlash + 1);
+    } else if (firstSeg.includes('.') || firstSeg.includes(':') || firstSeg === 'localhost') {
+      return null;
+    }
+  }
+  if (!s) return null;
+
+  const lastSlash = s.lastIndexOf('/');
+  const colonIdx = s.lastIndexOf(':');
+  let repo = s;
+  let tag: string | undefined;
+  if (colonIdx > lastSlash) {
+    repo = s.slice(0, colonIdx);
+    tag = s.slice(colonIdx + 1) || undefined;
+  }
+  const parts = repo.split('/').filter(Boolean);
+  if (parts.length === 0 || parts.length > 2) return null;
+  const segRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
+  if (parts.some((p) => p.includes('..') || !segRe.test(p))) return null;
+  const repository = parts.length === 2 && parts[0] === 'library' ? parts[1] : parts.join('/');
+  return { repository, tag };
+}
+
+/** Updates an existing top-level variable's `default` or creates the variable block if missing. */
+export function upsertVariableDefaultExpr(doc: HCLDocument, varName: string, defaultExpr: string): HCLDocument {
+  const existing = listTopLevelVariables(doc).find((v) => v.label === varName);
+  if (existing) {
+    return setAttrExpr(doc, existing.path, 'default', defaultExpr);
+  }
+  return addTopLevelVariable(doc, { name: varName, type: 'string', defaultExpr }).document;
+}
+
+/** Reports whether any task's `config.image` directly references `var.<varName>`. */
+export function isVariableUsedAsDockerImage(doc: HCLDocument, varName: string): boolean {
+  if (!varName) return false;
+  const job = findJobPath(doc);
+  if (!job) return false;
+  for (const grp of listChildBlocks(doc, job, 'group')) {
+    for (const task of listChildBlocks(doc, grp.path, 'task')) {
+      const cfg = findChildBlock(doc, task.path, 'config');
+      if (!cfg) continue;
+      const info = inspectTaskImage(doc, getAttrExpr(doc, cfg.path, 'image'));
+      if (info.variableName === varName) return true;
+    }
+  }
+  return false;
+}

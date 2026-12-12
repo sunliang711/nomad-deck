@@ -28,6 +28,7 @@ import (
 	"nomad-deck/internal/cron"
 	"nomad-deck/internal/crypto"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/dockerhub"
 	"nomad-deck/internal/firewall"
 	"nomad-deck/internal/hosts"
 	"nomad-deck/internal/integration"
@@ -180,7 +181,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		d.Close()
 		return nil, err
 	}
-	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, Vault: vaultSvc, Nomad: nomadSvc, Consul: consulSvc,
+	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, DockerHub: dockerhub.NewClient(), Vault: vaultSvc, Nomad: nomadSvc, Consul: consulSvc,
 		Volumes:      &volume.Service{Audit: rec, Ops: engine, Nomad: nomadSvc},
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
 		WorkloadMigration: workloads,

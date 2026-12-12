@@ -1,5 +1,5 @@
 // Docker Engine on managed hosts and Nomad cluster Docker policy.
-import { apiGet, apiPost, apiPut } from '../lib/api.ts';
+import { api, apiGet, apiPost, apiPut } from '../lib/api.ts';
 import type { InspectResult } from '../features/docker/inspect.ts';
 import type { ControlPlaneProxy, EffectiveProxy, ProxyTestResult } from '../lib/proxyChain.ts';
 import type { ScopedProxyView } from './nodes.ts';
@@ -165,4 +165,86 @@ export function planClusterDockerUpgrade(clusterId: string, version: string) {
 
 export function upgradeClusterDocker(clusterId: string, input: DockerInstallInput) {
   return apiPost<TaskAccepted>(`${clusterDocker(clusterId)}/upgrade`, input);
+}
+
+// ---- Docker Hub public catalog & tags ----
+
+export interface DockerHubRepo {
+  name: string;
+  namespace: string;
+  repository: string;
+  description: string;
+  star_count: number;
+  pull_count: number;
+  is_official: boolean;
+  is_automated: boolean;
+}
+
+export interface DockerHubSearchResponse {
+  query: string;
+  official_only: boolean;
+  page: number;
+  page_size: number;
+  total_count: number;
+  has_more: boolean;
+  items: DockerHubRepo[];
+  cached: boolean;
+  used_proxy: boolean;
+  proxy_configured: boolean;
+}
+
+export interface DockerHubTagImage {
+  os: string;
+  architecture: string;
+  variant?: string;
+  size: number;
+}
+
+export interface DockerHubTag {
+  name: string;
+  full_size: number;
+  last_updated?: string;
+  images?: DockerHubTagImage[];
+}
+
+export interface DockerHubTagsResponse {
+  repository: string;
+  namespace: string;
+  repo_name: string;
+  filter?: string;
+  page: number;
+  page_size: number;
+  total_count: number;
+  has_more: boolean;
+  items: DockerHubTag[];
+  cached: boolean;
+  used_proxy: boolean;
+  proxy_configured: boolean;
+}
+
+export function searchDockerHubRepositories(
+  params: { query?: string; officialOnly?: boolean; page?: number; pageSize?: number; useProxy?: boolean },
+  signal?: AbortSignal,
+) {
+  const qs = new URLSearchParams();
+  if (params.query) qs.set('q', params.query);
+  if (params.officialOnly) qs.set('official', 'true');
+  if (params.page) qs.set('page', String(params.page));
+  if (params.pageSize) qs.set('page_size', String(params.pageSize));
+  if (params.useProxy !== undefined) qs.set('use_proxy', params.useProxy ? 'true' : 'false');
+  const suffix = qs.toString();
+  return api<DockerHubSearchResponse>(`${API}/docker-hub/repositories${suffix ? `?${suffix}` : ''}`, { signal });
+}
+
+export function listDockerHubTags(
+  params: { repo: string; filter?: string; page?: number; pageSize?: number; useProxy?: boolean },
+  signal?: AbortSignal,
+) {
+  const qs = new URLSearchParams();
+  qs.set('repo', params.repo);
+  if (params.filter) qs.set('q', params.filter);
+  if (params.page) qs.set('page', String(params.page));
+  if (params.pageSize) qs.set('page_size', String(params.pageSize));
+  if (params.useProxy !== undefined) qs.set('use_proxy', params.useProxy ? 'true' : 'false');
+  return api<DockerHubTagsResponse>(`${API}/docker-hub/tags?${qs.toString()}`, { signal });
 }

@@ -54,6 +54,8 @@ GET    /api/v1/consul/{id}/services/{name}                                      
 GET    /api/v1/cron-jobs                                                        session        listCronJobs
 GET    /api/v1/cron-jobs/{id}/runs                                              session        listCronRuns
 GET    /api/v1/dashboard/summary                                                session        dashboardSummary
+GET    /api/v1/docker-hub/repositories                                          session+admin  searchDockerHub
+GET    /api/v1/docker-hub/tags                                                  session+admin  listDockerHubTags
 GET    /api/v1/integrations                                                     session        listIntegrations
 GET    /api/v1/integrations/{id}                                                session        getIntegration
 GET    /api/v1/integrations/{id}/roles                                          session        listIntegrationRoles

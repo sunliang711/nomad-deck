@@ -16,6 +16,7 @@ import (
 	"nomad-deck/internal/consul"
 	"nomad-deck/internal/cron"
 	"nomad-deck/internal/db"
+	"nomad-deck/internal/dockerhub"
 	"nomad-deck/internal/firewall"
 	"nomad-deck/internal/hosts"
 	"nomad-deck/internal/integration"
@@ -44,6 +45,7 @@ type API struct {
 	Notify            *notify.Manager
 	Ops               *ops.Engine
 	Releases          *release.Provider
+	DockerHub         *dockerhub.Client
 	Vault             *vault.Service
 	Nomad             *nomad.Service
 	Consul            *consul.Service
@@ -73,6 +75,9 @@ type API struct {
 	volXferMu     sync.Mutex
 	volXferGlobal int
 	volXferNode   map[string]int
+
+	dockerHubOnce sync.Once
+	dockerHubDef  *dockerhub.Client
 }
 
 func (a *API) acquireLogStream(sessionID, nodeID string) (func(), bool) {

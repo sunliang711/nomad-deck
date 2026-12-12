@@ -20,17 +20,20 @@ import {
   findChildBlock,
   getAttrExpr,
   inspectTaskImage,
+  isVariableUsedAsDockerImage,
   listChildBlocks,
   listGroupPorts,
   listTaskDockerMounts,
   listTaskEnvRows,
   listTopLevelVariables,
   listUnhandledBlocks,
+  parseDockerHubImageRef,
   parseLiteralStringList,
   setAttrExpr,
   setGroupEphemeralDisk,
   setJobPeriodic,
   setJobUpdateStrategy,
+  setTaskConfigAttr,
   setTaskDockerLogging,
   setTaskDockerMountType,
   setTaskDockerMountVolumeOptions,
@@ -41,6 +44,7 @@ import {
   unwrapHeredocOrString,
   updateGroupPort,
   updateTaskTemplateBlock,
+  upsertVariableDefaultExpr,
   wrapHeredoc,
 } from '../src/lib/hclVisualModel.ts';
 
@@ -438,4 +442,46 @@ test('Docker mount 命名卷支持新增、volume_options 管理、类型切换�
   const d6 = setTaskDockerMountType(d5, mounts1[0].path, 'bind');
   assert.equal(getAttrExpr(d6, mounts1[0].path, 'type'), '"bind"');
   assert.equal(getAttrExpr(d6, mounts1[0].path, 'source'), '""');
+});
+
+test('parseDockerHubImageRef parses Docker Hub refs and skips third-party registries', () => {
+  assert.deepEqual(parseDockerHubImageRef('nginx:alpine'), { repository: 'nginx', tag: 'alpine' });
+  assert.deepEqual(parseDockerHubImageRef('library/redis'), { repository: 'redis', tag: undefined });
+  assert.deepEqual(parseDockerHubImageRef('docker.io/library/postgres:17-bookworm'), {
+    repository: 'postgres',
+    tag: '17-bookworm',
+  });
+  assert.deepEqual(parseDockerHubImageRef('grafana/grafana:11.0.0@sha256:abc123'), {
+    repository: 'grafana/grafana',
+    tag: '11.0.0',
+  });
+  assert.equal(parseDockerHubImageRef('ghcr.io/org/app:latest'), null);
+  assert.equal(parseDockerHubImageRef('localhost:5000/app:dev'), null);
+  assert.equal(parseDockerHubImageRef(''), null);
+});
+
+test('upsertVariableDefaultExpr updates existing variable or creates a new one and detects image usage', () => {
+  const doc0 = baseDoc();
+  const jobPath = findJobPath(doc0);
+  assert.ok(jobPath);
+  const g = addReadyGroup(doc0, jobPath);
+  const t = addReadyTask(g.document, g.path, { driver: 'docker' });
+  const taskPath = t.path;
+
+  const docWithVarRef = setTaskConfigAttr(t.document, taskPath, 'image', 'var.app_image');
+  assert.equal(isVariableUsedAsDockerImage(docWithVarRef, 'app_image'), true);
+  assert.equal(isVariableUsedAsDockerImage(docWithVarRef, 'other_var'), false);
+
+  const createdDoc = upsertVariableDefaultExpr(docWithVarRef, 'app_image', '"nginx:alpine"');
+  const createdVars = listTopLevelVariables(createdDoc);
+  const appVar = createdVars.find((v) => v.label === 'app_image');
+  assert.ok(appVar);
+  assert.equal(getAttrExpr(createdDoc, appVar.path, 'default'), '"nginx:alpine"');
+  assert.equal(getAttrExpr(createdDoc, appVar.path, 'type'), 'string');
+
+  const updatedDoc = upsertVariableDefaultExpr(createdDoc, 'app_image', '"redis:7-alpine"');
+  const updatedVar = listTopLevelVariables(updatedDoc).find((v) => v.label === 'app_image');
+  assert.ok(updatedVar);
+  assert.equal(getAttrExpr(updatedDoc, updatedVar.path, 'default'), '"redis:7-alpine"');
+  assert.equal(inspectTaskImage(updatedDoc, 'var.app_image').variableDefault, 'redis:7-alpine');
 });

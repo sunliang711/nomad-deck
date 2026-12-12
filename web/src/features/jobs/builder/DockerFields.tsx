@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react';
-import { Container, Network } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { useI18n } from '../../../lib/i18n';
 import { type HCLDocument, type NodePath } from '../../../lib/hclBuilder';
 import { getAttrExpr, inspectTaskImage, listTopLevelVariables } from '../../../lib/hclVisualModel';
-import { Input, Select, Switch } from '../../../components/ui';
+import { Button, Input, Select } from '../../../components/ui';
 import { QUICK_DOCKER_IMAGES, DOCKER_NETWORK_MODES } from './builderConstants';
+import { DockerHubImageModal, type DockerHubImageTarget } from './DockerHubImageModal';
 
 export function DockerNetworkModeField({
   mode,
@@ -81,17 +82,20 @@ export function DockerImageField({
   readOnly,
   onChange,
   onOpenVariable,
+  onUpdateVariableDefault,
 }: {
   doc: HCLDocument;
   expression: string | undefined;
   readOnly: boolean;
   onChange: (nextExpression: string) => void;
   onOpenVariable: (path: NodePath) => void;
+  onUpdateVariableDefault?: (variableName: string, nextDefaultExpr: string) => void;
 }) {
   const { tr } = useI18n();
   const info = inspectTaskImage(doc, expression);
   const isForcedExpression = expression !== undefined && info.literal === undefined;
   const [expressionMode, setExpressionMode] = useState(isForcedExpression);
+  const [hubOpen, setHubOpen] = useState(false);
 
   useEffect(() => {
     if (isForcedExpression) setExpressionMode(true);
@@ -105,6 +109,16 @@ export function DockerImageField({
 
   const activeMode = expressionMode || isForcedExpression;
   const fieldId = useId();
+  const hubTarget: DockerHubImageTarget = !activeMode
+    ? { kind: 'literal', currentImage: info.literal }
+    : info.variableName
+      ? {
+          kind: 'variable',
+          variableName: info.variableName,
+          variableDeclared: Boolean(info.variable),
+          currentDefault: info.variableDefault,
+        }
+      : { kind: 'expression', expression: expression || '' };
 
   return (
     <div className="space-y-1.5">
@@ -133,24 +147,44 @@ export function DockerImageField({
       </div>
 
       {activeMode ? (
-        <Input
-          id={fieldId}
-          data-builder-field="image"
-          className="font-mono"
-          disabled={readOnly}
-          value={expression ?? ''}
-          placeholder={tr('例：var.image', 'e.g. var.image')}
-          onChange={(e) => onChange(e.target.value)}
-        />
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <Input
+              id={fieldId}
+              data-builder-field="image"
+              className="font-mono"
+              disabled={readOnly}
+              value={expression ?? ''}
+              placeholder={tr('例：var.image', 'e.g. var.image')}
+              onChange={(e) => onChange(e.target.value)}
+            />
+          </div>
+          {!readOnly && (
+            <Button size="sm" onClick={() => setHubOpen(true)} className="mt-0.5">
+              <Search className="h-3.5 w-3.5" />
+              <span>{tr('浏览 Docker Hub', 'Browse Docker Hub')}</span>
+            </Button>
+          )}
+        </div>
       ) : (
-        <Input
-          id={fieldId}
-          data-builder-field="image"
-          disabled={readOnly}
-          value={info.literal ?? ''}
-          placeholder={tr('例：nginx:alpine 或 postgres:17-bookworm', 'e.g. nginx:alpine or postgres:17-bookworm')}
-          onChange={(e) => onChange(JSON.stringify(e.target.value))}
-        />
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <Input
+              id={fieldId}
+              data-builder-field="image"
+              disabled={readOnly}
+              value={info.literal ?? ''}
+              placeholder={tr('例：nginx:alpine 或 postgres:17-bookworm', 'e.g. nginx:alpine or postgres:17-bookworm')}
+              onChange={(e) => onChange(JSON.stringify(e.target.value))}
+            />
+          </div>
+          {!readOnly && (
+            <Button size="sm" onClick={() => setHubOpen(true)} className="mt-0.5">
+              <Search className="h-3.5 w-3.5" />
+              <span>{tr('浏览 Docker Hub', 'Browse Docker Hub')}</span>
+            </Button>
+          )}
+        </div>
       )}
 
       {activeMode && info.variableName && (
@@ -224,6 +258,21 @@ export function DockerImageField({
           )}
         </div>
       )}
+
+      <DockerHubImageModal
+        open={hubOpen}
+        target={hubTarget}
+        onClose={() => setHubOpen(false)}
+        onUseLiteral={(image) => {
+          setExpressionMode(false);
+          onChange(JSON.stringify(image));
+        }}
+        onUpdateVariableDefault={
+          onUpdateVariableDefault
+            ? (varName, image) => onUpdateVariableDefault(varName, JSON.stringify(image))
+            : undefined
+        }
+      />
     </div>
   );
 }

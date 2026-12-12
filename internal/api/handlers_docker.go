@@ -305,4 +305,6 @@ func (a *API) mountDocker(session, admin chi.Router) {
 	admin.Put("/clusters/{id}/docker/defaults", a.putDockerDefaults)
 	admin.Post("/clusters/{id}/docker/apply", a.clusterDockerApply)
 	admin.Post("/docker/install-batch", a.dockerInstallBatch)
+	admin.Get("/docker-hub/repositories", a.searchDockerHub)
+	admin.Get("/docker-hub/tags", a.listDockerHubTags)
 }

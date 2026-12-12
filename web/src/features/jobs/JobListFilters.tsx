@@ -94,7 +94,7 @@ export function JobListFilters({ v }: { v: JobCenterPageState }) {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={tr('搜索 Job 名称、服务、类型、驱动或命名空间…', 'Search job name, service, type, driver, or namespace...')}
+            placeholder={tr('搜索 Job 名称、服务、Vault 角色/路径、类型或驱动…', 'Search job name, service, Vault role/path, type, or driver...')}
             className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
           />
         </div>

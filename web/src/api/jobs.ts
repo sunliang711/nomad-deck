@@ -36,6 +36,20 @@ export interface ManualJobDependencyInput {
   note?: string;
 }
 
+export interface VaultSecretRef {
+  path: string;
+  raw_path?: string;
+  keys?: string[];
+  dynamic?: boolean;
+}
+
+export interface JobVaultRefs {
+  roles?: string[];
+  policies?: string[];
+  secrets?: VaultSecretRef[];
+  has_token?: boolean;
+}
+
 export interface JobStub {
   id: string;
   name: string;
@@ -59,6 +73,7 @@ export interface JobStub {
   services?: string[];
   calls?: JobRelation[];
   called_by?: JobRelation[];
+  vault?: JobVaultRefs;
 }
 
 export interface JobListFilter {

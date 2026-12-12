@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Activity, ArrowDown, ArrowUp, ArrowUpDown, CircleStop, FilePlus2, Link2, Network, Pencil, Play, Sparkles, Table2, Trash2 } from 'lucide-react';
 import { jobLifecycle, type JobRelation, type JobStub } from '../../api/jobs.ts';
 import { fmtUnixNanoTime } from '../../lib/api';
@@ -7,6 +7,7 @@ import { isJobStopped, jobSelectionKey, toggleAllVisibleJobs } from '../../lib/j
 import type { JobSortField, JobSortState } from '../../lib/jobSorting';
 import { Badge, Button, Card, EmptyState, StatusBadge } from '../../components/ui';
 import { JobTopologyGraph } from './JobTopologyGraph';
+import { JobVaultRefsCell, JobVaultRefsModal } from './JobVaultRefsCell';
 import { driverTone } from './useJobCenterPage';
 import type { JobCenterPageState } from './useJobCenterPage';
 
@@ -136,6 +137,7 @@ function JobRelationsCell({
 /** Job list with selection, batch and per-job actions. */
 export function JobListTable({ v }: { v: JobCenterPageState }) {
   const { clusterId, namespace, jobs, statusFilter, setStatusFilter, searchQuery, setSearchQuery, sortState, toggleSort, setSelectedJobKeys, batchPurging, setErr, toast, askConfirm, updatePageTab, setInspectingJob, effectiveBuilderNamespace, loadJobs, loadJobForEdit, jobStats, filteredJobs, selectedKeySet, selectedPartitions, allVisibleSelected, selectAllRef, handleBatchPurge, startFreshDraft, listViewMode, setListViewMode, relationFocusKey, setRelationFocusKey, setRelationsTarget, formatDependentImpactWarning, isAdmin, isEditingJob, locale, tr } = v;
+  const [vaultInspectJob, setVaultInspectJob] = useState<JobStub | null>(null);
   const allJobMap = useMemo(() => buildJobMap(jobs, effectiveBuilderNamespace), [jobs, effectiveBuilderNamespace]);
   const showNs = namespace === '*';
   return (
@@ -267,7 +269,7 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
         />
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[920px] text-left text-xs whitespace-nowrap">
+          <table className="w-full min-w-[1020px] text-left text-xs whitespace-nowrap">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 {isAdmin && (
@@ -293,6 +295,7 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
                 <SortableHeader label={tr('类型', 'Type')} field="type" sortState={sortState} onToggle={toggleSort} />
                 <SortableHeader label={tr('驱动', 'Driver')} field="driver" sortState={sortState} onToggle={toggleSort} />
                 <th className="py-2.5 pr-4 font-medium">{tr('调用关系', 'Relations')}</th>
+                <th className="py-2.5 pr-4 font-medium">{tr('Vault 引用', 'Vault')}</th>
                 <SortableHeader label={tr('命名空间', 'Namespace')} field="namespace" sortState={sortState} onToggle={toggleSort} />
                 <SortableHeader label={tr('更新时间', 'Updated')} field="updated" sortState={sortState} onToggle={toggleSort} />
                 <th className="py-2.5 text-right font-medium">{tr('操作', 'Actions')}</th>
@@ -373,6 +376,14 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
                         isAdmin={isAdmin}
                         onOpen={() => setRelationsTarget(j)}
                         tr={tr}
+                      />
+                    </td>
+                    <td className="py-3 pr-4">
+                      <JobVaultRefsCell
+                        job={j}
+                        isEn={locale === 'en'}
+                        tr={tr}
+                        onInspect={() => setVaultInspectJob(j)}
                       />
                     </td>
                     <td className="py-3 pr-4 font-mono text-slate-600 dark:text-slate-300">{jobNs}</td>
@@ -487,6 +498,12 @@ export function JobListTable({ v }: { v: JobCenterPageState }) {
           </table>
         </div>
       )}
+      <JobVaultRefsModal
+        job={vaultInspectJob}
+        defaultNamespace={effectiveBuilderNamespace}
+        onClose={() => setVaultInspectJob(null)}
+        tr={tr}
+      />
     </Card>
   );
 }

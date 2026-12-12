@@ -231,6 +231,7 @@ type JobStub struct {
 	Services       []string       `json:"services"`
 	Calls          []JobRelation  `json:"calls"`
 	CalledBy       []JobRelation  `json:"called_by"`
+	Vault          *JobVaultRefs  `json:"vault,omitempty"`
 }
 
 // ListFilter filters the job list.
@@ -342,6 +343,7 @@ func (s *Service) cachedMeta(key string) (jobMeta, bool) {
 		Drivers:          append([]string(nil), v.Drivers...),
 		ProvidedServices: append([]string(nil), v.ProvidedServices...),
 		ConsumedServices: append([]jobServiceRef(nil), v.ConsumedServices...),
+		Vault:            cloneJobVaultRefs(v.Vault),
 	}, true
 }
 
@@ -357,6 +359,7 @@ func (s *Service) cacheMeta(key string, meta jobMeta) {
 		Drivers:          append([]string(nil), meta.Drivers...),
 		ProvidedServices: append([]string(nil), meta.ProvidedServices...),
 		ConsumedServices: append([]jobServiceRef(nil), meta.ConsumedServices...),
+		Vault:            cloneJobVaultRefs(meta.Vault),
 	}
 }
 
@@ -371,6 +374,7 @@ func (s *Service) populateMeta(ctx context.Context, c *nomad.Client, clusterID s
 		if out[i].JobModifyIndex > 0 {
 			if cached, ok := s.cachedMeta(driverCacheKey(clusterID, out[i])); ok {
 				out[i].Drivers = cached.Drivers
+				out[i].Vault = cloneJobVaultRefs(cached.Vault)
 				metas[i] = cached
 				continue
 			}
@@ -404,6 +408,7 @@ func (s *Service) populateMeta(ctx context.Context, c *nomad.Client, clusterID s
 				}
 				meta := extractJobMeta(j)
 				out[idx].Drivers = meta.Drivers
+				out[idx].Vault = cloneJobVaultRefs(meta.Vault)
 				metas[idx] = meta
 				if out[idx].JobModifyIndex > 0 {
 					s.cacheMeta(driverCacheKey(clusterID, out[idx]), meta)

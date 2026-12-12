@@ -7,6 +7,7 @@ import { nomadWatchPath } from '../../api/nomad.ts';
 import { INTEGRATION_DRAFT_JOB_STORAGE_KEY } from '../../lib/vaultHelpers';
 import { DEFAULT_JOB_STATUS_FILTER, type JobStatusFilter, jobEffectiveStatus, jobSelectionKey, partitionSelectedJobs, pruneSelectedJobKeys, runBatchWithConcurrency } from '../../lib/jobSelection';
 import { collectConnectedChainKeys, collectDependentImpact, formatJobDisplayName } from '../../lib/jobRelations';
+import { matchesJobVaultSearch } from '../../lib/jobVaultRefs';
 import { type JobSortField, type JobSortState, readStoredJobSort, sortJobs, toggleJobSort, writeStoredJobSort } from '../../lib/jobSorting';
 import { useAuth } from '../../lib/auth';
 import { useI18n } from '../../lib/i18n';
@@ -396,7 +397,8 @@ export function useJobCenterPage() {
         drivers.some((d) => String(d).toLowerCase().includes(q)) ||
         services.some((s) => String(s).toLowerCase().includes(q)) ||
         calls.some((r) => String(r.job_id || '').toLowerCase().includes(q) || String(r.service || '').toLowerCase().includes(q)) ||
-        calledBy.some((r) => String(r.job_id || '').toLowerCase().includes(q) || String(r.service || '').toLowerCase().includes(q))
+        calledBy.some((r) => String(r.job_id || '').toLowerCase().includes(q) || String(r.service || '').toLowerCase().includes(q)) ||
+        matchesJobVaultSearch(j.vault, q)
       );
     });
     return sortJobs(matching, sortState);

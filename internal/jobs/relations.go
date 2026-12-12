@@ -58,6 +58,7 @@ type jobMeta struct {
 	Drivers          []string
 	ProvidedServices []string
 	ConsumedServices []jobServiceRef
+	Vault            *JobVaultRefs
 }
 
 var (
@@ -165,6 +166,7 @@ func extractJobMeta(j Job) jobMeta {
 	}
 
 	sort.Strings(meta.ProvidedServices)
+	meta.Vault = extractJobVaultRefs(j)
 	return meta
 }
 
@@ -254,6 +256,7 @@ func resolveJobRelations(out []JobStub, metas []jobMeta, manual []ManualDependen
 		}
 		out[i].Calls = []JobRelation{}
 		out[i].CalledBy = []JobRelation{}
+		out[i].Vault = cloneJobVaultRefs(metas[i].Vault)
 		for _, svc := range metas[i].ProvidedServices {
 			providersByService[svc] = append(providersByService[svc], i)
 		}

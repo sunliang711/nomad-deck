@@ -145,9 +145,27 @@ export function JobTopologyGraph({
                 const dimmed = highlightedKeys ? !(highlightedKeys.has(edge.sourceKey) && highlightedKeys.has(edge.targetKey)) : false;
                 const stroke = edge.alert ? '#e11d48' : edge.manualOnly ? '#a855f7' : '#6366f1';
                 const marker = edge.alert ? 'url(#job-rel-arrow-alert)' : edge.manualOnly ? 'url(#job-rel-arrow-manual)' : 'url(#job-rel-arrow)';
-                const labelText = edge.labels.slice(0, 2).join(', ') + (edge.labels.length > 2 ? ` +${edge.labels.length - 2}` : '');
+                const rawLabel = edge.labels.slice(0, 2).join(', ') + (edge.labels.length > 2 ? ` +${edge.labels.length - 2}` : '');
+                const displayLabel = rawLabel.length > 20 ? `${rawLabel.slice(0, 19)}…` : rawLabel;
+                const pillWidth = displayLabel
+                  ? Math.min(188, Math.max(44, Math.ceil(Array.from(displayLabel).reduce((w, ch) => w + (ch.charCodeAt(0) > 127 ? 11 : 6.6), 0)) + 18))
+                  : 0;
+                const srcName = edge.sourceKey.split('\0').slice(1).join('\0');
+                const tgtName = edge.targetKey.split('\0').slice(1).join('\0');
+                const hoverParts = [`${srcName} → ${tgtName}`];
+                if (edge.services.length > 0) hoverParts.push(`svc: ${edge.services.join(', ')}`);
+                if (edge.notes.length > 0) hoverParts.push(edge.notes.join(' · '));
                 return (
                   <g key={edge.id} opacity={dimmed ? 0.22 : 0.92}>
+                    <path
+                      d={edge.pathD}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={12}
+                      className="pointer-events-auto"
+                    >
+                      <title>{hoverParts.join(' · ')}</title>
+                    </path>
                     <path
                       d={edge.pathD}
                       fill="none"
@@ -156,12 +174,12 @@ export function JobTopologyGraph({
                       strokeDasharray={edge.manualOnly ? '6 4' : undefined}
                       markerEnd={marker}
                     />
-                    {labelText && (
+                    {displayLabel && (
                       <g transform={`translate(${edge.labelX}, ${edge.labelY})`}>
                         <rect
-                          x={-Math.min(72, Math.max(24, labelText.length * 3.8 + 8))}
+                          x={-pillWidth / 2}
                           y={-10}
-                          width={Math.min(144, Math.max(48, labelText.length * 7.6 + 16))}
+                          width={pillWidth}
                           height={20}
                           rx={6}
                           className="fill-white stroke-slate-200 dark:fill-slate-900 dark:stroke-slate-700"
@@ -171,7 +189,7 @@ export function JobTopologyGraph({
                           dominantBaseline="central"
                           className="fill-slate-600 font-mono text-[10px] dark:fill-slate-300"
                         >
-                          {labelText.length > 18 ? `${labelText.slice(0, 17)}…` : labelText}
+                          {displayLabel}
                         </text>
                       </g>
                     )}

@@ -38,6 +38,8 @@ export interface TopologyEdge {
   sourceKey: string;
   targetKey: string;
   labels: string[];
+  services: string[];
+  notes: string[];
   sources: string[];
   manualOnly: boolean;
   alert: boolean;
@@ -178,7 +180,10 @@ export function buildJobTopologyLayout<T extends RelationJobLike>(
   const pairEdges = new Map<string, {
     sourceKey: string;
     targetKey: string;
+    targetId: string;
     labels: string[];
+    services: string[];
+    notes: string[];
     sources: Set<string>;
     manualOnly: boolean;
   }>();
@@ -192,15 +197,29 @@ export function buildJobTopologyLayout<T extends RelationJobLike>(
       entry = {
         sourceKey,
         targetKey,
+        targetId: tgtId,
         labels: [],
+        services: [],
+        notes: [],
         sources: new Set<string>(),
         manualOnly: true,
       };
       pairEdges.set(pairKey, entry);
     }
-    const label = rel.service || rel.note || '';
-    if (label && !entry.labels.includes(label)) {
-      entry.labels.push(label);
+    const svc = (rel.service || '').trim();
+    const note = (rel.note || '').trim();
+    if (svc && !entry.services.includes(svc)) {
+      entry.services.push(svc);
+    }
+    if (note && !entry.notes.includes(note)) {
+      entry.notes.push(note);
+    }
+    // Only display edge labels that add information beyond the target Job ID.
+    if (svc && svc !== tgtId && !entry.labels.includes(svc)) {
+      entry.labels.push(svc);
+    }
+    if (note && note !== tgtId && !entry.labels.includes(note)) {
+      entry.labels.push(note);
     }
     for (const s of rel.sources || []) {
       entry.sources.add(s);
@@ -335,17 +354,25 @@ export function buildJobTopologyLayout<T extends RelationJobLike>(
       const c1X = forward ? startX + dx : startX - dx;
       const c2X = forward ? endX - dx : endX + dx;
       const pathD = `M ${startX} ${startY} C ${c1X} ${startY}, ${c2X} ${endY}, ${endX} ${endY}`;
+      // Place optional edge badges closer to the target node along the Bezier curve
+      // so fan-out lines near the caller do not crowd or overlap each other.
+      const t = 0.65;
+      const mt = 1 - t;
+      const labelX = mt * mt * mt * startX + 3 * mt * mt * t * c1X + 3 * mt * t * t * c2X + t * t * t * endX;
+      const labelY = mt * mt * mt * startY + 3 * mt * mt * t * startY + 3 * mt * t * t * endY + t * t * t * endY;
       return {
         id: `${edge.sourceKey}=>${edge.targetKey}`,
         sourceKey: edge.sourceKey,
         targetKey: edge.targetKey,
         labels: edge.labels,
+        services: edge.services,
+        notes: edge.notes,
         sources: Array.from(edge.sources).sort(),
         manualOnly: edge.manualOnly,
         alert: tgt.health !== 'running',
         pathD,
-        labelX: (startX + endX) / 2,
-        labelY: (startY + endY) / 2,
+        labelX,
+        labelY,
       };
     });
 

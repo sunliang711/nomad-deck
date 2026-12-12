@@ -94,11 +94,45 @@ test('buildJobTopologyLayout separates isolated jobs and orders callers left-to-
   assert.ok(byId.get('gateway').x < byId.get('job1').x);
   assert.ok(byId.get('job1').x < byId.get('redis').x);
 
+  const gatewayEdge = layout.edges.find((e) => e.id.includes('gateway') && e.id.includes('job1'));
+  assert.ok(gatewayEdge);
+  assert.deepEqual(gatewayEdge.labels, ['api']);
+  assert.deepEqual(gatewayEdge.services, ['api']);
+
   const edge = layout.edges.find((e) => e.id.includes('job1') && e.id.includes('redis'));
   assert.ok(edge);
   assert.equal(edge.manualOnly, false);
   assert.equal(edge.alert, false);
-  assert.deepEqual(edge.labels, ['redis']);
+  assert.deepEqual(edge.services, ['redis']);
+  assert.deepEqual(edge.notes, ['session']);
+  // Target job ID ("redis") is omitted from visible edge labels; only the extra note remains.
+  assert.deepEqual(edge.labels, ['session']);
+});
+
+test('buildJobTopologyLayout hides edge labels when service matches target job id without note', () => {
+  const sameName = [
+    {
+      id: 'gateway',
+      namespace: 'default',
+      status: 'running',
+      stop: false,
+      calls: [{ namespace: 'default', job_id: 'aliddns', service: 'aliddns', sources: ['nomad_template'] }],
+      called_by: [],
+    },
+    {
+      id: 'aliddns',
+      namespace: 'default',
+      status: 'running',
+      stop: false,
+      services: ['aliddns'],
+      calls: [],
+      called_by: [{ namespace: 'default', job_id: 'gateway', service: 'aliddns', sources: ['nomad_template'] }],
+    },
+  ];
+  const layout = buildJobTopologyLayout(sameName);
+  assert.equal(layout.edges.length, 1);
+  assert.deepEqual(layout.edges[0].services, ['aliddns']);
+  assert.deepEqual(layout.edges[0].labels, []);
 });
 
 test('buildJobTopologyLayout handles cycles and missing cross-namespace targets without hanging', () => {

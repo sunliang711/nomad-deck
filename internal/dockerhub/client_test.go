@@ -54,9 +54,14 @@ func TestSearchOfficialAndQueryAndCaching(t *testing.T) {
 		hits.Add(1)
 		switch r.URL.Path {
 		case "/v2/repositories/library/":
+			if r.URL.Query().Get("page") != "1" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"pagination offset too large for anonymous requests; sign in to page further"}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{
-				"count": 2,
-				"next": null,
+				"count": 181,
+				"next": "https://hub.docker.com/v2/repositories/library/?page=2&page_size=100",
 				"results": [
 					{"name":"redis","namespace":"library","description":"Redis cache","star_count":100,"pull_count":500},
 					{"name":"nginx","namespace":"library","description":"Nginx web server","star_count":200,"pull_count":900}
@@ -151,6 +156,9 @@ func TestListTagsAndErrors(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		case "/v2/repositories/throttled/repo/tags/":
 			w.WriteHeader(http.StatusTooManyRequests)
+		case "/v2/repositories/deep/repo/tags/":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"pagination offset too large for anonymous requests; sign in to page further"}`))
 		default:
 			w.WriteHeader(http.StatusInternalServerError)
 		}
@@ -179,5 +187,8 @@ func TestListTagsAndErrors(t *testing.T) {
 	}
 	if _, err := c.ListTags(context.Background(), srv.Client(), TagsOptions{Repository: "throttled/repo"}); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("expected ErrRateLimited, got %v", err)
+	}
+	if _, err := c.ListTags(context.Background(), srv.Client(), TagsOptions{Repository: "deep/repo", Page: 50}); !errors.Is(err, ErrPaginationLimit) {
+		t.Fatalf("expected ErrPaginationLimit, got %v", err)
 	}
 }

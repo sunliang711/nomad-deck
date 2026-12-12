@@ -41,6 +41,10 @@ var (
 	ErrRepoNotFound = errors.New("未找到对应的 Docker Hub 镜像仓库")
 	// ErrRateLimited reports upstream HTTP 429 throttling from Docker Hub.
 	ErrRateLimited = errors.New("Docker Hub 请求过于频繁，请稍后再试")
+	// ErrPaginationLimit reports Docker Hub's anonymous pagination offset cap (HTTP 403).
+	ErrPaginationLimit = errors.New("Docker Hub 匿名接口翻页已达上限，请输入更精确的关键词筛选")
+	// ErrForbidden reports an unexpected HTTP 403 from Docker Hub.
+	ErrForbidden = errors.New("Docker Hub 拒绝访问（HTTP 403）")
 
 	reRepoSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)
 )
@@ -427,33 +431,28 @@ func (c *Client) officialLibrary(ctx context.Context, httpClient *http.Client) (
 		} `json:"results"`
 	}
 
-	var all []Repo
-	// Cap at 5 pages (500 items) as a defensive upper bound even though Docker Hub
-	// official library currently holds ~180 repositories.
-	for page := 1; page <= 5; page++ {
-		endpoint := fmt.Sprintf("%s/v2/repositories/library/?page=%d&page_size=100", c.baseURL(), page)
-		var raw libraryPage
-		if err := c.fetchJSON(ctx, httpClient, endpoint, &raw); err != nil {
-			return nil, err
+	// Docker Hub anonymous requests cap /v2/repositories/library/ at offset < 100
+	// (page 2+ returns HTTP 403). Fetch page 1 (100 items) in a single request.
+	endpoint := c.baseURL() + "/v2/repositories/library/?page=1&page_size=100"
+	var raw libraryPage
+	if err := c.fetchJSON(ctx, httpClient, endpoint, &raw); err != nil {
+		return nil, err
+	}
+	all := make([]Repo, 0, len(raw.Results))
+	for _, r := range raw.Results {
+		name := strings.TrimSpace(r.Name)
+		if name == "" {
+			continue
 		}
-		for _, r := range raw.Results {
-			name := strings.TrimSpace(r.Name)
-			if name == "" {
-				continue
-			}
-			all = append(all, Repo{
-				Name:        name,
-				Namespace:   "library",
-				Repository:  name,
-				Description: strings.TrimSpace(r.Description),
-				StarCount:   r.StarCount,
-				PullCount:   r.PullCount,
-				IsOfficial:  true,
-			})
-		}
-		if raw.Next == "" || len(raw.Results) == 0 {
-			break
-		}
+		all = append(all, Repo{
+			Name:        name,
+			Namespace:   "library",
+			Repository:  name,
+			Description: strings.TrimSpace(r.Description),
+			StarCount:   r.StarCount,
+			PullCount:   r.PullCount,
+			IsOfficial:  true,
+		})
 	}
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].PullCount != all[j].PullCount {
@@ -487,6 +486,13 @@ func (c *Client) fetchJSON(ctx context.Context, httpClient *http.Client, endpoin
 
 	switch resp.StatusCode {
 	case http.StatusOK:
+	case http.StatusForbidden:
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		lower := strings.ToLower(string(snippet))
+		if strings.Contains(lower, "pagination") || strings.Contains(lower, "offset") {
+			return ErrPaginationLimit
+		}
+		return ErrForbidden
 	case http.StatusNotFound:
 		return ErrRepoNotFound
 	case http.StatusTooManyRequests:

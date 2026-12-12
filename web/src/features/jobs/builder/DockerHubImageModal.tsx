@@ -21,6 +21,10 @@ export type DockerHubImageTarget =
 const REPO_PAGE_SIZE = 20;
 const TAG_PAGE_SIZE = 25;
 
+// In-memory cache for page 1 of official catalog and repo tags so clearing search inputs restores without extra requests.
+let officialCatalogCache: { proxyKey: string; res: Awaited<ReturnType<typeof searchDockerHubRepositories>> } | null = null;
+const tagPage1Cache = new Map<string, Awaited<ReturnType<typeof listDockerHubTags>>>();
+
 function formatCompactCount(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0';
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
@@ -53,7 +57,8 @@ export function DockerHubImageModal({
   const toast = useToast();
 
   const [searchInput, setSearchInput] = useState('');
-  const [submittedQuery, setSubmittedQuery] = useState('');
+  // null = idle (do not send search request); '' = official catalog; non-empty = keyword search.
+  const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
   const [officialOnly, setOfficialOnly] = useState(false);
   const [repoPage, setRepoPage] = useState(1);
   const [repoItems, setRepoItems] = useState<DockerHubRepo[]>([]);
@@ -96,6 +101,10 @@ export function DockerHubImageModal({
     setSubmittedQuery(repo);
     setOfficialOnly(false);
     setRepoPage(1);
+    setRepoItems([]);
+    setRepoTotal(0);
+    setRepoHasMore(false);
+    setRepoLoading(false);
     setRepoError('');
     setSelectedRepo(repo);
     setSelectedTag(tag);
@@ -106,10 +115,37 @@ export function DockerHubImageModal({
     setTagError('');
   }, [open, target]);
 
-  // Debounced repository search (empty -> official popular catalog; >=2 chars -> search; 1 char waits for Enter).
+  // Debounced repository search:
+  // - clearing input to '' NEVER sends a network request (restores cached official list if available, else goes idle)
+  // - 1 char waits for more input or Enter
+  // - >= 2 chars auto-searches after 400ms
   useEffect(() => {
     if (!open) return;
     const trimmed = searchInput.trim();
+    const proxyKey = String(useProxyOverride ?? 'auto');
+    if (trimmed === '') {
+      if (submittedQuery === null || submittedQuery === '') return;
+      repoReqSeq.current++;
+      setRepoLoading(false);
+      setRepoError('');
+      if (officialCatalogCache && officialCatalogCache.proxyKey === proxyKey) {
+        const res = officialCatalogCache.res;
+        setSubmittedQuery('');
+        setRepoPage(1);
+        setRepoItems(res.items || []);
+        setRepoTotal(res.total_count || 0);
+        setRepoHasMore(Boolean(res.has_more));
+        setProxyConfigured(Boolean(res.proxy_configured));
+        setUsedProxy(Boolean(res.used_proxy));
+      } else {
+        setSubmittedQuery(null);
+        setRepoPage(1);
+        setRepoItems([]);
+        setRepoTotal(0);
+        setRepoHasMore(false);
+      }
+      return;
+    }
     if (trimmed.length === 1) return;
     const delay = trimmed === submittedQuery ? 0 : 400;
     const timer = window.setTimeout(() => {
@@ -119,11 +155,24 @@ export function DockerHubImageModal({
       }
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [open, searchInput, submittedQuery]);
+  }, [open, searchInput, submittedQuery, useProxyOverride]);
 
-  // Fetch repositories whenever submittedQuery / officialOnly / repoPage / useProxyOverride changes.
+  // Fetch repositories whenever submittedQuery (non-null) / officialOnly / repoPage / useProxyOverride changes.
   useEffect(() => {
-    if (!open) return;
+    if (!open || submittedQuery === null) return;
+    const proxyKey = String(useProxyOverride ?? 'auto');
+    if (submittedQuery === '' && repoPage === 1 && officialCatalogCache && officialCatalogCache.proxyKey === proxyKey) {
+      const res = officialCatalogCache.res;
+      setRepoItems(res.items || []);
+      setRepoTotal(res.total_count || 0);
+      setRepoHasMore(Boolean(res.has_more));
+      setProxyConfigured(Boolean(res.proxy_configured));
+      setUsedProxy(Boolean(res.used_proxy));
+      setRepoLoading(false);
+      setRepoError('');
+      return;
+    }
+
     const seq = ++repoReqSeq.current;
     const ctrl = new AbortController();
     setRepoLoading(true);
@@ -141,6 +190,9 @@ export function DockerHubImageModal({
     )
       .then((res) => {
         if (seq !== repoReqSeq.current) return;
+        if (submittedQuery === '' && repoPage === 1) {
+          officialCatalogCache = { proxyKey, res };
+        }
         setRepoItems(res.items || []);
         setRepoTotal(res.total_count || 0);
         setRepoHasMore(Boolean(res.has_more));
@@ -184,6 +236,20 @@ export function DockerHubImageModal({
       setTagError('');
       return;
     }
+    const cacheKey = `${selectedRepo}|${String(useProxyOverride ?? 'auto')}`;
+    if (submittedTagFilter === '' && tagPage === 1) {
+      const cached = tagPage1Cache.get(cacheKey);
+      if (cached) {
+        setTagItems(cached.items || []);
+        setTagTotal(cached.total_count || 0);
+        setTagHasMore(Boolean(cached.has_more));
+        setProxyConfigured(Boolean(cached.proxy_configured));
+        setUsedProxy(Boolean(cached.used_proxy));
+        setTagLoading(false);
+        setTagError('');
+        return;
+      }
+    }
     const seq = ++tagReqSeq.current;
     const ctrl = new AbortController();
     setTagLoading(true);
@@ -201,6 +267,13 @@ export function DockerHubImageModal({
     )
       .then((res) => {
         if (seq !== tagReqSeq.current) return;
+        if (submittedTagFilter === '' && tagPage === 1) {
+          if (tagPage1Cache.size >= 32) {
+            const firstKey = tagPage1Cache.keys().next().value;
+            if (firstKey !== undefined) tagPage1Cache.delete(firstKey);
+          }
+          tagPage1Cache.set(cacheKey, res);
+        }
         setTagItems(res.items || []);
         setTagTotal(res.total_count || 0);
         setTagHasMore(Boolean(res.has_more));
@@ -392,15 +465,17 @@ export function DockerHubImageModal({
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
             <span>
-              {submittedQuery
-                ? tr(`搜索“${submittedQuery}” · 共 ${repoTotal} 个仓库`, `Results for "${submittedQuery}" (${repoTotal})`)
-                : tr(`Docker Hub 官方库热门镜像 · 共 ${repoTotal} 个`, `Docker Hub Official Library (${repoTotal})`)}
+              {submittedQuery === null
+                ? tr('输入关键词搜索，或浏览官方热门镜像', 'Enter a keyword or load the official catalog')
+                : submittedQuery
+                  ? tr(`搜索“${submittedQuery}” · 共 ${repoTotal} 个仓库`, `Results for "${submittedQuery}" (${repoTotal})`)
+                  : tr(`Docker Hub 官方库热门镜像 · 共 ${repoTotal} 个`, `Docker Hub Official Library (${repoTotal})`)}
             </span>
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <input
                 type="checkbox"
-                checked={!submittedQuery || officialOnly}
-                disabled={!submittedQuery}
+                checked={submittedQuery === '' || officialOnly}
+                disabled={submittedQuery === ''}
                 onChange={(e) => {
                   setOfficialOnly(e.target.checked);
                   setRepoPage(1);
@@ -428,7 +503,20 @@ export function DockerHubImageModal({
             </div>
           ) : (
             <div className="h-[360px] overflow-y-auto rounded-xl border border-slate-200/90 bg-slate-50/40 p-1.5 space-y-1.5 dark:border-slate-800 dark:bg-slate-950/40">
-              {repoLoading && repoItems.length === 0 ? (
+              {submittedQuery === null ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                  <span>{tr('输入框已清空，未自动发送搜索请求。请输入至少 2 个字符，或手动加载官方热门镜像：', 'Search cleared; no request was sent. Type at least 2 characters or load the official library:')}</span>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setSubmittedQuery('');
+                      setRepoPage(1);
+                    }}
+                  >
+                    {tr('浏览官方热门镜像', 'Browse official catalog')}
+                  </Button>
+                </div>
+              ) : repoLoading && repoItems.length === 0 ? (
                 <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>{tr('正在查询 Docker Hub…', 'Querying Docker Hub…')}</span>

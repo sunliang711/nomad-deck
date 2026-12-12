@@ -52,6 +52,10 @@ func (a *API) writeDockerHubErr(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 	case errors.Is(err, dockerhub.ErrRepoNotFound):
 		writeError(w, http.StatusNotFound, "docker_hub_repo_not_found", err.Error())
+	case errors.Is(err, dockerhub.ErrPaginationLimit):
+		writeError(w, http.StatusBadRequest, "docker_hub_pagination_limit", err.Error())
+	case errors.Is(err, dockerhub.ErrForbidden):
+		writeError(w, http.StatusBadGateway, "docker_hub_forbidden", err.Error())
 	case errors.Is(err, dockerhub.ErrRateLimited):
 		writeError(w, http.StatusTooManyRequests, "docker_hub_rate_limited", err.Error())
 	default:

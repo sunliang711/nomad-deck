@@ -98,6 +98,8 @@ func TestEverySecretRoundTrips(t *testing.T) {
 		{`INSERT INTO job_revisions (id, cluster_id, namespace, job_id, revision_no, source, edit_mode, variables_encrypted, job_json_encrypted,
 			submit_status, created_at) VALUES ('r1', 'c1', 'default', 'web', 1, 'workbench', 'hcl', ?, ?, 'confirmed', ?)`,
 			[]any{enc("vars", db.JobVariablesAAD("r1")), enc("{}", db.JobJSONAAD("r1")), now}},
+		{`INSERT INTO job_dependencies (id, cluster_id, source_namespace, source_job_id, target_namespace, target_job_id, service_name, note, created_by, created_at)
+			VALUES ('jd1', 'c1', 'default', 'job1', 'default', 'redis', 'redis', 'cache', 'root', ?)`, []any{now}},
 	}
 	for _, st := range stmts {
 		if _, err := src.DB.Writer.Exec(st.q, st.args...); err != nil {

@@ -14,6 +14,7 @@ DELETE /api/v1/nodes/{id}                                                       
 DELETE /api/v1/nomad/{id}/acl/policies/{name}                                   session+admin  nomadDeletePolicy
 DELETE /api/v1/nomad/{id}/acl/roles/{role_id}                                   session+admin  nomadDeleteRole
 DELETE /api/v1/nomad/{id}/acl/tokens/{accessor_id}                              session+admin  nomadRevokeToken
+DELETE /api/v1/nomad/{id}/job-dependencies/{dep_id}                             session+admin  deleteJobDependency
 DELETE /api/v1/nomad/{id}/namespaces/{name}                                     session+admin  nomadDeleteNamespace
 DELETE /api/v1/nomad/{id}/node-pools/{name}                                     session+admin  nomadDeleteNodePool
 DELETE /api/v1/nomad/{id}/variables/item                                        session+admin  deleteVariable
@@ -85,6 +86,7 @@ GET    /api/v1/nomad/{id}/clients/{node_id}                                     
 GET    /api/v1/nomad/{id}/clients/{node_id}/stats                               session        clientStats
 GET    /api/v1/nomad/{id}/evaluations                                           session        evaluations
 GET    /api/v1/nomad/{id}/evaluations/{eval_id}                                 session        evaluation
+GET    /api/v1/nomad/{id}/job-dependencies                                      session        listJobDependencies
 GET    /api/v1/nomad/{id}/jobs                                                  session        listJobs
 GET    /api/v1/nomad/{id}/namespaces                                            session        nomadListNamespaces
 GET    /api/v1/nomad/{id}/namespaces/{namespace}/jobs/{job_id}                  session        getJob
@@ -223,6 +225,7 @@ POST   /api/v1/nomad/{id}/allocs/{alloc_id}/{action}                            
 POST   /api/v1/nomad/{id}/clients/{node_id}/{action}                            session+admin  clientAction
 POST   /api/v1/nomad/{id}/deployments/{dep_id}/{action}                         session+admin  deploymentAction
 POST   /api/v1/nomad/{id}/host-volumes                                          session+admin  addNomadHostVolume
+POST   /api/v1/nomad/{id}/job-dependencies                                      session+admin  createJobDependency
 POST   /api/v1/nomad/{id}/job-ops/{op}                                          session+admin  jobOp
 POST   /api/v1/nomad/{id}/management-token/reveal                               session+admin  nomadRevealManagementToken
 POST   /api/v1/nomad/{id}/namespaces                                            session+admin  nomadPutNamespace

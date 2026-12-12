@@ -5,6 +5,37 @@ import type { VaultIntegrationOption, VaultRoleOption } from '../lib/vaultHelper
 import type { NomadJSON } from './nomad.ts';
 import { API, seg, withQuery } from './path.ts';
 
+export interface JobRelation {
+  namespace: string;
+  job_id: string;
+  service?: string;
+  sources: string[];
+  manual_id?: string;
+  note?: string;
+}
+
+export interface ManualJobDependency {
+  id: string;
+  cluster_id: string;
+  source_namespace: string;
+  source_job_id: string;
+  target_namespace: string;
+  target_job_id: string;
+  service_name?: string;
+  note?: string;
+  created_by?: string;
+  created_at: string;
+}
+
+export interface ManualJobDependencyInput {
+  source_namespace: string;
+  source_job_id: string;
+  target_namespace: string;
+  target_job_id: string;
+  service_name?: string;
+  note?: string;
+}
+
 export interface JobStub {
   id: string;
   name: string;
@@ -25,6 +56,9 @@ export interface JobStub {
   submit_time: number;
   groups: string[];
   drivers: string[];
+  services?: string[];
+  calls?: JobRelation[];
+  called_by?: JobRelation[];
 }
 
 export interface JobListFilter {
@@ -115,6 +149,18 @@ export interface JobDetail {
 
 export function listJobs(clusterId: string, filter: JobListFilter = {}, opts: { signal?: AbortSignal } = {}) {
   return api<{ jobs: JobStub[] }>(withQuery(`${API}/nomad/${seg(clusterId)}/jobs`, { ...filter }), { signal: opts.signal });
+}
+
+export function listJobDependencies(clusterId: string) {
+  return api<{ dependencies: ManualJobDependency[] }>(`${API}/nomad/${seg(clusterId)}/job-dependencies`);
+}
+
+export function createJobDependency(clusterId: string, input: ManualJobDependencyInput) {
+  return apiPost<{ dependency: ManualJobDependency }>(`${API}/nomad/${seg(clusterId)}/job-dependencies`, input);
+}
+
+export function deleteJobDependency(clusterId: string, depId: string) {
+  return apiDelete(`${API}/nomad/${seg(clusterId)}/job-dependencies/${seg(depId)}`);
 }
 
 export function getJob(clusterId: string, namespace: string, jobId: string) {

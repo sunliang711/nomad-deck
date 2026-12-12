@@ -53,7 +53,7 @@ type Service struct {
 	plans *planStore
 
 	driverMu    sync.RWMutex
-	driverCache map[string][]string
+	driverCache map[string]jobMeta
 }
 
 var (
@@ -228,6 +228,9 @@ type JobStub struct {
 	SubmitTime     int64          `json:"submit_time"`
 	Groups         []string       `json:"groups"`
 	Drivers        []string       `json:"drivers"`
+	Services       []string       `json:"services"`
+	Calls          []JobRelation  `json:"calls"`
+	CalledBy       []JobRelation  `json:"called_by"`
 }
 
 // ListFilter filters the job list.
@@ -262,7 +265,8 @@ func (s *Service) List(ctx context.Context, clusterID string, f ListFilter) ([]J
 		st := JobStub{ID: str(r["ID"]), Name: str(r["Name"]), Namespace: str(r["Namespace"]), Type: str(r["Type"]),
 			Status: str(r["Status"]), ParentID: str(r["ParentID"]), NodePool: str(r["NodePool"]),
 			Priority: int(u64(r["Priority"])), JobModifyIndex: u64(r["JobModifyIndex"]), SubmitTime: int64(u64(r["SubmitTime"])),
-			Allocations: map[string]int{}, Datacenters: []string{}, Groups: []string{}, Drivers: []string{}}
+			Allocations: map[string]int{}, Datacenters: []string{}, Groups: []string{}, Drivers: []string{},
+			Services: []string{}, Calls: []JobRelation{}, CalledBy: []JobRelation{}}
 		st.Stop, _ = r["Stop"].(bool)
 		st.Periodic, _ = r["Periodic"].(bool)
 		st.Parameterized, _ = r["ParameterizedJob"].(bool)
@@ -288,7 +292,12 @@ func (s *Service) List(ctx context.Context, clusterID string, f ListFilter) ([]J
 			out = append(out, st)
 		}
 	}
-	s.populateDrivers(ctx, c, clusterID, out)
+	metas := s.populateMeta(ctx, c, clusterID, out)
+	manualDeps, err := s.ListDependencies(ctx, clusterID)
+	if err != nil {
+		manualDeps = nil
+	}
+	resolveJobRelations(out, metas, manualDeps)
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Namespace != out[j].Namespace {
 			return out[i].Namespace < out[j].Namespace
@@ -322,40 +331,54 @@ func driverCacheKey(clusterID string, st JobStub) string {
 	return clusterID + "\x00" + st.Namespace + "\x00" + st.ID + "\x00" + strconv.FormatUint(st.JobModifyIndex, 10)
 }
 
-func (s *Service) cachedDrivers(key string) ([]string, bool) {
+func (s *Service) cachedMeta(key string) (jobMeta, bool) {
 	s.driverMu.RLock()
 	defer s.driverMu.RUnlock()
 	v, ok := s.driverCache[key]
 	if !ok {
-		return nil, false
+		return jobMeta{}, false
 	}
-	return append([]string(nil), v...), true
+	return jobMeta{
+		Drivers:          append([]string(nil), v.Drivers...),
+		ProvidedServices: append([]string(nil), v.ProvidedServices...),
+		ConsumedServices: append([]jobServiceRef(nil), v.ConsumedServices...),
+	}, true
 }
 
-func (s *Service) cacheDrivers(key string, drivers []string) {
+func (s *Service) cacheMeta(key string, meta jobMeta) {
 	s.driverMu.Lock()
 	defer s.driverMu.Unlock()
 	if s.driverCache == nil {
-		s.driverCache = map[string][]string{}
+		s.driverCache = map[string]jobMeta{}
 	} else if len(s.driverCache) >= 2048 {
 		clear(s.driverCache)
 	}
-	s.driverCache[key] = append([]string(nil), drivers...)
+	s.driverCache[key] = jobMeta{
+		Drivers:          append([]string(nil), meta.Drivers...),
+		ProvidedServices: append([]string(nil), meta.ProvidedServices...),
+		ConsumedServices: append([]jobServiceRef(nil), meta.ConsumedServices...),
+	}
 }
 
 func (s *Service) populateDrivers(ctx context.Context, c *nomad.Client, clusterID string, out []JobStub) {
+	_ = s.populateMeta(ctx, c, clusterID, out)
+}
+
+func (s *Service) populateMeta(ctx context.Context, c *nomad.Client, clusterID string, out []JobStub) []jobMeta {
+	metas := make([]jobMeta, len(out))
 	var missing []int
 	for i := range out {
 		if out[i].JobModifyIndex > 0 {
-			if cached, ok := s.cachedDrivers(driverCacheKey(clusterID, out[i])); ok {
-				out[i].Drivers = cached
+			if cached, ok := s.cachedMeta(driverCacheKey(clusterID, out[i])); ok {
+				out[i].Drivers = cached.Drivers
+				metas[i] = cached
 				continue
 			}
 		}
 		missing = append(missing, i)
 	}
 	if len(missing) == 0 {
-		return
+		return metas
 	}
 	workers := 8
 	if len(missing) < workers {
@@ -379,15 +402,17 @@ func (s *Service) populateDrivers(ctx context.Context, c *nomad.Client, clusterI
 				if err != nil || j == nil {
 					continue
 				}
-				drivers := extractDrivers(j)
-				out[idx].Drivers = drivers
+				meta := extractJobMeta(j)
+				out[idx].Drivers = meta.Drivers
+				metas[idx] = meta
 				if out[idx].JobModifyIndex > 0 {
-					s.cacheDrivers(driverCacheKey(clusterID, out[idx]), drivers)
+					s.cacheMeta(driverCacheKey(clusterID, out[idx]), meta)
 				}
 			}
 		}()
 	}
 	wg.Wait()
+	return metas
 }
 
 // Detail is a job as returned to a caller: the safe summary always, the

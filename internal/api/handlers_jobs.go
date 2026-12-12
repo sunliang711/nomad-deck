@@ -506,6 +506,36 @@ func (a *API) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *API) listJobDependencies(w http.ResponseWriter, r *http.Request) {
+	deps, err := a.Jobs.ListDependencies(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"dependencies": deps})
+}
+
+func (a *API) createJobDependency(w http.ResponseWriter, r *http.Request) {
+	var in jobs.ManualDependencyInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	dep, err := a.Jobs.AddDependency(r.Context(), a.actor(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"dependency": dep})
+}
+
+func (a *API) deleteJobDependency(w http.ResponseWriter, r *http.Request) {
+	if err := a.Jobs.DeleteDependency(r.Context(), a.actor(r), chi.URLParam(r, "id"), chi.URLParam(r, "dep_id")); err != nil {
+		a.writeErr(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // mountJobs registers the jobs routes: session routes need a signed-in
 // user, admin routes an administrator.
 func (a *API) mountJobs(session, admin chi.Router) {
@@ -520,6 +550,9 @@ func (a *API) mountJobs(session, admin chi.Router) {
 	admin.Post("/nomad/{id}/revisions/{revision_id}/review", a.reviewRevision)
 	admin.Post("/nomad/{id}/job-ops/{op}", a.jobOp)
 	admin.Get("/nomad/{id}/builder-options", a.builderOptions)
+	session.Get("/nomad/{id}/job-dependencies", a.listJobDependencies)
+	admin.Post("/nomad/{id}/job-dependencies", a.createJobDependency)
+	admin.Delete("/nomad/{id}/job-dependencies/{dep_id}", a.deleteJobDependency)
 	admin.Get("/job-templates", a.listTemplates)
 	admin.Post("/job-templates", a.putTemplate)
 	admin.Get("/job-templates/{tid}", a.getTemplate)

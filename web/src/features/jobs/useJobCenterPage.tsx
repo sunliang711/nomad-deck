@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { openSSE } from '../../lib/api';
 import { listClusters } from '../../api/clusters.ts';
-import { getBuilderOptions, jobLifecycle, listJobs, listJobTemplates, validateJob } from '../../api/jobs.ts';
+import { getBuilderOptions, jobLifecycle, listJobs, listJobTemplates, validateJob, type JobRelation, type JobStub } from '../../api/jobs.ts';
 import { nomadWatchPath } from '../../api/nomad.ts';
 import { INTEGRATION_DRAFT_JOB_STORAGE_KEY } from '../../lib/vaultHelpers';
 import { DEFAULT_JOB_STATUS_FILTER, type JobStatusFilter, jobEffectiveStatus, jobSelectionKey, partitionSelectedJobs, pruneSelectedJobKeys, runBatchWithConcurrency } from '../../lib/jobSelection';
+import { collectConnectedChainKeys, collectDependentImpact, formatJobDisplayName } from '../../lib/jobRelations';
 import { type JobSortField, type JobSortState, readStoredJobSort, sortJobs, toggleJobSort, writeStoredJobSort } from '../../lib/jobSorting';
 import { useAuth } from '../../lib/auth';
 import { useI18n } from '../../lib/i18n';
@@ -19,6 +20,8 @@ import type { PreflightCheck, PreflightFixAction } from './preflightTypes';
 import { getBlueprintDesc, getBlueprintLabel, getBlueprintTags, STARTER_SAMPLES, type JobBlueprint } from '../../lib/jobBlueprints';
 
 export const sampleHCL = STARTER_SAMPLES[0].hcl;
+const JOB_LIST_VIEW_KEY = 'nd_job_center_list_view';
+export type JobListViewMode = 'table' | 'topology';
 
 export function driverTone(driver: string): 'blue' | 'purple' | 'neutral' {
   switch (driver) {
@@ -92,6 +95,11 @@ export function useJobCenterPage() {
   const [selectedJobKeys, setSelectedJobKeys] = useState<string[]>([]);
   const [batchPurging, setBatchPurging] = useState(false);
   const [blueprintQuery, setBlueprintQuery] = useState('');
+  const [listViewMode, setListViewModeState] = useState<JobListViewMode>(() =>
+    readStoredSelection(JOB_LIST_VIEW_KEY) === 'topology' ? 'topology' : 'table',
+  );
+  const [relationFocusKey, setRelationFocusKey] = useState('');
+  const [relationsTarget, setRelationsTarget] = useState<JobStub | null>(null);
 
   const [previewTarget, setPreviewTarget] = useState<{
     title: string;
@@ -323,6 +331,38 @@ export function useJobCenterPage() {
   }, [jobs]);
 
   useEffect(() => {
+    setRelationFocusKey('');
+    setRelationsTarget(null);
+  }, [clusterId, namespace]);
+
+  const setListViewMode = useCallback((mode: JobListViewMode) => {
+    setListViewModeState(mode);
+    writeStoredSelection(JOB_LIST_VIEW_KEY, mode);
+  }, []);
+
+  const formatDependentImpactWarning = useCallback(
+    (targets: JobStub[]) => {
+      const impacted = collectDependentImpact(targets, jobs, effectiveBuilderNamespace);
+      if (impacted.length === 0) return '';
+      const showNs = namespace === '*';
+      const preview = impacted
+        .slice(0, 5)
+        .map((item) => {
+          const callerName = formatJobDisplayName(item.callerNamespace, item.callerId, showNs, effectiveBuilderNamespace);
+          const svcs = item.targets.flatMap((t) => t.services).filter(Boolean);
+          return svcs.length > 0 ? `${callerName} (${svcs.join(', ')})` : callerName;
+        })
+        .join('、');
+      const more = impacted.length > 5 ? tr(` 等 ${impacted.length} 个`, ` and ${impacted.length} total`) : '';
+      return '\n\n' + tr(
+        `注意：以下运行中或等待中的 Job 正在调用其服务，停止或清理后可能不可用：${preview}${more}。`,
+        `Warning: Active job(s) depend on this service and may fail if stopped or purged: ${preview}${more}.`,
+      );
+    },
+    [jobs, effectiveBuilderNamespace, namespace, tr],
+  );
+
+  useEffect(() => {
     writeStoredJobSort(sortState);
   }, [sortState]);
 
@@ -330,22 +370,37 @@ export function useJobCenterPage() {
     setSortState((prev) => toggleJobSort(prev, field));
   }, []);
 
+  const chainFocusSet = useMemo(() => {
+    if (!relationFocusKey) return null;
+    const set = collectConnectedChainKeys(relationFocusKey, jobs, effectiveBuilderNamespace);
+    return set.size > 0 ? set : null;
+  }, [relationFocusKey, jobs, effectiveBuilderNamespace]);
+
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const matching = jobs.filter((j) => {
+      if (chainFocusSet && !chainFocusSet.has(`${j.namespace || effectiveBuilderNamespace}\0${j.id}`)) {
+        return false;
+      }
       const effectiveStatus = jobEffectiveStatus(j);
       if (statusFilter !== 'all' && effectiveStatus !== statusFilter) return false;
       if (!q) return true;
       const drivers: string[] = Array.isArray(j.drivers) ? j.drivers : [];
+      const services: string[] = Array.isArray(j.services) ? j.services : [];
+      const calls: JobRelation[] = Array.isArray(j.calls) ? j.calls : [];
+      const calledBy: JobRelation[] = Array.isArray(j.called_by) ? j.called_by : [];
       return (
         String(j.id || '').toLowerCase().includes(q) ||
         String(j.namespace || '').toLowerCase().includes(q) ||
         String(j.type || '').toLowerCase().includes(q) ||
-        drivers.some((d) => String(d).toLowerCase().includes(q))
+        drivers.some((d) => String(d).toLowerCase().includes(q)) ||
+        services.some((s) => String(s).toLowerCase().includes(q)) ||
+        calls.some((r) => String(r.job_id || '').toLowerCase().includes(q) || String(r.service || '').toLowerCase().includes(q)) ||
+        calledBy.some((r) => String(r.job_id || '').toLowerCase().includes(q) || String(r.service || '').toLowerCase().includes(q))
       );
     });
     return sortJobs(matching, sortState);
-  }, [jobs, searchQuery, statusFilter, sortState]);
+  }, [jobs, searchQuery, statusFilter, sortState, chainFocusSet, effectiveBuilderNamespace]);
 
   useEffect(() => {
     setSelectedJobKeys((prev) => {
@@ -383,7 +438,8 @@ export function useJobCenterPage() {
         ? `${shown.join('、')}${tr(` 等共 ${list.length} 个`, ` and ${list.length} total`)}`
         : shown.join('、');
     };
-    const msg = active.length > 0
+    const impactMsg = formatDependentImpactWarning(selected);
+    const msg = (active.length > 0
       ? tr(
           `确认清理并彻底删除选中的 ${selected.length} 个 Job 吗？其中包含 ${active.length} 个未停止任务（${previewNames(active)}），Purge 会立即中断正在运行的任务并永久删除记录，此操作不可恢复。`,
           `Purge and permanently delete ${selected.length} selected Job(s)? ${active.length} active job(s) (${previewNames(active)}) will be stopped immediately and cannot be recovered.`,
@@ -391,7 +447,7 @@ export function useJobCenterPage() {
       : tr(
           `确认清理并彻底删除选中的 ${selected.length} 个 Job（${previewNames(selected)}）吗？此操作不可恢复。`,
           `Purge and permanently delete ${selected.length} selected Job(s) (${previewNames(selected)})? This cannot be undone.`,
-        );
+        )) + impactMsg;
     const ok = await askConfirm(msg, {
       title: tr('批量清理删除 Job', 'Batch Purge Jobs'),
       confirmText: tr(`确认删除 (${selected.length})`, `Purge (${selected.length})`),
@@ -493,6 +549,13 @@ export function useJobCenterPage() {
     setBatchPurging,
     blueprintQuery,
     setBlueprintQuery,
+    listViewMode,
+    setListViewMode,
+    relationFocusKey,
+    setRelationFocusKey,
+    relationsTarget,
+    setRelationsTarget,
+    formatDependentImpactWarning,
     previewTarget,
     setPreviewTarget,
     previewChecks,

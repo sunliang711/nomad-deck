@@ -189,6 +189,7 @@ func (s *Service) Purge(ctx context.Context, actor audit.Actor, clusterID, ns, j
 	if err != nil {
 		return nomadErr(err)
 	}
+	s.deleteJobDependencies(ctx, clusterID, ns, jobID)
 	return nil
 }
 

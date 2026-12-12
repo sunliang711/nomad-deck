@@ -33,7 +33,7 @@ var selectableTables = map[string][]string{
 	"system_settings": {"system_settings"},
 	SelectSafeKeep:    {"system_settings"},
 	SelectSMTP:        {"system_settings"},
-	"infrastructure":  {"ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations", "consul_cluster_secrets", "consul_node_tokens", "cluster_integrations", "integration_roles"},
+	"infrastructure":  {"ssh_keys", "nodes", "clusters", "cluster_nodes", "vault_secrets_custody", "vault_unseal_key_generations", "consul_cluster_secrets", "consul_node_tokens", "cluster_integrations", "integration_roles", "job_dependencies"},
 	"job_templates":   {"job_templates"},
 	"job_revisions":   {"job_revisions"},
 	"cron_jobs":       {"cron_jobs"},

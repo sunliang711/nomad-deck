@@ -3,6 +3,7 @@ import { Boxes, Download, FilePlus2, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button, Card, EmptyState, ErrorAlert, LoadingState, Modal, PageHeader } from '../../components/ui';
 import { JobExportModal } from './JobExportModal';
+import { JobRelationsModal } from './JobRelationsModal';
 import { DeferredContent } from '../../components/DeferredContent';
 import { VaultKVQuickFixModal } from './VaultKVQuickFixModal';
 import { VaultRoleQuickFixModal } from './VaultRoleQuickFixModal';
@@ -18,7 +19,7 @@ const JobRuntimePanel = lazy(() => import('./JobRuntimePanel').then((module) => 
 
 export function JobCenterPage() {
   const v = useJobCenterPage();
-  const { clusters, clusterId, namespace, templates, exportScope, setExportScope, previewTarget, roleFixAction, setRoleFixAction, kvFixAction, setKvFixAction, err, setErr, loadingClusters, pageTab, inspectingJob, setInspectingJob, selectedCluster, needsDeployment, loadClusters, loadJobs, handleFixCompleted, loadJobForEdit, startFreshDraft, isAdmin, tr } = v;
+  const { clusters, clusterId, namespace, templates, exportScope, setExportScope, previewTarget, roleFixAction, setRoleFixAction, kvFixAction, setKvFixAction, err, setErr, loadingClusters, pageTab, inspectingJob, setInspectingJob, jobs, relationsTarget, setRelationsTarget, setRelationFocusKey, effectiveBuilderNamespace, formatDependentImpactWarning, selectedCluster, needsDeployment, loadClusters, loadJobs, handleFixCompleted, loadJobForEdit, startFreshDraft, isAdmin, tr } = v;
 
   if (loadingClusters) return <LoadingState label={tr('正在加载 Job 工作区…', 'Loading Job workspace...')} />;
 
@@ -112,6 +113,12 @@ export function JobCenterPage() {
               void loadJobs();
             }}
             onEdit={(j) => void loadJobForEdit(j)}
+            getImpactWarning={() => {
+              const match = jobs.find(
+                (item) => item.id === inspectingJob.id && (item.namespace || effectiveBuilderNamespace) === (inspectingJob.namespace || effectiveBuilderNamespace),
+              );
+              return match ? formatDependentImpactWarning([match]) : '';
+            }}
             onChanged={() => void loadJobs()}
             onDeleted={() => {
               setInspectingJob(null);
@@ -137,6 +144,20 @@ export function JobCenterPage() {
       )}
 
       {isAdmin && exportScope && <JobExportModal scope={exportScope} onClose={() => setExportScope(null)} />}
+
+      <JobRelationsModal
+        open={Boolean(relationsTarget)}
+        clusterId={clusterId}
+        job={relationsTarget}
+        allJobs={jobs}
+        defaultNamespace={effectiveBuilderNamespace}
+        showNamespace={namespace === '*'}
+        isAdmin={isAdmin}
+        onClose={() => setRelationsTarget(null)}
+        onChanged={loadJobs}
+        onInspectJob={(target) => setInspectingJob(target)}
+        onFocusChain={(key) => setRelationFocusKey(key)}
+      />
 
       {/* Template Library Live Preflight Preview Modal */}
       <TemplatePreviewModal v={v} />

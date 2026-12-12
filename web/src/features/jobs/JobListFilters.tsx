@@ -1,12 +1,20 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Filter, Search, X } from 'lucide-react';
 import { Select } from '../../components/ui';
 import { defaultSortDirection, type JobSortField } from '../../lib/jobSorting';
 import type { JobCenterPageState } from './useJobCenterPage';
 
 /** Status filter, sort selector, and search over the job list. */
 export function JobListFilters({ v }: { v: JobCenterPageState }) {
-  const { statusFilter, setStatusFilter, searchQuery, setSearchQuery, sortState, setSortState, toggleSort, jobStats, tr } = v;
+  const { statusFilter, setStatusFilter, searchQuery, setSearchQuery, sortState, setSortState, toggleSort, jobStats, relationFocusKey, setRelationFocusKey, namespace, tr } = v;
+  const focusLabel = relationFocusKey
+    ? (() => {
+        const [ns, ...rest] = relationFocusKey.split('\0');
+        const id = rest.join('\0');
+        return namespace === '*' ? `${ns}/${id}` : id;
+      })()
+    : '';
   return (
+    <div className="space-y-2">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-1.5">
         {[
@@ -86,11 +94,28 @@ export function JobListFilters({ v }: { v: JobCenterPageState }) {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={tr('搜索 Job 名称、类型、驱动或命名空间…', 'Search job name, type, driver, or namespace...')}
+            placeholder={tr('搜索 Job 名称、服务、类型、驱动或命名空间…', 'Search job name, service, type, driver, or namespace...')}
             className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
           />
         </div>
       </div>
+    </div>
+    {focusLabel && (
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+        <span className="inline-flex items-center gap-1.5">
+          <Filter className="h-3.5 w-3.5" />
+          <span>{tr(`正在仅查看「${focusLabel}」的服务调用上下游链路`, `Showing connected service chain for "${focusLabel}"`)}</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => setRelationFocusKey('')}
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium hover:bg-indigo-100 dark:hover:bg-indigo-500/20"
+        >
+          <X className="h-3.5 w-3.5" />
+          <span>{tr('退出聚焦', 'Clear')}</span>
+        </button>
+      </div>
+    )}
     </div>
   );
 }

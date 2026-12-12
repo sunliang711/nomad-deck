@@ -29,6 +29,7 @@ export interface JobRuntimePanelProps {
   job: JobRuntimeRef;
   onBack: () => void;
   onEdit: (job: JobRuntimeRef) => void;
+  getImpactWarning?: () => string;
   onChanged?: () => void;
   onDeleted?: () => void;
 }
@@ -44,6 +45,7 @@ export function useJobRuntime(props: JobRuntimePanelProps) {
     job,
     onBack,
     onEdit,
+    getImpactWarning,
     onChanged,
     onDeleted,
   } = props;
@@ -393,15 +395,16 @@ export function useJobRuntime(props: JobRuntimePanelProps) {
   }, [allocLogs, autoScrollLogs, allocTab]);
 
   const handleLifecycle = async (action: 'start' | 'stop' | 'purge') => {
+    const impact = action === 'stop' || action === 'purge' ? (getImpactWarning?.() || '') : '';
     if (action === 'stop') {
-      const ok = await askConfirm(tr(`确认停止运行中的 Job「${selectedJob.id}」（Namespace: ${selectedJob.namespace}）吗？`, `Stop running Job "${selectedJob.id}" (Namespace: ${selectedJob.namespace})?`), {
+      const ok = await askConfirm(tr(`确认停止运行中的 Job「${selectedJob.id}」（Namespace: ${selectedJob.namespace}）吗？`, `Stop running Job "${selectedJob.id}" (Namespace: ${selectedJob.namespace})?`) + impact, {
         title: tr('停止 Job', 'Stop Job'),
         confirmText: tr('确认停止', 'Stop'),
         danger: true,
       });
       if (!ok) return;
     } else if (action === 'purge') {
-      const ok = await askConfirm(tr(`确认清理并彻底删除 Job「${selectedJob.id}」（Namespace: ${selectedJob.namespace}）吗？此操作不可恢复。`, `Purge and permanently delete Job "${selectedJob.id}" (Namespace: ${selectedJob.namespace})? This cannot be undone.`), {
+      const ok = await askConfirm(tr(`确认清理并彻底删除 Job「${selectedJob.id}」（Namespace: ${selectedJob.namespace}）吗？此操作不可恢复。`, `Purge and permanently delete Job "${selectedJob.id}" (Namespace: ${selectedJob.namespace})? This cannot be undone.`) + impact, {
         title: tr('清理删除 Job', 'Purge Job'),
         confirmText: tr('确认 Purge', 'Purge'),
         danger: true,
@@ -555,6 +558,7 @@ export function useJobRuntime(props: JobRuntimePanelProps) {
     job,
     onBack,
     onEdit,
+    getImpactWarning,
     onChanged,
     onDeleted,
   };

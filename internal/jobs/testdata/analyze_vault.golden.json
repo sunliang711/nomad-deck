@@ -1,0 +1,3128 @@
+[
+  {
+    "name": "nil_job",
+    "report": {
+      "Blocking": null,
+      "Warnings": null,
+      "Checks": null
+    }
+  },
+  {
+    "name": "no_integration",
+    "report": {
+      "Blocking": [
+        "Task \"ok\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"missing-key\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"uncovered\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"no-secret\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"no-mount\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"no-data\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 配置了 vault 块（role=\"draft\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"ghost-role\" 配置了 vault 块（role=\"ghost\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"broken-kv\" 配置了 vault 块（role=\"tmpl\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 配置了 vault 块（role=\"writer\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "error",
+          "title": "尚未建立 Nomad-Vault 集群联动",
+          "title_en": "Nomad-Vault integration not configured",
+          "detail": "当前模板依赖 Vault 密钥，请先前往「集群联动」创建并应用 Nomad-Vault 联动。",
+          "detail_en": "This template requires Vault secrets. Create and apply a Nomad-Vault integration first.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往集群联动",
+            "label_en": "Open Integrations",
+            "path": "/integrations"
+          }
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "需要 Vault Role \"demo\"",
+          "title_en": "Vault Role \"demo\" required",
+          "detail": "建立联动后需创建 Role \"demo\" 并授权路径：secret/apps/demo, secret/apps/none, secret/apps/other, unmounted/x。",
+          "detail_en": "Create Role \"demo\" after setting up the integration (paths: secret/apps/demo, secret/apps/none, secret/apps/other, unmounted/x).",
+          "fix_action": {
+            "type": "link",
+            "label": "前往集群联动",
+            "label_en": "Open Integrations",
+            "path": "/integrations"
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "需要 Vault Role \"draft\"",
+          "title_en": "Vault Role \"draft\" required",
+          "detail": "建立联动后需创建 Role \"draft\" 并授权路径：secret/apps/x。",
+          "detail_en": "Create Role \"draft\" after setting up the integration (paths: secret/apps/x).",
+          "fix_action": {
+            "type": "link",
+            "label": "前往集群联动",
+            "label_en": "Open Integrations",
+            "path": "/integrations"
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "需要 Vault Role \"ghost\"",
+          "title_en": "Vault Role \"ghost\" required",
+          "detail": "建立联动后需创建 Role \"ghost\" 并授权路径：kv/team/app。",
+          "detail_en": "Create Role \"ghost\" after setting up the integration (paths: kv/team/app).",
+          "fix_action": {
+            "type": "link",
+            "label": "前往集群联动",
+            "label_en": "Open Integrations",
+            "path": "/integrations"
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "需要 Vault Role \"tmpl\"",
+          "title_en": "Vault Role \"tmpl\" required",
+          "detail": "建立联动后需创建 Role \"tmpl\" 并授权路径：kv/broken。",
+          "detail_en": "Create Role \"tmpl\" after setting up the integration (paths: kv/broken).",
+          "fix_action": {
+            "type": "link",
+            "label": "前往集群联动",
+            "label_en": "Open Integrations",
+            "path": "/integrations"
+          }
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "需要 Vault Role \"writer\"",
+          "title_en": "Vault Role \"writer\" required",
+          "detail": "建立联动后需创建 Role \"writer\" 并授权路径：secret/certs/site。",
+          "detail_en": "Create Role \"writer\" after setting up the integration (paths: secret/certs/site).",
+          "fix_action": {
+            "type": "link",
+            "label": "前往集群联动",
+            "label_en": "Open Integrations",
+            "path": "/integrations"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/demo",
+          "title_en": "Vault secret secret/apps/demo required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/demo 写入字段：absent、message。",
+          "detail_en": "Write required fields (absent, message) at Vault path secret/apps/demo after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/other",
+          "title_en": "Vault secret secret/apps/other required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/other 写入字段：a。",
+          "detail_en": "Write required fields (a) at Vault path secret/apps/other after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/none",
+          "title_en": "Vault secret secret/apps/none required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/none 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path secret/apps/none after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:unmounted/x",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 unmounted/x",
+          "title_en": "Vault secret unmounted/x required",
+          "detail": "建立联动后需在 Vault 路径 unmounted/x 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path unmounted/x after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/x",
+          "title_en": "Vault secret secret/apps/x required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/x 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path secret/apps/x after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 kv/team/app",
+          "title_en": "Vault secret kv/team/app required",
+          "detail": "建立联动后需在 Vault 路径 kv/team/app 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path kv/team/app after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 kv/broken",
+          "title_en": "Vault secret kv/broken required",
+          "detail": "建立联动后需在 Vault 路径 kv/broken 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path kv/broken after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/certs/site",
+          "title_en": "Vault secret secret/certs/site required",
+          "detail": "建立联动后需在 Vault 路径 secret/certs/site 写入字段：cert。",
+          "detail_en": "Write required fields (cert) at Vault path secret/certs/site after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "not_applied",
+    "report": {
+      "Blocking": [
+        "Task \"ok\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"missing-key\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"uncovered\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"no-secret\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"no-mount\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"no-data\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"ghost-role\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"broken-kv\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 使用了 Vault 联动，但联动配置「draft-ig」尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "error",
+          "title": "联动「draft-ig」尚未应用生效",
+          "title_en": "Integration \"draft-ig\" not applied yet",
+          "detail": "联动当前状态为 draft，需先应用联动后任务才能向 Vault 换取密钥。",
+          "detail_en": "Integration status is draft. Apply it before tasks can fetch secrets from Vault.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "应用联动",
+            "label_en": "Apply Integration",
+            "integration_id": "d",
+            "integration_name": "draft-ig",
+            "needs_apply_only": true
+          }
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "d",
+            "integration_name": "draft-ig",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效；当前绑定 Namespace 为 \"prod\"，与任务 Namespace \"default\" 不匹配。",
+          "detail_en": "Status is draft (not applied yet); Bound namespace \"prod\" does not match job namespace \"default\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "d",
+            "integration_name": "draft-ig",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「draft-ig」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"draft-ig\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "d",
+            "integration_name": "draft-ig",
+            "role_name": "ghost",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「draft-ig」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（default）。",
+          "detail_en": "Role \"tmpl\" in integration \"draft-ig\" covers required paths and namespace (default)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "d",
+            "integration_name": "draft-ig",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/demo",
+          "title_en": "Vault secret secret/apps/demo required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/demo 写入字段：absent、message。",
+          "detail_en": "Write required fields (absent, message) at Vault path secret/apps/demo after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/other",
+          "title_en": "Vault secret secret/apps/other required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/other 写入字段：a。",
+          "detail_en": "Write required fields (a) at Vault path secret/apps/other after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/none",
+          "title_en": "Vault secret secret/apps/none required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/none 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path secret/apps/none after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:unmounted/x",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 unmounted/x",
+          "title_en": "Vault secret unmounted/x required",
+          "detail": "建立联动后需在 Vault 路径 unmounted/x 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path unmounted/x after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/x",
+          "title_en": "Vault secret secret/apps/x required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/x 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path secret/apps/x after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 kv/team/app",
+          "title_en": "Vault secret kv/team/app required",
+          "detail": "建立联动后需在 Vault 路径 kv/team/app 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path kv/team/app after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 kv/broken",
+          "title_en": "Vault secret kv/broken required",
+          "detail": "建立联动后需在 Vault 路径 kv/broken 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path kv/broken after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/certs/site",
+          "title_en": "Vault secret secret/certs/site required",
+          "detail": "建立联动后需在 Vault 路径 secret/certs/site 写入字段：cert。",
+          "detail_en": "Write required fields (cert) at Vault path secret/certs/site after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "drifted",
+    "report": {
+      "Blocking": [
+        "Task \"ok\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"missing-key\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"missing-key\" 从 \"secret/data/apps/demo\" 读取必需字段 \"absent\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"absent\"）。",
+        "Task \"uncovered\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"uncovered\" 读取路径 \"secret/apps/other\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-secret\" 读取路径 \"secret/apps/none\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 引用的 Vault Secret \"secret/data/apps/none\"（逻辑路径 secret/apps/none）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"no-mount\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-mount\" 读取路径 \"unmounted/x\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 的 template 读取了 Vault 挂载点 \"unmounted\"，但目标 Vault 集群尚未启用该 KV v2 引擎（请先前往「Vault 集群 → Auth / Policy / KV」启用 \"unmounted\"）。",
+        "Task \"no-data\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"draft-role\" 引用的 Vault Role \"draft\" 尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"draft-role\" 引用的 Role \"draft\" 仅允许 Nomad Namespace \"prod\"，而当前 Job 的 Namespace 为 \"default\"，运行时会被 Vault 拒绝。",
+        "Task \"draft-role\" 引用的 Vault Secret \"secret/data/apps/x\"（逻辑路径 secret/apps/x）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"ghost-role\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"ghost-role\" 引用的 Vault Role \"ghost\" 在联动「nv」中不存在，请先在「集群联动」添加该 Role 并点击「应用联动」。",
+        "Task \"ghost-role\" 从 \"kv/data/team/app\" 读取必需字段 \"k\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"k\"）。",
+        "Task \"broken-kv\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 使用的联动「nv」存在配置漂移（Vault/Nomad CA 或联动地址已变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"writer\" 引用的 Vault Secret \"secret/data/certs/site\"（逻辑路径 secret/certs/site）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"writer\" 在运行时需使用 $VAULT_TOKEN 向 Vault 写入数据（如推送证书），但 Role \"writer\" 当前不是包含 create/update 权限的自定义 Policy，请在「集群联动」编辑该 Role → 展开高级选项填入写权限 Policy（可点「填入 acme-cert-sync 读写证书策略」）并重新应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "error",
+          "title": "联动「nv」存在配置漂移",
+          "title_en": "Integration \"nv\" configuration drifted",
+          "detail": "检测到配置漂移（Vault/Nomad CA 或联动地址已变更），请重新应用联动同步最新 CA 与配置。",
+          "detail_en": "Configuration drift detected (Vault/Nomad CA 或联动地址已变更). Re-apply the integration to sync CA and config.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "重新应用联动",
+            "label_en": "Re-apply Integration",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "needs_apply_only": true
+          }
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效；当前绑定 Namespace 为 \"prod\"，与任务 Namespace \"default\" 不匹配。",
+          "detail_en": "Status is draft (not applied yet); Bound namespace \"prod\" does not match job namespace \"default\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「nv」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"nv\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_name": "ghost",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「nv」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（default）。",
+          "detail_en": "Role \"tmpl\" in integration \"nv\" covers required paths and namespace (default)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_mount:unmounted",
+          "kind": "vault_kv_mount",
+          "status": "error",
+          "title": "Vault KV v2 挂载点 \"unmounted\" 未启用",
+          "title_en": "Vault KV v2 mount \"unmounted\" not enabled",
+          "detail": "目标 Vault 集群尚未启用 KV v2 引擎 \"unmounted\"，请先前往 Vault 集群页面启用。",
+          "detail_en": "KV v2 engine \"unmounted\" is not enabled on the target Vault cluster.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 集群",
+            "label_en": "Open Vault Cluster",
+            "path": "/vault?id=vc"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 secret/apps/demo 缺少字段",
+          "title_en": "Vault secret secret/apps/demo missing fields",
+          "detail": "路径 secret/apps/demo 已存在，但缺少必需字段：absent。",
+          "detail_en": "Path secret/apps/demo exists, but is missing required keys: absent.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/demo",
+            "required_keys": [
+              "absent",
+              "message"
+            ],
+            "optional_keys": [
+              "opt"
+            ],
+            "existing_keys": [
+              "message"
+            ],
+            "missing_keys": [
+              "absent"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "ok",
+          "title": "Vault 密钥 secret/apps/other 已就绪",
+          "title_en": "Vault secret secret/apps/other ready",
+          "detail": "已包含全部必需字段（a）。",
+          "detail_en": "All required keys present (a)."
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/none",
+          "title_en": "Missing Vault secret secret/apps/none",
+          "detail": "Vault 路径 secret/apps/none 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/none does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/none",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/x",
+          "title_en": "Missing Vault secret secret/apps/x",
+          "detail": "Vault 路径 secret/apps/x 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/x does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/x",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 kv/team/app 缺少字段",
+          "title_en": "Vault secret kv/team/app missing fields",
+          "detail": "路径 kv/team/app 已存在，但缺少必需字段：k。",
+          "detail_en": "Path kv/team/app exists, but is missing required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "team/app",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 kv/broken 待核对",
+          "title_en": "Vault secret kv/broken needs verification",
+          "detail": "暂时无法在线核对 kv/broken（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect kv/broken live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "broken",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/certs/site",
+          "title_en": "Missing Vault secret secret/certs/site",
+          "detail": "Vault 路径 secret/certs/site 尚不存在（必需字段：cert）。",
+          "detail_en": "Vault path secret/certs/site does not exist yet (Required keys: cert).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "certs/site",
+            "required_keys": [
+              "cert"
+            ],
+            "missing_keys": [
+              "cert"
+            ]
+          }
+        }
+      ]
+    },
+    "kv_reads": [
+      "vc:secret/apps/demo",
+      "vc:secret/apps/other",
+      "vc:secret/apps/none",
+      "vc:secret/apps/x",
+      "vc:kv/team/app",
+      "vc:kv/broken",
+      "vc:secret/certs/site"
+    ]
+  },
+  {
+    "name": "drifted_with_reasons",
+    "report": {
+      "Blocking": [
+        "Task \"ok\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"missing-key\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"missing-key\" 从 \"secret/data/apps/demo\" 读取必需字段 \"absent\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"absent\"）。",
+        "Task \"uncovered\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"uncovered\" 读取路径 \"secret/apps/other\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-secret\" 读取路径 \"secret/apps/none\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 引用的 Vault Secret \"secret/data/apps/none\"（逻辑路径 secret/apps/none）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"no-mount\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-mount\" 读取路径 \"unmounted/x\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 的 template 读取了 Vault 挂载点 \"unmounted\"，但目标 Vault 集群尚未启用该 KV v2 引擎（请先前往「Vault 集群 → Auth / Policy / KV」启用 \"unmounted\"）。",
+        "Task \"no-data\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"draft-role\" 引用的 Vault Role \"draft\" 尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"draft-role\" 引用的 Role \"draft\" 仅允许 Nomad Namespace \"prod\"，而当前 Job 的 Namespace 为 \"default\"，运行时会被 Vault 拒绝。",
+        "Task \"draft-role\" 引用的 Vault Secret \"secret/data/apps/x\"（逻辑路径 secret/apps/x）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"ghost-role\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"ghost-role\" 引用的 Vault Role \"ghost\" 在联动「nv」中不存在，请先在「集群联动」添加该 Role 并点击「应用联动」。",
+        "Task \"ghost-role\" 从 \"kv/data/team/app\" 读取必需字段 \"k\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"k\"）。",
+        "Task \"broken-kv\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 使用的联动「nv」存在配置漂移（CA 变更；地址变更），请先前往「集群联动」点击「重新应用联动」同步最新 CA 与配置。",
+        "Task \"writer\" 引用的 Vault Secret \"secret/data/certs/site\"（逻辑路径 secret/certs/site）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"writer\" 在运行时需使用 $VAULT_TOKEN 向 Vault 写入数据（如推送证书），但 Role \"writer\" 当前不是包含 create/update 权限的自定义 Policy，请在「集群联动」编辑该 Role → 展开高级选项填入写权限 Policy（可点「填入 acme-cert-sync 读写证书策略」）并重新应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "error",
+          "title": "联动「nv」存在配置漂移",
+          "title_en": "Integration \"nv\" configuration drifted",
+          "detail": "检测到配置漂移（CA 变更；地址变更），请重新应用联动同步最新 CA 与配置。",
+          "detail_en": "Configuration drift detected (CA 变更；地址变更). Re-apply the integration to sync CA and config.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "重新应用联动",
+            "label_en": "Re-apply Integration",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "needs_apply_only": true
+          }
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效；当前绑定 Namespace 为 \"prod\"，与任务 Namespace \"default\" 不匹配。",
+          "detail_en": "Status is draft (not applied yet); Bound namespace \"prod\" does not match job namespace \"default\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「nv」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"nv\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_name": "ghost",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「nv」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（default）。",
+          "detail_en": "Role \"tmpl\" in integration \"nv\" covers required paths and namespace (default)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_mount:unmounted",
+          "kind": "vault_kv_mount",
+          "status": "error",
+          "title": "Vault KV v2 挂载点 \"unmounted\" 未启用",
+          "title_en": "Vault KV v2 mount \"unmounted\" not enabled",
+          "detail": "目标 Vault 集群尚未启用 KV v2 引擎 \"unmounted\"，请先前往 Vault 集群页面启用。",
+          "detail_en": "KV v2 engine \"unmounted\" is not enabled on the target Vault cluster.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 集群",
+            "label_en": "Open Vault Cluster",
+            "path": "/vault?id=vc"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 secret/apps/demo 缺少字段",
+          "title_en": "Vault secret secret/apps/demo missing fields",
+          "detail": "路径 secret/apps/demo 已存在，但缺少必需字段：absent。",
+          "detail_en": "Path secret/apps/demo exists, but is missing required keys: absent.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/demo",
+            "required_keys": [
+              "absent",
+              "message"
+            ],
+            "optional_keys": [
+              "opt"
+            ],
+            "existing_keys": [
+              "message"
+            ],
+            "missing_keys": [
+              "absent"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "ok",
+          "title": "Vault 密钥 secret/apps/other 已就绪",
+          "title_en": "Vault secret secret/apps/other ready",
+          "detail": "已包含全部必需字段（a）。",
+          "detail_en": "All required keys present (a)."
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/none",
+          "title_en": "Missing Vault secret secret/apps/none",
+          "detail": "Vault 路径 secret/apps/none 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/none does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/none",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/x",
+          "title_en": "Missing Vault secret secret/apps/x",
+          "detail": "Vault 路径 secret/apps/x 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/x does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/x",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 kv/team/app 缺少字段",
+          "title_en": "Vault secret kv/team/app missing fields",
+          "detail": "路径 kv/team/app 已存在，但缺少必需字段：k。",
+          "detail_en": "Path kv/team/app exists, but is missing required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "team/app",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 kv/broken 待核对",
+          "title_en": "Vault secret kv/broken needs verification",
+          "detail": "暂时无法在线核对 kv/broken（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect kv/broken live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "broken",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/certs/site",
+          "title_en": "Missing Vault secret secret/certs/site",
+          "detail": "Vault 路径 secret/certs/site 尚不存在（必需字段：cert）。",
+          "detail_en": "Vault path secret/certs/site does not exist yet (Required keys: cert).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "certs/site",
+            "required_keys": [
+              "cert"
+            ],
+            "missing_keys": [
+              "cert"
+            ]
+          }
+        }
+      ]
+    },
+    "kv_reads": [
+      "vc:secret/apps/demo",
+      "vc:secret/apps/other",
+      "vc:secret/apps/none",
+      "vc:secret/apps/x",
+      "vc:kv/team/app",
+      "vc:kv/broken",
+      "vc:secret/certs/site"
+    ]
+  },
+  {
+    "name": "ready_with_kv",
+    "report": {
+      "Blocking": [
+        "Task \"missing-key\" 从 \"secret/data/apps/demo\" 读取必需字段 \"absent\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"absent\"）。",
+        "Task \"uncovered\" 读取路径 \"secret/apps/other\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 读取路径 \"secret/apps/none\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 引用的 Vault Secret \"secret/data/apps/none\"（逻辑路径 secret/apps/none）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"no-mount\" 读取路径 \"unmounted/x\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 的 template 读取了 Vault 挂载点 \"unmounted\"，但目标 Vault 集群尚未启用该 KV v2 引擎（请先前往「Vault 集群 → Auth / Policy / KV」启用 \"unmounted\"）。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 引用的 Vault Role \"draft\" 尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"draft-role\" 引用的 Role \"draft\" 仅允许 Nomad Namespace \"prod\"，而当前 Job 的 Namespace 为 \"default\"，运行时会被 Vault 拒绝。",
+        "Task \"draft-role\" 引用的 Vault Secret \"secret/data/apps/x\"（逻辑路径 secret/apps/x）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"ghost-role\" 引用的 Vault Role \"ghost\" 在联动「nv」中不存在，请先在「集群联动」添加该 Role 并点击「应用联动」。",
+        "Task \"ghost-role\" 从 \"kv/data/team/app\" 读取必需字段 \"k\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"k\"）。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 引用的 Vault Secret \"secret/data/certs/site\"（逻辑路径 secret/certs/site）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"writer\" 在运行时需使用 $VAULT_TOKEN 向 Vault 写入数据（如推送证书），但 Role \"writer\" 当前不是包含 create/update 权限的自定义 Policy，请在「集群联动」编辑该 Role → 展开高级选项填入写权限 Policy（可点「填入 acme-cert-sync 读写证书策略」）并重新应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": [
+        "Task \"traefik\" 开启了 traefik providers.nomad，但未检测到 NOMAD_TOKEN 注入；在开启 ACL 的 Nomad 集群上需提供只读 NOMAD_TOKEN 才能自动发现服务。"
+      ],
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "traefik_warn:traefik:Task \"traefik\" 开启了 traefik providers.nomad，但未检测到 NOMAD_TOKEN 注入；在开启 ACL 的 Nomad 集群上需提供只读 NOMAD_TOKEN 才能自动发现服务。",
+          "kind": "gateway_config",
+          "status": "warning",
+          "title": "Traefik ACL 提示（traefik）",
+          "title_en": "Traefik ACL reminder (traefik)",
+          "detail": "Task \"traefik\" 开启了 traefik providers.nomad，但未检测到 NOMAD_TOKEN 注入；在开启 ACL 的 Nomad 集群上需提供只读 NOMAD_TOKEN 才能自动发现服务。",
+          "detail_en": "Task \"traefik\" 开启了 traefik providers.nomad，但未检测到 NOMAD_TOKEN 注入；在开启 ACL 的 Nomad 集群上需提供只读 NOMAD_TOKEN 才能自动发现服务。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "ok",
+          "title": "Nomad-Vault 联动已就绪（nv）",
+          "title_en": "Nomad-Vault integration ready (nv)",
+          "detail": "已连接到 Vault 集群「vault」。",
+          "detail_en": "Connected to Vault cluster \"vault\"."
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效；当前绑定 Namespace 为 \"prod\"，与任务 Namespace \"default\" 不匹配。",
+          "detail_en": "Status is draft (not applied yet); Bound namespace \"prod\" does not match job namespace \"default\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「nv」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"nv\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_name": "ghost",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「nv」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（default）。",
+          "detail_en": "Role \"tmpl\" in integration \"nv\" covers required paths and namespace (default)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_mount:unmounted",
+          "kind": "vault_kv_mount",
+          "status": "error",
+          "title": "Vault KV v2 挂载点 \"unmounted\" 未启用",
+          "title_en": "Vault KV v2 mount \"unmounted\" not enabled",
+          "detail": "目标 Vault 集群尚未启用 KV v2 引擎 \"unmounted\"，请先前往 Vault 集群页面启用。",
+          "detail_en": "KV v2 engine \"unmounted\" is not enabled on the target Vault cluster.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 集群",
+            "label_en": "Open Vault Cluster",
+            "path": "/vault?id=vc"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 secret/apps/demo 缺少字段",
+          "title_en": "Vault secret secret/apps/demo missing fields",
+          "detail": "路径 secret/apps/demo 已存在，但缺少必需字段：absent。",
+          "detail_en": "Path secret/apps/demo exists, but is missing required keys: absent.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/demo",
+            "required_keys": [
+              "absent",
+              "message"
+            ],
+            "optional_keys": [
+              "opt"
+            ],
+            "existing_keys": [
+              "message"
+            ],
+            "missing_keys": [
+              "absent"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "ok",
+          "title": "Vault 密钥 secret/apps/other 已就绪",
+          "title_en": "Vault secret secret/apps/other ready",
+          "detail": "已包含全部必需字段（a）。",
+          "detail_en": "All required keys present (a)."
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/none",
+          "title_en": "Missing Vault secret secret/apps/none",
+          "detail": "Vault 路径 secret/apps/none 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/none does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/none",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/x",
+          "title_en": "Missing Vault secret secret/apps/x",
+          "detail": "Vault 路径 secret/apps/x 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/x does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/x",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 kv/team/app 缺少字段",
+          "title_en": "Vault secret kv/team/app missing fields",
+          "detail": "路径 kv/team/app 已存在，但缺少必需字段：k。",
+          "detail_en": "Path kv/team/app exists, but is missing required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "team/app",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 kv/broken 待核对",
+          "title_en": "Vault secret kv/broken needs verification",
+          "detail": "暂时无法在线核对 kv/broken（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect kv/broken live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "broken",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/certs/site",
+          "title_en": "Missing Vault secret secret/certs/site",
+          "detail": "Vault 路径 secret/certs/site 尚不存在（必需字段：cert）。",
+          "detail_en": "Vault path secret/certs/site does not exist yet (Required keys: cert).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "certs/site",
+            "required_keys": [
+              "cert"
+            ],
+            "missing_keys": [
+              "cert"
+            ]
+          }
+        }
+      ]
+    },
+    "kv_reads": [
+      "vc:secret/apps/demo",
+      "vc:secret/apps/other",
+      "vc:secret/apps/none",
+      "vc:secret/apps/x",
+      "vc:kv/team/app",
+      "vc:kv/broken",
+      "vc:secret/certs/site"
+    ]
+  },
+  {
+    "name": "ready_without_kv_checker",
+    "report": {
+      "Blocking": [
+        "Task \"uncovered\" 读取路径 \"secret/apps/other\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 读取路径 \"secret/apps/none\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 读取路径 \"unmounted/x\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 的 template 读取了 Vault 挂载点 \"unmounted\"，但目标 Vault 集群尚未启用该 KV v2 引擎（请先前往「Vault 集群 → Auth / Policy / KV」启用 \"unmounted\"）。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 引用的 Vault Role \"draft\" 尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"draft-role\" 引用的 Role \"draft\" 仅允许 Nomad Namespace \"prod\"，而当前 Job 的 Namespace 为 \"default\"，运行时会被 Vault 拒绝。",
+        "Task \"ghost-role\" 引用的 Vault Role \"ghost\" 在联动「nv」中不存在，请先在「集群联动」添加该 Role 并点击「应用联动」。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 在运行时需使用 $VAULT_TOKEN 向 Vault 写入数据（如推送证书），但 Role \"writer\" 当前不是包含 create/update 权限的自定义 Policy，请在「集群联动」编辑该 Role → 展开高级选项填入写权限 Policy（可点「填入 acme-cert-sync 读写证书策略」）并重新应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "ok",
+          "title": "Nomad-Vault 联动已就绪（nv）",
+          "title_en": "Nomad-Vault integration ready (nv)",
+          "detail": "已连接到 Vault 集群「vault」。",
+          "detail_en": "Connected to Vault cluster \"vault\"."
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效；当前绑定 Namespace 为 \"prod\"，与任务 Namespace \"default\" 不匹配。",
+          "detail_en": "Status is draft (not applied yet); Bound namespace \"prod\" does not match job namespace \"default\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「nv」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"nv\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_name": "ghost",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「nv」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（default）。",
+          "detail_en": "Role \"tmpl\" in integration \"nv\" covers required paths and namespace (default)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_mount:unmounted",
+          "kind": "vault_kv_mount",
+          "status": "error",
+          "title": "Vault KV v2 挂载点 \"unmounted\" 未启用",
+          "title_en": "Vault KV v2 mount \"unmounted\" not enabled",
+          "detail": "目标 Vault 集群尚未启用 KV v2 引擎 \"unmounted\"，请先前往 Vault 集群页面启用。",
+          "detail_en": "KV v2 engine \"unmounted\" is not enabled on the target Vault cluster.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 集群",
+            "label_en": "Open Vault Cluster",
+            "path": "/vault?id=vc"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 secret/apps/demo 待核对",
+          "title_en": "Vault secret secret/apps/demo needs verification",
+          "detail": "暂时无法在线核对 secret/apps/demo（请确保 Vault 已解封）；必需字段：absent、message。",
+          "detail_en": "Could not inspect secret/apps/demo live (ensure Vault is unsealed); required keys: absent, message.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/demo",
+            "required_keys": [
+              "absent",
+              "message"
+            ],
+            "optional_keys": [
+              "opt"
+            ],
+            "missing_keys": [
+              "absent",
+              "message"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 secret/apps/other 待核对",
+          "title_en": "Vault secret secret/apps/other needs verification",
+          "detail": "暂时无法在线核对 secret/apps/other（请确保 Vault 已解封）；必需字段：a。",
+          "detail_en": "Could not inspect secret/apps/other live (ensure Vault is unsealed); required keys: a.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/other",
+            "required_keys": [
+              "a"
+            ],
+            "missing_keys": [
+              "a"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 secret/apps/none 待核对",
+          "title_en": "Vault secret secret/apps/none needs verification",
+          "detail": "暂时无法在线核对 secret/apps/none（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect secret/apps/none live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/none",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 secret/apps/x 待核对",
+          "title_en": "Vault secret secret/apps/x needs verification",
+          "detail": "暂时无法在线核对 secret/apps/x（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect secret/apps/x live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/x",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 kv/team/app 待核对",
+          "title_en": "Vault secret kv/team/app needs verification",
+          "detail": "暂时无法在线核对 kv/team/app（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect kv/team/app live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "team/app",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 kv/broken 待核对",
+          "title_en": "Vault secret kv/broken needs verification",
+          "detail": "暂时无法在线核对 kv/broken（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect kv/broken live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "broken",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 secret/certs/site 待核对",
+          "title_en": "Vault secret secret/certs/site needs verification",
+          "detail": "暂时无法在线核对 secret/certs/site（请确保 Vault 已解封）；必需字段：cert。",
+          "detail_en": "Could not inspect secret/certs/site live (ensure Vault is unsealed); required keys: cert.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "certs/site",
+            "required_keys": [
+              "cert"
+            ],
+            "missing_keys": [
+              "cert"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "ready_mounts_not_queried",
+    "report": {
+      "Blocking": [
+        "Task \"uncovered\" 读取路径 \"secret/apps/other\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 读取路径 \"secret/apps/none\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 读取路径 \"unmounted/x\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 引用的 Vault Role \"draft\" 尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"draft-role\" 引用的 Role \"draft\" 仅允许 Nomad Namespace \"prod\"，而当前 Job 的 Namespace 为 \"default\"，运行时会被 Vault 拒绝。",
+        "Task \"ghost-role\" 引用的 Vault Role \"ghost\" 在联动「nv」中不存在，请先在「集群联动」添加该 Role 并点击「应用联动」。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 在运行时需使用 $VAULT_TOKEN 向 Vault 写入数据（如推送证书），但 Role \"writer\" 当前不是包含 create/update 权限的自定义 Policy，请在「集群联动」编辑该 Role → 展开高级选项填入写权限 Policy（可点「填入 acme-cert-sync 读写证书策略」）并重新应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "ok",
+          "title": "Nomad-Vault 联动已就绪（nv）",
+          "title_en": "Nomad-Vault integration ready (nv)",
+          "detail": "已连接到 Vault 集群「vault」。",
+          "detail_en": "Connected to Vault cluster \"vault\"."
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效；当前绑定 Namespace 为 \"prod\"，与任务 Namespace \"default\" 不匹配。",
+          "detail_en": "Status is draft (not applied yet); Bound namespace \"prod\" does not match job namespace \"default\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「nv」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"nv\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_name": "ghost",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「nv」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（default）。",
+          "detail_en": "Role \"tmpl\" in integration \"nv\" covers required paths and namespace (default)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 secret/apps/demo 缺少字段",
+          "title_en": "Vault secret secret/apps/demo missing fields",
+          "detail": "路径 secret/apps/demo 已存在，但缺少必需字段：absent。",
+          "detail_en": "Path secret/apps/demo exists, but is missing required keys: absent.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/demo",
+            "required_keys": [
+              "absent",
+              "message"
+            ],
+            "optional_keys": [
+              "opt"
+            ],
+            "existing_keys": [
+              "message"
+            ],
+            "missing_keys": [
+              "absent"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "ok",
+          "title": "Vault 密钥 secret/apps/other 已就绪",
+          "title_en": "Vault secret secret/apps/other ready",
+          "detail": "已包含全部必需字段（a）。",
+          "detail_en": "All required keys present (a)."
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/none",
+          "title_en": "Missing Vault secret secret/apps/none",
+          "detail": "Vault 路径 secret/apps/none 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/none does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/none",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:unmounted/x",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 unmounted/x",
+          "title_en": "Missing Vault secret unmounted/x",
+          "detail": "Vault 路径 unmounted/x 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path unmounted/x does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "unmounted",
+            "secret_path": "x",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/x",
+          "title_en": "Missing Vault secret secret/apps/x",
+          "detail": "Vault 路径 secret/apps/x 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/x does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/x",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 kv/team/app 缺少字段",
+          "title_en": "Vault secret kv/team/app missing fields",
+          "detail": "路径 kv/team/app 已存在，但缺少必需字段：k。",
+          "detail_en": "Path kv/team/app exists, but is missing required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "team/app",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 kv/broken 待核对",
+          "title_en": "Vault secret kv/broken needs verification",
+          "detail": "暂时无法在线核对 kv/broken（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect kv/broken live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "broken",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/certs/site",
+          "title_en": "Missing Vault secret secret/certs/site",
+          "detail": "Vault 路径 secret/certs/site 尚不存在（必需字段：cert）。",
+          "detail_en": "Vault path secret/certs/site does not exist yet (Required keys: cert).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "certs/site",
+            "required_keys": [
+              "cert"
+            ],
+            "missing_keys": [
+              "cert"
+            ]
+          }
+        }
+      ]
+    },
+    "kv_reads": [
+      "vc:secret/apps/demo",
+      "vc:secret/apps/other",
+      "vc:secret/apps/none",
+      "vc:unmounted/x",
+      "vc:secret/apps/x",
+      "vc:kv/team/app",
+      "vc:kv/broken",
+      "vc:secret/certs/site"
+    ]
+  },
+  {
+    "name": "fallback_namespace",
+    "report": {
+      "Blocking": [
+        "Task \"ok\" 引用的 Role \"demo\" 仅允许 Nomad Namespace \"default\"，而当前 Job 的 Namespace 为 \"prod\"，运行时会被 Vault 拒绝。",
+        "Task \"missing-key\" 引用的 Role \"demo\" 仅允许 Nomad Namespace \"default\"，而当前 Job 的 Namespace 为 \"prod\"，运行时会被 Vault 拒绝。",
+        "Task \"missing-key\" 从 \"secret/data/apps/demo\" 读取必需字段 \"absent\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"absent\"）。",
+        "Task \"uncovered\" 引用的 Role \"demo\" 仅允许 Nomad Namespace \"default\"，而当前 Job 的 Namespace 为 \"prod\"，运行时会被 Vault 拒绝。",
+        "Task \"uncovered\" 读取路径 \"secret/apps/other\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 引用的 Role \"demo\" 仅允许 Nomad Namespace \"default\"，而当前 Job 的 Namespace 为 \"prod\"，运行时会被 Vault 拒绝。",
+        "Task \"no-secret\" 读取路径 \"secret/apps/none\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 引用的 Vault Secret \"secret/data/apps/none\"（逻辑路径 secret/apps/none）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"no-mount\" 引用的 Role \"demo\" 仅允许 Nomad Namespace \"default\"，而当前 Job 的 Namespace 为 \"prod\"，运行时会被 Vault 拒绝。",
+        "Task \"no-mount\" 读取路径 \"unmounted/x\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 的 template 读取了 Vault 挂载点 \"unmounted\"，但目标 Vault 集群尚未启用该 KV v2 引擎（请先前往「Vault 集群 → Auth / Policy / KV」启用 \"unmounted\"）。",
+        "Task \"no-data\" 引用的 Role \"demo\" 仅允许 Nomad Namespace \"default\"，而当前 Job 的 Namespace 为 \"prod\"，运行时会被 Vault 拒绝。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 引用的 Vault Role \"draft\" 尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"draft-role\" 引用的 Vault Secret \"secret/data/apps/x\"（逻辑路径 secret/apps/x）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"ghost-role\" 引用的 Vault Role \"ghost\" 在联动「nv」中不存在，请先在「集群联动」添加该 Role 并点击「应用联动」。",
+        "Task \"ghost-role\" 从 \"kv/data/team/app\" 读取必需字段 \"k\"，但该 Secret 中尚未包含此字段（请在 Vault 中补全 \"k\"）。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 引用的 Vault Secret \"secret/data/certs/site\"（逻辑路径 secret/certs/site）在 Vault 中尚不存在，请先前往「Vault 集群 → Auth / Policy / KV」写入该密钥后再运行。",
+        "Task \"writer\" 在运行时需使用 $VAULT_TOKEN 向 Vault 写入数据（如推送证书），但 Role \"writer\" 当前不是包含 create/update 权限的自定义 Policy，请在「集群联动」编辑该 Role → 展开高级选项填入写权限 Policy（可点「填入 acme-cert-sync 读写证书策略」）并重新应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "ok",
+          "title": "Nomad-Vault 联动已就绪（nv）",
+          "title_en": "Nomad-Vault integration ready (nv)",
+          "detail": "已连接到 Vault 集群「vault」。",
+          "detail_en": "Connected to Vault cluster \"vault\"."
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "当前绑定 Namespace 为 \"default\"，与任务 Namespace \"prod\" 不匹配；授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Bound namespace \"default\" does not match job namespace \"prod\"; Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "prod",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效。",
+          "detail_en": "Status is draft (not applied yet).",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "立即应用联动",
+            "label_en": "Apply Integration",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "prod",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ],
+            "needs_apply_only": true
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「nv」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"nv\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_name": "ghost",
+            "namespace": "prod",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「nv」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（prod）。",
+          "detail_en": "Role \"tmpl\" in integration \"nv\" covers required paths and namespace (prod)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "prod",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_mount:unmounted",
+          "kind": "vault_kv_mount",
+          "status": "error",
+          "title": "Vault KV v2 挂载点 \"unmounted\" 未启用",
+          "title_en": "Vault KV v2 mount \"unmounted\" not enabled",
+          "detail": "目标 Vault 集群尚未启用 KV v2 引擎 \"unmounted\"，请先前往 Vault 集群页面启用。",
+          "detail_en": "KV v2 engine \"unmounted\" is not enabled on the target Vault cluster.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 集群",
+            "label_en": "Open Vault Cluster",
+            "path": "/vault?id=vc"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 secret/apps/demo 缺少字段",
+          "title_en": "Vault secret secret/apps/demo missing fields",
+          "detail": "路径 secret/apps/demo 已存在，但缺少必需字段：absent。",
+          "detail_en": "Path secret/apps/demo exists, but is missing required keys: absent.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/demo",
+            "required_keys": [
+              "absent",
+              "message"
+            ],
+            "optional_keys": [
+              "opt"
+            ],
+            "existing_keys": [
+              "message"
+            ],
+            "missing_keys": [
+              "absent"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "ok",
+          "title": "Vault 密钥 secret/apps/other 已就绪",
+          "title_en": "Vault secret secret/apps/other ready",
+          "detail": "已包含全部必需字段（a）。",
+          "detail_en": "All required keys present (a)."
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/none",
+          "title_en": "Missing Vault secret secret/apps/none",
+          "detail": "Vault 路径 secret/apps/none 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/none does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/none",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/apps/x",
+          "title_en": "Missing Vault secret secret/apps/x",
+          "detail": "Vault 路径 secret/apps/x 尚不存在（必需字段：k）。",
+          "detail_en": "Vault path secret/apps/x does not exist yet (Required keys: k).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "apps/x",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "Vault 密钥 kv/team/app 缺少字段",
+          "title_en": "Vault secret kv/team/app missing fields",
+          "detail": "路径 kv/team/app 已存在，但缺少必需字段：k。",
+          "detail_en": "Path kv/team/app exists, but is missing required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "补全缺失字段",
+            "label_en": "Fill Missing Keys",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "team/app",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "Vault 密钥 kv/broken 待核对",
+          "title_en": "Vault secret kv/broken needs verification",
+          "detail": "暂时无法在线核对 kv/broken（请确保 Vault 已解封）；必需字段：k。",
+          "detail_en": "Could not inspect kv/broken live (ensure Vault is unsealed); required keys: k.",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "kv",
+            "secret_path": "broken",
+            "required_keys": [
+              "k"
+            ],
+            "missing_keys": [
+              "k"
+            ]
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "error",
+          "title": "缺少 Vault 密钥 secret/certs/site",
+          "title_en": "Missing Vault secret secret/certs/site",
+          "detail": "Vault 路径 secret/certs/site 尚不存在（必需字段：cert）。",
+          "detail_en": "Vault path secret/certs/site does not exist yet (Required keys: cert).",
+          "fix_action": {
+            "type": "vault_kv",
+            "label": "一键写入密钥",
+            "label_en": "Write Secret",
+            "vault_cluster_id": "vc",
+            "vault_cluster": "vault",
+            "mount": "secret",
+            "secret_path": "certs/site",
+            "required_keys": [
+              "cert"
+            ],
+            "missing_keys": [
+              "cert"
+            ]
+          }
+        }
+      ]
+    },
+    "kv_reads": [
+      "vc:secret/apps/demo",
+      "vc:secret/apps/other",
+      "vc:secret/apps/none",
+      "vc:secret/apps/x",
+      "vc:kv/team/app",
+      "vc:kv/broken",
+      "vc:secret/certs/site"
+    ]
+  },
+  {
+    "name": "no_target_cluster",
+    "report": {
+      "Blocking": [
+        "Task \"uncovered\" 读取路径 \"secret/apps/other\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-secret\" 读取路径 \"secret/apps/none\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 读取路径 \"unmounted/x\"，但 Role \"demo\" 的授权路径（secret/apps/demo）未覆盖该路径（精确授权不包含子路径），请修改 Role 路径并重新应用。",
+        "Task \"no-mount\" 的 template 读取了 Vault 挂载点 \"unmounted\"，但目标 Vault 集群尚未启用该 KV v2 引擎（请先前往「Vault 集群 → Auth / Policy / KV」启用 \"unmounted\"）。",
+        "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+        "Task \"draft-role\" 引用的 Vault Role \"draft\" 尚未应用生效（当前状态：draft），请先在「集群联动」点击「应用联动」。",
+        "Task \"draft-role\" 引用的 Role \"draft\" 仅允许 Nomad Namespace \"prod\"，而当前 Job 的 Namespace 为 \"default\"，运行时会被 Vault 拒绝。",
+        "Task \"ghost-role\" 引用的 Vault Role \"ghost\" 在联动「nv」中不存在，请先在「集群联动」添加该 Role 并点击「应用联动」。",
+        "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+        "Task \"writer\" 在运行时需使用 $VAULT_TOKEN 向 Vault 写入数据（如推送证书），但 Role \"writer\" 当前不是包含 create/update 权限的自定义 Policy，请在「集群联动」编辑该 Role → 展开高级选项填入写权限 Policy（可点「填入 acme-cert-sync 读写证书策略」）并重新应用。",
+        "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+        "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+      ],
+      "Warnings": null,
+      "Checks": [
+        {
+          "id": "vault_kv_path:no-data:secret/apps/demo",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "KV v2 模板路径缺少 /data/（secret/apps/demo）",
+          "title_en": "KV v2 template path missing /data/ (secret/apps/demo)",
+          "detail": "Task \"no-data\" 的 template 中读取 \"secret/apps/demo\" 缺少 \"/data/\"：Vault KV v2 模板路径应写成 \"secret/data/apps/demo\"（Role 权限配置中才省略 data/）。",
+          "detail_en": "Vault KV v2 template path \"secret/apps/demo\" must include /data/ (write \"secret/data/apps/demo\")."
+        },
+        {
+          "id": "vault_block_missing:no-vault-block",
+          "kind": "vault_config",
+          "status": "error",
+          "title": "Task \"no-vault-block\" 缺少 vault 块",
+          "title_en": "Task \"no-vault-block\" missing vault block",
+          "detail": "Task \"no-vault-block\" 的 template 使用了 Vault secret，但未配置 vault 块（请先绑定 Vault Role 或添加 vault { role = \"...\" }）。",
+          "detail_en": "Task \"no-vault-block\" reads a Vault secret in template without configuring a vault { role = \"...\" } block."
+        },
+        {
+          "id": "gateway_certs:gateway",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Task \"gateway\" 缺少 Vault 证书模板",
+          "title_en": "Task \"gateway\" missing Vault cert templates",
+          "detail": "Task \"gateway\" 的网关配置启用了 /secrets/cert.pem 或 /secrets/cert.key，但未同时启用 vault 块与证书 template（secrets/cert.pem、secrets/cert.key），启动时会因缺少证书文件失败。",
+          "detail_en": "Task \"gateway\" references /secrets/cert.pem or /secrets/cert.key without enabling vault and cert templates."
+        },
+        {
+          "id": "traefik_block:traefik:Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "kind": "gateway_config",
+          "status": "error",
+          "title": "Traefik 配置缺失前置项（traefik）",
+          "title_en": "Traefik config prerequisite missing (traefik)",
+          "detail": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。",
+          "detail_en": "Task \"traefik\" 的 traefik.yml 开启了 providers.nomad 并指定 ca: /etc/ssl/nomad-ca.pem，但未在 docker volumes 中挂载 Nomad CA，启动后将无法连接 Nomad TLS API。"
+        },
+        {
+          "id": "vault_integration",
+          "kind": "vault_integration",
+          "status": "ok",
+          "title": "Nomad-Vault 联动已就绪（nv）",
+          "title_en": "Nomad-Vault integration ready (nv)",
+          "detail": "已连接到 Vault 集群「vault」。",
+          "detail_en": "Connected to Vault cluster \"vault\"."
+        },
+        {
+          "id": "vault_role:demo",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"demo\" 未就绪",
+          "title_en": "Vault Role \"demo\" not ready",
+          "detail": "授权路径未覆盖 secret/apps/none、secret/apps/other、unmounted/x。",
+          "detail_en": "Authorized paths do not cover secret/apps/none, secret/apps/other, unmounted/x.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r1",
+            "role_name": "demo",
+            "policy_name": "p-demo",
+            "token_period": "1h",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/demo",
+              "secret/apps/none",
+              "secret/apps/other",
+              "unmounted/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:draft",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"draft\" 未就绪",
+          "title_en": "Vault Role \"draft\" not ready",
+          "detail": "当前状态为 draft，尚未应用生效；当前绑定 Namespace 为 \"prod\"，与任务 Namespace \"default\" 不匹配。",
+          "detail_en": "Status is draft (not applied yet); Bound namespace \"prod\" does not match job namespace \"default\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r2",
+            "role_name": "draft",
+            "policy_name": "p-draft",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/apps/x"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:ghost",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"ghost\" 未就绪",
+          "title_en": "Vault Role \"ghost\" not ready",
+          "detail": "联动「nv」中尚不存在 Role \"ghost\"。",
+          "detail_en": "Role \"ghost\" does not exist in integration \"nv\".",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键创建并应用 Role",
+            "label_en": "Create \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_name": "ghost",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "kv/team/app"
+            ]
+          }
+        },
+        {
+          "id": "vault_role:tmpl",
+          "kind": "vault_role",
+          "status": "ok",
+          "title": "Vault Role \"tmpl\" 已生效",
+          "title_en": "Vault Role \"tmpl\" active",
+          "detail": "联动「nv」中的 Role \"tmpl\" 已覆盖所需权限与命名空间（default）。",
+          "detail_en": "Role \"tmpl\" in integration \"nv\" covers required paths and namespace (default)."
+        },
+        {
+          "id": "vault_role:writer",
+          "kind": "vault_role",
+          "status": "error",
+          "title": "Vault Role \"writer\" 未就绪",
+          "title_en": "Vault Role \"writer\" not ready",
+          "detail": "缺少写权限自定义 Policy（create / update）。",
+          "detail_en": "Missing custom Policy with create/update capabilities.",
+          "fix_action": {
+            "type": "vault_role",
+            "label": "一键修复 Role",
+            "label_en": "Fix \u0026 Apply Role",
+            "integration_id": "vi",
+            "integration_name": "nv",
+            "role_id": "r3",
+            "role_name": "writer",
+            "policy_name": "p-w",
+            "namespace": "default",
+            "policy_mode": "explicit",
+            "secret_paths": [
+              "secret/certs/*",
+              "secret/certs/site"
+            ],
+            "custom_policy_hcl": "path \"secret/data/certs/site\" {\n  capabilities = [\"read\"]\n}\n\npath \"secret/metadata/certs/*\" {\n  capabilities = [\"read\", \"list\"]\n}"
+          }
+        },
+        {
+          "id": "vault_kv_mount:unmounted",
+          "kind": "vault_kv_mount",
+          "status": "error",
+          "title": "Vault KV v2 挂载点 \"unmounted\" 未启用",
+          "title_en": "Vault KV v2 mount \"unmounted\" not enabled",
+          "detail": "目标 Vault 集群尚未启用 KV v2 引擎 \"unmounted\"，请先前往 Vault 集群页面启用。",
+          "detail_en": "KV v2 engine \"unmounted\" is not enabled on the target Vault cluster.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 集群",
+            "label_en": "Open Vault Cluster",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/demo",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/demo",
+          "title_en": "Vault secret secret/apps/demo required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/demo 写入字段：absent、message。",
+          "detail_en": "Write required fields (absent, message) at Vault path secret/apps/demo after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/other",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/other",
+          "title_en": "Vault secret secret/apps/other required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/other 写入字段：a。",
+          "detail_en": "Write required fields (a) at Vault path secret/apps/other after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/none",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/none",
+          "title_en": "Vault secret secret/apps/none required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/none 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path secret/apps/none after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/apps/x",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/apps/x",
+          "title_en": "Vault secret secret/apps/x required",
+          "detail": "建立联动后需在 Vault 路径 secret/apps/x 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path secret/apps/x after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/team/app",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 kv/team/app",
+          "title_en": "Vault secret kv/team/app required",
+          "detail": "建立联动后需在 Vault 路径 kv/team/app 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path kv/team/app after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:kv/broken",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 kv/broken",
+          "title_en": "Vault secret kv/broken required",
+          "detail": "建立联动后需在 Vault 路径 kv/broken 写入字段：k。",
+          "detail_en": "Write required fields (k) at Vault path kv/broken after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        },
+        {
+          "id": "vault_kv_secret:secret/certs/site",
+          "kind": "vault_kv_secret",
+          "status": "warning",
+          "title": "需要 Vault 密钥 secret/certs/site",
+          "title_en": "Vault secret secret/certs/site required",
+          "detail": "建立联动后需在 Vault 路径 secret/certs/site 写入字段：cert。",
+          "detail_en": "Write required fields (cert) at Vault path secret/certs/site after setting up integration.",
+          "fix_action": {
+            "type": "link",
+            "label": "前往 Vault 密钥",
+            "label_en": "Open Vault KV",
+            "path": "/vault"
+          }
+        }
+      ]
+    }
+  }
+]

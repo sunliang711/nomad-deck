@@ -1,0 +1,1002 @@
+[
+  {
+    "name": "stopped",
+    "issues": null,
+    "checks": null
+  },
+  {
+    "name": "namespace_and_pool_missing",
+    "issues": [
+      "命名空间 \"missing-ns\" 在当前 Nomad 集群中不存在（请先前往「Nomad 集群 → 治理」创建）",
+      "Node Pool \"gpu\" 在当前 Nomad 集群中不存在（请先前往「Nomad 集群 → 治理」创建）",
+      "在目标 Datacenter（dc1）和 Node Pool（gpu）范围内没有就绪且可调度的 Client 节点"
+    ],
+    "checks": [
+      {
+        "id": "namespace:missing-ns",
+        "kind": "namespace",
+        "status": "error",
+        "title": "命名空间 \"missing-ns\" 不存在",
+        "title_en": "Namespace \"missing-ns\" missing",
+        "detail": "命名空间 \"missing-ns\" 在当前 Nomad 集群中不存在（请先前往「Nomad 集群 → 治理」创建）",
+        "detail_en": "Namespace \"missing-ns\" does not exist in this Nomad cluster.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群治理",
+          "label_en": "Open Governance",
+          "path": "/nomad?id=c"
+        }
+      },
+      {
+        "id": "node_pool:gpu",
+        "kind": "node_pool",
+        "status": "error",
+        "title": "Node Pool \"gpu\" 不存在",
+        "title_en": "Node Pool \"gpu\" missing",
+        "detail": "Node Pool \"gpu\" 在当前 Nomad 集群中不存在（请先前往「Nomad 集群 → 治理」创建）",
+        "detail_en": "Node Pool \"gpu\" does not exist in this Nomad cluster.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群治理",
+          "label_en": "Open Governance",
+          "path": "/nomad?id=c"
+        }
+      },
+      {
+        "id": "client_nodes",
+        "kind": "client_nodes",
+        "status": "error",
+        "title": "目标范围无可用 Client 节点",
+        "title_en": "No matching Client nodes in scope",
+        "detail": "在目标 Datacenter（dc1）和 Node Pool（gpu）范围内没有就绪且可调度的 Client 节点",
+        "detail_en": "No ready, eligible Client nodes match Datacenter (dc1) and Node Pool (gpu).",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群节点",
+          "label_en": "Open Cluster Nodes",
+          "path": "/nomad?id=c"
+        }
+      }
+    ]
+  },
+  {
+    "name": "nodes_unreadable",
+    "issues": null,
+    "checks": null
+  },
+  {
+    "name": "no_client_nodes",
+    "issues": [
+      "当前 Nomad 集群没有 Client 节点（纯 Server 集群无法运行任务，请先扩容 Client 或 Server+Client 节点）"
+    ],
+    "checks": [
+      {
+        "id": "client_nodes",
+        "kind": "client_nodes",
+        "status": "error",
+        "title": "没有可用的 Client 节点",
+        "title_en": "No Nomad Client nodes",
+        "detail": "当前 Nomad 集群没有 Client 节点（纯 Server 集群无法运行任务，请先扩容 Client 或 Server+Client 节点）",
+        "detail_en": "This Nomad cluster has no Client nodes to run workloads.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群节点",
+          "label_en": "Open Cluster Nodes",
+          "path": "/nomad?id=c"
+        }
+      }
+    ]
+  },
+  {
+    "name": "all_ineligible",
+    "issues": [
+      "当前集群共有 1 个 Client 节点，但均处于下线、维护排空或不可调度状态，任务无法调度"
+    ],
+    "checks": [
+      {
+        "id": "client_nodes",
+        "kind": "client_nodes",
+        "status": "error",
+        "title": "所有 Client 节点当前不可调度",
+        "title_en": "No eligible Client nodes",
+        "detail": "当前集群共有 1 个 Client 节点，但均处于下线、维护排空或不可调度状态，任务无法调度",
+        "detail_en": "All 1 Client node(s) are down, draining, or ineligible.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群节点",
+          "label_en": "Open Cluster Nodes",
+          "path": "/nomad?id=c"
+        }
+      }
+    ]
+  },
+  {
+    "name": "datacenter_out_of_scope",
+    "issues": [
+      "在目标 Datacenter（dc9）和 Node Pool（default）范围内没有就绪且可调度的 Client 节点"
+    ],
+    "checks": [
+      {
+        "id": "client_nodes",
+        "kind": "client_nodes",
+        "status": "error",
+        "title": "目标范围无可用 Client 节点",
+        "title_en": "No matching Client nodes in scope",
+        "detail": "在目标 Datacenter（dc9）和 Node Pool（default）范围内没有就绪且可调度的 Client 节点",
+        "detail_en": "No ready, eligible Client nodes match Datacenter (dc9) and Node Pool (default).",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群节点",
+          "label_en": "Open Cluster Nodes",
+          "path": "/nomad?id=c"
+        }
+      }
+    ]
+  },
+  {
+    "name": "drivers_missing",
+    "issues": [
+      "Task \"web\" 使用了 docker 驱动，但当前可用 Client 节点均未安装或未识别到 Docker（请先前往「基础设施 → Docker 管理」为节点安装 Docker）",
+      "Task \"sh\" 使用了 raw_exec 驱动，但当前可用 Client 节点均未启用该插件（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」启用 raw_exec；只给部分节点时，在这些节点的「节点插件/配置」中覆盖启用）",
+      "Task \"jar\" 使用了 \"java\" 驱动，但当前可用 Client 节点均未启用或未就绪该驱动"
+    ],
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "error",
+        "title": "驱动 docker 未就绪",
+        "title_en": "Driver docker not ready",
+        "detail": "Task \"web\" 使用了 docker 驱动，但当前可用 Client 节点均未安装或未识别到 Docker（请先前往「基础设施 → Docker 管理」为节点安装 Docker）",
+        "detail_en": "Task \"web\" requires driver \"docker\", which is not healthy on any eligible Client node.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往 Docker 管理",
+          "label_en": "Open Docker Engine",
+          "path": "/docker"
+        }
+      },
+      {
+        "id": "driver:raw_exec",
+        "kind": "driver",
+        "status": "error",
+        "title": "驱动 raw_exec 未就绪",
+        "title_en": "Driver raw_exec not ready",
+        "detail": "Task \"sh\" 使用了 raw_exec 驱动，但当前可用 Client 节点均未启用该插件（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」启用 raw_exec；只给部分节点时，在这些节点的「节点插件/配置」中覆盖启用）",
+        "detail_en": "Task \"sh\" requires driver \"raw_exec\", which is not healthy on any eligible Client node.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往启用 raw_exec",
+          "label_en": "Enable raw_exec",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      },
+      {
+        "id": "driver:java",
+        "kind": "driver",
+        "status": "error",
+        "title": "驱动 java 未就绪",
+        "title_en": "Driver java not ready",
+        "detail": "Task \"jar\" 使用了 \"java\" 驱动，但当前可用 Client 节点均未启用或未就绪该驱动",
+        "detail_en": "Task \"jar\" requires driver \"java\", which is not healthy on any eligible Client node.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群配置",
+          "label_en": "Cluster Config",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      },
+      {
+        "id": "driver:exec",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 exec 已就绪",
+        "title_en": "Driver exec ready",
+        "detail": "1 个可用 Client 节点的 exec 驱动健康。",
+        "detail_en": "exec driver is healthy on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "drivers_unhealthy",
+    "issues": [
+      "Task \"web\" 使用了 docker 驱动，但目标节点上的 Docker 当前不健康（请检查节点 Docker 服务是否启动，并在「基础设施 → Docker 管理」确认状态）",
+      "Task \"jar\" 使用了 \"java\" 驱动，但目标节点上该驱动当前不健康，无法调度"
+    ],
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "error",
+        "title": "驱动 docker 未就绪",
+        "title_en": "Driver docker not ready",
+        "detail": "Task \"web\" 使用了 docker 驱动，但目标节点上的 Docker 当前不健康（请检查节点 Docker 服务是否启动，并在「基础设施 → Docker 管理」确认状态）",
+        "detail_en": "Task \"web\" requires driver \"docker\", which is not healthy on any eligible Client node.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往 Docker 管理",
+          "label_en": "Open Docker Engine",
+          "path": "/docker"
+        }
+      },
+      {
+        "id": "driver:java",
+        "kind": "driver",
+        "status": "error",
+        "title": "驱动 java 未就绪",
+        "title_en": "Driver java not ready",
+        "detail": "Task \"jar\" 使用了 \"java\" 驱动，但目标节点上该驱动当前不健康，无法调度",
+        "detail_en": "Task \"jar\" requires driver \"java\", which is not healthy on any eligible Client node.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群配置",
+          "label_en": "Cluster Config",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      }
+    ]
+  },
+  {
+    "name": "cross_node_mismatch",
+    "issues": [
+      "任务组 \"db\" 所需的驱动、网络、端口或存储卷分布在集群中不同节点上，目标范围内没有单个 Client 节点同时满足全部条件"
+    ],
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "host_volume:pgdata",
+        "kind": "host_volume",
+        "status": "ok",
+        "title": "Host Volume \"pgdata\" 已就绪",
+        "title_en": "Host Volume \"pgdata\" ready",
+        "detail": "1 个可用 Client 节点已配置该挂载卷。",
+        "detail_en": "Host Volume \"pgdata\" is configured on 1 eligible Client node(s)."
+      },
+      {
+        "id": "placement:db",
+        "kind": "placement",
+        "status": "error",
+        "title": "任务组 \"db\" 无单节点同时满足全部条件",
+        "title_en": "No single node satisfies all requirements for \"db\"",
+        "detail": "任务组 \"db\" 所需的驱动、网络、端口或存储卷分布在集群中不同节点上，目标范围内没有单个 Client 节点同时满足全部条件",
+        "detail_en": "Required drivers, network, ports, and volumes for group \"db\" are spread across different nodes."
+      }
+    ]
+  },
+  {
+    "name": "host_volume_ready_and_missing",
+    "issues": [
+      "任务组 \"db\" 引用了 Host Volume \"logs\"，但目标范围的可用 Client 节点均未配置该挂载卷（所有节点都需要时，在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」添加；只给部分节点时，在这些节点的「节点插件/配置」中添加同名 Host Volume）"
+    ],
+    "checks": [
+      {
+        "id": "driver:exec",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 exec 已就绪",
+        "title_en": "Driver exec ready",
+        "detail": "1 个可用 Client 节点的 exec 驱动健康。",
+        "detail_en": "exec driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "host_volume:logs",
+        "kind": "host_volume",
+        "status": "error",
+        "title": "缺少 Host Volume \"logs\"",
+        "title_en": "Missing Host Volume \"logs\"",
+        "detail": "任务组 \"db\" 引用了 Host Volume \"logs\"，但目标范围的可用 Client 节点均未配置该挂载卷（所有节点都需要时，在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」添加；只给部分节点时，在这些节点的「节点插件/配置」中添加同名 Host Volume）",
+        "detail_en": "Group \"db\" requires Host Volume \"logs\", which is not configured on eligible Client nodes.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往配置挂载卷",
+          "label_en": "Configure Host Volume",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      },
+      {
+        "id": "host_volume:pgdata",
+        "kind": "host_volume",
+        "status": "ok",
+        "title": "Host Volume \"pgdata\" 已就绪",
+        "title_en": "Host Volume \"pgdata\" ready",
+        "detail": "1 个可用 Client 节点已配置该挂载卷。",
+        "detail_en": "Host Volume \"pgdata\" is configured on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "static_ports",
+    "issues": [
+      "任务组 \"gateway\" 申请的静态端口在所有可用 Client 节点上均已被占用：443（被 caddy 占用）、80（被 caddy 占用）、80（被 edge 占用）（请先停止冲突任务或更换端口）"
+    ],
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "2 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 2 eligible Client node(s)."
+      },
+      {
+        "id": "ports:gateway",
+        "kind": "port",
+        "status": "error",
+        "title": "静态端口冲突（80 / 443）",
+        "title_en": "Static port conflict (80 / 443)",
+        "detail": "任务组 \"gateway\" 申请的静态端口在所有可用 Client 节点上均已被占用：443（被 caddy 占用）、80（被 caddy 占用）、80（被 edge 占用）（请先停止冲突任务或更换端口）",
+        "detail_en": "Static ports 80 / 443 for group \"gateway\" are occupied on all eligible nodes."
+      },
+      {
+        "id": "ports:api",
+        "kind": "port",
+        "status": "ok",
+        "title": "静态端口 8080 / 9000 可用",
+        "title_en": "Static ports 8080 / 9000 available",
+        "detail": "目标范围存在端口 8080 / 9000 空闲的可用 Client 节点。",
+        "detail_en": "Ports 8080 / 9000 are free on at least one eligible Client node."
+      },
+      {
+        "id": "ports:tls",
+        "kind": "port",
+        "status": "warning",
+        "title": "静态端口 443（需确认宿主机未占用）",
+        "title_en": "Static ports 443 (verify host availability)",
+        "detail": "Nomad 任务间无冲突，但映射了宿主机端口 443，请确保宿主机进程（如 systemd Nginx / Caddy）未占用并放行防火墙。",
+        "detail_en": "No Nomad port conflict, but privileged host ports 443 are bound; ensure no host daemon occupies them."
+      }
+    ]
+  },
+  {
+    "name": "static_ports_same_job",
+    "issues": null,
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "ports:gateway",
+        "kind": "port",
+        "status": "warning",
+        "title": "静态端口 80（需确认宿主机未占用）",
+        "title_en": "Static ports 80 (verify host availability)",
+        "detail": "Nomad 任务间无冲突，但映射了宿主机端口 80，请确保宿主机进程（如 systemd Nginx / Caddy）未占用并放行防火墙。",
+        "detail_en": "No Nomad port conflict, but privileged host ports 80 are bound; ensure no host daemon occupies them."
+      }
+    ]
+  },
+  {
+    "name": "docker_volumes_disabled",
+    "issues": [
+      "Task \"a\" 在 docker volumes 使用了宿主机路径挂载（/srv/data），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）",
+      "Task \"b\" 使用了 Docker 命名卷（pgdata），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）",
+      "Task \"c\" 在 docker volumes 使用了宿主机路径挂载（/etc/x），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）"
+    ],
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "docker_volumes",
+        "kind": "docker_volumes",
+        "status": "error",
+        "title": "未开启 Docker 宿主机卷挂载",
+        "title_en": "Docker host volume mounts disabled",
+        "detail": "Task \"a\" 在 docker volumes 使用了宿主机路径挂载（/srv/data），但可用 Client 节点均未开启「Docker 允许卷挂载」（请在「Nomad 集群 → 集群运维 → 集群配置 → Client 默认配置」开启「Docker 允许卷挂载」；个别节点可在「节点插件/配置」中单独覆盖）",
+        "detail_en": "Task \"a\" bind-mounts host path /srv/data, but docker.volumes.enabled is false on eligible nodes.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往开启卷挂载",
+          "label_en": "Enable Docker Volumes",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      }
+    ]
+  },
+  {
+    "name": "docker_volumes_enabled",
+    "issues": null,
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "docker_volumes",
+        "kind": "docker_volumes",
+        "status": "ok",
+        "title": "Docker 宿主机卷挂载已开启",
+        "title_en": "Docker host volume mounts enabled",
+        "detail": "1 个可用 Client 节点允许宿主机路径挂载。",
+        "detail_en": "Docker host bind mounts enabled on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "ca_mounts_without_integrations",
+    "issues": [
+      "Task \"nginx\" 在 docker volumes 挂载了 Vault CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/vault-ca.crt），但当前 Nomad 集群尚未应用带 TLS 的 Nomad-Vault 联动，节点上不存在该文件。",
+      "Task \"nginx\" 在 docker volumes 挂载了 Consul CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/consul-ca.crt），但当前 Nomad 集群尚未应用带 TLS 的 Nomad-Consul 联动，节点上不存在该文件。",
+      "Task \"nginx\" 在 docker volumes 挂载了 Nomad CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem），但当前集群未启用 TLS，节点上不存在该文件。"
+    ],
+    "checks": [
+      {
+        "id": "ca_mount:vault-ca",
+        "kind": "ca_mount",
+        "status": "error",
+        "title": "节点缺少 Vault CA 证书文件",
+        "title_en": "Vault CA file missing on nodes",
+        "detail": "Task \"nginx\" 在 docker volumes 挂载了 Vault CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/vault-ca.crt），但当前 Nomad 集群尚未应用带 TLS 的 Nomad-Vault 联动，节点上不存在该文件。",
+        "detail_en": "Task \"nginx\" mounts Vault CA (/opt/nomad-deck/nomad/etc/nomad.d/tls/vault-ca.crt), but no TLS-enabled Nomad-Vault integration is applied yet.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群联动",
+          "label_en": "Open Integrations",
+          "path": "/integrations"
+        }
+      },
+      {
+        "id": "ca_mount:consul-ca",
+        "kind": "ca_mount",
+        "status": "error",
+        "title": "节点缺少 Consul CA 证书文件",
+        "title_en": "Consul CA file missing on nodes",
+        "detail": "Task \"nginx\" 在 docker volumes 挂载了 Consul CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/consul-ca.crt），但当前 Nomad 集群尚未应用带 TLS 的 Nomad-Consul 联动，节点上不存在该文件。",
+        "detail_en": "Task \"nginx\" mounts Consul CA (/opt/nomad-deck/nomad/etc/nomad.d/tls/consul-ca.crt), but no TLS-enabled Nomad-Consul integration is applied yet.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群联动",
+          "label_en": "Open Integrations",
+          "path": "/integrations"
+        }
+      },
+      {
+        "id": "ca_mount:nomad-ca",
+        "kind": "ca_mount",
+        "status": "error",
+        "title": "节点缺少 Nomad CA 证书文件",
+        "title_en": "Nomad CA file missing on nodes",
+        "detail": "Task \"nginx\" 在 docker volumes 挂载了 Nomad CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem），但当前集群未启用 TLS，节点上不存在该文件。",
+        "detail_en": "Task \"nginx\" mounts Nomad CA (/opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem), but TLS is not enabled on this Nomad cluster.",
+        "fix_action": {
+          "type": "link",
+          "label": "查看集群配置",
+          "label_en": "Cluster Config",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      },
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "docker_volumes",
+        "kind": "docker_volumes",
+        "status": "ok",
+        "title": "Docker 宿主机卷挂载已开启",
+        "title_en": "Docker host volume mounts enabled",
+        "detail": "1 个可用 Client 节点允许宿主机路径挂载。",
+        "detail_en": "Docker host bind mounts enabled on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "ca_mounts_with_integrations",
+    "issues": null,
+    "checks": [
+      {
+        "id": "ca_mount:vault-ca",
+        "kind": "ca_mount",
+        "status": "ok",
+        "title": "节点 Vault CA 证书已分发",
+        "title_en": "Vault CA certificate present on nodes",
+        "detail": "已启用带 TLS 的 Nomad-Vault 联动，节点存在 /opt/nomad-deck/nomad/etc/nomad.d/tls/vault-ca.crt。",
+        "detail_en": "TLS Nomad-Vault integration is active; /opt/nomad-deck/nomad/etc/nomad.d/tls/vault-ca.crt is provisioned on nodes."
+      },
+      {
+        "id": "ca_mount:consul-ca",
+        "kind": "ca_mount",
+        "status": "ok",
+        "title": "节点 Consul CA 证书已分发",
+        "title_en": "Consul CA certificate present on nodes",
+        "detail": "已启用带 TLS 的 Nomad-Consul 联动，节点存在 /opt/nomad-deck/nomad/etc/nomad.d/tls/consul-ca.crt。",
+        "detail_en": "TLS Nomad-Consul integration is active; /opt/nomad-deck/nomad/etc/nomad.d/tls/consul-ca.crt is provisioned on nodes."
+      },
+      {
+        "id": "ca_mount:nomad-ca",
+        "kind": "ca_mount",
+        "status": "ok",
+        "title": "节点 Nomad CA 证书已就绪",
+        "title_en": "Nomad CA certificate ready on nodes",
+        "detail": "集群已启用 TLS，节点存在 /opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem。",
+        "detail_en": "Nomad TLS is enabled; /opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem is present on nodes."
+      },
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "docker_volumes",
+        "kind": "docker_volumes",
+        "status": "ok",
+        "title": "Docker 宿主机卷挂载已开启",
+        "title_en": "Docker host volume mounts enabled",
+        "detail": "1 个可用 Client 节点允许宿主机路径挂载。",
+        "detail_en": "Docker host bind mounts enabled on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "ca_mounts_no_inspectors",
+    "issues": [
+      "Task \"nginx\" 在 docker volumes 挂载了 Nomad CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem），但当前集群未启用 TLS，节点上不存在该文件。"
+    ],
+    "checks": [
+      {
+        "id": "ca_mount:nomad-ca",
+        "kind": "ca_mount",
+        "status": "error",
+        "title": "节点缺少 Nomad CA 证书文件",
+        "title_en": "Nomad CA file missing on nodes",
+        "detail": "Task \"nginx\" 在 docker volumes 挂载了 Nomad CA（/opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem），但当前集群未启用 TLS，节点上不存在该文件。",
+        "detail_en": "Task \"nginx\" mounts Nomad CA (/opt/nomad-deck/nomad/etc/nomad.d/tls/ca.pem), but TLS is not enabled on this Nomad cluster.",
+        "fix_action": {
+          "type": "link",
+          "label": "查看集群配置",
+          "label_en": "Cluster Config",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      },
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "docker_volumes",
+        "kind": "docker_volumes",
+        "status": "ok",
+        "title": "Docker 宿主机卷挂载已开启",
+        "title_en": "Docker host volume mounts enabled",
+        "detail": "1 个可用 Client 节点允许宿主机路径挂载。",
+        "detail_en": "Docker host bind mounts enabled on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "bridge_cni_disabled",
+    "issues": [
+      "任务组 \"web\" 使用了 bridge 网络模式，但目标范围内的 Client 节点尚未启用 CNI 插件（请在「Nomad 集群 → 集群运维 → 集群配置」选择 CNI 版本，并在「Client 默认配置」中启用 CNI；个别节点可在「节点插件/配置」中单独覆盖）"
+    ],
+    "checks": [
+      {
+        "id": "driver:exec",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 exec 已就绪",
+        "title_en": "Driver exec ready",
+        "detail": "1 个可用 Client 节点的 exec 驱动健康。",
+        "detail_en": "exec driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "cni",
+        "kind": "cni",
+        "status": "error",
+        "title": "CNI 插件未启用（bridge 网络）",
+        "title_en": "CNI plugin not enabled (bridge network)",
+        "detail": "任务组 \"web\" 使用了 bridge 网络模式，但目标范围内的 Client 节点尚未启用 CNI 插件（请在「Nomad 集群 → 集群运维 → 集群配置」选择 CNI 版本，并在「Client 默认配置」中启用 CNI；个别节点可在「节点插件/配置」中单独覆盖）",
+        "detail_en": "Group \"web\" uses bridge networking, but no eligible Client node has CNI enabled.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往启用 CNI",
+          "label_en": "Configure CNI",
+          "path": "/nomad?id=c\u0026tab=ops\u0026sub=config"
+        }
+      }
+    ]
+  },
+  {
+    "name": "bridge_cni_inherited",
+    "issues": null,
+    "checks": [
+      {
+        "id": "driver:exec",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 exec 已就绪",
+        "title_en": "Driver exec ready",
+        "detail": "1 个可用 Client 节点的 exec 驱动健康。",
+        "detail_en": "exec driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "cni",
+        "kind": "cni",
+        "status": "ok",
+        "title": "CNI 插件已就绪（bridge 网络）",
+        "title_en": "CNI plugin ready (bridge network)",
+        "detail": "1 个可用 Client 节点已启用 CNI。",
+        "detail_en": "CNI is enabled on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "bridge_cni_by_member_name",
+    "issues": null,
+    "checks": [
+      {
+        "id": "driver:exec",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 exec 已就绪",
+        "title_en": "Driver exec ready",
+        "detail": "1 个可用 Client 节点的 exec 驱动健康。",
+        "detail_en": "exec driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "cni",
+        "kind": "cni",
+        "status": "ok",
+        "title": "CNI 插件已就绪（bridge 网络）",
+        "title_en": "CNI plugin ready (bridge network)",
+        "detail": "1 个可用 Client 节点已启用 CNI。",
+        "detail_en": "CNI is enabled on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "connect_colocated",
+    "issues": null,
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "2 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 2 eligible Client node(s)."
+      },
+      {
+        "id": "cni",
+        "kind": "cni",
+        "status": "ok",
+        "title": "CNI 插件已就绪（bridge 网络）",
+        "title_en": "CNI plugin ready (bridge network)",
+        "detail": "2 个可用 Client 节点已启用 CNI。",
+        "detail_en": "CNI is enabled on 2 eligible Client node(s)."
+      },
+      {
+        "id": "consul_connect_colocated",
+        "kind": "consul_connect",
+        "status": "ok",
+        "title": "Connect 同机 Consul Client 就绪",
+        "title_en": "Co-located Consul Client ready for Connect",
+        "detail": "1 个可用 Nomad Client 节点已同机运行 Consul（gRPC TLS 就绪）。",
+        "detail_en": "1 eligible Nomad Client node(s) have a co-located Consul agent."
+      },
+      {
+        "id": "consul_integration",
+        "kind": "consul_integration",
+        "status": "ok",
+        "title": "已关联 Consul 联动「nc」",
+        "title_en": "Nomad-Consul integration \"nc\" active",
+        "detail": "目标 Consul 集群：consul",
+        "detail_en": "Target Consul cluster: consul"
+      }
+    ]
+  },
+  {
+    "name": "connect_not_colocated",
+    "issues": [
+      "任务组 \"api\" 使用了 Consul Connect Sidecar，但目标范围内的可用 Nomad Client 节点均未同机部署 Consul Client（仅支持远端直连的节点无法运行 Envoy Sidecar，请先为至少 1 台对应主机加入 Consul Client 节点）"
+    ],
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "1 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "cni",
+        "kind": "cni",
+        "status": "ok",
+        "title": "CNI 插件已就绪（bridge 网络）",
+        "title_en": "CNI plugin ready (bridge network)",
+        "detail": "1 个可用 Client 节点已启用 CNI。",
+        "detail_en": "CNI is enabled on 1 eligible Client node(s)."
+      },
+      {
+        "id": "consul_connect_colocated",
+        "kind": "consul_connect",
+        "status": "error",
+        "title": "缺少同机 Consul Client（Connect Sidecar）",
+        "title_en": "No co-located Consul Client for Connect",
+        "detail": "任务组 \"api\" 使用了 Consul Connect Sidecar，但目标范围内的可用 Nomad Client 节点均未同机部署 Consul Client（仅支持远端直连的节点无法运行 Envoy Sidecar，请先为至少 1 台对应主机加入 Consul Client 节点）",
+        "detail_en": "Group \"api\" requires Consul Connect, but none of the eligible Nomad Client nodes have a co-located Consul agent.",
+        "fix_action": {
+          "type": "link",
+          "label": "加入 Consul Client",
+          "label_en": "Join Consul Client",
+          "path": "/consul?id=cc"
+        }
+      },
+      {
+        "id": "consul_integration",
+        "kind": "consul_integration",
+        "status": "ok",
+        "title": "已关联 Consul 联动「nc」",
+        "title_en": "Nomad-Consul integration \"nc\" active",
+        "detail": "目标 Consul 集群：consul",
+        "detail_en": "Target Consul cluster: consul"
+      }
+    ]
+  },
+  {
+    "name": "connect_split_requirements",
+    "issues": [
+      "任务组 \"api\" 所需的驱动、网络、端口或存储卷分布在集群中不同节点上，目标范围内没有单个 Client 节点同时满足全部条件"
+    ],
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "2 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 2 eligible Client node(s)."
+      },
+      {
+        "id": "cni",
+        "kind": "cni",
+        "status": "ok",
+        "title": "CNI 插件已就绪（bridge 网络）",
+        "title_en": "CNI plugin ready (bridge network)",
+        "detail": "1 个可用 Client 节点已启用 CNI。",
+        "detail_en": "CNI is enabled on 1 eligible Client node(s)."
+      },
+      {
+        "id": "consul_connect_colocated",
+        "kind": "consul_connect",
+        "status": "ok",
+        "title": "Connect 同机 Consul Client 就绪",
+        "title_en": "Co-located Consul Client ready for Connect",
+        "detail": "1 个可用 Nomad Client 节点已同机运行 Consul（gRPC TLS 就绪）。",
+        "detail_en": "1 eligible Nomad Client node(s) have a co-located Consul agent."
+      },
+      {
+        "id": "placement:api",
+        "kind": "placement",
+        "status": "error",
+        "title": "任务组 \"api\" 无单节点同时满足全部条件",
+        "title_en": "No single node satisfies all requirements for \"api\"",
+        "detail": "任务组 \"api\" 所需的驱动、网络、端口或存储卷分布在集群中不同节点上，目标范围内没有单个 Client 节点同时满足全部条件",
+        "detail_en": "Required drivers, network, ports, and volumes for group \"api\" are spread across different nodes."
+      },
+      {
+        "id": "consul_integration",
+        "kind": "consul_integration",
+        "status": "ok",
+        "title": "已关联 Consul 联动「nc」",
+        "title_en": "Nomad-Consul integration \"nc\" active",
+        "detail": "目标 Consul 集群：consul",
+        "detail_en": "Target Consul cluster: consul"
+      }
+    ]
+  },
+  {
+    "name": "docker_volumes_from_members",
+    "issues": null,
+    "checks": [
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 docker 已就绪",
+        "title_en": "Driver docker ready",
+        "detail": "2 个可用 Client 节点的 docker 驱动健康。",
+        "detail_en": "docker driver is healthy on 2 eligible Client node(s)."
+      },
+      {
+        "id": "docker_volumes",
+        "kind": "docker_volumes",
+        "status": "ok",
+        "title": "Docker 卷挂载已开启",
+        "title_en": "Docker volume mounts enabled",
+        "detail": "1 个可用 Client 节点允许挂载 Docker 命名卷。",
+        "detail_en": "Docker volume mounts enabled on 1 eligible Client node(s)."
+      }
+    ]
+  },
+  {
+    "name": "vault_blocking_with_scheduling",
+    "issues": [
+      "Task \"app\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+      "Task \"web\" 使用了 docker 驱动，但当前可用 Client 节点均未安装或未识别到 Docker（请先前往「基础设施 → Docker 管理」为节点安装 Docker）"
+    ],
+    "checks": [
+      {
+        "id": "driver:exec",
+        "kind": "driver",
+        "status": "ok",
+        "title": "驱动 exec 已就绪",
+        "title_en": "Driver exec ready",
+        "detail": "1 个可用 Client 节点的 exec 驱动健康。",
+        "detail_en": "exec driver is healthy on 1 eligible Client node(s)."
+      },
+      {
+        "id": "driver:docker",
+        "kind": "driver",
+        "status": "error",
+        "title": "驱动 docker 未就绪",
+        "title_en": "Driver docker not ready",
+        "detail": "Task \"web\" 使用了 docker 驱动，但当前可用 Client 节点均未安装或未识别到 Docker（请先前往「基础设施 → Docker 管理」为节点安装 Docker）",
+        "detail_en": "Task \"web\" requires driver \"docker\", which is not healthy on any eligible Client node.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往 Docker 管理",
+          "label_en": "Open Docker Engine",
+          "path": "/docker"
+        }
+      },
+      {
+        "id": "vault_integration",
+        "kind": "vault_integration",
+        "status": "error",
+        "title": "尚未建立 Nomad-Vault 集群联动",
+        "title_en": "Nomad-Vault integration not configured",
+        "detail": "当前模板依赖 Vault 密钥，请先前往「集群联动」创建并应用 Nomad-Vault 联动。",
+        "detail_en": "This template requires Vault secrets. Create and apply a Nomad-Vault integration first.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群联动",
+          "label_en": "Open Integrations",
+          "path": "/integrations"
+        }
+      },
+      {
+        "id": "vault_role:demo",
+        "kind": "vault_role",
+        "status": "error",
+        "title": "需要 Vault Role \"demo\"",
+        "title_en": "Vault Role \"demo\" required",
+        "detail": "建立联动后需创建 Role \"demo\" 并授权路径：secret/apps/demo。",
+        "detail_en": "Create Role \"demo\" after setting up the integration (paths: secret/apps/demo).",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群联动",
+          "label_en": "Open Integrations",
+          "path": "/integrations"
+        }
+      },
+      {
+        "id": "vault_kv_secret:secret/apps/demo",
+        "kind": "vault_kv_secret",
+        "status": "warning",
+        "title": "需要 Vault 密钥 secret/apps/demo",
+        "title_en": "Vault secret secret/apps/demo required",
+        "detail": "建立联动后需在 Vault 路径 secret/apps/demo 写入字段：message。",
+        "detail_en": "Write required fields (message) at Vault path secret/apps/demo after setting up integration.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往 Vault 密钥",
+          "label_en": "Open Vault KV",
+          "path": "/vault"
+        }
+      }
+    ]
+  },
+  {
+    "name": "vault_blocking_without_nodes",
+    "issues": [
+      "Task \"app\" 配置了 vault 块（role=\"demo\"），但当前 Nomad 集群尚未建立 Nomad-Vault 联动，请先前往「集群联动」创建并应用。",
+      "当前 Nomad 集群没有 Client 节点（纯 Server 集群无法运行任务，请先扩容 Client 或 Server+Client 节点）"
+    ],
+    "checks": [
+      {
+        "id": "client_nodes",
+        "kind": "client_nodes",
+        "status": "error",
+        "title": "没有可用的 Client 节点",
+        "title_en": "No Nomad Client nodes",
+        "detail": "当前 Nomad 集群没有 Client 节点（纯 Server 集群无法运行任务，请先扩容 Client 或 Server+Client 节点）",
+        "detail_en": "This Nomad cluster has no Client nodes to run workloads.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群节点",
+          "label_en": "Open Cluster Nodes",
+          "path": "/nomad?id=c"
+        }
+      },
+      {
+        "id": "vault_integration",
+        "kind": "vault_integration",
+        "status": "error",
+        "title": "尚未建立 Nomad-Vault 集群联动",
+        "title_en": "Nomad-Vault integration not configured",
+        "detail": "当前模板依赖 Vault 密钥，请先前往「集群联动」创建并应用 Nomad-Vault 联动。",
+        "detail_en": "This template requires Vault secrets. Create and apply a Nomad-Vault integration first.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群联动",
+          "label_en": "Open Integrations",
+          "path": "/integrations"
+        }
+      },
+      {
+        "id": "vault_role:demo",
+        "kind": "vault_role",
+        "status": "error",
+        "title": "需要 Vault Role \"demo\"",
+        "title_en": "Vault Role \"demo\" required",
+        "detail": "建立联动后需创建 Role \"demo\" 并授权路径：secret/apps/demo。",
+        "detail_en": "Create Role \"demo\" after setting up the integration (paths: secret/apps/demo).",
+        "fix_action": {
+          "type": "link",
+          "label": "前往集群联动",
+          "label_en": "Open Integrations",
+          "path": "/integrations"
+        }
+      },
+      {
+        "id": "vault_kv_secret:secret/apps/demo",
+        "kind": "vault_kv_secret",
+        "status": "warning",
+        "title": "需要 Vault 密钥 secret/apps/demo",
+        "title_en": "Vault secret secret/apps/demo required",
+        "detail": "建立联动后需在 Vault 路径 secret/apps/demo 写入字段：message。",
+        "detail_en": "Write required fields (message) at Vault path secret/apps/demo after setting up integration.",
+        "fix_action": {
+          "type": "link",
+          "label": "前往 Vault 密钥",
+          "label_en": "Open Vault KV",
+          "path": "/vault"
+        }
+      }
+    ]
+  }
+]

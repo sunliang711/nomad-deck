@@ -17,7 +17,7 @@ import (
 	"nomad-deck/internal/nomad"
 )
 
-func (s *Service) doctorConsul(ctx context.Context, actor audit.Actor, l *loaded, in DoctorInput) (*cluster.DoctorReport, error) {
+func (s consulKind) doctor(ctx context.Context, actor audit.Actor, l *loaded, in DoctorInput) (*cluster.DoctorReport, error) {
 	rep := &cluster.DoctorReport{Cluster: l.Name, RanAt: time.Now().UTC(), Checks: []cluster.Check{}}
 	add := func(stage, name, status, msg, hint string) {
 		rep.Checks = append(rep.Checks, cluster.Check{Node: stage, Name: name, Status: status, Message: msg, Hint: hint})
@@ -49,7 +49,7 @@ func (s *Service) doctorConsul(ctx context.Context, actor audit.Actor, l *loaded
 	}
 
 	// Stage 2: Nomad side 65-consul.hcl + co-located Connect readiness.
-	wantSHA, shaErr := s.nomadConsulClusterSHA(ctx, l)
+	wantSHA, shaErr := s.nomadSHA(ctx, l)
 	switch {
 	case !l.NomadSideEnabled:
 		add("2-nomad-config", "rendered", "FAIL", "Nomad 侧 Consul 联动配置尚未下发", "执行 Apply")

@@ -62,11 +62,7 @@ type StaticKey struct {
 
 func (c *Config) defaultsForType(typ string) {
 	if len(c.Audience) == 0 {
-		if typ == TypeNomadConsul {
-			c.Audience = []string{"consul.io"}
-		} else {
-			c.Audience = []string{"vault.io"}
-		}
+		c.Audience = []string{metaOf(typ).audience}
 	}
 	if c.JWKSMode == "" {
 		c.JWKSMode = "url"

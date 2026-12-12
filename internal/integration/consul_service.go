@@ -155,7 +155,7 @@ func (s *Service) decryptConsulTokens(l *loaded) (srvTok, cliTok string) {
 	return srvTok, cliTok
 }
 
-func (s *Service) extraFilesForConsul(ctx context.Context, l *loaded, m *db.ClusterNode, gen int, out map[string]string) error {
+func (s consulKind) nomadFiles(ctx context.Context, l *loaded, m *db.ClusterNode, gen int, out map[string]string) error {
 	topo, err := s.loadConsulTopology(ctx, l)
 	if err != nil {
 		return err
@@ -169,7 +169,7 @@ func (s *Service) extraFilesForConsul(ctx context.Context, l *loaded, m *db.Clus
 	return nil
 }
 
-func (s *Service) nomadConsulClusterSHA(ctx context.Context, l *loaded) (string, error) {
+func (s consulKind) nomadSHA(ctx context.Context, l *loaded) (string, error) {
 	topo, err := s.loadConsulTopology(ctx, l)
 	if err != nil {
 		return "", err
@@ -242,7 +242,7 @@ func (s *Service) checkConsulAuthOwnership(ctx context.Context, cc *consul.Clien
 	return nil
 }
 
-func (s *Service) planConsul(ctx context.Context, l *loaded) (*Plan, error) {
+func (s consulKind) plan(ctx context.Context, l *loaded) (*Plan, error) {
 	svcMethod, taskMethod := s.consulMethods(l)
 	p := &Plan{
 		Errors:            []string{},
@@ -418,7 +418,7 @@ func (s *Service) planConsul(ctx context.Context, l *loaded) (*Plan, error) {
 		p.NomadClientHCL = RenderNomadConsul(cliBase, nomad.RoleClient)
 	}
 
-	sha, err := s.nomadConsulClusterSHA(ctx, l)
+	sha, err := s.nomadSHA(ctx, l)
 	if err == nil {
 		p.NomadConfigSHA256 = sha
 	}
@@ -492,7 +492,7 @@ func (s *Service) ensureConsulAgentTokens(ctx context.Context, cc *consul.Client
 	return nil
 }
 
-func (s *Service) writeConsulAuthMethods(ctx context.Context, l *loaded, log func(string, ...any)) error {
+func (s consulKind) writeAuth(ctx context.Context, l *loaded, log func(string, ...any)) error {
 	cc, err := s.Consul.AdminClient(ctx, l.dst.ID)
 	if err != nil {
 		return err
@@ -578,7 +578,7 @@ func (s *Service) writeConsulAuthMethods(ctx context.Context, l *loaded, log fun
 	return nil
 }
 
-func (s *Service) runApplyConsul(ctx context.Context, t *ops.Task, l *loaded, in ApplyInput) error {
+func (s consulKind) apply(ctx context.Context, t *ops.Task, l *loaded, in ApplyInput) error {
 	step, err := t.Step("Consul 侧：Agent Token 与 JWT Auth Method", "")
 	if err != nil {
 		return err
@@ -591,7 +591,7 @@ func (s *Service) runApplyConsul(ctx context.Context, t *ops.Task, l *loaded, in
 		if err := s.ensureConsulAgentTokens(ctx, cc, l, step.Logf); err != nil {
 			return err
 		}
-		if err := s.writeConsulAuthMethods(ctx, l, step.Logf); err != nil {
+		if err := s.writeAuth(ctx, l, step.Logf); err != nil {
 			return err
 		}
 		svcMethod, taskMethod := s.consulMethods(l)
@@ -669,7 +669,7 @@ func (s *Service) runApplyConsul(ctx context.Context, t *ops.Task, l *loaded, in
 	if l, err = s.load(ctx, l.ID); err != nil {
 		return err
 	}
-	sha, err := s.nomadConsulClusterSHA(ctx, l)
+	sha, err := s.nomadSHA(ctx, l)
 	if err != nil {
 		return err
 	}
@@ -693,7 +693,7 @@ func (s *Service) runApplyConsul(ctx context.Context, t *ops.Task, l *loaded, in
 	return db.UpdateIntegrationState(ctx, s.DB.Writer, l.Integration, s.DB.Now())
 }
 
-func (s *Service) runDeleteConsul(ctx context.Context, t *ops.Task, l *loaded, in ApplyInput) error {
+func (s consulKind) teardown(ctx context.Context, t *ops.Task, l *loaded, in ApplyInput) error {
 	if l.NomadSideEnabled {
 		l.NomadSideEnabled = false
 		if err := db.UpdateIntegrationState(ctx, s.DB.Writer, l.Integration, s.DB.Now()); err != nil {

@@ -45,19 +45,22 @@ func (s *Service) probeTimeout() time.Duration {
 	return 3 * time.Minute
 }
 
-// Doctor checks the integration in four stages: (1) the Nomad JWKS
-// endpoint, its TLS chain and the issued audience; (2) the Nomad vault
-// block (auth path, Vault address, CA) as seen by the agents; (3) the
-// Vault JWT mount and its JWKS or static key configuration; (4) every
-// role's fields, policy and KV mounts; optionally followed by a real login.
+// Doctor checks the integration end to end with the checks of its type,
+// optionally followed by a real login.
 func (s *Service) Doctor(ctx context.Context, actor audit.Actor, id string, in DoctorInput) (*cluster.DoctorReport, error) {
 	l, err := s.load(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if l.Type == TypeNomadConsul {
-		return s.doctorConsul(ctx, actor, l, in)
-	}
+	return s.kind(l.Type).doctor(ctx, actor, l, in)
+}
+
+// doctor checks a Vault integration in four stages: (1) the Nomad JWKS
+// endpoint, its TLS chain and the issued audience; (2) the Nomad vault
+// block (auth path, Vault address, CA) as seen by the agents; (3) the
+// Vault JWT mount and its JWKS or static key configuration; (4) every
+// role's fields, policy and KV mounts; optionally followed by a real login.
+func (s vaultKind) doctor(ctx context.Context, actor audit.Actor, l *loaded, in DoctorInput) (*cluster.DoctorReport, error) {
 	rep := &cluster.DoctorReport{Cluster: l.Name, RanAt: time.Now().UTC(), Checks: []cluster.Check{}}
 	add := func(stage, name, status, msg, hint string) {
 		rep.Checks = append(rep.Checks, cluster.Check{Node: stage, Name: name, Status: status, Message: msg, Hint: hint})
@@ -225,8 +228,8 @@ func (s *Service) Doctor(ctx context.Context, actor audit.Actor, id string, in D
 	}
 	rep.Summary = fmt.Sprintf("%d OK / %d WARN / %d FAIL", ok, warn, fail)
 	b, _ := json.Marshal(rep)
-	_ = db.SetIntegrationDoctor(ctx, s.DB.Writer, id, string(b), s.DB.Now())
-	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "integration.doctor", ResourceType: "integration", ResourceID: id,
+	_ = db.SetIntegrationDoctor(ctx, s.DB.Writer, l.ID, string(b), s.DB.Now())
+	_ = s.Audit.Record(ctx, nil, audit.Event{Actor: actor, Action: "integration.doctor", ResourceType: "integration", ResourceID: l.ID,
 		ResourceName: l.Name, Summary: map[string]any{"summary": rep.Summary, "login_role": in.LoginRole}})
 	return rep, nil
 }

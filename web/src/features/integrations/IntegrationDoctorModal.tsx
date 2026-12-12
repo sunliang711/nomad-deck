@@ -5,7 +5,7 @@ import {
   Select,
   StatusBadge,
 } from '../../components/ui';
-import { STAGE_LABELS } from './constants';
+import { stageLabel } from './constants';
 import type { IntegrationsPageState } from './useIntegrationsPage';
 
 /** Integration doctor with an optional live login test. */
@@ -77,7 +77,7 @@ export function IntegrationDoctorModal({ v }: { v: IntegrationsPageState }) {
               <div key={i} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-slate-800 dark:text-slate-100">
-                    <span className="text-slate-400 mr-1.5">{(isEn ? STAGE_LABELS[c.node]?.en : STAGE_LABELS[c.node]?.zh) || c.node}</span>
+                    <span className="text-slate-400 mr-1.5">{stageLabel(c.node, selected?.integration_type, isEn)}</span>
                     <b>{c.name}</b>
                   </span>
                   <StatusBadge value={c.status} />

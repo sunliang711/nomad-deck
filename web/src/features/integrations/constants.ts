@@ -37,10 +37,21 @@ export const EXAMPLE_KINDS: Array<{ id: ExampleKind; consulOnly?: boolean; vault
 
 export const STAGE_LABELS: Record<string, { zh: string; en: string }> = {
   '1-nomad-jwks': { zh: '1. Nomad JWKS 公钥', en: '1. Nomad JWKS Public Keys' },
-  '2-nomad-config': { zh: '2. Nomad 节点配置与同机拓扑', en: '2. Nomad Config & Topology' },
+  '2-nomad-config': { zh: '2. Nomad 节点配置', en: '2. Nomad Node Config' },
   '3-vault-auth': { zh: '3. Vault JWT 挂载', en: '3. Vault JWT Auth Mount' },
   '3-consul-auth': { zh: '3. Consul JWT Auth / Connect CA', en: '3. Consul JWT Auth & Connect CA' },
   '4-vault-role': { zh: '4. Role 与 Policy', en: '4. Roles & Policies' },
   '4-consul-role': { zh: '4. Consul Role 与 BindingRule', en: '4. Consul Roles & BindingRules' },
   '5-login': { zh: '5. 真实任务登录验证', en: '5. Live Job Login Test' },
 };
+
+/** Stage labels that differ for a Nomad -> Consul integration. */
+const CONSUL_STAGE_LABELS: Record<string, { zh: string; en: string }> = {
+  '2-nomad-config': { zh: '2. Nomad 节点配置与同机拓扑', en: '2. Nomad Config & Topology' },
+};
+
+/** Label of a doctor stage for the integration type. */
+export function stageLabel(stage: string, integrationType: string | undefined, isEn: boolean): string {
+  const l = (integrationType === 'nomad_consul' && CONSUL_STAGE_LABELS[stage]) || STAGE_LABELS[stage];
+  return (l && (isEn ? l.en : l.zh)) || stage;
+}

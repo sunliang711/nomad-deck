@@ -169,3 +169,66 @@ func TestIntegrationCAConfigDrift(t *testing.T) {
 		t.Fatalf("expected both Vault and Nomad CA drift reasons, got: %+v", got)
 	}
 }
+
+// Each side's single-point-of-failure warning is kept apart so the doctor
+// can report it under the stage that uses that address.
+func TestResolveAddressesSeparatesWarnings(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "addr.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	keys, _ := crypto.NewKeyringForTest(bytes.Repeat([]byte{9}, 32))
+	s := &Service{DB: d, Keys: keys, Audit: &audit.Recorder{DB: d, Log: log}, Log: log}
+
+	now := time.Now()
+	for _, c := range []*db.Cluster{
+		{ID: "n1", Name: "nomad-1", Type: "nomad", Mode: "cluster", CreatedAt: now, UpdatedAt: now},
+		{ID: "v1", Name: "vault-1", Type: "vault", Mode: "cluster", CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := db.InsertCluster(ctx, d.Writer, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Writer.Exec(`INSERT INTO ssh_keys (id, name, algorithm, public_key, private_key_encrypted, fingerprint, is_default, created_at, updated_at)
+		VALUES ('k', 'k', 'ed25519', 'x', 'x', 'x', 1, ?, ?)`, db.FormatTime(now), db.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	for i, ip := range []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"} {
+		host := "h" + ip
+		if _, err := d.Writer.Exec(`INSERT INTO nodes (id, name, host, ssh_user, ssh_key_id, created_at, updated_at) VALUES (?, ?, ?, 'root', 'k', ?, ?)`,
+			host, host, ip, db.FormatTime(now), db.FormatTime(now)); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []struct{ cluster, typ, role, port string }{{"n1", "nomad", "server_client", "4646"}, {"v1", "vault", "server", "8200"}} {
+			if err := db.InsertClusterNode(ctx, d.Writer, &db.ClusterNode{ID: db.NewID(), ClusterID: m.cluster, ClusterType: m.typ, NodeID: host,
+				Role: m.role, AdvertiseAddr: ip, APIAddr: "https://" + ip + ":" + m.port, InstallState: "installed",
+				NodeConfigJSON: `{"node_name":"n` + string(rune('1'+i)) + `"}`, CreatedAt: now, UpdatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	view, err := s.Create(ctx, audit.Actor{Name: "tester"}, Input{Name: "nv", SourceClusterID: "n1", TargetClusterID: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := s.load(ctx, view.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.resolveAddresses(ctx, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(a.JWKSWarning, "Nomad 集群") || !strings.HasPrefix(a.TargetWarning, "Vault 集群") {
+		t.Fatalf("warnings not split by side: jwks=%q target=%q", a.JWKSWarning, a.TargetWarning)
+	}
+	if a.JWKSURL != "https://10.0.0.1:4646/.well-known/jwks.json" || a.Target != "https://10.0.0.1:8200" {
+		t.Fatalf("unexpected addresses: %+v", a)
+	}
+	if _, _, warns, _ := s.addresses(ctx, l); len(warns) != 2 || warns[0] != a.JWKSWarning || warns[1] != a.TargetWarning {
+		t.Fatalf("addresses warnings = %v", warns)
+	}
+}

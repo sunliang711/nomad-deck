@@ -322,36 +322,63 @@ func endpoint(c *db.Cluster, members []*db.ClusterNode, pick func(*db.ClusterNod
 	return "", false
 }
 
-// addresses computes the JWKS URL and the target address (overrides
-// first), reporting single points of failure. vaultAddr is the Consul
-// address for a Consul integration.
-func (s *Service) addresses(ctx context.Context, l *loaded) (jwksURL, vaultAddr string, warnings []string, err error) {
+// addressSet is where each side is reached, with the single-point-of-failure
+// warning of each address when it falls back to one node.
+type addressSet struct {
+	JWKSURL       string // the Nomad JWKS endpoint the target fetches keys from
+	Target        string // the Vault or Consul address the Nomad side uses
+	JWKSWarning   string
+	TargetWarning string
+}
+
+// resolveAddresses computes the JWKS URL and the target address (overrides
+// first). It fails when either side is not deployed yet.
+func (s *Service) resolveAddresses(ctx context.Context, l *loaded) (addressSet, error) {
+	var a addressSet
 	sm, err := db.ListClusterNodes(ctx, s.DB.Reader, l.src.ID)
 	if err != nil {
-		return "", "", nil, err
+		return a, err
 	}
 	vm, err := db.ListClusterNodes(ctx, s.DB.Reader, l.dst.ID)
 	if err != nil {
-		return "", "", nil, err
+		return a, err
 	}
-	jwksURL = l.cfg.JWKSURL
-	if jwksURL == "" {
+	a.JWKSURL = l.cfg.JWKSURL
+	if a.JWKSURL == "" {
 		base, ha := endpoint(l.src, sm, func(m *db.ClusterNode) bool { return nomad.IsServer(m.Role) })
 		if base != "" {
-			jwksURL = strings.TrimRight(base, "/") + "/.well-known/jwks.json"
+			a.JWKSURL = strings.TrimRight(base, "/") + "/.well-known/jwks.json"
 		}
 		if !ha && len(sm) > 1 {
-			warnings = append(warnings, "Nomad 集群未配置统一入口（public_api_url），jwks_url 回退为单台 Server 地址，存在单点故障")
+			a.JWKSWarning = "Nomad 集群未配置统一入口（public_api_url），jwks_url 回退为单台 Server 地址，存在单点故障"
 		}
 	}
-	vaultAddr, warning := s.kind(l.Type).targetAddr(l, vm)
-	if warning != "" {
-		warnings = append(warnings, warning)
+	a.Target, a.TargetWarning = s.kind(l.Type).targetAddr(l, vm)
+	if a.JWKSURL == "" || a.Target == "" {
+		return a, conflict("not_deployed", "源或目标集群尚未部署，无法确定访问地址")
 	}
-	if jwksURL == "" || vaultAddr == "" {
-		return "", "", warnings, conflict("not_deployed", "源或目标集群尚未部署，无法确定访问地址")
+	return a, nil
+}
+
+// warnings lists the address warnings, the Nomad side first.
+func (a addressSet) warnings() []string {
+	var out []string
+	for _, w := range []string{a.JWKSWarning, a.TargetWarning} {
+		if w != "" {
+			out = append(out, w)
+		}
 	}
-	return jwksURL, vaultAddr, warnings, nil
+	return out
+}
+
+// addresses returns the JWKS URL and the target address (the Consul
+// address for a Consul integration) with their warnings in one list.
+func (s *Service) addresses(ctx context.Context, l *loaded) (jwksURL, vaultAddr string, warnings []string, err error) {
+	a, err := s.resolveAddresses(ctx, l)
+	if err != nil {
+		return "", "", a.warnings(), err
+	}
+	return a.JWKSURL, a.Target, a.warnings(), nil
 }
 
 func nomadSettings(c *db.Cluster) nomad.Settings {

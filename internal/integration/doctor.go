@@ -65,12 +65,13 @@ func (s vaultKind) doctor(ctx context.Context, actor audit.Actor, l *loaded, in 
 	add := func(stage, name, status, msg, hint string) {
 		rep.Checks = append(rep.Checks, cluster.Check{Node: stage, Name: name, Status: status, Message: msg, Hint: hint})
 	}
-	jwksURL, vaultAddr, warns, err := s.addresses(ctx, l)
+	addrs, err := s.resolveAddresses(ctx, l)
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range warns {
-		add("1-nomad-jwks", "ha_endpoint", "WARN", w, "为集群配置 public_api_url")
+	jwksURL, vaultAddr := addrs.JWKSURL, addrs.Target
+	if addrs.JWKSWarning != "" {
+		add("1-nomad-jwks", "ha_endpoint", "WARN", addrs.JWKSWarning, "为 Nomad 集群配置 public_api_url")
 	}
 	// Stage 1: JWKS.
 	if doc, err := s.fetchJWKS(ctx, l, jwksURL); err != nil {
@@ -82,7 +83,10 @@ func (s vaultKind) doctor(ctx context.Context, actor audit.Actor, l *loaded, in 
 	if nomadSettings(l.src).VerifyHTTPSClient && l.cfg.JWKSMode == "url" {
 		add("1-nomad-jwks", "mtls", "FAIL", "Nomad 开启了 verify_https_client，Vault 无法直接拉取 jwks_url", "关闭 verify_https_client 或改用 static 模式")
 	}
-	// Stage 2: Nomad agents.
+	// Stage 2: Nomad agents, starting with the Vault address they are given.
+	if addrs.TargetWarning != "" {
+		add("2-nomad-config", "ha_endpoint", "WARN", addrs.TargetWarning, "为 Vault 集群配置 public_api_url")
+	}
 	vs := s.vaultSide(l, vaultAddr)
 	want := NomadSHA256(vs, l.dst.CACertPEM)
 	switch {

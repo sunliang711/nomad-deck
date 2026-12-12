@@ -23,16 +23,13 @@ func (s consulKind) doctor(ctx context.Context, actor audit.Actor, l *loaded, in
 		rep.Checks = append(rep.Checks, cluster.Check{Node: stage, Name: name, Status: status, Message: msg, Hint: hint})
 	}
 
-	jwksURL, _, warns, err := s.addresses(ctx, l)
+	addrs, err := s.resolveAddresses(ctx, l)
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range warns {
-		hint := "为 Nomad 集群配置 public_api_url"
-		if strings.HasPrefix(w, "Consul") {
-			hint = "为 Consul 集群配置 public_api_url"
-		}
-		add("1-nomad-jwks", "ha_endpoint", "WARN", w, hint)
+	jwksURL := addrs.JWKSURL
+	if addrs.JWKSWarning != "" {
+		add("1-nomad-jwks", "ha_endpoint", "WARN", addrs.JWKSWarning, "为 Nomad 集群配置 public_api_url")
 	}
 
 	// Stage 1: Nomad JWKS.
@@ -48,7 +45,11 @@ func (s consulKind) doctor(ctx context.Context, actor audit.Actor, l *loaded, in
 		add("1-nomad-jwks", "mtls", "FAIL", "Nomad 开启了 verify_https_client，Consul 无法直接拉取 jwks_url", "关闭 verify_https_client 或改用 static 模式")
 	}
 
-	// Stage 2: Nomad side 65-consul.hcl + co-located Connect readiness.
+	// Stage 2: Nomad side 65-consul.hcl + co-located Connect readiness,
+	// starting with the remote Consul address non-co-located nodes use.
+	if addrs.TargetWarning != "" {
+		add("2-nomad-config", "ha_endpoint", "WARN", addrs.TargetWarning, "为 Consul 集群配置 public_api_url")
+	}
 	wantSHA, shaErr := s.nomadSHA(ctx, l)
 	switch {
 	case !l.NomadSideEnabled:

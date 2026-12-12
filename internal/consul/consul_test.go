@@ -219,3 +219,29 @@ func TestInstanceStatusUsesWorstNodeOrServiceCheck(t *testing.T) {
 		}
 	}
 }
+
+// The state endpoint marks voters in the top-level Voters list; its server
+// entries carry Status and NodeStatus, not the Voter/Leader flags of
+// /operator/autopilot/health.
+func TestAutopilotStateHealthyVoters(t *testing.T) {
+	const body = `{
+  "Healthy": false, "FailureTolerance": 0, "Leader": "a",
+  "Voters": ["a", "b", "c"],
+  "Servers": {
+    "a": {"ID": "a", "Name": "n1", "NodeStatus": "alive", "Healthy": true, "Status": "leader"},
+    "b": {"ID": "b", "Name": "n2", "NodeStatus": "alive", "Healthy": true, "Status": "voter"},
+    "c": {"ID": "c", "Name": "n3", "NodeStatus": "failed", "Healthy": false, "Status": "voter"},
+    "d": {"ID": "d", "Name": "n4", "NodeStatus": "alive", "Healthy": true, "Status": "non-voter"}
+  }
+}`
+	var ap AutopilotState
+	if err := json.Unmarshal([]byte(body), &ap); err != nil {
+		t.Fatal(err)
+	}
+	if got := ap.HealthyVoters(); got != 2 {
+		t.Fatalf("HealthyVoters = %d, want 2 (leader and healthy voter, not the non-voter)", got)
+	}
+	if ap.Servers["c"].NodeStatus != "failed" {
+		t.Fatalf("NodeStatus not decoded: %+v", ap.Servers["c"])
+	}
+}

@@ -226,14 +226,17 @@ type MemberStatus struct {
 
 // StatusReport is the live status of a Consul cluster.
 type StatusReport struct {
-	HealthStatus  string         `json:"health_status"`
-	HealthReasons []string       `json:"health_reasons,omitempty"`
-	Leader        string         `json:"leader"`
-	Voters        int            `json:"voters"`
-	HealthyVoters int            `json:"healthy_voters"`
-	ConnectCA     string         `json:"connect_ca_provider,omitempty"`
-	Members       []MemberStatus `json:"members"`
-	Error         string         `json:"error,omitempty"`
+	HealthStatus  string   `json:"health_status"`
+	HealthReasons []string `json:"health_reasons,omitempty"`
+	Leader        string   `json:"leader"`
+	Voters        int      `json:"voters"`
+	HealthyVoters int      `json:"healthy_voters"`
+	// FailureTolerance is Autopilot's count of servers that may fail
+	// without losing quorum; nil when Autopilot could not be read.
+	FailureTolerance *int           `json:"failure_tolerance,omitempty"`
+	ConnectCA        string         `json:"connect_ca_provider,omitempty"`
+	Members          []MemberStatus `json:"members"`
+	Error            string         `json:"error,omitempty"`
 }
 
 // HealthReasonList implements cluster.HealthExplainer.

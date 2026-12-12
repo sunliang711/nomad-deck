@@ -303,16 +303,17 @@ func (c *Client) RaftRemovePeer(ctx context.Context, addr string) error {
 	return c.Request(ctx, http.MethodDelete, "operator/raft/peer?address="+url.QueryEscape(addr), nil, nil)
 }
 
-// AutopilotServer is one server's Autopilot state.
+// AutopilotServer is one server's entry in /v1/operator/autopilot/state.
+// Unlike /operator/autopilot/health it has no Voter or Leader flags: the
+// role is in Status (leader, voter, non-voter, staging) and voting
+// membership in AutopilotState.Voters.
 type AutopilotServer struct {
 	ID          string `json:"ID"`
 	Name        string `json:"Name"`
 	Address     string `json:"Address"`
-	SerfStatus  string `json:"SerfStatus"`
+	NodeStatus  string `json:"NodeStatus"` // the server's Serf health check status
 	Version     string `json:"Version"`
-	Leader      bool   `json:"Leader"`
 	Healthy     bool   `json:"Healthy"`
-	Voter       bool   `json:"Voter"`
 	Status      string `json:"Status"`
 	LastIndex   uint64 `json:"LastIndex"`
 	LastContact string `json:"LastContact"`
@@ -325,6 +326,17 @@ type AutopilotState struct {
 	Leader           string                     `json:"Leader"`
 	Voters           []string                   `json:"Voters"`
 	Servers          map[string]AutopilotServer `json:"Servers"`
+}
+
+// HealthyVoters counts the voting servers Autopilot reports healthy.
+func (a *AutopilotState) HealthyVoters() int {
+	n := 0
+	for _, id := range a.Voters {
+		if sv, ok := a.Servers[id]; ok && sv.Healthy {
+			n++
+		}
+	}
+	return n
 }
 
 // Autopilot returns the Autopilot cluster health state.

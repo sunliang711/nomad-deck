@@ -111,7 +111,7 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 					ms.RaftRole = "non-voter"
 				}
 				if av, hasAP := apByID[sv.ID]; hasAP && !av.Healthy {
-					rep.HealthReasons = append(rep.HealthReasons, fmt.Sprintf("Server %s Autopilot 健康异常（Serf=%s）", m.NodeName, av.SerfStatus))
+					rep.HealthReasons = append(rep.HealthReasons, fmt.Sprintf("Server %s Autopilot 健康异常（Serf=%s）", m.NodeName, av.NodeStatus))
 				}
 			}
 		}
@@ -125,11 +125,9 @@ func (s *Service) StatusDetail(ctx context.Context, clusterID string) (*StatusRe
 
 	if ap != nil {
 		rep.Voters = len(ap.Voters)
-		for _, sv := range ap.Servers {
-			if sv.Voter && sv.Healthy {
-				rep.HealthyVoters++
-			}
-		}
+		rep.HealthyVoters = ap.HealthyVoters()
+		ft := ap.FailureTolerance
+		rep.FailureTolerance = &ft
 	}
 
 	switch {

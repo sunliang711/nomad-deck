@@ -436,18 +436,6 @@ export function renderTaskForm(b: BuilderContext, tPath: NodePath, gPath: NodePa
         </SectionBox>
       )}
 
-      {driver === 'docker' && (
-        <DockerMountsSection
-          hidden={taskSection !== 'storage'}
-          document={document}
-          taskPath={tPath}
-          readOnly={readOnly}
-          options={options}
-          onChange={commit}
-          onEditTree={jumpToTreePath}
-        />
-      )}
-
       <SectionBox
         hidden={taskSection !== 'secrets'}
         icon={<Code2 className="h-4 w-4" />}
@@ -932,18 +920,6 @@ export function renderTaskForm(b: BuilderContext, tPath: NodePath, gPath: NodePa
           </div>
         </SectionBox>
       )}
-
-      {driver === 'docker' && (
-        <DockerMountsSection
-          hidden={taskSection !== 'storage'}
-          document={document}
-          taskPath={tPath}
-          readOnly={readOnly}
-          options={options}
-          onChange={commit}
-          onEditTree={jumpToTreePath}
-        />
-      )}
       {driver === 'docker' && (
         <SectionBox
           hidden={taskSection !== 'advanced'}
@@ -1009,18 +985,6 @@ export function renderTaskForm(b: BuilderContext, tPath: NodePath, gPath: NodePa
             <p className="text-xs text-slate-500">{tr('未设置任务级日志配置，使用 Nomad Client / Docker 默认配置。', 'No task logging override; uses the Nomad Client / Docker defaults.')}</p>
           )}
         </SectionBox>
-      )}
-
-      {driver === 'docker' && (
-        <DockerMountsSection
-          hidden={taskSection !== 'storage'}
-          document={document}
-          taskPath={tPath}
-          readOnly={readOnly}
-          options={options}
-          onChange={commit}
-          onEditTree={jumpToTreePath}
-        />
       )}
       {taskSection === 'advanced' && driver !== 'docker' && !unhandled.length && (
         <p className="text-xs text-slate-500">{tr('这个任务的驱动没有额外的表单设置。', 'This task driver has no additional form settings.')}</p>

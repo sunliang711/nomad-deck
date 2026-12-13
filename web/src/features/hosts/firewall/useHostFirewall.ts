@@ -25,6 +25,7 @@ import {
   makeClientSlotId,
   parseTimeMinutes,
   formatMinutesOfDay,
+  groupRulesBySlot,
   portSpecCovers,
   type FirewallDraft,
 } from './rules';
@@ -54,7 +55,6 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
   const [inspectErr, setInspectErr] = useState('');
 
   const [activeChainTab, setActiveChainTab] = useState<FirewallChain>('input');
-  const [scopeFilter, setScopeFilter] = useState<string>('all');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [previewResult, setPreviewResult] = useState<FirewallPreview | null>(null);
 
@@ -185,24 +185,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
   const inputTimeline = useMemo(() => computeScheduleTimeline(draft.input_slots, tr), [draft.input_slots, tr]);
   const forwardTimeline = useMemo(() => computeScheduleTimeline(draft.forward_slots, tr), [draft.forward_slots, tr]);
 
-  const slotMap = useMemo(() => {
-    const map: Record<string, { id: string; start: string; end: string; label?: string }> = {};
-    for (const s of [...draft.input_slots, ...draft.forward_slots]) {
-      map[s.id] = s;
-    }
-    return map;
-  }, [draft.forward_slots, draft.input_slots]);
-
-  const visibleRules = useMemo(() => {
-    if (scopeFilter === 'all') return chainRules;
-    if (scopeFilter === 'permanent') return chainRules.filter((r) => !r.slot_id);
-    return chainRules.filter((r) => r.slot_id === scopeFilter);
-  }, [chainRules, scopeFilter]);
-
-  const selectChainTab = (chain: FirewallChain) => {
-    setActiveChainTab(chain);
-    setScopeFilter('all');
-  };
+  const ruleGroups = useMemo(() => groupRulesBySlot(chainRules, activeSlots), [activeSlots, chainRules]);
 
   const conflicts = view?.inspect?.conflicts?.length
     ? view.inspect.conflicts
@@ -269,7 +252,6 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     };
     setDraft((prev) => ({ ...prev, rules: [newRule, ...prev.rules] }));
     setActiveChainTab('input');
-    setScopeFilter('all');
     toast.info(
       src
         ? tr(
@@ -307,7 +289,6 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
       ...prev,
       [key]: [...prev[key], { id, start, end, label: '' }],
     }));
-    setScopeFilter(id);
   };
 
   const updateTimeSlot = (chain: FirewallChain, slotId: string, patch: Partial<{ start: string; end: string; label: string }>) => {
@@ -340,23 +321,14 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
       [key]: prev[key].filter((s) => s.id !== slotId),
       rules: prev.rules.filter((r) => !(r.chain === chain && r.slot_id === slotId)),
     }));
-    if (scopeFilter === slotId) {
-      setScopeFilter('all');
-    }
   };
 
-  const openAddRule = (chain: FirewallChain, defaultSlotId?: string) => {
-    const slots = chain === 'input' ? draft.input_slots : draft.forward_slots;
-    let initSlot = '';
-    if (typeof defaultSlotId === 'string') {
-      initSlot = defaultSlotId;
-    } else if (scopeFilter !== 'all' && scopeFilter !== 'permanent' && slots.some((s) => s.id === scopeFilter)) {
-      initSlot = scopeFilter;
-    }
+  /** Opens the add-rule modal; slotId preselects the group the user clicked ('' = permanent). */
+  const openAddRule = (chain: FirewallChain, slotId = '') => {
     setEditingRuleId(null);
     setRuleForm({
       chain,
-      slot_id: initSlot,
+      slot_id: slotId,
       src: '',
       proto: '',
       dport: '',
@@ -628,9 +600,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     inspectErr,
     setInspectErr,
     activeChainTab,
-    setActiveChainTab: selectChainTab,
-    scopeFilter,
-    setScopeFilter,
+    setActiveChainTab,
     showAdvanced,
     setShowAdvanced,
     previewResult,
@@ -654,8 +624,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     activeTimeline,
     inputTimeline,
     forwardTimeline,
-    slotMap,
-    visibleRules,
+    ruleGroups,
     conflicts,
     hasConflict,
     isControlPlaneHost,

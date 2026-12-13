@@ -7,6 +7,7 @@ import {
   parseTimeMinutes,
   SLOT_LABEL_DISPLAY_CHARS,
   slotDisplayName,
+  groupRulesBySlot,
 } from '../src/features/hosts/firewall/rules.ts';
 
 const tr = (zh, en) => en;
@@ -90,4 +91,28 @@ it('shortens long slot labels for display but keeps the time range and full titl
   const name = slotDisplayName({ start: '00:00', end: '12:05', label: long });
   assert.equal(name.text, `${Array.from(long).slice(0, SLOT_LABEL_DISPLAY_CHARS).join('')}… · 00:00-12:05`);
   assert.equal(name.title, `${long} · 00:00-12:05`);
+});
+
+it('groups a chain\'s rules: permanent first, then one group per slot in slot order', () => {
+  const slots = [
+    { id: 'eve', start: '18:00', end: '20:00' },
+    { id: 'am', start: '00:00', end: '12:05' },
+  ];
+  const rules = [
+    { id: 'r1', slot_id: '' },
+    { id: 'r2', slot_id: 'am' },
+    { id: 'r3', slot_id: 'eve' },
+    { id: 'r4', slot_id: 'am' },
+    { id: 'r5', slot_id: 'gone' },
+  ];
+  const groups = groupRulesBySlot(rules, slots);
+  assert.deepEqual(
+    groups.map((g) => [g.key, g.slot ? g.slot.id : null, g.rules.map((r) => r.id)]),
+    [
+      ['permanent', null, ['r1', 'r5']],
+      ['eve', 'eve', ['r3']],
+      ['am', 'am', ['r2', 'r4']],
+    ],
+  );
+  assert.deepEqual(groupRulesBySlot([{ id: 'x' }], []).map((g) => g.rules.length), [1]);
 });

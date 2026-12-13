@@ -4,6 +4,7 @@ import { FirewallChainNotice } from './FirewallChainNotice';
 import { FirewallChainToggles } from './FirewallChainToggles';
 import { FirewallRuleTable } from './FirewallRuleTable';
 import { FirewallSchedulePanel } from './FirewallSchedulePanel';
+import { FirewallScheduleTimezone } from './FirewallScheduleTimezone';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Chain switches and the INPUT / FORWARD allowlist rules. */
@@ -22,6 +23,9 @@ export function FirewallRulesCard({ v }: { v: HostFirewallState }) {
         <div className="space-y-4">
           {/* Independent chain toggles */}
           <FirewallChainToggles v={v} />
+
+          {/* Schedule timezone shared by both chains */}
+          <FirewallScheduleTimezone v={v} />
 
           {/* Sub-tabs for INPUT vs FORWARD rules */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
@@ -64,7 +68,7 @@ export function FirewallRulesCard({ v }: { v: HostFirewallState }) {
           {/* Chain-specific guidance */}
           <FirewallChainNotice v={v} />
 
-          {/* Per-chain 24h schedule & scope filter */}
+          {/* Per-chain 24h schedule overview */}
           <FirewallSchedulePanel v={v} />
 
           {/* Shadow warnings */}

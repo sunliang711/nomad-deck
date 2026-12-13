@@ -132,6 +132,33 @@ export function slotDisplayName(slot: { start: string; end: string; label?: stri
   return { text: `${short} · ${range}`, title: `${label} · ${range}` };
 }
 
+/** Rules of one chain that share a scope: permanent (slot null) or one time slot. */
+export interface RuleGroup<R> {
+  key: string;
+  slot: FirewallTimeSlot | null;
+  rules: R[];
+}
+
+/** DOM id of a rule group section, used to scroll to it from the timeline. */
+export function ruleGroupDomId(chain: string, key: string): string {
+  return `fw-group-${chain}-${key}`;
+}
+
+/**
+ * Groups one chain's rules by scope: the permanent group first, then one group per
+ * slot in slot order. A rule whose slot no longer exists is listed as permanent so it
+ * stays visible.
+ */
+export function groupRulesBySlot<R extends { slot_id?: string }>(rules: R[], slots: FirewallTimeSlot[]): RuleGroup<R>[] {
+  const known = new Set(slots.map((s) => s.id));
+  const permanent: RuleGroup<R> = {
+    key: 'permanent',
+    slot: null,
+    rules: rules.filter((r) => !r.slot_id || !known.has(r.slot_id)),
+  };
+  return [permanent, ...slots.map((sl) => ({ key: sl.id, slot: sl, rules: rules.filter((r) => r.slot_id === sl.id) }))];
+}
+
 export type TimelineSegment =
   | { kind: 'slot'; startMin: number; endMin: number; start: string; end: string; slot: FirewallTimeSlot }
   | { kind: 'gap'; startMin: number; endMin: number; start: string; end: string };

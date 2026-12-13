@@ -178,13 +178,13 @@ func TestHostFirewallAPIAndRBAC(t *testing.T) {
 
 	// Scheduled slots + permanent rules round-trip over HTTP API.
 	schedCfg := map[string]any{
-		"input_enabled":   true,
-		"forward_enabled": true,
-		"backend":         "auto",
-		"ipv6_mode":       "on",
-		"icmpv6_accept_ra": true,
+		"input_enabled":     true,
+		"forward_enabled":   true,
+		"backend":           "auto",
+		"ipv6_mode":         "on",
+		"icmpv6_accept_ra":  true,
 		"icmpv6_accept_mld": true,
-		"timezone":        "Asia/Shanghai",
+		"timezone":          "Asia/Shanghai",
 		"input_slots": []map[string]any{
 			{"id": "day", "start": "08:00", "end": "21:00", "label": "Daytime"},
 			{"id": "eve", "start": "21:00", "end": "23:00", "label": "Evening"},

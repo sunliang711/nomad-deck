@@ -4,7 +4,8 @@ import type { HostFirewallState } from './useHostFirewall';
 
 /** Rules of the selected chain, or the empty-list explanation. */
 export function FirewallRuleTable({ v }: { v: HostFirewallState }) {
-  const { isAdmin, tr, draft, activeChainTab, visibleRules, openEditRule, toggleRuleEnabled, deleteRule, getDomainResolved } = v;
+  const { isAdmin, tr, draft, activeChainTab, activeSlots, slotMap, visibleRules, openEditRule, toggleRuleEnabled, deleteRule, getDomainResolved } = v;
+  const showScopeCol = activeSlots.length > 0 || visibleRules.some((r) => Boolean(r.slot_id));
   return (
     <>
           {visibleRules.length === 0 ? (
@@ -27,6 +28,7 @@ export function FirewallRuleTable({ v }: { v: HostFirewallState }) {
                 <thead className="bg-slate-50/80 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400">
                   <tr>
                     <th className="px-3 py-2.5 text-left font-medium w-14">{tr('启用', 'On')}</th>
+                    {showScopeCol && <th className="px-3 py-2.5 text-left font-medium">{tr('生效范围', 'Scope')}</th>}
                     <th className="px-3 py-2.5 text-left font-medium">{tr('来源（域名 / IP / CIDR）', 'Source (Domain / IP / CIDR)')}</th>
                     <th className="px-3 py-2.5 text-left font-medium">{tr('协议 / 目的端口', 'Proto / Dest Port')}</th>
                     <th className="px-3 py-2.5 text-left font-medium">{tr('地址家族 / 前缀', 'Family / Prefix')}</th>
@@ -37,6 +39,7 @@ export function FirewallRuleTable({ v }: { v: HostFirewallState }) {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 bg-white dark:bg-slate-950/30">
                   {visibleRules.map((r) => {
                     const domInfo = getDomainResolved(r.src);
+                    const slot = r.slot_id ? slotMap[r.slot_id] : undefined;
                     return (
                       <tr key={r.id} className={!r.enabled ? 'opacity-55' : undefined}>
                         <td className="px-3 py-2.5 align-top">
@@ -48,6 +51,20 @@ export function FirewallRuleTable({ v }: { v: HostFirewallState }) {
                             className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                           />
                         </td>
+                        {showScopeCol && (
+                          <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                            {slot ? (
+                              <Badge tone="blue">
+                                <span className="font-mono">
+                                  {slot.label ? `${slot.label} · ` : ''}
+                                  {slot.start}-{slot.end}
+                                </span>
+                              </Badge>
+                            ) : (
+                              <Badge tone="green">{tr('常驻 (24h)', 'Permanent (24h)')}</Badge>
+                            )}
+                          </td>
+                        )}
                         <td className="px-3 py-2.5 align-top">
                           <div className="font-mono text-slate-900 dark:text-slate-100">
                             {r.src ? r.src : <Badge tone="blue">{tr('任意来源（公开端口）', 'Any Source (Public Port)')}</Badge>}

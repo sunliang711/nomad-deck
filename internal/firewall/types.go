@@ -48,12 +48,48 @@ const (
 
 	// MaxIPTablesPortRangeSpan caps per-range port expansion for ipset hash:net,port.
 	MaxIPTablesPortRangeSpan = 1024
+
+	// MaxSlotsPerChain caps per-chain daily time slots to keep netfilter sets/chains bounded.
+	MaxSlotsPerChain = 24
 )
+
+// TimeSlot defines one daily recurring time window on a chain's 24-hour clock.
+// Start is "HH:MM" (00:00..23:59), End is "HH:MM" (00:01..24:00). If Start > End,
+// the slot wraps past midnight (e.g. 22:00-06:00).
+type TimeSlot struct {
+	ID    string `json:"id"`
+	Start string `json:"start"`
+	End   string `json:"end"`
+	Label string `json:"label,omitempty"`
+}
+
+// StoredSchedule is persisted in node_firewalls.schedule_json.
+type StoredSchedule struct {
+	Timezone     string     `json:"timezone,omitempty"`
+	InputSlots   []TimeSlot `json:"input_slots,omitempty"`
+	ForwardSlots []TimeSlot `json:"forward_slots,omitempty"`
+}
+
+// UTCTimeWindow is an inclusive second-of-day UTC window [StartSec, EndSec] in [0, 86399].
+type UTCTimeWindow struct {
+	StartSec int
+	EndSec   int
+	StartStr string // "HH:MM:SS"
+	EndStr   string // "HH:MM:SS"
+}
+
+// ResolvedSlot holds one compiled time slot with its UTC kernel intervals and allowlist rules.
+type ResolvedSlot struct {
+	Slot       TimeSlot
+	UTCWindows []UTCTimeWindow
+	Chain      ResolvedChain
+}
 
 // Rule is a single allowlist rule on either INPUT or FORWARD.
 type Rule struct {
 	ID       string `json:"id"`
 	Chain    string `json:"chain"`               // input | forward
+	SlotID   string `json:"slot_id,omitempty"`   // "" = permanent (24h); non-empty = TimeSlot.ID
 	Src      string `json:"src"`                 // domain | IPv4 | IPv6 | CIDR | "" (public port)
 	Proto    string `json:"proto,omitempty"`     // "" | tcp | udp
 	Dport    string `json:"dport,omitempty"`     // "" | "22" | "22,443" | "8000-8100"
@@ -68,17 +104,25 @@ func BoolPtr(v bool) *bool { return &v }
 
 // Config is the user-editable firewall policy for a single host.
 type Config struct {
-	InputEnabled                  bool   `json:"input_enabled"`
-	ForwardEnabled                bool   `json:"forward_enabled"`
-	ForwardAllowContainerOutbound *bool  `json:"forward_allow_container_outbound,omitempty"`
-	ForwardAllowSameBridge        *bool  `json:"forward_allow_same_bridge,omitempty"`
-	Backend                       string `json:"backend"`   // auto | nft | iptables
-	IPv6Mode                      string `json:"ipv6_mode"` // on | off
-	ICMPv6AcceptRA                bool   `json:"icmpv6_accept_ra"`
-	ICMPv6AcceptMLD               bool   `json:"icmpv6_accept_mld"`
-	ICMPv6AcceptEcho              bool   `json:"icmpv6_accept_echo"`
-	ICMPv6AcceptRedir             bool   `json:"icmpv6_accept_redirect"`
-	Rules                         []Rule `json:"rules"`
+	InputEnabled                  bool       `json:"input_enabled"`
+	ForwardEnabled                bool       `json:"forward_enabled"`
+	ForwardAllowContainerOutbound *bool      `json:"forward_allow_container_outbound,omitempty"`
+	ForwardAllowSameBridge        *bool      `json:"forward_allow_same_bridge,omitempty"`
+	Backend                       string     `json:"backend"`   // auto | nft | iptables
+	IPv6Mode                      string     `json:"ipv6_mode"` // on | off
+	ICMPv6AcceptRA                bool       `json:"icmpv6_accept_ra"`
+	ICMPv6AcceptMLD               bool       `json:"icmpv6_accept_mld"`
+	ICMPv6AcceptEcho              bool       `json:"icmpv6_accept_echo"`
+	ICMPv6AcceptRedir             bool       `json:"icmpv6_accept_redirect"`
+	Timezone                      string     `json:"timezone,omitempty"`
+	InputSlots                    []TimeSlot `json:"input_slots,omitempty"`
+	ForwardSlots                  []TimeSlot `json:"forward_slots,omitempty"`
+	Rules                         []Rule     `json:"rules"`
+}
+
+// HasTimeSlots reports whether either INPUT or FORWARD defines daily time slots.
+func (c Config) HasTimeSlots() bool {
+	return len(c.InputSlots) > 0 || len(c.ForwardSlots) > 0
 }
 
 // Enabled reports whether at least one chain is enabled.
@@ -203,8 +247,11 @@ func (p ContainerOutboundPlan) HasTargets() bool {
 // ResolvedPlan is the complete compiled firewall state ready to render or compare.
 type ResolvedPlan struct {
 	Config            Config
+	EffectiveTimezone string
 	Input             ResolvedChain
+	InputSlots        []ResolvedSlot
 	Forward           ResolvedChain
+	ForwardSlots      []ResolvedSlot
 	ContainerOutbound ContainerOutboundPlan
 	Domains           map[string]DomainResolutionInfo
 	Degraded          bool
@@ -224,7 +271,9 @@ type InspectResult struct {
 	SupportedBackends  []string                 `json:"supported_backends"` // ["nft", "iptables"]
 	Recommended        string                   `json:"recommended_backend"`
 	HasNFT             bool                     `json:"has_nft"`
+	HasNFTTime         *bool                    `json:"has_nft_time,omitempty"`
 	HasIPTables        bool                     `json:"has_iptables"`
+	HasIPTablesTime    *bool                    `json:"has_iptables_time,omitempty"`
 	HasIP6Tables       bool                     `json:"has_ip6tables"`
 	HasIPSet           bool                     `json:"has_ipset"`
 	DockerPresent      bool                     `json:"docker_present"`
@@ -252,13 +301,25 @@ type ChainSnapshot struct {
 	PublicUDP   []string `json:"public_udp"`
 }
 
+// SlotSnapshot stores human-readable applied elements for one scheduled time slot.
+type SlotSnapshot struct {
+	ID    string        `json:"id"`
+	Start string        `json:"start"`
+	End   string        `json:"end"`
+	Label string        `json:"label,omitempty"`
+	Chain ChainSnapshot `json:"chain"`
+}
+
 // AppliedSnapshot records the last successfully applied resolved state.
 type AppliedSnapshot struct {
-	Backend     string                          `json:"backend"`
-	Fingerprint string                          `json:"fingerprint"`
-	Input       ChainSnapshot                   `json:"input"`
-	Forward     ChainSnapshot                   `json:"forward"`
-	Domains     map[string]DomainResolutionInfo `json:"domains"`
+	Backend           string                          `json:"backend"`
+	EffectiveTimezone string                          `json:"effective_timezone,omitempty"`
+	Fingerprint       string                          `json:"fingerprint"`
+	Input             ChainSnapshot                   `json:"input"`
+	InputSlots        []SlotSnapshot                  `json:"input_slots,omitempty"`
+	Forward           ChainSnapshot                   `json:"forward"`
+	ForwardSlots      []SlotSnapshot                  `json:"forward_slots,omitempty"`
+	Domains           map[string]DomainResolutionInfo `json:"domains"`
 }
 
 // SaveRequest is the API payload for saving/applying host firewall settings.
@@ -269,13 +330,24 @@ type SaveRequest struct {
 
 // PreviewResult is returned by dry-run preview without modifying the remote host.
 type PreviewResult struct {
-	Backend     string                          `json:"backend"`
-	Fingerprint string                          `json:"fingerprint"`
-	Ruleset     string                          `json:"ruleset"`
-	Domains     map[string]DomainResolutionInfo `json:"domains"`
-	Degraded    bool                            `json:"degraded"`
-	Warnings    []ShadowWarning                 `json:"warnings"`
-	LockoutRisk string                          `json:"lockout_risk,omitempty"`
+	Backend           string                          `json:"backend"`
+	EffectiveTimezone string                          `json:"effective_timezone,omitempty"`
+	Fingerprint       string                          `json:"fingerprint"`
+	Ruleset           string                          `json:"ruleset"`
+	Domains           map[string]DomainResolutionInfo `json:"domains"`
+	Degraded          bool                            `json:"degraded"`
+	Warnings          []ShadowWarning                 `json:"warnings"`
+	LockoutRisk       string                          `json:"lockout_risk,omitempty"`
+	ScheduleWarnings  []string                        `json:"schedule_warnings,omitempty"`
+}
+
+// ChainScheduleState describes the live active slot (or default-block gap) on a chain.
+type ChainScheduleState struct {
+	HasSlots     bool   `json:"has_slots"`
+	ActiveSlotID string `json:"active_slot_id,omitempty"` // empty when in default-block gap or no slots
+	ActiveLabel  string `json:"active_label,omitempty"`
+	DefaultBlock bool   `json:"default_block"`
+	NextSwitchAt string `json:"next_switch_at,omitempty"`
 }
 
 // FirewallView is the full JSON payload returned to the Host Firewall UI tab.
@@ -285,6 +357,7 @@ type FirewallView struct {
 	SSHPort            int                      `json:"ssh_port"`
 	ControlPlanePort   int                      `json:"control_plane_port,omitempty"`
 	ClientIP           string                   `json:"client_ip,omitempty"`
+	EffectiveTimezone  string                   `json:"effective_timezone,omitempty"`
 	Config             Config                   `json:"config"`
 	ActiveBackend      string                   `json:"active_backend"`
 	Status             string                   `json:"status"`
@@ -293,6 +366,9 @@ type FirewallView struct {
 	ResolveCache       ResolveCache             `json:"resolve_cache"`
 	AppliedSnapshot    *AppliedSnapshot         `json:"applied_snapshot,omitempty"`
 	Warnings           []ShadowWarning          `json:"warnings"`
+	ScheduleWarnings   []string                 `json:"schedule_warnings,omitempty"`
+	InputSchedule      *ChainScheduleState      `json:"input_schedule,omitempty"`
+	ForwardSchedule    *ChainScheduleState      `json:"forward_schedule,omitempty"`
 	LastSyncAt         string                   `json:"last_sync_at,omitempty"`
 	LastAppliedAt      string                   `json:"last_applied_at,omitempty"`
 	UpdatedAt          string                   `json:"updated_at,omitempty"`

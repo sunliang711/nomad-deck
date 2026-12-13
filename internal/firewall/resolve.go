@@ -31,7 +31,20 @@ func (defaultResolver) LookupIP(ctx context.Context, network, host string) ([]ne
 // per-domain to prevCache on DNS errors, and returns the compiled plan plus
 // updated resolve cache.
 func ResolveConfig(ctx context.Context, cfg Config, prevCache ResolveCache, resolver Resolver, now time.Time) (*ResolvedPlan, ResolveCache, error) {
+	return ResolveConfigWithTimezone(ctx, cfg, "", prevCache, resolver, now)
+}
+
+// ResolveConfigWithTimezone behaves like ResolveConfig, using fallbackTZ when cfg.Timezone is empty.
+func ResolveConfigWithTimezone(ctx context.Context, cfg Config, fallbackTZ string, prevCache ResolveCache, resolver Resolver, now time.Time) (*ResolvedPlan, ResolveCache, error) {
 	normCfg, err := ValidateAndNormalizeConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	tzName := strings.TrimSpace(normCfg.Timezone)
+	if tzName == "" {
+		tzName = strings.TrimSpace(fallbackTZ)
+	}
+	loc, effTZ, err := ResolveScheduleLocation(tzName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -96,19 +109,50 @@ func ResolveConfig(ctx context.Context, cfg Config, prevCache ResolveCache, reso
 		}
 	}
 
-	inChain := buildResolvedChain(normCfg.Rules, ChainInput, domainInfo)
-	fwdChain := buildResolvedChain(normCfg.Rules, ChainForward, domainInfo)
+	inChain := buildResolvedChain(normCfg.Rules, ChainInput, "", domainInfo)
+	fwdChain := buildResolvedChain(normCfg.Rules, ChainForward, "", domainInfo)
+
+	inSlots, err := buildResolvedSlots(normCfg.InputSlots, normCfg.Rules, ChainInput, domainInfo, loc, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	fwdSlots, err := buildResolvedSlots(normCfg.ForwardSlots, normCfg.Rules, ChainForward, domainInfo, loc, now)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	plan := &ResolvedPlan{
-		Config:   normCfg,
-		Input:    inChain,
-		Forward:  fwdChain,
-		Domains:  domainInfo,
-		Degraded: degraded,
-		Warnings: DetectShadowWarnings(normCfg.Rules),
+		Config:            normCfg,
+		EffectiveTimezone: effTZ,
+		Input:             inChain,
+		InputSlots:        inSlots,
+		Forward:           fwdChain,
+		ForwardSlots:      fwdSlots,
+		Domains:           domainInfo,
+		Degraded:          degraded,
+		Warnings:          DetectShadowWarnings(normCfg.Rules),
 	}
 	plan.Fingerprint = computePlanFingerprint(plan)
 	return plan, nextCache, nil
+}
+
+func buildResolvedSlots(slots []TimeSlot, rules []Rule, chain string, domains map[string]DomainResolutionInfo, loc *time.Location, now time.Time) ([]ResolvedSlot, error) {
+	if len(slots) == 0 {
+		return nil, nil
+	}
+	out := make([]ResolvedSlot, 0, len(slots))
+	for _, sl := range slots {
+		wins, err := SlotToUTCWindows(sl, loc, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ResolvedSlot{
+			Slot:       sl,
+			UTCWindows: wins,
+			Chain:      buildResolvedChain(rules, chain, sl.ID, domains),
+		})
+	}
+	return out, nil
 }
 
 func resolveOneDomain(ctx context.Context, resolver Resolver, domain string, cached ResolvedDomainEntry, nowStr string) DomainResolutionInfo {
@@ -225,7 +269,7 @@ type portRuleKey struct {
 	proto  string
 }
 
-func buildResolvedChain(rules []Rule, chain string, domains map[string]DomainResolutionInfo) ResolvedChain {
+func buildResolvedChain(rules []Rule, chain, slotID string, domains map[string]DomainResolutionInfo) ResolvedChain {
 	var allowV4, allowV6 []netip.Prefix
 	var pubTCP, pubUDP []PortRange
 
@@ -233,7 +277,7 @@ func buildResolvedChain(rules []Rule, chain string, domains map[string]DomainRes
 	v6Ports := map[portRuleKey][]PortRange{}
 
 	for _, r := range rules {
-		if !r.Enabled || r.Chain != chain {
+		if !r.Enabled || r.Chain != chain || r.SlotID != slotID {
 			continue
 		}
 		kind, normSrc, staticPrefix, err := classifySource(r.Src)
@@ -451,9 +495,11 @@ func computePlanFingerprint(plan *ResolvedPlan) string {
 	)
 	if plan.Config.InputEnabled {
 		writeChainForHash(&b, "IN", plan.Input)
+		writeSlotsForHash(&b, "IN_SLOTS", plan.InputSlots)
 	}
 	if plan.Config.ForwardEnabled {
 		writeChainForHash(&b, "FWD", plan.Forward)
+		writeSlotsForHash(&b, "FWD_SLOTS", plan.ForwardSlots)
 		if plan.Config.AllowContainerOutbound() {
 			b.WriteString("fwd_ctr=1\n")
 			for _, e := range plan.ContainerOutbound.EgressIfaces {
@@ -508,8 +554,23 @@ func writeChainForHash(b *strings.Builder, label string, c ResolvedChain) {
 	}
 }
 
+func writeSlotsForHash(b *strings.Builder, label string, slots []ResolvedSlot) {
+	if len(slots) == 0 {
+		return
+	}
+	b.WriteString(label + "\n")
+	for i, s := range slots {
+		fmt.Fprintf(b, "slot:%d\n", i)
+		for _, w := range s.UTCWindows {
+			fmt.Fprintf(b, "win:%s-%s\n", w.StartStr, w.EndStr)
+		}
+		writeChainForHash(b, "SCH", s.Chain)
+	}
+}
+
 // GuardSSHLockout verifies that plan.Input allows clientIP to open new TCP connections
-// to sshPort. If not, it returns an error so the control plane does not lock itself out.
+// to sshPort. When INPUT uses daily time slots, at least permanent rules or one slot
+// must permit access (0 minutes of access across the entire day is rejected).
 func GuardSSHLockout(plan *ResolvedPlan, clientIP string, sshPort int) error {
 	if plan == nil || !plan.Config.InputEnabled {
 		return nil
@@ -534,8 +595,17 @@ func GuardSSHLockout(plan *ResolvedPlan, clientIP string, sshPort int) error {
 				addr.String(), sshPort),
 		}
 	}
-	if chainPermitsTCP(plan.Input, addr, sshPort) {
+	permOK, anySlotOK := chainCoversTCP(plan.Input, plan.InputSlots, addr, sshPort)
+	if permOK || (len(plan.InputSlots) > 0 && anySlotOK) {
 		return nil
+	}
+	if len(plan.InputSlots) > 0 {
+		return &auth.Error{
+			Status: 400,
+			Code:   "ssh_lockout_risk",
+			Message: fmt.Sprintf("防锁门拦截：INPUT 常驻规则与所有时间段均未放行控制面来源 %s 访问 tcp/%d，全天 24 小时均被拦截将导致永久失联。请至少在常驻规则或任一时间段中放行该访问",
+				addr.String(), sshPort),
+		}
 	}
 	return &auth.Error{
 		Status: 400,
@@ -546,8 +616,7 @@ func GuardSSHLockout(plan *ResolvedPlan, clientIP string, sshPort int) error {
 }
 
 // GuardControlPlaneWebLockout verifies that when managing the control-plane host
-// itself, plan.Input permits webClientIP to access the NomadDeck Web listen port
-// (either via a public port rule or a source-matched rule).
+// itself, plan.Input permits webClientIP to access the NomadDeck Web listen port.
 func GuardControlPlaneWebLockout(plan *ResolvedPlan, isControlPlaneHost bool, webClientIP string, controlPlanePort int) error {
 	if plan == nil || !plan.Config.InputEnabled || !isControlPlaneHost || controlPlanePort <= 0 {
 		return nil
@@ -572,8 +641,17 @@ func GuardControlPlaneWebLockout(plan *ResolvedPlan, isControlPlaneHost bool, we
 				addr.String(), controlPlanePort),
 		}
 	}
-	if chainPermitsTCP(plan.Input, addr, controlPlanePort) {
+	permOK, anySlotOK := chainCoversTCP(plan.Input, plan.InputSlots, addr, controlPlanePort)
+	if permOK || (len(plan.InputSlots) > 0 && anySlotOK) {
 		return nil
+	}
+	if len(plan.InputSlots) > 0 {
+		return &auth.Error{
+			Status: 400,
+			Code:   "web_lockout_risk",
+			Message: fmt.Sprintf("防锁门拦截：当前主机与 NomadDeck 控制面同机，但常驻规则与所有时间段均未放行来源 %s 访问控制面端口 tcp/%d",
+				addr.String(), controlPlanePort),
+		}
 	}
 	return &auth.Error{
 		Status: 400,
@@ -583,9 +661,8 @@ func GuardControlPlaneWebLockout(plan *ResolvedPlan, isControlPlaneHost bool, we
 	}
 }
 
-// GuardControlPlaneSSHLockout ensures that on a control-plane co-located host (where
-// control-plane SSH may traverse loopback), the current admin's external client IP
-// can still reach the host SSH port (either via public port or source rule).
+// GuardControlPlaneSSHLockout ensures that on a control-plane co-located host,
+// the current admin's external client IP can still reach the host SSH port.
 func GuardControlPlaneSSHLockout(plan *ResolvedPlan, isControlPlaneHost bool, webClientIP string, sshPort int) error {
 	if plan == nil || !plan.Config.InputEnabled || !isControlPlaneHost || sshPort <= 0 {
 		return nil
@@ -610,8 +687,17 @@ func GuardControlPlaneSSHLockout(plan *ResolvedPlan, isControlPlaneHost bool, we
 				addr.String(), sshPort),
 		}
 	}
-	if chainPermitsTCP(plan.Input, addr, sshPort) {
+	permOK, anySlotOK := chainCoversTCP(plan.Input, plan.InputSlots, addr, sshPort)
+	if permOK || (len(plan.InputSlots) > 0 && anySlotOK) {
 		return nil
+	}
+	if len(plan.InputSlots) > 0 {
+		return &auth.Error{
+			Status: 400,
+			Code:   "ssh_lockout_risk",
+			Message: fmt.Sprintf("防锁门拦截：当前主机与控制面同机，但常驻规则与所有时间段均未放行来源 %s 访问 SSH 端口 tcp/%d",
+				addr.String(), sshPort),
+		}
 	}
 	return &auth.Error{
 		Status: 400,
@@ -619,6 +705,64 @@ func GuardControlPlaneSSHLockout(plan *ResolvedPlan, isControlPlaneHost bool, we
 		Message: fmt.Sprintf("防锁门拦截：当前主机与控制面同机，但 INPUT 白名单未放行当前访问来源 %s 访问 SSH 端口 tcp/%d。请放行 tcp/%d 端口（可不填来源 IP，或限定为你的来源 IP/域名）",
 			addr.String(), sshPort, sshPort),
 	}
+}
+
+func chainCoversTCP(perm ResolvedChain, slots []ResolvedSlot, client netip.Addr, port int) (permCovered, anySlotCovered bool) {
+	if chainPermitsTCP(perm, client, port) {
+		return true, true
+	}
+	for _, sl := range slots {
+		if chainPermitsTCP(sl.Chain, client, port) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// ScheduleLockoutWarnings returns non-blocking warnings when INPUT uses time slots and
+// control-plane SSH / co-located Web access is only permitted in some slots (unreachable in gap hours).
+func ScheduleLockoutWarnings(plan *ResolvedPlan, sshClientIP string, sshPort int, isCP bool, webClientIP string, cpPort int) []string {
+	if plan == nil || !plan.Config.InputEnabled || len(plan.InputSlots) == 0 {
+		return nil
+	}
+	var out []string
+	checkTarget := func(ipStr string, port int, label string) {
+		ipStr = strings.TrimSpace(ipStr)
+		if ipStr == "" || port <= 0 {
+			return
+		}
+		addr, err := netip.ParseAddr(ipStr)
+		if err != nil {
+			return
+		}
+		addr = addr.Unmap()
+		if addr.IsLoopback() {
+			return
+		}
+		permOK, anySlotOK := chainCoversTCP(plan.Input, plan.InputSlots, addr, port)
+		if permOK || !anySlotOK {
+			return
+		}
+		var uncovered []string
+		for _, sl := range plan.InputSlots {
+			if !chainPermitsTCP(sl.Chain, addr, port) {
+				uncovered = append(uncovered, fmt.Sprintf("%s-%s", sl.Slot.Start, sl.Slot.End))
+			}
+		}
+		if len(uncovered) > 0 {
+			out = append(out, fmt.Sprintf("%s（%s → tcp/%d）未设为常驻规则，在默认拦截空白时段及未放行时段（%s）期间将无法连通（若需控制面随时可管，请将其设为常驻规则）",
+				label, addr.String(), port, strings.Join(uncovered, "、")))
+		} else {
+			out = append(out, fmt.Sprintf("%s（%s → tcp/%d）未设为常驻规则，在未指定的默认拦截空白时段期间将无法连通（若需控制面随时可管，请将其设为常驻规则）",
+				label, addr.String(), port))
+		}
+	}
+	checkTarget(sshClientIP, sshPort, "控制面 SSH 管理")
+	if isCP {
+		checkTarget(webClientIP, sshPort, "管理员 SSH")
+		checkTarget(webClientIP, cpPort, "同机 Web 控制台")
+	}
+	return out
 }
 
 func chainPermitsTCP(c ResolvedChain, client netip.Addr, port int) bool {
@@ -662,13 +806,33 @@ func SnapshotFromPlan(backend string, plan *ResolvedPlan) *AppliedSnapshot {
 	for k, v := range plan.Domains {
 		doms[k] = v
 	}
-	return &AppliedSnapshot{
-		Backend:     backend,
-		Fingerprint: plan.Fingerprint,
-		Input:       chainSnapshotOf(plan.Input),
-		Forward:     chainSnapshotOf(plan.Forward),
-		Domains:     doms,
+	snap := &AppliedSnapshot{
+		Backend:           backend,
+		EffectiveTimezone: plan.EffectiveTimezone,
+		Fingerprint:       plan.Fingerprint,
+		Input:             chainSnapshotOf(plan.Input),
+		Forward:           chainSnapshotOf(plan.Forward),
+		Domains:           doms,
 	}
+	for _, sl := range plan.InputSlots {
+		snap.InputSlots = append(snap.InputSlots, SlotSnapshot{
+			ID:    sl.Slot.ID,
+			Start: sl.Slot.Start,
+			End:   sl.Slot.End,
+			Label: sl.Slot.Label,
+			Chain: chainSnapshotOf(sl.Chain),
+		})
+	}
+	for _, sl := range plan.ForwardSlots {
+		snap.ForwardSlots = append(snap.ForwardSlots, SlotSnapshot{
+			ID:    sl.Slot.ID,
+			Start: sl.Slot.Start,
+			End:   sl.Slot.End,
+			Label: sl.Slot.Label,
+			Chain: chainSnapshotOf(sl.Chain),
+		})
+	}
+	return snap
 }
 
 func chainSnapshotOf(c ResolvedChain) ChainSnapshot {
@@ -751,6 +915,12 @@ func collectSnapshotIPs(s *AppliedSnapshot, v4 bool) map[string]bool {
 	}
 	addChain(s.Input)
 	addChain(s.Forward)
+	for _, sl := range s.InputSlots {
+		addChain(sl.Chain)
+	}
+	for _, sl := range s.ForwardSlots {
+		addChain(sl.Chain)
+	}
 	return out
 }
 

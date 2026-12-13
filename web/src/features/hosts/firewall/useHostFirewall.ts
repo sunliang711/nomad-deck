@@ -18,9 +18,13 @@ import { useConfirm } from '../../../components/ConfirmDialog';
 import {
   DEFAULT_CONFIG,
   cloneConfig,
+  computeScheduleTimeline,
   isDomainLiteral,
   isLoopbackAddr,
   makeClientRuleId,
+  makeClientSlotId,
+  parseTimeMinutes,
+  formatMinutesOfDay,
   portSpecCovers,
   type FirewallDraft,
 } from './rules';
@@ -50,6 +54,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
   const [inspectErr, setInspectErr] = useState('');
 
   const [activeChainTab, setActiveChainTab] = useState<FirewallChain>('input');
+  const [scopeFilter, setScopeFilter] = useState<string>('all');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [previewResult, setPreviewResult] = useState<FirewallPreview | null>(null);
 
@@ -58,6 +63,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [ruleForm, setRuleForm] = useState<{
     chain: FirewallChain;
+    slot_id: string;
     src: string;
     proto: '' | 'tcp' | 'udp';
     dport: string;
@@ -67,6 +73,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     enabled: boolean;
   }>({
     chain: 'input',
+    slot_id: '',
     src: '',
     proto: '',
     dport: '',
@@ -172,7 +179,30 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
 
   const inputRules = useMemo(() => draft.rules.filter((r) => r.chain === 'input'), [draft.rules]);
   const forwardRules = useMemo(() => draft.rules.filter((r) => r.chain === 'forward'), [draft.rules]);
-  const visibleRules = activeChainTab === 'input' ? inputRules : forwardRules;
+  const chainRules = activeChainTab === 'input' ? inputRules : forwardRules;
+  const activeSlots = activeChainTab === 'input' ? draft.input_slots : draft.forward_slots;
+  const activeTimeline = useMemo(() => computeScheduleTimeline(activeSlots, tr), [activeSlots, tr]);
+  const inputTimeline = useMemo(() => computeScheduleTimeline(draft.input_slots, tr), [draft.input_slots, tr]);
+  const forwardTimeline = useMemo(() => computeScheduleTimeline(draft.forward_slots, tr), [draft.forward_slots, tr]);
+
+  const slotMap = useMemo(() => {
+    const map: Record<string, { id: string; start: string; end: string; label?: string }> = {};
+    for (const s of [...draft.input_slots, ...draft.forward_slots]) {
+      map[s.id] = s;
+    }
+    return map;
+  }, [draft.forward_slots, draft.input_slots]);
+
+  const visibleRules = useMemo(() => {
+    if (scopeFilter === 'all') return chainRules;
+    if (scopeFilter === 'permanent') return chainRules.filter((r) => !r.slot_id);
+    return chainRules.filter((r) => r.slot_id === scopeFilter);
+  }, [chainRules, scopeFilter]);
+
+  const selectChainTab = (chain: FirewallChain) => {
+    setActiveChainTab(chain);
+    setScopeFilter('all');
+  };
 
   const conflicts = view?.inspect?.conflicts?.length
     ? view.inspect.conflicts
@@ -185,13 +215,12 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
   const webClientIP = view?.client_ip || '';
 
   const isPortCovered = useCallback(
-    (port: number, sourceIP: string): boolean => {
-      if (port <= 0) return true;
-      return inputRules.some((r) => {
+    (port: number, sourceIP: string): { permanent: boolean; anySlot: boolean } => {
+      if (port <= 0) return { permanent: true, anySlot: true };
+      const ruleMatches = (r: FirewallRule) => {
         if (!r.enabled) return false;
         const tcpMatch = !r.proto || (r.proto === 'tcp' && portSpecCovers(r.dport, port));
         if (!tcpMatch) return false;
-        // Public port (src empty) covers all sources
         if (!r.src) return Boolean(r.proto === 'tcp' && portSpecCovers(r.dport, port));
         if (!sourceIP) return false;
         if (r.src === sourceIP) return true;
@@ -203,25 +232,33 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
           if (ips.includes(sourceIP)) return true;
         }
         return false;
-      });
+      };
+      const permanent = inputRules.some((r) => !r.slot_id && ruleMatches(r));
+      const anySlot = permanent || inputRules.some((r) => Boolean(r.slot_id) && ruleMatches(r));
+      return { permanent, anySlot };
     },
     [inputRules, view?.applied_snapshot?.domains, view?.resolve_cache],
   );
 
   const effectiveSSHGuardIP = isControlPlaneHost && (!sshClientIP || isLoopbackAddr(sshClientIP)) ? webClientIP : sshClientIP;
-  const sshPortCovered = useMemo(
+  const sshCoverage = useMemo(
     () => isPortCovered(sshServerPort, effectiveSSHGuardIP),
     [effectiveSSHGuardIP, isPortCovered, sshServerPort],
   );
-  const webPortCovered = useMemo(
-    () => (isControlPlaneHost && controlPlanePort > 0 ? isPortCovered(controlPlanePort, webClientIP) : true),
+  const webCoverage = useMemo(
+    () => (isControlPlaneHost && controlPlanePort > 0 ? isPortCovered(controlPlanePort, webClientIP) : { permanent: true, anySlot: true }),
     [controlPlanePort, isControlPlaneHost, isPortCovered, webClientIP],
   );
+  const sshPortCovered = sshCoverage.permanent;
+  const sshPortSlotOnly = !sshCoverage.permanent && sshCoverage.anySlot;
+  const webPortCovered = webCoverage.permanent;
+  const webPortSlotOnly = !webCoverage.permanent && webCoverage.anySlot;
 
   const quickAddInputPortRule = (port: number, src: string, comment: string) => {
     const newRule: FirewallRule = {
       id: makeClientRuleId(),
       chain: 'input',
+      slot_id: '',
       src,
       proto: 'tcp',
       dport: String(port),
@@ -232,24 +269,94 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     };
     setDraft((prev) => ({ ...prev, rules: [newRule, ...prev.rules] }));
     setActiveChainTab('input');
+    setScopeFilter('all');
     toast.info(
       src
         ? tr(
-            `已加入 INPUT 草稿：${src} → tcp/${port}（尚未保存生效，请点击底部按钮保存或下发）`,
-            `Added ${src} → tcp/${port} to INPUT draft (not saved yet — click Save/Apply below)`,
+            `已加入 INPUT 常驻草稿：${src} → tcp/${port}（尚未保存生效，请点击底部按钮保存或下发）`,
+            `Added permanent INPUT draft: ${src} → tcp/${port} (not saved yet — click Save/Apply below)`,
           )
         : tr(
-            `已加入 INPUT 草稿：公开端口 tcp/${port}（尚未保存生效，请点击底部按钮保存或下发）`,
-            `Added public port tcp/${port} to INPUT draft (not saved yet — click Save/Apply below)`,
+            `已加入 INPUT 常驻草稿：公开端口 tcp/${port}（尚未保存生效，请点击底部按钮保存或下发）`,
+            `Added permanent public port tcp/${port} to INPUT draft (not saved yet — click Save/Apply below)`,
           ),
       { position: 'top-right', recordHistory: false },
     );
   };
 
-  const openAddRule = (chain: FirewallChain) => {
+  const addTimeSlot = (chain: FirewallChain) => {
+    const key = chain === 'input' ? 'input_slots' : 'forward_slots';
+    const existing = draft[key];
+    let start = '08:00';
+    let end = '21:00';
+    if (existing.length > 0) {
+      const tl = computeScheduleTimeline(existing, tr);
+      if (tl.gaps.length > 0) {
+        const g = tl.gaps[0];
+        const sMin = parseTimeMinutes(g.start, false) ?? 0;
+        const eMin = parseTimeMinutes(g.end, true) ?? 1440;
+        start = g.start;
+        end = eMin - sMin > 120 ? formatMinutesOfDay(sMin + 120) : g.end;
+      } else {
+        start = '00:00';
+        end = '01:00';
+      }
+    }
+    const id = makeClientSlotId();
+    setDraft((prev) => ({
+      ...prev,
+      [key]: [...prev[key], { id, start, end, label: '' }],
+    }));
+    setScopeFilter(id);
+  };
+
+  const updateTimeSlot = (chain: FirewallChain, slotId: string, patch: Partial<{ start: string; end: string; label: string }>) => {
+    const key = chain === 'input' ? 'input_slots' : 'forward_slots';
+    setDraft((prev) => ({
+      ...prev,
+      [key]: prev[key].map((s) => (s.id === slotId ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const removeTimeSlot = async (chain: FirewallChain, slotId: string) => {
+    const boundCount = draft.rules.filter((r) => r.chain === chain && r.slot_id === slotId).length;
+    if (boundCount > 0) {
+      const ok = await askConfirm(
+        tr(
+          `该时间段下有 ${boundCount} 条规则，删除时间段将一并移除这些规则。若需保留规则，请先取消并编辑规则将其设为常驻或移至其他时间段。`,
+          `This slot has ${boundCount} rule(s). Deleting the slot will also remove those rules. Cancel to move them first.`,
+        ),
+        {
+          title: tr('确认删除时间段', 'Delete Time Slot'),
+          confirmText: tr('删除时间段与规则', 'Delete Slot & Rules'),
+          danger: true,
+        },
+      );
+      if (!ok) return;
+    }
+    const key = chain === 'input' ? 'input_slots' : 'forward_slots';
+    setDraft((prev) => ({
+      ...prev,
+      [key]: prev[key].filter((s) => s.id !== slotId),
+      rules: prev.rules.filter((r) => !(r.chain === chain && r.slot_id === slotId)),
+    }));
+    if (scopeFilter === slotId) {
+      setScopeFilter('all');
+    }
+  };
+
+  const openAddRule = (chain: FirewallChain, defaultSlotId?: string) => {
+    const slots = chain === 'input' ? draft.input_slots : draft.forward_slots;
+    let initSlot = '';
+    if (typeof defaultSlotId === 'string') {
+      initSlot = defaultSlotId;
+    } else if (scopeFilter !== 'all' && scopeFilter !== 'permanent' && slots.some((s) => s.id === scopeFilter)) {
+      initSlot = scopeFilter;
+    }
     setEditingRuleId(null);
     setRuleForm({
       chain,
+      slot_id: initSlot,
       src: '',
       proto: '',
       dport: '',
@@ -266,6 +373,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     setEditingRuleId(rule.id);
     setRuleForm({
       chain: rule.chain,
+      slot_id: rule.slot_id || '',
       src: rule.src || '',
       proto: (rule.proto === 'tcp' || rule.proto === 'udp' ? rule.proto : '') as '' | 'tcp' | 'udp',
       dport: rule.dport || '',
@@ -315,6 +423,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     const nextRule: FirewallRule = {
       id: editingRuleId || makeClientRuleId(),
       chain: ruleForm.chain,
+      slot_id: ruleForm.slot_id || '',
       src,
       proto: proto || '',
       dport: proto ? dport : '',
@@ -519,7 +628,9 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     inspectErr,
     setInspectErr,
     activeChainTab,
-    setActiveChainTab,
+    setActiveChainTab: selectChainTab,
+    scopeFilter,
+    setScopeFilter,
     showAdvanced,
     setShowAdvanced,
     previewResult,
@@ -538,6 +649,12 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     isDirty,
     inputRules,
     forwardRules,
+    chainRules,
+    activeSlots,
+    activeTimeline,
+    inputTimeline,
+    forwardTimeline,
+    slotMap,
     visibleRules,
     conflicts,
     hasConflict,
@@ -549,8 +666,13 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     isPortCovered,
     effectiveSSHGuardIP,
     sshPortCovered,
+    sshPortSlotOnly,
     webPortCovered,
+    webPortSlotOnly,
     quickAddInputPortRule,
+    addTimeSlot,
+    updateTimeSlot,
+    removeTimeSlot,
     openAddRule,
     openEditRule,
     submitRuleForm,

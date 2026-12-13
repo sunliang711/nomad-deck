@@ -5,7 +5,7 @@ import type { HostFirewallState } from './useHostFirewall';
 
 /** SSH and co-located control-plane port guards, with quick allow buttons. */
 export function FirewallPortGuard({ v }: { v: HostFirewallState }) {
-  const { isAdmin, tr, isControlPlaneHost, sshServerPort, controlPlanePort, webClientIP, effectiveSSHGuardIP, sshPortCovered, webPortCovered, quickAddInputPortRule } = v;
+  const { isAdmin, tr, isControlPlaneHost, sshServerPort, controlPlanePort, webClientIP, effectiveSSHGuardIP, sshPortCovered, sshPortSlotOnly, webPortCovered, webPortSlotOnly, quickAddInputPortRule } = v;
   return (
     <>
           <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/50">
@@ -20,7 +20,11 @@ export function FirewallPortGuard({ v }: { v: HostFirewallState }) {
                   {sshPortCovered ? (
                     <span className="ml-2 inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      {tr('已在 INPUT 规则中放行', 'Covered in INPUT rules')}
+                      {tr('已在 INPUT 常驻规则中全天候放行', 'Covered 24/7 in permanent INPUT rules')}
+                    </span>
+                  ) : sshPortSlotOnly ? (
+                    <span className="ml-2 text-amber-600 dark:text-amber-400">
+                      {tr('（仅部分时间段放行：空白时段期间控制面 SSH 与定时同步将不可达，可一键加入常驻）', '(Allowed only in selected slots — unreachable in gap hours; click to add permanently)')}
                     </span>
                   ) : (
                     <span className="ml-2 text-amber-600 dark:text-amber-400">
@@ -75,7 +79,11 @@ export function FirewallPortGuard({ v }: { v: HostFirewallState }) {
                     {webPortCovered ? (
                       <span className="ml-2 inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {tr('已在 INPUT 规则中放行', 'Covered in INPUT rules')}
+                        {tr('已在 INPUT 常驻规则中全天候放行', 'Covered 24/7 in permanent INPUT rules')}
+                      </span>
+                    ) : webPortSlotOnly ? (
+                      <span className="ml-2 text-amber-600 dark:text-amber-400">
+                        {tr(`（仅部分时间段放行 tcp/${controlPlanePort}，其余时段控制台将不可达）`, `(tcp/${controlPlanePort} only allowed in selected slots; unreachable in gap hours)`)}
                       </span>
                     ) : (
                       <span className="ml-2 text-rose-600 dark:text-rose-400">

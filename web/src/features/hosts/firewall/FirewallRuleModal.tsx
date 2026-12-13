@@ -5,12 +5,13 @@ import {
   Modal,
   Select,
 } from '../../../components/ui';
-import { isDomainLiteral } from './rules';
+import { PRIVATE_NETWORK_PRESETS, isDomainLiteral } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Add or edit one allowlist rule. */
 export function FirewallRuleModal({ v }: { v: HostFirewallState }) {
-  const { tr, ruleModalOpen, setRuleModalOpen, editingRuleId, ruleForm, setRuleForm, ruleFormErr, setRuleFormErr, submitRuleForm } = v;
+  const { tr, draft, ruleModalOpen, setRuleModalOpen, editingRuleId, ruleForm, setRuleForm, ruleFormErr, setRuleFormErr, submitRuleForm } = v;
+  const chainSlots = ruleForm.chain === 'input' ? draft.input_slots : draft.forward_slots;
   return (
     <>
       {/* Add / Edit Rule Modal */}
@@ -25,6 +26,24 @@ export function FirewallRuleModal({ v }: { v: HostFirewallState }) {
       >
         <form onSubmit={submitRuleForm} className="space-y-4 text-xs">
           <ErrorAlert message={ruleFormErr} onClose={() => setRuleFormErr('')} />
+          {chainSlots.length > 0 && (
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('生效范围（常驻全天或指定时间段）', 'Scope (Permanent 24h or specific time slot)')}
+              </label>
+              <Select
+                value={ruleForm.slot_id}
+                onChange={(e) => setRuleForm((prev) => ({ ...prev, slot_id: e.target.value }))}
+              >
+                <option value="">{tr('常驻规则（全天 24 小时生效）', 'Permanent Rule (24/7 Always On)')}</option>
+                {chainSlots.map((sl) => (
+                  <option key={sl.id} value={sl.id}>
+                    {sl.label ? `${sl.label} (${sl.start}-${sl.end})` : `${sl.start}-${sl.end}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
           <div>
             <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
               {tr('来源（域名 / IPv4 / IPv6 / CIDR，留空表示任意来源的公开端口）', 'Source (Domain / IP / CIDR; leave blank for public port)')}
@@ -34,6 +53,28 @@ export function FirewallRuleModal({ v }: { v: HostFirewallState }) {
               onChange={(e) => setRuleForm((prev) => ({ ...prev, src: e.target.value }))}
               placeholder={tr('例：office.example.com / 203.0.113.10 / 172.17.0.0/16', 'e.g. office.example.com / 203.0.113.10 / 172.17.0.0/16')}
             />
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tr('快捷填入常用内网：', 'Quick-fill private CIDR:')}
+              </span>
+              {PRIVATE_NETWORK_PRESETS.map((preset) => (
+                <button
+                  key={preset.cidr}
+                  type="button"
+                  onClick={() =>
+                    setRuleForm((prev) => ({
+                      ...prev,
+                      src: preset.cidr,
+                      comment: prev.comment.trim() ? prev.comment : tr(preset.commentZh, preset.commentEn),
+                    }))
+                  }
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-500/15"
+                  title={tr(preset.labelZh, preset.labelEn)}
+                >
+                  {preset.cidr}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

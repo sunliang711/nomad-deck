@@ -5,7 +5,8 @@ import type { HostFirewallState } from './useHostFirewall';
 
 /** Draft status with discard, preview and save actions. */
 export function FirewallSaveBar({ v }: { v: HostFirewallState }) {
-  const { isAdmin, tr, view, setDraft, saving, previewing, isDirty, hasConflict, doSave, doPreview, anyEnabledInDraft, anyEnabledInSaved } = v;
+  const { isAdmin, tr, view, setDraft, saving, previewing, isDirty, hasConflict, doSave, doPreview, anyEnabledInDraft, anyEnabledInSaved, inputTimeline, forwardTimeline } = v;
+  const scheduleError = inputTimeline.error || forwardTimeline.error;
   return (
     <>
       {/* Bottom Save Bar */}
@@ -32,7 +33,7 @@ export function FirewallSaveBar({ v }: { v: HostFirewallState }) {
               variant="primary"
               size="sm"
               loading={saving}
-              disabled={hasConflict && anyEnabledInDraft}
+              disabled={(hasConflict && anyEnabledInDraft) || Boolean(scheduleError)}
               onClick={() => void doSave(false)}
             >
               <span>

@@ -215,6 +215,35 @@ func ValidateAndNormalizeConfig(in Config) (Config, error) {
 	default:
 		return Config{}, badRequest("无效的 IPv6 模式：%q（仅支持 on 或 off）", cfg.IPv6Mode)
 	}
+	cfg.Timezone = strings.TrimSpace(cfg.Timezone)
+	if cfg.Timezone != "" {
+		if _, normTZ, err := ResolveScheduleLocation(cfg.Timezone); err != nil {
+			return Config{}, err
+		} else {
+			cfg.Timezone = normTZ
+		}
+	}
+
+	inSlots, err := ValidateAndNormalizeSlots(in.InputSlots, "INPUT")
+	if err != nil {
+		return Config{}, err
+	}
+	fwdSlots, err := ValidateAndNormalizeSlots(in.ForwardSlots, "FORWARD")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.InputSlots = inSlots
+	cfg.ForwardSlots = fwdSlots
+
+	inSlotIDs := make(map[string]bool, len(inSlots))
+	for _, sl := range inSlots {
+		inSlotIDs[sl.ID] = true
+	}
+	fwdSlotIDs := make(map[string]bool, len(fwdSlots))
+	for _, sl := range fwdSlots {
+		fwdSlotIDs[sl.ID] = true
+	}
+
 	if cfg.Rules == nil {
 		cfg.Rules = []Rule{}
 	}
@@ -224,6 +253,12 @@ func ValidateAndNormalizeConfig(in Config) (Config, error) {
 		nr, err := ValidateAndNormalizeRule(r, i+1)
 		if err != nil {
 			return Config{}, err
+		}
+		if nr.SlotID != "" {
+			validSlot := (nr.Chain == ChainInput && inSlotIDs[nr.SlotID]) || (nr.Chain == ChainForward && fwdSlotIDs[nr.SlotID])
+			if !validSlot {
+				return Config{}, badRequest("第 %d 条规则引用的时间段 %q 不存在或不属于 %s 链", i+1, nr.SlotID, strings.ToUpper(nr.Chain))
+			}
 		}
 		if nr.ID == "" || seenIDs[nr.ID] {
 			nr.ID = db.NewID()
@@ -239,6 +274,7 @@ func ValidateAndNormalizeConfig(in Config) (Config, error) {
 func ValidateAndNormalizeRule(in Rule, rowNum int) (Rule, error) {
 	r := in
 	r.ID = strings.TrimSpace(r.ID)
+	r.SlotID = strings.TrimSpace(r.SlotID)
 	r.Chain = strings.ToLower(strings.TrimSpace(r.Chain))
 	if r.Chain == "" {
 		r.Chain = ChainInput
@@ -375,12 +411,15 @@ func FormatPrefix(p netip.Prefix) string {
 }
 
 // DetectShadowWarnings checks whether full-port rules shadow port-scoped rules on the same chain and source.
+// Permanent (SlotID == "") full-port rules cover both permanent and slot-scoped rules; slot-scoped full-port
+// rules only shadow rules in the same slot.
 func DetectShadowWarnings(rules []Rule) []ShadowWarning {
 	type key struct {
-		chain string
-		src   string
+		chain  string
+		slotID string
+		src    string
 	}
-	// Track full-port family coverage per (chain, src).
+	// Track full-port family coverage per (chain, slotID, src).
 	type famMask struct {
 		v4 bool
 		v6 bool
@@ -390,7 +429,7 @@ func DetectShadowWarnings(rules []Rule) []ShadowWarning {
 		if !r.Enabled || r.Src == "" || r.Proto != "" {
 			continue
 		}
-		k := key{chain: r.Chain, src: r.Src}
+		k := key{chain: r.Chain, slotID: r.SlotID, src: r.Src}
 		m := fullCov[k]
 		switch r.Family {
 		case FamilyV4Only:
@@ -410,9 +449,19 @@ func DetectShadowWarnings(rules []Rule) []ShadowWarning {
 		if !r.Enabled || r.Src == "" || r.Proto == "" {
 			continue
 		}
-		k := key{chain: r.Chain, src: r.Src}
-		cov, ok := fullCov[k]
-		if !ok {
+		// Merge coverage from same slot and permanent ("") rules.
+		var cov famMask
+		if permCov, ok := fullCov[key{chain: r.Chain, slotID: "", src: r.Src}]; ok {
+			cov.v4 = cov.v4 || permCov.v4
+			cov.v6 = cov.v6 || permCov.v6
+		}
+		if r.SlotID != "" {
+			if slotCov, ok := fullCov[key{chain: r.Chain, slotID: r.SlotID, src: r.Src}]; ok {
+				cov.v4 = cov.v4 || slotCov.v4
+				cov.v6 = cov.v6 || slotCov.v6
+			}
+		}
+		if !cov.v4 && !cov.v6 {
 			continue
 		}
 		kind, _, _, err := classifySource(r.Src)

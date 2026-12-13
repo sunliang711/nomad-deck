@@ -147,13 +147,28 @@ func (s *Service) loadNodeAndRecord(ctx context.Context, nodeID string) (*db.Nod
 	return n, rec, nil
 }
 
+func (s *Service) effectiveTimezone(ctx context.Context, cfg Config) string {
+	if tz := strings.TrimSpace(cfg.Timezone); tz != "" {
+		return tz
+	}
+	if s != nil && s.DB != nil && s.DB.Reader != nil {
+		var tz string
+		if db.GetSettingJSON(ctx, s.DB.Reader, "cron.timezone", &tz) == nil {
+			if t := strings.TrimSpace(tz); t != "" {
+				return t
+			}
+		}
+	}
+	return "UTC"
+}
+
 // Get returns the stored firewall configuration and sync status for nodeID.
 func (s *Service) Get(ctx context.Context, nodeID, webClientIP string) (*FirewallView, error) {
 	n, rec, err := s.loadNodeAndRecord(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
-	return s.viewForNode(n, rec, nil, webClientIP), nil
+	return s.viewForNode(ctx, n, rec, nil, webClientIP), nil
 }
 
 // Inspect connects to the host over SSH, detects available backends, custom
@@ -213,7 +228,7 @@ func (s *Service) Inspect(ctx context.Context, actor audit.Actor, nodeID string)
 			},
 		})
 	}
-	return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
+	return s.viewForNode(ctx, n, rec, inspect, actor.ClientIP), nil
 }
 
 // Preview resolves rules and renders the nftables/iptables output without touching the host.
@@ -229,7 +244,8 @@ func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshCli
 		cfg.ForwardAllowSameBridge = BoolPtr(rec.ForwardAllowSameBridge)
 	}
 	cache := parseResolveCache(rec.ResolveCacheJSON)
-	plan, _, err := ResolveConfig(ctx, cfg, cache, s.Resolver, s.DB.Now())
+	effTZ := s.effectiveTimezone(ctx, cfg)
+	plan, _, err := ResolveConfigWithTimezone(ctx, cfg, effTZ, cache, s.Resolver, s.DB.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -274,15 +290,18 @@ func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshCli
 		risks = append(risks, err.Error())
 	}
 	lockoutRisk := strings.Join(risks, "；")
+	schedWarnings := ScheduleLockoutWarnings(plan, sshClientIP, sshPort, isCP, webClientIP, s.ControlPlanePort)
 
 	return &PreviewResult{
-		Backend:     backend,
-		Fingerprint: plan.Fingerprint,
-		Ruleset:     ruleset,
-		Domains:     plan.Domains,
-		Degraded:    plan.Degraded,
-		Warnings:    plan.Warnings,
-		LockoutRisk: lockoutRisk,
+		Backend:           backend,
+		EffectiveTimezone: plan.EffectiveTimezone,
+		Fingerprint:       plan.Fingerprint,
+		Ruleset:           ruleset,
+		Domains:           plan.Domains,
+		Degraded:          plan.Degraded,
+		Warnings:          plan.Warnings,
+		LockoutRisk:       lockoutRisk,
+		ScheduleWarnings:  schedWarnings,
 	}, nil
 }
 
@@ -351,7 +370,7 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 				},
 			})
 		}
-		return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
+		return s.viewForNode(ctx, n, rec, inspect, actor.ClientIP), nil
 	}
 
 	// Enabled mode: inspect remote host first (custom firewall check + backend + SSH source).
@@ -391,9 +410,13 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 	if err != nil {
 		return nil, err
 	}
+	if err := checkTimeSupport(backend, normCfg, inspect); err != nil {
+		return nil, err
+	}
 
 	prevCache := parseResolveCache(rec.ResolveCacheJSON)
-	plan, nextCache, err := ResolveConfig(ctx, normCfg, prevCache, s.Resolver, now)
+	effTZ := s.effectiveTimezone(ctx, normCfg)
+	plan, nextCache, err := ResolveConfigWithTimezone(ctx, normCfg, effTZ, prevCache, s.Resolver, now)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +498,9 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 			},
 		})
 	}
-	return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
+	v := s.viewForNode(ctx, n, rec, inspect, actor.ClientIP)
+	v.ScheduleWarnings = ScheduleLockoutWarnings(plan, inspect.SSHClientIP, sshPort, isCP, actor.ClientIP, s.ControlPlanePort)
+	return v, nil
 }
 
 // Disable disables both chains and cleans up NomadDeck-managed firewall objects on the host.
@@ -513,7 +538,7 @@ func (s *Service) Disable(ctx context.Context, actor audit.Actor, nodeID string)
 			ResourceName: n.Name,
 		})
 	}
-	return s.viewForNode(n, rec, inspect, actor.ClientIP), nil
+	return s.viewForNode(ctx, n, rec, inspect, actor.ClientIP), nil
 }
 
 // SyncNode resolves domains for nodeID and applies updates via SSH only when
@@ -530,7 +555,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 	out := &SyncResult{NodeID: n.ID, NodeName: n.Name}
 	if !rec.Enabled() {
 		out.Summary = "未启用防火墙，已跳过"
-		out.View = s.viewForNode(n, rec, nil, actor.ClientIP)
+		out.View = s.viewForNode(ctx, n, rec, nil, actor.ClientIP)
 		return out, nil
 	}
 
@@ -538,8 +563,9 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 	cfg := configFromRecord(rec)
 	prevCache := parseResolveCache(rec.ResolveCacheJSON)
 	prevSnap := parseAppliedSnapshot(rec.AppliedSnapshotJSON)
+	effTZ := s.effectiveTimezone(ctx, cfg)
 
-	plan, nextCache, err := ResolveConfig(ctx, cfg, prevCache, s.Resolver, now)
+	plan, nextCache, err := ResolveConfigWithTimezone(ctx, cfg, effTZ, prevCache, s.Resolver, now)
 	if err != nil {
 		rec.LastStatus = StatusError
 		rec.LastError = err.Error()
@@ -561,6 +587,14 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 
 	inspect, err := s.inspectRemote(ctx, n)
 	if err != nil {
+		if isSSHConnectError(err) && isIntentionalSSHBlockAt(plan, n.SSHPort, now) {
+			rec.LastSyncAt = now
+			rec.UpdatedAt = now
+			_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+			out.Summary = "当前处于默认拦截/未放行 SSH 时段，已跳过远程同步"
+			out.View = s.viewForNode(ctx, n, rec, nil, actor.ClientIP)
+			return out, nil
+		}
 		rec.LastStatus = StatusError
 		rec.LastError = err.Error()
 		rec.LastSyncAt = now
@@ -579,12 +613,20 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 		rec.UpdatedAt = now
 		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
 		out.Summary = rec.LastError
-		out.View = s.viewForNode(n, rec, inspect, actor.ClientIP)
+		out.View = s.viewForNode(ctx, n, rec, inspect, actor.ClientIP)
 		return out, &auth.Error{Status: 409, Code: "custom_firewall_conflict", Message: rec.LastError}
 	}
 
 	backend, err := chooseBackend(cfg.Backend, inspect)
 	if err != nil {
+		rec.LastStatus = StatusError
+		rec.LastError = err.Error()
+		rec.LastSyncAt = now
+		rec.UpdatedAt = now
+		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
+		return out, err
+	}
+	if err := checkTimeSupport(backend, plan.Config, inspect); err != nil {
 		rec.LastStatus = StatusError
 		rec.LastError = err.Error()
 		rec.LastSyncAt = now
@@ -616,7 +658,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 			return out, err
 		}
 		out.Summary = "解析结果与远端规则均无变化"
-		out.View = s.viewForNode(n, rec, inspect, actor.ClientIP)
+		out.View = s.viewForNode(ctx, n, rec, inspect, actor.ClientIP)
 		return out, nil
 	}
 
@@ -703,7 +745,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 			},
 		})
 	}
-	out.View = s.viewForNode(n, rec, inspect, actor.ClientIP)
+	out.View = s.viewForNode(ctx, n, rec, inspect, actor.ClientIP)
 	return out, nil
 }
 
@@ -817,6 +859,86 @@ func chooseBackend(requested string, inspect *InspectResult) (string, error) {
 	}
 }
 
+func checkTimeSupport(backend string, cfg Config, inspect *InspectResult) error {
+	if !cfg.HasTimeSlots() || inspect == nil {
+		return nil
+	}
+	if backend == BackendNFT && inspect.HasNFTTime != nil && !*inspect.HasNFTTime {
+		return badRequest("目标主机 nftables 或内核不支持 meta hour 时间段匹配（需要 Linux 5.4+ 与 nftables 0.9.3+）")
+	}
+	if backend == BackendIPTables && inspect.HasIPTablesTime != nil && !*inspect.HasIPTablesTime {
+		return badRequest("目标主机 iptables 缺少 time 匹配模块（xt_time），无法使用分时段策略")
+	}
+	return nil
+}
+
+func isSSHConnectError(err error) bool {
+	var aerr *auth.Error
+	return errors.As(err, &aerr) && aerr.Code == "ssh_failed"
+}
+
+func isIntentionalSSHBlockAt(plan *ResolvedPlan, sshPort int, now time.Time) bool {
+	if plan == nil || !plan.Config.InputEnabled || len(plan.InputSlots) == 0 {
+		return false
+	}
+	if sshPort <= 0 {
+		sshPort = 22
+	}
+	for _, r := range plan.Input.PublicTCP {
+		if r.Contains(sshPort) {
+			return false
+		}
+	}
+	loc, _, err := ResolveScheduleLocation(plan.EffectiveTimezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	st := EvalChainScheduleAt(plan.Config.InputSlots, loc, now)
+	if !plan.Input.IsEmpty() {
+		if len(plan.Input.AllowV4) > 0 || len(plan.Input.AllowV6) > 0 {
+			return false
+		}
+		for _, pr := range plan.Input.PortRulesV4 {
+			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
+				return false
+			}
+		}
+		for _, pr := range plan.Input.PortRulesV6 {
+			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
+				return false
+			}
+		}
+	}
+	if st.DefaultBlock {
+		return true
+	}
+	for _, sl := range plan.InputSlots {
+		if sl.Slot.ID != st.ActiveSlotID {
+			continue
+		}
+		if len(sl.Chain.AllowV4) > 0 || len(sl.Chain.AllowV6) > 0 {
+			return false
+		}
+		for _, r := range sl.Chain.PublicTCP {
+			if r.Contains(sshPort) {
+				return false
+			}
+		}
+		for _, pr := range sl.Chain.PortRulesV4 {
+			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
+				return false
+			}
+		}
+		for _, pr := range sl.Chain.PortRulesV6 {
+			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // checkEmptyAllowlist guards INPUT against accidental full host lockout when no
 // rules are enabled. FORWARD is allowed to remain empty so operators can drop all
 // unsolicited forwarding traffic without dummy placeholder rules.
@@ -825,10 +947,19 @@ func checkEmptyAllowlist(plan *ResolvedPlan, confirmEmpty bool) error {
 		return nil
 	}
 	if plan.Config.InputEnabled && plan.Input.IsEmpty() {
-		return &auth.Error{
-			Status:  400,
-			Code:    "empty_allowlist",
-			Message: "拒绝下发：INPUT 链解析后白名单为空（没有任何有效 IP/网段或公开端口），启用将阻断全部入站流量",
+		anySlotHasRules := false
+		for _, sl := range plan.InputSlots {
+			if !sl.Chain.IsEmpty() {
+				anySlotHasRules = true
+				break
+			}
+		}
+		if !anySlotHasRules {
+			return &auth.Error{
+				Status:  400,
+				Code:    "empty_allowlist",
+				Message: "拒绝下发：INPUT 链解析后白名单为空（常驻规则与所有时间段均没有任何有效 IP/网段或公开端口），启用将阻断全部入站流量",
+			}
 		}
 	}
 	return nil
@@ -864,6 +995,12 @@ func applyConfigToRecord(rec *db.NodeFirewall, cfg Config) {
 	rec.ICMPv6AcceptEcho = cfg.ICMPv6AcceptEcho
 	rec.ICMPv6AcceptRedir = cfg.ICMPv6AcceptRedir
 	rec.RulesJSON = mustMarshalJSON(cfg.Rules, "[]")
+	sched := StoredSchedule{
+		Timezone:     cfg.Timezone,
+		InputSlots:   cfg.InputSlots,
+		ForwardSlots: cfg.ForwardSlots,
+	}
+	rec.ScheduleJSON = mustMarshalJSON(sched, "{}")
 }
 
 func configFromRecord(rec *db.NodeFirewall) Config {
@@ -888,6 +1025,14 @@ func configFromRecord(rec *db.NodeFirewall) Config {
 	var rules []Rule
 	if json.Unmarshal([]byte(rec.RulesJSON), &rules) == nil && rules != nil {
 		cfg.Rules = rules
+	}
+	if strings.TrimSpace(rec.ScheduleJSON) != "" && rec.ScheduleJSON != "{}" {
+		var sched StoredSchedule
+		if json.Unmarshal([]byte(rec.ScheduleJSON), &sched) == nil {
+			cfg.Timezone = sched.Timezone
+			cfg.InputSlots = sched.InputSlots
+			cfg.ForwardSlots = sched.ForwardSlots
+		}
 	}
 	return cfg
 }
@@ -919,8 +1064,22 @@ func parseConflicts(raw string) []CustomFirewallConflict {
 	return out
 }
 
-func (s *Service) viewForNode(n *db.Node, rec *db.NodeFirewall, inspect *InspectResult, webClientIP string) *FirewallView {
+func (s *Service) viewForNode(ctx context.Context, n *db.Node, rec *db.NodeFirewall, inspect *InspectResult, webClientIP string) *FirewallView {
 	v := viewFromRecord(rec, inspect)
+	effTZ := s.effectiveTimezone(ctx, v.Config)
+	loc, normTZ, err := ResolveScheduleLocation(effTZ)
+	if err != nil {
+		loc = time.UTC
+		normTZ = "UTC"
+	}
+	v.EffectiveTimezone = normTZ
+	now := time.Now()
+	if s != nil && s.DB != nil && s.DB.Now != nil {
+		now = s.DB.Now()
+	}
+	v.InputSchedule = EvalChainScheduleAt(v.Config.InputSlots, loc, now)
+	v.ForwardSchedule = EvalChainScheduleAt(v.Config.ForwardSlots, loc, now)
+
 	if n != nil {
 		v.IsControlPlaneHost = s.isControlPlaneNode(n)
 		v.SSHPort = n.SSHPort
@@ -932,6 +1091,20 @@ func (s *Service) viewForNode(n *db.Node, rec *db.NodeFirewall, inspect *Inspect
 		v.ControlPlanePort = s.ControlPlanePort
 	}
 	v.ClientIP = strings.TrimSpace(webClientIP)
+
+	if v.Config.InputEnabled && len(v.Config.InputSlots) > 0 {
+		sshIP := ""
+		sshPort := v.SSHPort
+		if inspect != nil {
+			sshIP = inspect.SSHClientIP
+			if inspect.SSHServerPort > 0 {
+				sshPort = inspect.SSHServerPort
+			}
+		}
+		if plan, _, err := ResolveConfigWithTimezone(ctx, v.Config, normTZ, parseResolveCache(rec.ResolveCacheJSON), s.Resolver, now); err == nil {
+			v.ScheduleWarnings = ScheduleLockoutWarnings(plan, sshIP, sshPort, v.IsControlPlaneHost, v.ClientIP, v.ControlPlanePort)
+		}
+	}
 	return v
 }
 

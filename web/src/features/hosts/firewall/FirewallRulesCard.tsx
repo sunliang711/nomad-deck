@@ -3,6 +3,7 @@ import { Button, Card } from '../../../components/ui';
 import { FirewallChainNotice } from './FirewallChainNotice';
 import { FirewallChainToggles } from './FirewallChainToggles';
 import { FirewallRuleTable } from './FirewallRuleTable';
+import { FirewallSchedulePanel } from './FirewallSchedulePanel';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Chain switches and the INPUT / FORWARD allowlist rules. */
@@ -62,6 +63,9 @@ export function FirewallRulesCard({ v }: { v: HostFirewallState }) {
 
           {/* Chain-specific guidance */}
           <FirewallChainNotice v={v} />
+
+          {/* Per-chain 24h schedule & scope filter */}
+          <FirewallSchedulePanel v={v} />
 
           {/* Shadow warnings */}
           {view?.warnings && view.warnings.filter((w) => w.chain === activeChainTab).length > 0 && (

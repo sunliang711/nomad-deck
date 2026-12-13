@@ -19,6 +19,19 @@ echo "===ND_FW_META==="
 for t in nft iptables iptables-restore ip6tables ip6tables-restore ipset docker dockerd; do
   if command -v "$t" >/dev/null 2>&1; then printf 'has_%s=1\n' "$t"; else printf 'has_%s=0\n' "$t"; fi
 done
+if command -v nft >/dev/null 2>&1; then
+  if TZ=UTC nft -c -f - >/dev/null 2>&1 <<'EOF_NDFW_TPROBE'
+table inet ndfw_tprobe {
+  chain c {
+    meta hour "00:00:00"-"23:59:59" return
+  }
+}
+EOF_NDFW_TPROBE
+  then printf 'has_nft_time=1\n'; else printf 'has_nft_time=0\n'; fi
+fi
+if command -v iptables >/dev/null 2>&1; then
+  if iptables -m time --help >/dev/null 2>&1; then printf 'has_iptables_time=1\n'; else printf 'has_iptables_time=0\n'; fi
+fi
 if command -v ufw >/dev/null 2>&1; then
   ufw_st="$(ufw status 2>/dev/null | head -n1)"
   printf 'mgr_ufw=%s\n' "$ufw_st"
@@ -123,6 +136,14 @@ func ParseInspectOutput(raw string, now time.Time) *InspectResult {
 	}
 	if res.HasIPTables && res.HasIPSet {
 		res.SupportedBackends = append(res.SupportedBackends, BackendIPTables)
+	}
+	if v, ok := meta["has_nft_time"]; ok {
+		b := v == "1"
+		res.HasNFTTime = &b
+	}
+	if v, ok := meta["has_iptables_time"]; ok {
+		b := v == "1"
+		res.HasIPTablesTime = &b
 	}
 	if res.HasNFT {
 		res.Recommended = BackendNFT
@@ -433,7 +454,8 @@ func isContainerRuntimeChainName(name string) bool {
 }
 
 func isManagedIPTablesChain(name string) bool {
-	return name == IPTInputChain || name == IPTForwardChain
+	return name == IPTInputChain || name == IPTForwardChain ||
+		strings.HasPrefix(name, "NDFW_IN_S") || strings.HasPrefix(name, "NDFW_FWD_S")
 }
 
 func isBuiltinIPTablesChain(name string) bool {

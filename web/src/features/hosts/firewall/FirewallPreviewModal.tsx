@@ -19,6 +19,9 @@ export function FirewallPreviewModal({ v }: { v: HostFirewallState }) {
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="blue">{backendLabel(previewResult.backend, tr)}</Badge>
               <Badge tone="neutral">ndfw:{previewResult.fingerprint}</Badge>
+              {previewResult.effective_timezone && (
+                <Badge tone="neutral">{tr(`时区 ${previewResult.effective_timezone}`, `TZ ${previewResult.effective_timezone}`)}</Badge>
+              )}
               {previewResult.degraded && (
                 <Badge tone="amber">{tr('存在 DNS 降级（已使用缓存）', 'DNS degraded (cached fallback)')}</Badge>
               )}
@@ -27,6 +30,14 @@ export function FirewallPreviewModal({ v }: { v: HostFirewallState }) {
             {previewResult.lockout_risk && (
               <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
                 {previewResult.lockout_risk}
+              </div>
+            )}
+
+            {previewResult.schedule_warnings && previewResult.schedule_warnings.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 space-y-1">
+                {previewResult.schedule_warnings.map((w, i) => (
+                  <div key={i}>{w}</div>
+                ))}
               </div>
             )}
 

@@ -1,9 +1,12 @@
-import type { FirewallConfig } from '../../../api/firewall.ts';
+import type { FirewallConfig, FirewallTimeSlot } from '../../../api/firewall.ts';
 
 /** Edit state of the firewall form: the stored policy with its optional switches resolved. */
 export type FirewallDraft = FirewallConfig & {
   forward_allow_container_outbound: boolean;
   forward_allow_same_bridge: boolean;
+  timezone: string;
+  input_slots: FirewallTimeSlot[];
+  forward_slots: FirewallTimeSlot[];
 };
 
 export const DEFAULT_CONFIG: FirewallDraft = {
@@ -17,8 +20,42 @@ export const DEFAULT_CONFIG: FirewallDraft = {
   icmpv6_accept_mld: true,
   icmpv6_accept_echo: false,
   icmpv6_accept_redirect: false,
+  timezone: '',
+  input_slots: [],
+  forward_slots: [],
   rules: [],
 };
+
+export const PRIVATE_NETWORK_PRESETS = [
+  {
+    cidr: '10.0.0.0/8',
+    labelZh: '10.0.0.0/8（A 类私网）',
+    labelEn: '10.0.0.0/8 (Class A Private)',
+    commentZh: '私有内网 10.0.0.0/8',
+    commentEn: 'Private 10.0.0.0/8',
+  },
+  {
+    cidr: '172.16.0.0/12',
+    labelZh: '172.16.0.0/12（B 类私网 / Docker）',
+    labelEn: '172.16.0.0/12 (Class B / Docker)',
+    commentZh: '私有内网 172.16.0.0/12',
+    commentEn: 'Private 172.16.0.0/12',
+  },
+  {
+    cidr: '192.168.0.0/16',
+    labelZh: '192.168.0.0/16（局域网常见网段）',
+    labelEn: '192.168.0.0/16 (LAN Private)',
+    commentZh: '局域网 192.168.0.0/16',
+    commentEn: 'LAN 192.168.0.0/16',
+  },
+  {
+    cidr: '100.64.0.0/10',
+    labelZh: '100.64.0.0/10（CGNAT / Tailscale）',
+    labelEn: '100.64.0.0/10 (CGNAT / Tailscale)',
+    commentZh: '组网内网 100.64.0.0/10',
+    commentEn: 'CGNAT / Tailscale 100.64.0.0/10',
+  },
+] as const;
 
 export function isDomainLiteral(raw: string): boolean {
   const s = raw.trim().toLowerCase().replace(/\.$/, '');
@@ -55,6 +92,142 @@ export function makeClientRuleId(): string {
   return `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export function makeClientSlotId(): string {
+  return `slot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function parseTimeMinutes(raw: string, allow24 = false): number | null {
+  const s = raw.trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh === 24 && mm === 0) {
+    return allow24 ? 1440 : null;
+  }
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+export function formatMinutesOfDay(min: number): string {
+  if (min >= 1440) return '24:00';
+  const hh = Math.floor(min / 60);
+  const mm = min % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export type TimelineSegment =
+  | { kind: 'slot'; startMin: number; endMin: number; start: string; end: string; slot: FirewallTimeSlot }
+  | { kind: 'gap'; startMin: number; endMin: number; start: string; end: string };
+
+/**
+ * Computes non-overlapping 24h timeline segments (explicit slots + auto-computed default-block gaps)
+ * and returns a localized overlap/format error if any slot is invalid.
+ */
+export function computeScheduleTimeline(
+  slots: FirewallTimeSlot[],
+  tr: (zh: string, en: string) => string,
+): { segments: TimelineSegment[]; gaps: Array<{ start: string; end: string }>; error: string } {
+  if (!slots || slots.length === 0) {
+    return { segments: [], gaps: [], error: '' };
+  }
+  type Piece = { startMin: number; endMin: number; slot: FirewallTimeSlot };
+  const pieces: Piece[] = [];
+  for (let i = 0; i < slots.length; i++) {
+    const sl = slots[i];
+    const sMin = parseTimeMinutes(sl.start, false);
+    const eMin = parseTimeMinutes(sl.end, true);
+    if (sMin === null) {
+      return {
+        segments: [],
+        gaps: [],
+        error: tr(`第 ${i + 1} 个时间段的开始时间格式无效（应为 00:00–23:59）`, `Slot #${i + 1} start time is invalid (HH:MM, 00:00–23:59)`),
+      };
+    }
+    if (eMin === null) {
+      return {
+        segments: [],
+        gaps: [],
+        error: tr(`第 ${i + 1} 个时间段的结束时间格式无效（应为 00:01–24:00）`, `Slot #${i + 1} end time is invalid (HH:MM, 00:01–24:00)`),
+      };
+    }
+    if (sMin === eMin) {
+      return {
+        segments: [],
+        gaps: [],
+        error: tr(`时间段 ${sl.start}-${sl.end} 开始与结束时间不能相同`, `Slot ${sl.start}-${sl.end} start and end cannot be equal`),
+      };
+    }
+    if (sMin > eMin && eMin === 0) {
+      return {
+        segments: [],
+        gaps: [],
+        error: tr(`时间段 ${sl.start}-00:00 请写为 ${sl.start}-24:00`, `Write ${sl.start}-00:00 as ${sl.start}-24:00`),
+      };
+    }
+    if (sMin < eMin) {
+      pieces.push({ startMin: sMin, endMin: eMin, slot: sl });
+    } else {
+      pieces.push({ startMin: sMin, endMin: 1440, slot: sl });
+      pieces.push({ startMin: 0, endMin: eMin, slot: sl });
+    }
+  }
+
+  pieces.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  for (let i = 1; i < pieces.length; i++) {
+    const prev = pieces[i - 1];
+    const cur = pieces[i];
+    if (cur.startMin < prev.endMin) {
+      return {
+        segments: [],
+        gaps: [],
+        error: tr(
+          `时间段存在重叠：${prev.slot.start}-${prev.slot.end} 与 ${cur.slot.start}-${cur.slot.end}`,
+          `Overlapping time slots: ${prev.slot.start}-${prev.slot.end} and ${cur.slot.start}-${cur.slot.end}`,
+        ),
+      };
+    }
+  }
+
+  const segments: TimelineSegment[] = [];
+  const gaps: Array<{ start: string; end: string }> = [];
+  let cursor = 0;
+  for (const p of pieces) {
+    if (p.startMin > cursor) {
+      const start = formatMinutesOfDay(cursor);
+      const end = formatMinutesOfDay(p.startMin);
+      segments.push({ kind: 'gap', startMin: cursor, endMin: p.startMin, start, end });
+      gaps.push({ start, end });
+    }
+    segments.push({
+      kind: 'slot',
+      startMin: p.startMin,
+      endMin: p.endMin,
+      start: formatMinutesOfDay(p.startMin),
+      end: formatMinutesOfDay(p.endMin),
+      slot: p.slot,
+    });
+    cursor = p.endMin;
+  }
+  if (cursor < 1440) {
+    const start = formatMinutesOfDay(cursor);
+    const end = '24:00';
+    segments.push({ kind: 'gap', startMin: cursor, endMin: 1440, start, end });
+    gaps.push({ start, end });
+  }
+  return { segments, gaps, error: '' };
+}
+
+function cloneSlots(slots?: FirewallTimeSlot[]): FirewallTimeSlot[] {
+  if (!Array.isArray(slots)) return [];
+  return slots.map((s) => ({
+    id: s.id || makeClientSlotId(),
+    start: s.start || '08:00',
+    end: s.end || '21:00',
+    label: s.label || '',
+  }));
+}
+
 export function cloneConfig(cfg?: FirewallConfig | null): FirewallDraft {
   const src = cfg || DEFAULT_CONFIG;
   return {
@@ -74,10 +247,14 @@ export function cloneConfig(cfg?: FirewallConfig | null): FirewallDraft {
     icmpv6_accept_mld: src.icmpv6_accept_mld !== false,
     icmpv6_accept_echo: Boolean(src.icmpv6_accept_echo),
     icmpv6_accept_redirect: Boolean(src.icmpv6_accept_redirect),
+    timezone: src.timezone || '',
+    input_slots: cloneSlots(src.input_slots),
+    forward_slots: cloneSlots(src.forward_slots),
     rules: Array.isArray(src.rules)
       ? src.rules.map((r) => ({
           id: r.id || makeClientRuleId(),
           chain: r.chain === 'forward' ? 'forward' : 'input',
+          slot_id: r.slot_id || '',
           src: r.src || '',
           proto: r.proto || '',
           dport: r.dport || '',

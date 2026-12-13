@@ -22,6 +22,7 @@ type NodeFirewall struct {
 	ICMPv6AcceptEcho              bool
 	ICMPv6AcceptRedir             bool
 	RulesJSON                     string
+	ScheduleJSON                  string
 	ResolveCacheJSON              string
 	AppliedSnapshotJSON           string
 	AppliedFingerprint            string
@@ -51,6 +52,7 @@ func DefaultNodeFirewall(nodeID string) *NodeFirewall {
 		ICMPv6AcceptEcho:              false,
 		ICMPv6AcceptRedir:             false,
 		RulesJSON:                     "[]",
+		ScheduleJSON:                  "{}",
 		ResolveCacheJSON:              "{}",
 		AppliedSnapshotJSON:           "{}",
 		LastStatus:                    "disabled",
@@ -60,7 +62,7 @@ func DefaultNodeFirewall(nodeID string) *NodeFirewall {
 
 const nodeFirewallCols = `node_id, input_enabled, forward_enabled, forward_allow_container_outbound, forward_allow_same_bridge, backend, active_backend,
 	ipv6_mode, icmpv6_accept_ra, icmpv6_accept_mld, icmpv6_accept_echo, icmpv6_accept_redirect,
-	rules_json, resolve_cache_json, applied_snapshot_json, applied_fingerprint,
+	rules_json, schedule_json, resolve_cache_json, applied_snapshot_json, applied_fingerprint,
 	last_status, last_error, conflict_details_json,
 	COALESCE(last_sync_at, ''), COALESCE(last_applied_at, ''), updated_at`
 
@@ -71,7 +73,7 @@ func scanNodeFirewall(row interface{ Scan(...any) error }) (*NodeFirewall, error
 	err := row.Scan(
 		&f.NodeID, &inEn, &fwdEn, &fwdContainerOut, &fwdSameBridge, &f.Backend, &f.ActiveBackend,
 		&f.IPv6Mode, &ra, &mld, &echo, &redir,
-		&f.RulesJSON, &f.ResolveCacheJSON, &f.AppliedSnapshotJSON, &f.AppliedFingerprint,
+		&f.RulesJSON, &f.ScheduleJSON, &f.ResolveCacheJSON, &f.AppliedSnapshotJSON, &f.AppliedFingerprint,
 		&f.LastStatus, &f.LastError, &f.ConflictDetailsJSON,
 		&lastSync, &lastApplied, &updated,
 	)
@@ -112,10 +114,10 @@ func UpsertNodeFirewall(ctx context.Context, q Querier, f *NodeFirewall) error {
 	_, err := q.ExecContext(ctx, `INSERT INTO node_firewalls(
 		node_id, input_enabled, forward_enabled, forward_allow_container_outbound, forward_allow_same_bridge, backend, active_backend,
 		ipv6_mode, icmpv6_accept_ra, icmpv6_accept_mld, icmpv6_accept_echo, icmpv6_accept_redirect,
-		rules_json, resolve_cache_json, applied_snapshot_json, applied_fingerprint,
+		rules_json, schedule_json, resolve_cache_json, applied_snapshot_json, applied_fingerprint,
 		last_status, last_error, conflict_details_json,
 		last_sync_at, last_applied_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(node_id) DO UPDATE SET
 		input_enabled = excluded.input_enabled,
 		forward_enabled = excluded.forward_enabled,
@@ -129,6 +131,7 @@ func UpsertNodeFirewall(ctx context.Context, q Querier, f *NodeFirewall) error {
 		icmpv6_accept_echo = excluded.icmpv6_accept_echo,
 		icmpv6_accept_redirect = excluded.icmpv6_accept_redirect,
 		rules_json = excluded.rules_json,
+		schedule_json = excluded.schedule_json,
 		resolve_cache_json = excluded.resolve_cache_json,
 		applied_snapshot_json = excluded.applied_snapshot_json,
 		applied_fingerprint = excluded.applied_fingerprint,
@@ -140,7 +143,7 @@ func UpsertNodeFirewall(ctx context.Context, q Querier, f *NodeFirewall) error {
 		updated_at = excluded.updated_at`,
 		f.NodeID, boolInt(f.InputEnabled), boolInt(f.ForwardEnabled), boolInt(f.ForwardAllowContainerOutbound), boolInt(f.ForwardAllowSameBridge), orDefault(f.Backend, "auto"), f.ActiveBackend,
 		orDefault(f.IPv6Mode, "on"), boolInt(f.ICMPv6AcceptRA), boolInt(f.ICMPv6AcceptMLD), boolInt(f.ICMPv6AcceptEcho), boolInt(f.ICMPv6AcceptRedir),
-		orDefault(f.RulesJSON, "[]"), orDefault(f.ResolveCacheJSON, "{}"), orDefault(f.AppliedSnapshotJSON, "{}"), f.AppliedFingerprint,
+		orDefault(f.RulesJSON, "[]"), orDefault(f.ScheduleJSON, "{}"), orDefault(f.ResolveCacheJSON, "{}"), orDefault(f.AppliedSnapshotJSON, "{}"), f.AppliedFingerprint,
 		orDefault(f.LastStatus, "disabled"), f.LastError, orDefault(f.ConflictDetailsJSON, "[]"),
 		lastSync, lastApplied, FormatTime(f.UpdatedAt),
 	)

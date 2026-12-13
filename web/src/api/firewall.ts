@@ -4,9 +4,18 @@ import { API, seg } from './path.ts';
 
 export type FirewallChain = 'input' | 'forward';
 
+export interface FirewallTimeSlot {
+  id: string;
+  start: string; // HH:MM (00:00..23:59)
+  end: string; // HH:MM (00:01..24:00)
+  label?: string;
+}
+
 export interface FirewallRule {
   id: string;
   chain: FirewallChain;
+  /** Empty = permanent (24h always-on); non-empty = FirewallTimeSlot.id. */
+  slot_id?: string;
   /** Domain, IPv4/IPv6 address or CIDR; empty for a public port. */
   src: string;
   proto?: string;
@@ -29,6 +38,9 @@ export interface FirewallConfig {
   icmpv6_accept_mld: boolean;
   icmpv6_accept_echo: boolean;
   icmpv6_accept_redirect: boolean;
+  timezone?: string;
+  input_slots?: FirewallTimeSlot[];
+  forward_slots?: FirewallTimeSlot[];
   rules: FirewallRule[];
 }
 
@@ -108,12 +120,21 @@ export interface AppliedSnapshot {
   domains: Record<string, DomainResolutionInfo>;
 }
 
+export interface ChainScheduleState {
+  has_slots: boolean;
+  active_slot_id?: string;
+  active_label?: string;
+  default_block: boolean;
+  next_switch_at?: string;
+}
+
 export interface FirewallView {
   node_id: string;
   is_control_plane_host: boolean;
   ssh_port: number;
   control_plane_port?: number;
   client_ip?: string;
+  effective_timezone?: string;
   config: FirewallConfig;
   active_backend: string;
   status: string;
@@ -122,6 +143,9 @@ export interface FirewallView {
   resolve_cache: Record<string, ResolvedDomainEntry>;
   applied_snapshot?: AppliedSnapshot;
   warnings: ShadowWarning[];
+  schedule_warnings?: string[];
+  input_schedule?: ChainScheduleState;
+  forward_schedule?: ChainScheduleState;
   last_sync_at?: string;
   last_applied_at?: string;
   updated_at?: string;
@@ -131,12 +155,14 @@ export interface FirewallView {
 /** Dry-run result: the ruleset that would be applied. */
 export interface FirewallPreview {
   backend: string;
+  effective_timezone?: string;
   fingerprint: string;
   ruleset: string;
   domains: Record<string, DomainResolutionInfo>;
   degraded: boolean;
   warnings: ShadowWarning[];
   lockout_risk?: string;
+  schedule_warnings?: string[];
 }
 
 export interface FirewallPreviewInput {

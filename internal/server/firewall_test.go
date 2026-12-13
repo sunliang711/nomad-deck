@@ -176,6 +176,38 @@ func TestHostFirewallAPIAndRBAC(t *testing.T) {
 		t.Fatalf("sync after DNS change failed: %d %v", code, synced)
 	}
 
+	// Scheduled slots + permanent rules round-trip over HTTP API.
+	schedCfg := map[string]any{
+		"input_enabled":   true,
+		"forward_enabled": true,
+		"backend":         "auto",
+		"ipv6_mode":       "on",
+		"icmpv6_accept_ra": true,
+		"icmpv6_accept_mld": true,
+		"timezone":        "Asia/Shanghai",
+		"input_slots": []map[string]any{
+			{"id": "day", "start": "08:00", "end": "21:00", "label": "Daytime"},
+			{"id": "eve", "start": "21:00", "end": "23:00", "label": "Evening"},
+		},
+		"rules": []map[string]any{
+			{"chain": "input", "src": "office.example.com", "enabled": true},
+			{"chain": "input", "slot_id": "day", "src": "", "proto": "tcp", "dport": "443", "enabled": true},
+			{"chain": "input", "slot_id": "eve", "src": "", "proto": "tcp", "dport": "8443", "enabled": true},
+		},
+	}
+	code, schedPrev := root.do("POST", "/api/v1/nodes/"+nodeID+"/firewall/preview", map[string]any{
+		"config":          schedCfg,
+		"ssh_client_ip":   "10.1.1.5",
+		"ssh_server_port": 22,
+	}, nil)
+	if code != 200 || !strings.Contains(schedPrev["preview"].(map[string]any)["ruleset"].(string), `goto input_slot_0`) {
+		t.Fatalf("scheduled preview failed: %d %v", code, schedPrev)
+	}
+	code, schedSaved := root.do("PUT", "/api/v1/nodes/"+nodeID+"/firewall", map[string]any{"config": schedCfg}, nil)
+	if code != 200 || schedSaved["firewall"].(map[string]any)["effective_timezone"] != "Asia/Shanghai" {
+		t.Fatalf("scheduled save failed: %d %v", code, schedSaved)
+	}
+
 	// Disable cleans up remote table.
 	code, dis := root.do("POST", "/api/v1/nodes/"+nodeID+"/firewall/disable", map[string]any{}, nil)
 	if code != 200 || dis["firewall"].(map[string]any)["status"] != "disabled" || remoteManaged {

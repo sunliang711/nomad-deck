@@ -145,6 +145,42 @@ export function FirewallStatusCard({ v }: { v: HostFirewallState }) {
             </div>
           )}
 
+          {view?.schedule_warnings && view.schedule_warnings.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 space-y-1">
+              {view.schedule_warnings.map((w, i) => (
+                <div key={i} className="flex items-start gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{w}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Live schedule status summary when slots are configured */}
+          {(view?.input_schedule?.has_slots || view?.forward_schedule?.has_slots) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-3.5 py-2 text-xs text-slate-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-slate-200">
+              <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                {tr(`分时段运行态（${view.effective_timezone || 'UTC'}）：`, `Schedule Runtime (${view.effective_timezone || 'UTC'}):`)}
+              </span>
+              {view.input_schedule?.has_slots && (
+                <Badge tone={view.input_schedule.default_block ? 'amber' : 'blue'}>
+                  INPUT:{' '}
+                  {view.input_schedule.default_block
+                    ? tr(`默认拦截空白时段（下次切换 ${view.input_schedule.next_switch_at || '-'}）`, `Default block gap (next: ${view.input_schedule.next_switch_at || '-'})`)
+                    : tr(`命中 ${view.input_schedule.active_label}（下次切换 ${view.input_schedule.next_switch_at || '-'}）`, `Active ${view.input_schedule.active_label} (next: ${view.input_schedule.next_switch_at || '-'})`)}
+                </Badge>
+              )}
+              {view.forward_schedule?.has_slots && (
+                <Badge tone={view.forward_schedule.default_block ? 'amber' : 'blue'}>
+                  FORWARD:{' '}
+                  {view.forward_schedule.default_block
+                    ? tr(`默认拦截空白时段（下次切换 ${view.forward_schedule.next_switch_at || '-'}）`, `Default block gap (next: ${view.forward_schedule.next_switch_at || '-'})`)
+                    : tr(`命中 ${view.forward_schedule.active_label}（下次切换 ${view.forward_schedule.next_switch_at || '-'}）`, `Active ${view.forward_schedule.active_label} (next: ${view.forward_schedule.next_switch_at || '-'})`)}
+                </Badge>
+              )}
+            </div>
+          )}
+
           {/* Control-plane SSH & Web lockout guard bar */}
           <FirewallPortGuard v={v} />
 

@@ -116,6 +116,70 @@ export function formatMinutesOfDay(min: number): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+/** Splits a daily slot [sMin, eMin) into non-wrapping intervals; past midnight yields two. */
+export function splitDailyMinutes(sMin: number, eMin: number): Array<[number, number]> {
+  return sMin < eMin ? [[sMin, eMin]] : [[sMin, 1440], [0, eMin]];
+}
+
+/** Snap step and minimum slot length, in minutes, when resizing a slot on the timeline. */
+export const SLOT_DRAG_STEP_MIN = 15;
+
+/**
+ * New start/end of slot `slotId` after moving one edge to `targetMin` (0–1440 on the
+ * timeline). The target snaps to `step` minutes, then is clamped so the slot keeps at
+ * least `step` minutes, does not overlap another slot on the same chain, and does not
+ * cross 00:00/24:00 (an overnight slot keeps both of its pieces). A bound that the
+ * current value already violates is relaxed to the current value, so the edge never
+ * jumps. Returns null when the slot or its times cannot be read.
+ */
+export function resizeSlotEdge(
+  slots: FirewallTimeSlot[],
+  slotId: string,
+  edge: 'start' | 'end',
+  targetMin: number,
+  step = SLOT_DRAG_STEP_MIN,
+): { start: string; end: string } | null {
+  const slot = slots.find((x) => x.id === slotId);
+  if (!slot) return null;
+  const s = parseTimeMinutes(slot.start, false);
+  const e = parseTimeMinutes(slot.end, true);
+  if (s === null || e === null || s === e) return null;
+  const wraps = s > e;
+
+  const others: Array<[number, number]> = [];
+  for (const o of slots) {
+    if (o.id === slotId) continue;
+    const os = parseTimeMinutes(o.start, false);
+    const oe = parseTimeMinutes(o.end, true);
+    if (os === null || oe === null || os === oe) continue;
+    others.push(...splitDailyMinutes(os, oe));
+  }
+  // Nearest other piece ending at or before `at`, and starting at or after `at`.
+  const prevEnd = (at: number) => others.reduce((m, [, oe]) => (oe <= at && oe > m ? oe : m), -1);
+  const nextStart = (at: number) => others.reduce((m, [os]) => (os >= at && os < m ? os : m), 1441);
+
+  const current = edge === 'start' ? s : e;
+  let lo: number;
+  let hi: number;
+  if (edge === 'start') {
+    const p = prevEnd(s);
+    lo = wraps ? Math.max(p, e + step) : Math.max(p, 0);
+    hi = wraps ? 1440 - step : e - step;
+  } else {
+    const n = nextStart(e);
+    lo = wraps ? step : s + step;
+    hi = wraps ? Math.min(n, s - step) : Math.min(n, 1440);
+  }
+  lo = Math.min(lo, current);
+  hi = Math.max(hi, current);
+
+  const snapped = Math.round(targetMin / step) * step;
+  const next = Math.min(hi, Math.max(lo, snapped));
+  const start = edge === 'start' ? next : s;
+  const end = edge === 'end' ? next : e;
+  return { start: formatMinutesOfDay(start), end: formatMinutesOfDay(end) };
+}
+
 /** Characters of a slot label shown inline before it is cut with an ellipsis. */
 export const SLOT_LABEL_DISPLAY_CHARS = 12;
 
@@ -208,11 +272,8 @@ export function computeScheduleTimeline(
         error: tr(`时间段 ${sl.start}-00:00 请写为 ${sl.start}-24:00`, `Write ${sl.start}-00:00 as ${sl.start}-24:00`),
       };
     }
-    if (sMin < eMin) {
-      pieces.push({ startMin: sMin, endMin: eMin, slot: sl });
-    } else {
-      pieces.push({ startMin: sMin, endMin: 1440, slot: sl });
-      pieces.push({ startMin: 0, endMin: eMin, slot: sl });
+    for (const [startMin, endMin] of splitDailyMinutes(sMin, eMin)) {
+      pieces.push({ startMin, endMin, slot: sl });
     }
   }
 

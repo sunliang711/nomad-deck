@@ -8,6 +8,7 @@ import {
   SLOT_LABEL_DISPLAY_CHARS,
   slotDisplayName,
   groupRulesBySlot,
+  resizeSlotEdge,
 } from '../src/features/hosts/firewall/rules.ts';
 
 const tr = (zh, en) => en;
@@ -115,4 +116,47 @@ it('groups a chain\'s rules: permanent first, then one group per slot in slot or
     ],
   );
   assert.deepEqual(groupRulesBySlot([{ id: 'x' }], []).map((g) => g.rules.length), [1]);
+});
+
+it('resizes a slot edge with 15-minute snapping, neighbor limits and no midnight crossing', () => {
+  const slots = [
+    { id: 'am', start: '08:00', end: '12:00' },
+    { id: 'pm', start: '13:00', end: '18:00' },
+    { id: 'night', start: '22:00', end: '06:00' },
+  ];
+  const r = (id, edge, min) => resizeSlotEdge(slots, id, edge, min);
+  // Snap to 15 minutes.
+  assert.deepEqual(r('am', 'end', 12 * 60 + 22), { start: '08:00', end: '12:15' });
+  assert.deepEqual(r('am', 'end', 12 * 60 + 23), { start: '08:00', end: '12:30' });
+  // Stop at the neighbor: am end cannot pass pm start; pm start cannot pass am end.
+  assert.deepEqual(r('am', 'end', 15 * 60), { start: '08:00', end: '13:00' });
+  assert.deepEqual(r('pm', 'start', 10 * 60), { start: '12:00', end: '18:00' });
+  // Keep at least 15 minutes.
+  assert.deepEqual(r('am', 'start', 13 * 60), { start: '11:45', end: '12:00' });
+  assert.deepEqual(r('pm', 'end', 0), { start: '13:00', end: '13:15' });
+  // Stop at 00:00 / 24:00 and at the overnight slot's pieces.
+  assert.deepEqual(r('am', 'start', -100), { start: '06:00', end: '12:00' });
+  assert.deepEqual(r('pm', 'end', 1440), { start: '13:00', end: '22:00' });
+  // Overnight slot: start stays before 24:00, end stays after 00:00, both stop at neighbors.
+  assert.deepEqual(r('night', 'start', 1440), { start: '23:45', end: '06:00' });
+  assert.deepEqual(r('night', 'start', 15 * 60), { start: '18:00', end: '06:00' });
+  assert.deepEqual(r('night', 'end', 0), { start: '22:00', end: '00:15' });
+  assert.deepEqual(r('night', 'end', 10 * 60), { start: '22:00', end: '08:00' });
+
+  // A lone slot can grow to the whole day edges but not past them.
+  const lone = [{ id: 'x', start: '08:00', end: '21:00' }];
+  assert.deepEqual(resizeSlotEdge(lone, 'x', 'start', -30), { start: '00:00', end: '21:00' });
+  assert.deepEqual(resizeSlotEdge(lone, 'x', 'end', 1500), { start: '08:00', end: '24:00' });
+
+  // A bound the slot already violates does not make the edge jump.
+  const tight = [
+    { id: 'a', start: '08:00', end: '08:07' },
+    { id: 'b', start: '08:07', end: '09:00' },
+  ];
+  assert.deepEqual(resizeSlotEdge(tight, 'a', 'start', 8 * 60 + 5), { start: '08:00', end: '08:07' });
+  assert.deepEqual(resizeSlotEdge(tight, 'b', 'start', 8 * 60), { start: '08:07', end: '09:00' });
+
+  // Unreadable slot.
+  assert.equal(resizeSlotEdge([{ id: 'bad', start: 'x', end: '09:00' }], 'bad', 'end', 600), null);
+  assert.equal(resizeSlotEdge(slots, 'missing', 'end', 600), null);
 });

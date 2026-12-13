@@ -5,7 +5,7 @@ import {
   Modal,
   Select,
 } from '../../../components/ui';
-import { PRIVATE_NETWORK_PRESETS, isDomainLiteral } from './rules';
+import { PRIVATE_NETWORK_PRESETS, isDomainLiteral, slotDisplayName } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Add or edit one allowlist rule. */
@@ -38,7 +38,7 @@ export function FirewallRuleModal({ v }: { v: HostFirewallState }) {
                 <option value="">{tr('常驻规则（全天 24 小时生效）', 'Permanent Rule (24/7 Always On)')}</option>
                 {chainSlots.map((sl) => (
                   <option key={sl.id} value={sl.id}>
-                    {sl.label ? `${sl.label} (${sl.start}-${sl.end})` : `${sl.start}-${sl.end}`}
+                    {slotDisplayName(sl).text}
                   </option>
                 ))}
               </Select>

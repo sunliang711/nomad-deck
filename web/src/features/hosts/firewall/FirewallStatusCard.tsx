@@ -10,9 +10,20 @@ import {
 } from 'lucide-react';
 import { fmtTime } from '../../../lib/api';
 import { Badge, Button, Card } from '../../../components/ui';
-import { backendLabel } from './rules';
+import { backendLabel, slotDisplayName } from './rules';
 import { FirewallPortGuard } from './FirewallPortGuard';
 import type { HostFirewallState } from './useHostFirewall';
+
+/** Display name of a chain's active slot, looked up in the saved slots so long labels are shortened. */
+function activeSlotName(
+  st: { active_slot_id?: string; active_label?: string },
+  slots: { id: string; start: string; end: string; label?: string }[] | undefined,
+): { text: string; title: string } {
+  const slot = slots?.find((s) => s.id === st.active_slot_id);
+  if (slot) return slotDisplayName(slot);
+  const fallback = st.active_label || '';
+  return { text: fallback, title: fallback };
+}
 
 /** Status, management conflicts, port guards and host environment summary. */
 export function FirewallStatusCard({ v }: { v: HostFirewallState }) {
@@ -167,7 +178,14 @@ export function FirewallStatusCard({ v }: { v: HostFirewallState }) {
                   INPUT:{' '}
                   {view.input_schedule.default_block
                     ? tr(`默认拦截空白时段（下次切换 ${view.input_schedule.next_switch_at || '-'}）`, `Default block gap (next: ${view.input_schedule.next_switch_at || '-'})`)
-                    : tr(`命中 ${view.input_schedule.active_label}（下次切换 ${view.input_schedule.next_switch_at || '-'}）`, `Active ${view.input_schedule.active_label} (next: ${view.input_schedule.next_switch_at || '-'})`)}
+                    : (() => {
+                        const name = activeSlotName(view.input_schedule, view.config?.input_slots);
+                        return (
+                          <span title={name.title}>
+                            {tr(`命中 ${name.text}（下次切换 ${view.input_schedule.next_switch_at || '-'}）`, `Active ${name.text} (next: ${view.input_schedule.next_switch_at || '-'})`)}
+                          </span>
+                        );
+                      })()}
                 </Badge>
               )}
               {view.forward_schedule?.has_slots && (
@@ -175,7 +193,14 @@ export function FirewallStatusCard({ v }: { v: HostFirewallState }) {
                   FORWARD:{' '}
                   {view.forward_schedule.default_block
                     ? tr(`默认拦截空白时段（下次切换 ${view.forward_schedule.next_switch_at || '-'}）`, `Default block gap (next: ${view.forward_schedule.next_switch_at || '-'})`)
-                    : tr(`命中 ${view.forward_schedule.active_label}（下次切换 ${view.forward_schedule.next_switch_at || '-'}）`, `Active ${view.forward_schedule.active_label} (next: ${view.forward_schedule.next_switch_at || '-'})`)}
+                    : (() => {
+                        const name = activeSlotName(view.forward_schedule, view.config?.forward_slots);
+                        return (
+                          <span title={name.title}>
+                            {tr(`命中 ${name.text}（下次切换 ${view.forward_schedule.next_switch_at || '-'}）`, `Active ${name.text} (next: ${view.forward_schedule.next_switch_at || '-'})`)}
+                          </span>
+                        );
+                      })()}
                 </Badge>
               )}
             </div>

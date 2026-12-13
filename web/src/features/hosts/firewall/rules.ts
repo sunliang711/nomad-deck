@@ -116,6 +116,22 @@ export function formatMinutesOfDay(min: number): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+/** Characters of a slot label shown inline before it is cut with an ellipsis. */
+export const SLOT_LABEL_DISPLAY_CHARS = 12;
+
+/**
+ * Display name of a time slot: `text` keeps the time range whole and shortens a long
+ * label; `title` carries the full label for hover tooltips.
+ */
+export function slotDisplayName(slot: { start: string; end: string; label?: string }): { text: string; title: string } {
+  const range = `${slot.start}-${slot.end}`;
+  const label = (slot.label || '').trim();
+  if (!label) return { text: range, title: range };
+  const chars = Array.from(label);
+  const short = chars.length > SLOT_LABEL_DISPLAY_CHARS ? `${chars.slice(0, SLOT_LABEL_DISPLAY_CHARS).join('')}…` : label;
+  return { text: `${short} · ${range}`, title: `${label} · ${range}` };
+}
+
 export type TimelineSegment =
   | { kind: 'slot'; startMin: number; endMin: number; start: string; end: string; slot: FirewallTimeSlot }
   | { kind: 'gap'; startMin: number; endMin: number; start: string; end: string };

@@ -5,6 +5,8 @@ import {
   cloneConfig,
   computeScheduleTimeline,
   parseTimeMinutes,
+  SLOT_LABEL_DISPLAY_CHARS,
+  slotDisplayName,
 } from '../src/features/hosts/firewall/rules.ts';
 
 const tr = (zh, en) => en;
@@ -76,4 +78,16 @@ it('preserves schedule fields in cloneConfig and includes private network preset
   assert.equal(cloned.rules[0].slot_id, 'day');
   assert.ok(PRIVATE_NETWORK_PRESETS.some((p) => p.cidr === '192.168.0.0/16'));
   assert.ok(PRIVATE_NETWORK_PRESETS.some((p) => p.cidr === '10.0.0.0/8'));
+});
+
+it('shortens long slot labels for display but keeps the time range and full title', () => {
+  assert.deepEqual(slotDisplayName({ start: '08:00', end: '21:00' }), { text: '08:00-21:00', title: '08:00-21:00' });
+  assert.deepEqual(slotDisplayName({ start: '18:00', end: '20:00', label: '晚间开放' }), {
+    text: '晚间开放 · 18:00-20:00',
+    title: '晚间开放 · 18:00-20:00',
+  });
+  const long = '上午控制面可管时段'.repeat(9);
+  const name = slotDisplayName({ start: '00:00', end: '12:05', label: long });
+  assert.equal(name.text, `${Array.from(long).slice(0, SLOT_LABEL_DISPLAY_CHARS).join('')}… · 00:00-12:05`);
+  assert.equal(name.title, `${long} · 00:00-12:05`);
 });

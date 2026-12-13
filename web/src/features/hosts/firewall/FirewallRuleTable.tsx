@@ -1,5 +1,6 @@
 import { Pencil, Trash2 } from 'lucide-react';
 import { Badge } from '../../../components/ui';
+import { slotDisplayName } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 
 /** Rules of the selected chain, or the empty-list explanation. */
@@ -55,9 +56,8 @@ export function FirewallRuleTable({ v }: { v: HostFirewallState }) {
                           <td className="px-3 py-2.5 align-top whitespace-nowrap">
                             {slot ? (
                               <Badge tone="blue">
-                                <span className="font-mono">
-                                  {slot.label ? `${slot.label} · ` : ''}
-                                  {slot.start}-{slot.end}
+                                <span className="font-mono" title={slotDisplayName(slot).title}>
+                                  {slotDisplayName(slot).text}
                                 </span>
                               </Badge>
                             ) : (

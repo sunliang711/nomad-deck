@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Clock, Plus, Trash2 } from 'lucide-react';
 import { Badge, Button, Input, Select } from '../../../components/ui';
 import { TIME_ZONE_OPTIONS, formatTimeZoneOffset } from '../../../lib/timezones';
+import { slotDisplayName } from './rules';
 import type { HostFirewallState } from './useHostFirewall';
 
 const SLOT_COLORS = [
@@ -149,7 +150,7 @@ export function FirewallSchedulePanel({ v }: { v: HostFirewallState }) {
                       type="button"
                       onClick={() => setScopeFilter(selected ? 'all' : seg.slot.id)}
                       style={{ width: `${pct}%` }}
-                      title={`${seg.slot.label ? `${seg.slot.label} ` : ''}${seg.start}-${seg.end}`}
+                      title={slotDisplayName(seg.slot).title}
                       className={`flex items-center justify-center truncate px-1 text-[10px] font-medium transition border-r last:border-r-0 border-white/25 ${colorCls} ${
                         selected ? 'ring-2 ring-inset ring-white' : 'opacity-90 hover:opacity-100'
                       }`}
@@ -296,9 +297,9 @@ export function FirewallSchedulePanel({ v }: { v: HostFirewallState }) {
                     ? 'bg-indigo-600 text-white'
                     : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 dark:bg-slate-950 dark:text-slate-300 dark:border-slate-800'
                 }`}
+                title={slotDisplayName(sl).title}
               >
-                {sl.label ? `${sl.label} ` : ''}
-                {sl.start}-{sl.end} ({slotRuleCounts[sl.id] || 0})
+                {slotDisplayName(sl).text} ({slotRuleCounts[sl.id] || 0})
               </button>
             ))}
           </div>

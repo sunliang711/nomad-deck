@@ -30,7 +30,19 @@ EOF_NDFW_TPROBE
   then printf 'has_nft_time=1\n'; else printf 'has_nft_time=0\n'; fi
 fi
 if command -v iptables >/dev/null 2>&1; then
-  if iptables -m time --help >/dev/null 2>&1; then printf 'has_iptables_time=1\n'; else printf 'has_iptables_time=0\n'; fi
+  ipt_time=0
+  if iptables -m time --help >/dev/null 2>&1; then
+    ipt_time=1
+    # Userspace extension found; also require the xt_time kernel module to be
+    # loaded, built in, or installed. Unknown module layout keeps the positive result.
+    kdir="/lib/modules/$(uname -r 2>/dev/null)"
+    if [ -f "$kdir/modules.dep" ] && [ ! -d /sys/module/xt_time ] \
+      && ! grep -qs '/xt_time\.ko' "$kdir/modules.builtin" \
+      && ! grep -qs '/xt_time\.ko' "$kdir/modules.dep"; then
+      ipt_time=0
+    fi
+  fi
+  printf 'has_iptables_time=%s\n' "$ipt_time"
 fi
 if command -v ufw >/dev/null 2>&1; then
   ufw_st="$(ufw status 2>/dev/null | head -n1)"

@@ -2,7 +2,6 @@ package firewall
 
 import (
 	"fmt"
-	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,19 +104,14 @@ func ValidateAndNormalizeSlots(in []TimeSlot, chainLabel string) ([]TimeSlot, er
 		}
 
 		label := strings.TrimSpace(raw.Label)
-		if len(label) > 80 {
-			label = label[:80]
+		if r := []rune(label); len(r) > MaxSlotLabelRunes {
+			label = string(r[:MaxSlotLabelRunes])
 		}
 		ns := TimeSlot{ID: id, Start: sCanon, End: eCanon, Label: label}
 		out = append(out, ns)
 
-		if sMin < eMin {
-			pieces = append(pieces, piece{start: sMin, end: eMin, slot: ns})
-		} else {
-			pieces = append(pieces,
-				piece{start: sMin, end: 1440, slot: ns},
-				piece{start: 0, end: eMin, slot: ns},
-			)
+		for _, iv := range splitDailySlot(sMin, eMin) {
+			pieces = append(pieces, piece{start: iv[0], end: iv[1], slot: ns})
 		}
 	}
 
@@ -195,6 +189,15 @@ func makeUTCWindow(startSec, endSec int) UTCTimeWindow {
 	}
 }
 
+// splitDailySlot splits a daily slot [sMin, eMin) in minutes into non-wrapping
+// intervals; a slot past midnight (sMin > eMin) yields two intervals.
+func splitDailySlot(sMin, eMin int) [][2]int {
+	if sMin < eMin {
+		return [][2]int{{sMin, eMin}}
+	}
+	return [][2]int{{sMin, 1440}, {0, eMin}}
+}
+
 func formatSecOfDay(sec int) string {
 	h := sec / 3600
 	m := (sec % 3600) / 60
@@ -233,13 +236,8 @@ func EvalChainScheduleAt(slots []TimeSlot, loc *time.Location, now time.Time) *C
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		if sMin < eMin {
-			covered = append(covered, coveredInterval{start: sMin, end: eMin, slot: &slots[i]})
-		} else {
-			covered = append(covered,
-				coveredInterval{start: sMin, end: 1440, slot: &slots[i]},
-				coveredInterval{start: 0, end: eMin, slot: &slots[i]},
-			)
+		for _, iv := range splitDailySlot(sMin, eMin) {
+			covered = append(covered, coveredInterval{start: iv[0], end: iv[1], slot: &slots[i]})
 		}
 	}
 	sort.Slice(covered, func(i, j int) bool { return covered[i].start < covered[j].start })
@@ -316,35 +314,27 @@ func parseMinMust(raw string, allow24 bool) (int, error) {
 	return m, err
 }
 
-// ChainAllowsAt returns whether a resolved chain permits (addr, port) at instant now in loc.
-// Checks permanent rules first, then the active slot (if any).
-func ChainAllowsAt(perm ResolvedChain, slots []ResolvedSlot, loc *time.Location, now time.Time, addr netip.Addr, port int) bool {
-	if chainPermitsTCP(perm, addr, port) {
-		return true
-	}
-	if len(slots) == 0 {
+// TimezoneObservesDST reports whether loc uses different UTC offsets within the
+// calendar year of now (daylight saving time).
+func TimezoneObservesDST(loc *time.Location, now time.Time) bool {
+	if loc == nil {
 		return false
 	}
-	if loc == nil {
-		loc = time.UTC
+	year := now.In(loc).Year()
+	_, jan := time.Date(year, time.January, 1, 12, 0, 0, 0, loc).Zone()
+	_, jul := time.Date(year, time.July, 1, 12, 0, 0, 0, loc).Zone()
+	return jan != jul
+}
+
+// ScheduleWarnings returns all non-blocking schedule warnings for plan: control-plane
+// access permitted only in some slots, and a schedule timezone that observes DST.
+func ScheduleWarnings(plan *ResolvedPlan, sshClientIP string, sshPort int, isCP bool, webClientIP string, cpPort int, now time.Time) []string {
+	if plan == nil || !plan.Config.HasTimeSlots() {
+		return nil
 	}
-	localNow := now.In(loc)
-	nowMin := localNow.Hour()*60 + localNow.Minute()
-	for _, rs := range slots {
-		sMin, err1 := parseMinMust(rs.Slot.Start, false)
-		eMin, err2 := parseMinMust(rs.Slot.End, true)
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		inSlot := false
-		if sMin < eMin {
-			inSlot = nowMin >= sMin && nowMin < eMin
-		} else {
-			inSlot = nowMin >= sMin || nowMin < eMin
-		}
-		if inSlot {
-			return chainPermitsTCP(rs.Chain, addr, port)
-		}
+	out := ScheduleLockoutWarnings(plan, sshClientIP, sshPort, isCP, webClientIP, cpPort)
+	if loc, name, err := ResolveScheduleLocation(plan.EffectiveTimezone); err == nil && TimezoneObservesDST(loc, now) {
+		out = append(out, fmt.Sprintf("时区 %s 实行夏令时：时间段按当前 UTC 偏移编译进内核，夏令时切换后由定时同步重新下发校正；若切换时控制面 SSH 不可达，校正会顺延到恢复连通之后。如需精确对齐，请改用无夏令时的时区", name))
 	}
-	return false
+	return out
 }

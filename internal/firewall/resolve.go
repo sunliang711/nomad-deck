@@ -27,6 +27,17 @@ func (defaultResolver) LookupIP(ctx context.Context, network, host string) ([]ne
 	return net.DefaultResolver.LookupIP(ctx, network, host)
 }
 
+// cacheOnlyResolver never queries DNS. Every lookup fails, so ResolveConfig
+// falls back to the previous resolve cache for each domain. Used where only an
+// approximate plan is needed (read-only views) and DNS latency must not apply.
+type cacheOnlyResolver struct{}
+
+var errCacheOnlyLookup = errors.New("cache-only resolver: DNS lookup skipped")
+
+func (cacheOnlyResolver) LookupIP(context.Context, string, string) ([]net.IP, error) {
+	return nil, errCacheOnlyLookup
+}
+
 // ResolveConfig resolves all domain rules in cfg using resolver, falling back
 // per-domain to prevCache on DNS errors, and returns the compiled plan plus
 // updated resolve cache.

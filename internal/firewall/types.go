@@ -51,6 +51,9 @@ const (
 
 	// MaxSlotsPerChain caps per-chain daily time slots to keep netfilter sets/chains bounded.
 	MaxSlotsPerChain = 24
+
+	// MaxSlotLabelRunes caps a time slot label length in characters.
+	MaxSlotLabelRunes = 80
 )
 
 // TimeSlot defines one daily recurring time window on a chain's 24-hour clock.
@@ -357,6 +360,7 @@ type FirewallView struct {
 	SSHPort            int                      `json:"ssh_port"`
 	ControlPlanePort   int                      `json:"control_plane_port,omitempty"`
 	ClientIP           string                   `json:"client_ip,omitempty"`
+	LastSSHClientIP    string                   `json:"last_ssh_client_ip,omitempty"`
 	EffectiveTimezone  string                   `json:"effective_timezone,omitempty"`
 	Config             Config                   `json:"config"`
 	ActiveBackend      string                   `json:"active_backend"`

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -186,6 +187,7 @@ func (s *Service) Inspect(ctx context.Context, actor audit.Actor, nodeID string)
 	if err != nil {
 		return nil, err
 	}
+	rememberSSHClientIP(rec, inspect)
 
 	// Persist detected conflicts so the status stays visible on reload.
 	rec.UpdatedAt = s.DB.Now()
@@ -290,7 +292,7 @@ func (s *Service) Preview(ctx context.Context, nodeID string, cfg Config, sshCli
 		risks = append(risks, err.Error())
 	}
 	lockoutRisk := strings.Join(risks, "；")
-	schedWarnings := ScheduleLockoutWarnings(plan, sshClientIP, sshPort, isCP, webClientIP, s.ControlPlanePort)
+	schedWarnings := ScheduleWarnings(plan, sshClientIP, sshPort, isCP, webClientIP, s.ControlPlanePort, s.DB.Now())
 
 	return &PreviewResult{
 		Backend:           backend,
@@ -343,6 +345,7 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 				return nil, &auth.Error{Status: 502, Code: "firewall_cleanup_failed", Message: "清理远端防火墙规则失败：" + err.Error()}
 			}
 			inspect, _ = s.inspectRemote(ctx, n)
+			rememberSSHClientIP(rec, inspect)
 		}
 		applyConfigToRecord(rec, normCfg)
 		rec.ActiveBackend = ""
@@ -378,6 +381,7 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 	if err != nil {
 		return nil, err
 	}
+	rememberSSHClientIP(rec, inspect)
 	if inspect.CustomDetected {
 		rec.ConflictDetailsJSON = mustMarshalJSON(inspect.Conflicts, "[]")
 		rec.LastStatus = StatusBlocked
@@ -499,7 +503,7 @@ func (s *Service) Save(ctx context.Context, actor audit.Actor, nodeID string, re
 		})
 	}
 	v := s.viewForNode(ctx, n, rec, inspect, actor.ClientIP)
-	v.ScheduleWarnings = ScheduleLockoutWarnings(plan, inspect.SSHClientIP, sshPort, isCP, actor.ClientIP, s.ControlPlanePort)
+	v.ScheduleWarnings = ScheduleWarnings(plan, inspect.SSHClientIP, sshPort, isCP, actor.ClientIP, s.ControlPlanePort, now)
 	return v, nil
 }
 
@@ -587,7 +591,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 
 	inspect, err := s.inspectRemote(ctx, n)
 	if err != nil {
-		if isSSHConnectError(err) && isIntentionalSSHBlockAt(plan, n.SSHPort, now) {
+		if isSSHConnectError(err) && isIntentionalSSHBlockAt(plan, rec.LastSSHClientIP, n.SSHPort, now) {
 			rec.LastSyncAt = now
 			rec.UpdatedAt = now
 			_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
@@ -602,6 +606,7 @@ func (s *Service) SyncNode(ctx context.Context, actor audit.Actor, nodeID string
 		_ = db.UpsertNodeFirewall(ctx, s.DB.Writer, rec)
 		return out, err
 	}
+	rememberSSHClientIP(rec, inspect)
 	BindContainerOutbound(plan, inspect.ContainerBridges, inspect.EgressIfaces)
 
 	if inspect.CustomDetected {
@@ -877,66 +882,50 @@ func isSSHConnectError(err error) bool {
 	return errors.As(err, &aerr) && aerr.Code == "ssh_failed"
 }
 
-func isIntentionalSSHBlockAt(plan *ResolvedPlan, sshPort int, now time.Time) bool {
+// rememberSSHClientIP records the control plane's SSH source address as seen by
+// the host, so a later SSH failure can be checked against the schedule.
+func rememberSSHClientIP(rec *db.NodeFirewall, inspect *InspectResult) {
+	if rec == nil || inspect == nil {
+		return
+	}
+	if ip := strings.TrimSpace(inspect.SSHClientIP); ip != "" {
+		rec.LastSSHClientIP = ip
+	}
+}
+
+// isIntentionalSSHBlockAt reports whether, at instant now, the plan itself denies
+// new SSH connections from the control plane's last known source address
+// (neither permanent rules nor the active slot permit it). An unknown or
+// loopback source returns false so the failure is reported as a real error.
+func isIntentionalSSHBlockAt(plan *ResolvedPlan, sshClientIP string, sshPort int, now time.Time) bool {
 	if plan == nil || !plan.Config.InputEnabled || len(plan.InputSlots) == 0 {
+		return false
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(sshClientIP))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
 		return false
 	}
 	if sshPort <= 0 {
 		sshPort = 22
 	}
-	for _, r := range plan.Input.PublicTCP {
-		if r.Contains(sshPort) {
-			return false
-		}
+	if chainPermitsTCP(plan.Input, addr, sshPort) {
+		return false
 	}
 	loc, _, err := ResolveScheduleLocation(plan.EffectiveTimezone)
 	if err != nil {
 		loc = time.UTC
 	}
 	st := EvalChainScheduleAt(plan.Config.InputSlots, loc, now)
-	if !plan.Input.IsEmpty() {
-		if len(plan.Input.AllowV4) > 0 || len(plan.Input.AllowV6) > 0 {
-			return false
-		}
-		for _, pr := range plan.Input.PortRulesV4 {
-			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
-				return false
-			}
-		}
-		for _, pr := range plan.Input.PortRulesV6 {
-			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
-				return false
-			}
-		}
-	}
-	if st.DefaultBlock {
-		return true
-	}
 	for _, sl := range plan.InputSlots {
-		if sl.Slot.ID != st.ActiveSlotID {
-			continue
+		if sl.Slot.ID == st.ActiveSlotID {
+			return !chainPermitsTCP(sl.Chain, addr, sshPort)
 		}
-		if len(sl.Chain.AllowV4) > 0 || len(sl.Chain.AllowV6) > 0 {
-			return false
-		}
-		for _, r := range sl.Chain.PublicTCP {
-			if r.Contains(sshPort) {
-				return false
-			}
-		}
-		for _, pr := range sl.Chain.PortRulesV4 {
-			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
-				return false
-			}
-		}
-		for _, pr := range sl.Chain.PortRulesV6 {
-			if pr.Proto == "tcp" && pr.Range.Contains(sshPort) {
-				return false
-			}
-		}
-		return true
 	}
-	return false
+	return true
 }
 
 // checkEmptyAllowlist guards INPUT against accidental full host lockout when no
@@ -1092,17 +1081,22 @@ func (s *Service) viewForNode(ctx context.Context, n *db.Node, rec *db.NodeFirew
 	}
 	v.ClientIP = strings.TrimSpace(webClientIP)
 
-	if v.Config.InputEnabled && len(v.Config.InputSlots) > 0 {
-		sshIP := ""
+	v.LastSSHClientIP = rec.LastSSHClientIP
+
+	if v.Config.Enabled() && v.Config.HasTimeSlots() {
+		sshIP := rec.LastSSHClientIP
 		sshPort := v.SSHPort
 		if inspect != nil {
-			sshIP = inspect.SSHClientIP
+			if ip := strings.TrimSpace(inspect.SSHClientIP); ip != "" {
+				sshIP = ip
+			}
 			if inspect.SSHServerPort > 0 {
 				sshPort = inspect.SSHServerPort
 			}
 		}
-		if plan, _, err := ResolveConfigWithTimezone(ctx, v.Config, normTZ, parseResolveCache(rec.ResolveCacheJSON), s.Resolver, now); err == nil {
-			v.ScheduleWarnings = ScheduleLockoutWarnings(plan, sshIP, sshPort, v.IsControlPlaneHost, v.ClientIP, v.ControlPlanePort)
+		// Cache-only: building a view must not wait on live DNS lookups.
+		if plan, _, err := ResolveConfigWithTimezone(ctx, v.Config, normTZ, parseResolveCache(rec.ResolveCacheJSON), cacheOnlyResolver{}, now); err == nil {
+			v.ScheduleWarnings = ScheduleWarnings(plan, sshIP, sshPort, v.IsControlPlaneHost, v.ClientIP, v.ControlPlanePort, now)
 		}
 	}
 	return v

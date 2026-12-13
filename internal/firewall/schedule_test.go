@@ -3,10 +3,12 @@ package firewall
 import (
 	"context"
 	"errors"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/auth"
@@ -375,5 +377,105 @@ func TestScheduleLockoutGuardGlobalTZAndCronGapSkip(t *testing.T) {
 	}
 	if !strings.Contains(sr.Summary, "跳过") {
 		t.Fatalf("expected skip summary, got %q", sr.Summary)
+	}
+
+	// 5. A reload without inspect still warns about slot-only control-plane SSH, using the stored source IP.
+	reloaded, err = svc.Get(ctx, node.ID, "")
+	if err != nil || reloaded.LastSSHClientIP != "10.1.1.5" || !containsSubstr(reloaded.ScheduleWarnings, "控制面 SSH 管理") {
+		t.Fatalf("expected stored SSH source and control-plane warning on reload, got %+v err=%v", reloaded, err)
+	}
+
+	// 6. Typical setup: office domain permanent (all ports), control plane SSH only in s1.
+	//    Views must not query DNS; a gap-hour SSH failure is still an intentional block.
+	sshDown = false
+	counting := &countingResolver{inner: &stubResolver{v4: map[string][]string{"office.example.com": {"203.0.113.9"}}}}
+	svc.Resolver = counting
+	slotOnlyCP := Config{
+		InputEnabled: true,
+		InputSlots:   []TimeSlot{{ID: "s1", Start: "08:00", End: "21:00"}},
+		Rules: []Rule{
+			{Chain: ChainInput, Src: "office.example.com", Enabled: true},
+			{Chain: ChainInput, SlotID: "s1", Src: "10.1.1.5", Proto: "tcp", Dport: "22", Enabled: true},
+		},
+	}
+	if _, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: slotOnlyCP}); err != nil {
+		t.Fatalf("save slot-only control-plane config: %v", err)
+	}
+	counting.calls = 0
+	if _, err := svc.Get(ctx, node.ID, ""); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if counting.calls != 0 {
+		t.Fatalf("expected Get to use cached resolutions only, got %d DNS lookups", counting.calls)
+	}
+	sshDown = true
+	if sr, err := svc.SyncNode(ctx, actor, node.ID, false); err != nil || !strings.Contains(sr.Summary, "跳过") {
+		t.Fatalf("expected gap-hour skip with permanent office rule present, got %+v err=%v", sr, err)
+	}
+
+	// 7. Inside s1 (10:00 CST) the slot permits the control plane, so an SSH failure is a real error.
+	now = time.Date(2026, 12, 13, 10, 0, 0, 0, loc)
+	if _, err := svc.SyncNode(ctx, actor, node.ID, false); err == nil {
+		t.Fatalf("expected SSH failure inside a permitting slot to be reported")
+	}
+	now = time.Date(2026, 12, 13, 2, 0, 0, 0, loc)
+
+	// 8. Control plane permitted by a permanent rule: a gap-hour SSH failure is a real error.
+	sshDown = false
+	permCP := slotOnlyCP
+	permCP.Rules = []Rule{
+		{Chain: ChainInput, Src: "10.1.1.5", Proto: "tcp", Dport: "22", Enabled: true},
+		{Chain: ChainInput, SlotID: "s1", Src: "", Proto: "tcp", Dport: "443", Enabled: true},
+	}
+	if _, err := svc.Save(ctx, actor, node.ID, SaveRequest{Config: permCP}); err != nil {
+		t.Fatalf("save permanent control-plane config: %v", err)
+	}
+	sshDown = true
+	if _, err := svc.SyncNode(ctx, actor, node.ID, false); err == nil {
+		t.Fatalf("expected SSH failure to be reported when control plane is permanently allowed")
+	}
+}
+
+type countingResolver struct {
+	inner Resolver
+	calls int
+}
+
+func (r *countingResolver) LookupIP(ctx context.Context, network, host string) ([]net.IP, error) {
+	r.calls++
+	return r.inner.LookupIP(ctx, network, host)
+}
+
+func containsSubstr(items []string, sub string) bool {
+	for _, it := range items {
+		if strings.Contains(it, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestScheduleWarningsDSTAndLabelTruncation(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	plan := func(tz string) *ResolvedPlan {
+		return &ResolvedPlan{
+			Config:            Config{ForwardEnabled: true, ForwardSlots: []TimeSlot{{ID: "f", Start: "08:00", End: "18:00"}}},
+			EffectiveTimezone: tz,
+		}
+	}
+	if w := ScheduleWarnings(plan("America/New_York"), "", 22, false, "", 0, now); !containsSubstr(w, "夏令时") {
+		t.Fatalf("expected DST warning for America/New_York, got %v", w)
+	}
+	if w := ScheduleWarnings(plan("Asia/Shanghai"), "", 22, false, "", 0, now); containsSubstr(w, "夏令时") {
+		t.Fatalf("expected no DST warning for Asia/Shanghai, got %v", w)
+	}
+
+	long := strings.Repeat("时", 100)
+	slots, err := ValidateAndNormalizeSlots([]TimeSlot{{ID: "a", Start: "01:00", End: "02:00", Label: long}}, "INPUT")
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if got := slots[0].Label; !utf8.ValidString(got) || utf8.RuneCountInString(got) != MaxSlotLabelRunes {
+		t.Fatalf("expected label truncated to %d valid runes, got %d runes valid=%v", MaxSlotLabelRunes, utf8.RuneCountInString(got), utf8.ValidString(got))
 	}
 }

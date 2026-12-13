@@ -209,7 +209,7 @@ export function useHostFirewall(node: FirewallHost, onStatusChange?: (status: st
     : view?.conflicts || [];
   const hasConflict = Boolean(view?.inspect?.custom_detected || conflicts.length > 0);
   const isControlPlaneHost = Boolean(view?.is_control_plane_host);
-  const sshClientIP = view?.inspect?.ssh_client_ip || '';
+  const sshClientIP = view?.inspect?.ssh_client_ip || view?.last_ssh_client_ip || '';
   const sshServerPort = view?.inspect?.ssh_server_port || view?.ssh_port || node.ssh_port || 22;
   const controlPlanePort = view?.control_plane_port || 0;
   const webClientIP = view?.client_ip || '';

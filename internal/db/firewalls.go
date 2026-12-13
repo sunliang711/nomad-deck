@@ -29,6 +29,7 @@ type NodeFirewall struct {
 	LastStatus                    string
 	LastError                     string
 	ConflictDetailsJSON           string
+	LastSSHClientIP               string
 	LastSyncAt                    time.Time
 	LastAppliedAt                 time.Time
 	UpdatedAt                     time.Time
@@ -63,7 +64,7 @@ func DefaultNodeFirewall(nodeID string) *NodeFirewall {
 const nodeFirewallCols = `node_id, input_enabled, forward_enabled, forward_allow_container_outbound, forward_allow_same_bridge, backend, active_backend,
 	ipv6_mode, icmpv6_accept_ra, icmpv6_accept_mld, icmpv6_accept_echo, icmpv6_accept_redirect,
 	rules_json, schedule_json, resolve_cache_json, applied_snapshot_json, applied_fingerprint,
-	last_status, last_error, conflict_details_json,
+	last_status, last_error, conflict_details_json, last_ssh_client_ip,
 	COALESCE(last_sync_at, ''), COALESCE(last_applied_at, ''), updated_at`
 
 func scanNodeFirewall(row interface{ Scan(...any) error }) (*NodeFirewall, error) {
@@ -74,7 +75,7 @@ func scanNodeFirewall(row interface{ Scan(...any) error }) (*NodeFirewall, error
 		&f.NodeID, &inEn, &fwdEn, &fwdContainerOut, &fwdSameBridge, &f.Backend, &f.ActiveBackend,
 		&f.IPv6Mode, &ra, &mld, &echo, &redir,
 		&f.RulesJSON, &f.ScheduleJSON, &f.ResolveCacheJSON, &f.AppliedSnapshotJSON, &f.AppliedFingerprint,
-		&f.LastStatus, &f.LastError, &f.ConflictDetailsJSON,
+		&f.LastStatus, &f.LastError, &f.ConflictDetailsJSON, &f.LastSSHClientIP,
 		&lastSync, &lastApplied, &updated,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -115,9 +116,9 @@ func UpsertNodeFirewall(ctx context.Context, q Querier, f *NodeFirewall) error {
 		node_id, input_enabled, forward_enabled, forward_allow_container_outbound, forward_allow_same_bridge, backend, active_backend,
 		ipv6_mode, icmpv6_accept_ra, icmpv6_accept_mld, icmpv6_accept_echo, icmpv6_accept_redirect,
 		rules_json, schedule_json, resolve_cache_json, applied_snapshot_json, applied_fingerprint,
-		last_status, last_error, conflict_details_json,
+		last_status, last_error, conflict_details_json, last_ssh_client_ip,
 		last_sync_at, last_applied_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(node_id) DO UPDATE SET
 		input_enabled = excluded.input_enabled,
 		forward_enabled = excluded.forward_enabled,
@@ -138,13 +139,14 @@ func UpsertNodeFirewall(ctx context.Context, q Querier, f *NodeFirewall) error {
 		last_status = excluded.last_status,
 		last_error = excluded.last_error,
 		conflict_details_json = excluded.conflict_details_json,
+		last_ssh_client_ip = excluded.last_ssh_client_ip,
 		last_sync_at = excluded.last_sync_at,
 		last_applied_at = excluded.last_applied_at,
 		updated_at = excluded.updated_at`,
 		f.NodeID, boolInt(f.InputEnabled), boolInt(f.ForwardEnabled), boolInt(f.ForwardAllowContainerOutbound), boolInt(f.ForwardAllowSameBridge), orDefault(f.Backend, "auto"), f.ActiveBackend,
 		orDefault(f.IPv6Mode, "on"), boolInt(f.ICMPv6AcceptRA), boolInt(f.ICMPv6AcceptMLD), boolInt(f.ICMPv6AcceptEcho), boolInt(f.ICMPv6AcceptRedir),
 		orDefault(f.RulesJSON, "[]"), orDefault(f.ScheduleJSON, "{}"), orDefault(f.ResolveCacheJSON, "{}"), orDefault(f.AppliedSnapshotJSON, "{}"), f.AppliedFingerprint,
-		orDefault(f.LastStatus, "disabled"), f.LastError, orDefault(f.ConflictDetailsJSON, "[]"),
+		orDefault(f.LastStatus, "disabled"), f.LastError, orDefault(f.ConflictDetailsJSON, "[]"), f.LastSSHClientIP,
 		lastSync, lastApplied, FormatTime(f.UpdatedAt),
 	)
 	return err

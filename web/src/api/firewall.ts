@@ -134,6 +134,7 @@ export interface FirewallView {
   ssh_port: number;
   control_plane_port?: number;
   client_ip?: string;
+  last_ssh_client_ip?: string;
   effective_timezone?: string;
   config: FirewallConfig;
   active_backend: string;

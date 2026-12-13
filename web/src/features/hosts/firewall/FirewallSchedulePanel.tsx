@@ -206,6 +206,7 @@ export function FirewallSchedulePanel({ v }: { v: HostFirewallState }) {
                   <Input
                     disabled={!isAdmin}
                     value={sl.label || ''}
+                    maxLength={80}
                     onChange={(e) => updateTimeSlot(activeChainTab, sl.id, { label: e.target.value })}
                     placeholder={tr('例：白天营业时段（可选）', 'e.g. Daytime window (optional)')}
                     className="py-1.5 text-xs"

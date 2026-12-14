@@ -16,6 +16,7 @@ function relationSourceLabel(sources: string[], tr: (zh: string, en: string) => 
   if (sources.includes('nomad_template')) parts.push(tr('Nomad 模板', 'nomadService'));
   if (sources.includes('consul_template')) parts.push(tr('Consul 模板', 'Consul template'));
   if (sources.includes('consul_connect')) parts.push('Connect');
+  if (sources.includes('traefik_nomad')) parts.push(tr('Traefik 服务发现', 'Traefik Nomad'));
   if (sources.includes('manual')) parts.push(tr('手动', 'Manual'));
   return parts.join(' + ') || tr('未知', 'Unknown');
 }

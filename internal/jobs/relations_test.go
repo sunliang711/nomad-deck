@@ -229,3 +229,222 @@ func TestManualDependencyCRUDAndPurgeCleanup(t *testing.T) {
 		t.Fatalf("expected dependencies referencing purged job to be deleted, got %+v %v", list, err)
 	}
 }
+
+func TestTraefikNomadProviderRelations(t *testing.T) {
+	traefikHTTP := Job{
+		"ID":        "traefik-http",
+		"Namespace": "default",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "gateway",
+				"Services": []any{
+					map[string]any{"Name": "traefik", "Provider": "nomad"},
+				},
+				"Tasks": []any{
+					map[string]any{
+						"Name":   "traefik",
+						"Driver": "docker",
+						"Templates": []any{
+							map[string]any{
+								"DestPath": "local/traefik.yml",
+								"EmbeddedTmpl": `
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+  nomad:
+    exposedByDefault: false
+    endpoint:
+      address: https://{{ env "NOMAD_HOST_IP_web" }}:4646
+`,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	commentedTraefik := Job{
+		"ID":        "traefik-disabled",
+		"Namespace": "default",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "gateway",
+				"Tasks": []any{
+					map[string]any{
+						"Name":   "traefik",
+						"Driver": "docker",
+						"Templates": []any{
+							map[string]any{
+								"DestPath": "local/traefik.yml",
+								"EmbeddedTmpl": `
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+  # nomad:
+  #   exposedByDefault: false
+`,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	navbox := Job{
+		"ID":        "navbox",
+		"Namespace": "default",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "app",
+				"Services": []any{
+					map[string]any{
+						"Name":     "navbox",
+						"Provider": "nomad",
+						"Tags":     []any{"traefik.enable=true", "traefik.http.routers.navbox.entrypoints=websecure"},
+					},
+				},
+			},
+		},
+	}
+
+	engram := Job{
+		"ID":        "engram-server",
+		"Namespace": "default",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "app",
+				"Services": []any{
+					map[string]any{"Name": "engram-server", "Provider": "nomad"},
+					map[string]any{
+						"Name":     "engram",
+						"Provider": "nomad",
+						"Tags":     []any{"traefik.enable=true"},
+					},
+				},
+			},
+		},
+	}
+
+	postgres := Job{
+		"ID":        "postgres",
+		"Namespace": "default",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "db",
+				"Services": []any{
+					map[string]any{"Name": "postgres", "Provider": "nomad"},
+					map[string]any{"Name": "consul-tagged", "Provider": "consul", "Tags": []any{"traefik.enable=true"}},
+				},
+			},
+		},
+	}
+
+	stubs := []JobStub{
+		{ID: "traefik-http", Namespace: "default"},
+		{ID: "traefik-disabled", Namespace: "default"},
+		{ID: "navbox", Namespace: "default"},
+		{ID: "engram-server", Namespace: "default"},
+		{ID: "postgres", Namespace: "default"},
+	}
+	metas := []jobMeta{
+		extractJobMeta(traefikHTTP),
+		extractJobMeta(commentedTraefik),
+		extractJobMeta(navbox),
+		extractJobMeta(engram),
+		extractJobMeta(postgres),
+	}
+	resolveJobRelations(stubs, metas, nil)
+
+	if len(stubs[0].Calls) != 2 {
+		t.Fatalf("expected traefik-http to call 2 jobs (engram-server, navbox), got %+v", stubs[0].Calls)
+	}
+	if stubs[0].Calls[0].JobID != "engram-server" || stubs[0].Calls[0].Service != "engram" || !slices.Equal(stubs[0].Calls[0].Sources, []string{"traefik_nomad"}) {
+		t.Fatalf("unexpected engram-server relation: %+v", stubs[0].Calls[0])
+	}
+	if stubs[0].Calls[1].JobID != "navbox" || stubs[0].Calls[1].Service != "navbox" || !slices.Equal(stubs[0].Calls[1].Sources, []string{"traefik_nomad"}) {
+		t.Fatalf("unexpected navbox relation: %+v", stubs[0].Calls[1])
+	}
+	if len(stubs[1].Calls) != 0 {
+		t.Fatalf("expected commented traefik-disabled to have no calls, got %+v", stubs[1].Calls)
+	}
+	if len(stubs[2].CalledBy) != 1 || stubs[2].CalledBy[0].JobID != "traefik-http" {
+		t.Fatalf("expected navbox to be called by traefik-http, got %+v", stubs[2].CalledBy)
+	}
+	if len(stubs[4].CalledBy) != 0 {
+		t.Fatalf("expected postgres/consul-tagged not to be called by traefik-http, got %+v", stubs[4].CalledBy)
+	}
+}
+
+func TestTraefikNomadDefaultExposeNamespacesAndCLI(t *testing.T) {
+	// Default exposedByDefault=true, scoped to default namespace, configured via mounted YAML + CLI override.
+	traefikCLI := Job{
+		"ID":        "traefik-cli",
+		"Namespace": "default",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "gw",
+				"Tasks": []any{
+					map[string]any{
+						"Name":   "traefik",
+						"Driver": "docker",
+						"Config": map[string]any{
+							"volumes": []any{"local/static.yml:/etc/traefik/traefik.yml:ro"},
+							"args":    []any{"--providers.nomad.namespaces=default"},
+						},
+						"Templates": []any{
+							map[string]any{
+								"DestPath":     "local/static.yml",
+								"EmbeddedTmpl": "providers:\n  nomad: {}\n",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	svcDefault := Job{
+		"ID":        "web",
+		"Namespace": "default",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "app",
+				"Services": []any{
+					map[string]any{"Name": "web", "Provider": "nomad"},
+					map[string]any{"Name": "internal", "Provider": "nomad", "Tags": []any{"traefik.enable=false"}},
+				},
+			},
+		},
+	}
+
+	svcOtherNS := Job{
+		"ID":        "other",
+		"Namespace": "infra",
+		"TaskGroups": []any{
+			map[string]any{
+				"Name": "app",
+				"Services": []any{
+					map[string]any{"Name": "other", "Provider": "nomad", "Tags": []any{"traefik.enable=true"}},
+				},
+			},
+		},
+	}
+
+	stubs := []JobStub{
+		{ID: "traefik-cli", Namespace: "default"},
+		{ID: "web", Namespace: "default"},
+		{ID: "other", Namespace: "infra"},
+	}
+	metas := []jobMeta{
+		cloneJobMeta(extractJobMeta(traefikCLI)),
+		cloneJobMeta(extractJobMeta(svcDefault)),
+		cloneJobMeta(extractJobMeta(svcOtherNS)),
+	}
+	resolveJobRelations(stubs, metas, nil)
+
+	if len(stubs[0].Calls) != 1 || stubs[0].Calls[0].JobID != "web" || stubs[0].Calls[0].Service != "web" {
+		t.Fatalf("expected only web (not internal or infra/other), got %+v", stubs[0].Calls)
+	}
+}

@@ -170,3 +170,30 @@ test('buildJobTopologyLayout handles cycles and missing cross-namespace targets 
   assert.equal(manualEdge.manualOnly, true);
   assert.equal(manualEdge.alert, true);
 });
+
+test('buildJobTopologyLayout renders traefik_nomad edges as auto-discovered solid links', () => {
+  const traefikCluster = [
+    {
+      id: 'traefik-http',
+      namespace: 'default',
+      status: 'running',
+      stop: false,
+      calls: [{ namespace: 'default', job_id: 'navbox', service: 'navbox', sources: ['traefik_nomad'] }],
+      called_by: [],
+    },
+    {
+      id: 'navbox',
+      namespace: 'default',
+      status: 'running',
+      stop: false,
+      services: ['navbox'],
+      calls: [],
+      called_by: [{ namespace: 'default', job_id: 'traefik-http', service: 'navbox', sources: ['traefik_nomad'] }],
+    },
+  ];
+  const layout = buildJobTopologyLayout(traefikCluster);
+  assert.equal(layout.edges.length, 1);
+  assert.equal(layout.edges[0].manualOnly, false);
+  assert.equal(layout.edges[0].alert, false);
+  assert.deepEqual(layout.edges[0].sources, ['traefik_nomad']);
+});

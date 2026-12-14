@@ -64,7 +64,7 @@ export function JobTopologyGraph({
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-0.5 w-5 bg-indigo-500" />
-            <span>{tr('实线：模板 / Connect 自动发现', 'Solid: Auto-discovered')}</span>
+            <span>{tr('实线：模板 / Connect / Traefik 自动发现', 'Solid: Auto-discovered')}</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-0.5 w-5 border-t-2 border-dashed border-purple-500" />
@@ -119,7 +119,7 @@ export function JobTopologyGraph({
         <EmptyState
           icon={<Network className="h-6 w-6" />}
           title={tr('当前筛选范围内暂无服务调用关系', 'No service dependencies in this view')}
-          description={tr('当 Job 的模板使用 nomadService / service、开启 Connect upstreams，或点击下方任务的「关联」按钮手动补充后，这里会自动绘出调用连线。', 'Add nomadService templates, Consul upstreams, or click a job below to add a manual link.')}
+          description={tr('当 Job 的模板使用 nomadService / service、开启 Connect upstreams、启用 Traefik 服务发现，或点击下方任务的「关联」按钮手动补充后，这里会自动绘出调用连线。', 'Add nomadService templates, Consul upstreams, Traefik Nomad discovery, or click a job below to add a manual link.')}
         />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-950/30">

@@ -339,12 +339,7 @@ func (s *Service) cachedMeta(key string) (jobMeta, bool) {
 	if !ok {
 		return jobMeta{}, false
 	}
-	return jobMeta{
-		Drivers:          append([]string(nil), v.Drivers...),
-		ProvidedServices: append([]string(nil), v.ProvidedServices...),
-		ConsumedServices: append([]jobServiceRef(nil), v.ConsumedServices...),
-		Vault:            cloneJobVaultRefs(v.Vault),
-	}, true
+	return cloneJobMeta(v), true
 }
 
 func (s *Service) cacheMeta(key string, meta jobMeta) {
@@ -355,12 +350,7 @@ func (s *Service) cacheMeta(key string, meta jobMeta) {
 	} else if len(s.driverCache) >= 2048 {
 		clear(s.driverCache)
 	}
-	s.driverCache[key] = jobMeta{
-		Drivers:          append([]string(nil), meta.Drivers...),
-		ProvidedServices: append([]string(nil), meta.ProvidedServices...),
-		ConsumedServices: append([]jobServiceRef(nil), meta.ConsumedServices...),
-		Vault:            cloneJobVaultRefs(meta.Vault),
-	}
+	s.driverCache[key] = cloneJobMeta(meta)
 }
 
 func (s *Service) populateDrivers(ctx context.Context, c *nomad.Client, clusterID string, out []JobStub) {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,6 +59,8 @@ type jobMeta struct {
 	Drivers          []string
 	ProvidedServices []string
 	ConsumedServices []jobServiceRef
+	NomadServices    []nomadServiceMeta
+	TraefikNomad     *traefikNomadProvider
 	Vault            *JobVaultRefs
 }
 
@@ -115,6 +118,9 @@ func extractJobMeta(j Job) jobMeta {
 				continue
 			}
 			addProvided(str(svc["Name"]))
+			if sm, ok := extractNomadServiceMeta(svc); ok {
+				meta.NomadServices = append(meta.NomadServices, sm)
+			}
 			connectObj := obj(svc["Connect"])
 			if connectObj == nil {
 				continue
@@ -153,6 +159,9 @@ func extractJobMeta(j Job) jobMeta {
 				continue
 			}
 			inspectServices(list(t["Services"]))
+			if tp := extractTaskTraefikNomadProvider(t); tp != nil && meta.TraefikNomad == nil {
+				meta.TraefikNomad = tp
+			}
 			for _, tplRaw := range list(t["Templates"]) {
 				tpl := obj(tplRaw)
 				if tpl == nil {
@@ -355,6 +364,27 @@ func resolveJobRelations(out []JobStub, metas []jobMeta, manual []ManualDependen
 					}
 				}
 				addEdge(out[i].Namespace, out[i].ID, out[tgtIdx].Namespace, out[tgtIdx].ID, svcName, ref.Source, "", "")
+			}
+		}
+		tp := metas[i].TraefikNomad
+		if tp == nil || !tp.Enabled {
+			continue
+		}
+		for tgtIdx := range out {
+			if tgtIdx == i {
+				continue
+			}
+			tgtNS := out[tgtIdx].Namespace
+			if tgtNS == "" {
+				tgtNS = "default"
+			}
+			if len(tp.Namespaces) > 0 && !slices.Contains(tp.Namespaces, tgtNS) {
+				continue
+			}
+			for _, svc := range metas[tgtIdx].NomadServices {
+				if traefikExposesService(tp, svc) {
+					addEdge(out[i].Namespace, out[i].ID, out[tgtIdx].Namespace, out[tgtIdx].ID, svc.Name, "traefik_nomad", "", "")
+				}
 			}
 		}
 	}

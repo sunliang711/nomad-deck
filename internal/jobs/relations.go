@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -371,14 +370,7 @@ func resolveJobRelations(out []JobStub, metas []jobMeta, manual []ManualDependen
 			continue
 		}
 		for tgtIdx := range out {
-			if tgtIdx == i {
-				continue
-			}
-			tgtNS := out[tgtIdx].Namespace
-			if tgtNS == "" {
-				tgtNS = "default"
-			}
-			if len(tp.Namespaces) > 0 && !slices.Contains(tp.Namespaces, tgtNS) {
+			if tgtIdx == i || !traefikWatchesNamespace(tp, out[i].Namespace, out[tgtIdx].Namespace) {
 				continue
 			}
 			for _, svc := range metas[tgtIdx].NomadServices {

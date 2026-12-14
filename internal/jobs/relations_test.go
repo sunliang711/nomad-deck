@@ -448,3 +448,200 @@ func TestTraefikNomadDefaultExposeNamespacesAndCLI(t *testing.T) {
 		t.Fatalf("expected only web (not internal or infra/other), got %+v", stubs[0].Calls)
 	}
 }
+
+func traefikTaskJob(id, ns string, task map[string]any) Job {
+	task["Name"] = "traefik"
+	task["Driver"] = "docker"
+	return Job{
+		"ID":         id,
+		"Namespace":  ns,
+		"TaskGroups": []any{map[string]any{"Name": "gw", "Tasks": []any{task}}},
+	}
+}
+
+func nomadServiceJob(id, ns, svc string, tags ...any) Job {
+	return Job{
+		"ID":        id,
+		"Namespace": ns,
+		"TaskGroups": []any{map[string]any{
+			"Name":     "app",
+			"Services": []any{map[string]any{"Name": svc, "Provider": "nomad", "Tags": tags}},
+		}},
+	}
+}
+
+func traefikCallIDs(t *testing.T, traefik Job, others ...Job) []string {
+	t.Helper()
+	jobs := append([]Job{traefik}, others...)
+	stubs := make([]JobStub, len(jobs))
+	metas := make([]jobMeta, len(jobs))
+	for i, j := range jobs {
+		stubs[i] = JobStub{ID: str(j["ID"]), Namespace: str(j["Namespace"])}
+		metas[i] = cloneJobMeta(extractJobMeta(j))
+	}
+	resolveJobRelations(stubs, metas, nil)
+	ids := []string{}
+	for _, c := range stubs[0].Calls {
+		ids = append(ids, c.Namespace+"/"+c.JobID)
+	}
+	return ids
+}
+
+func TestTraefikNomadNamespaceScope(t *testing.T) {
+	backends := []Job{
+		nomadServiceJob("web", "default", "web"),
+		nomadServiceJob("api", "apps", "api"),
+		nomadServiceJob("db", "data", "db"),
+	}
+	cases := []struct {
+		name string
+		ns   string
+		args []any
+		want []string
+	}{
+		{"no namespaces watches default only", "apps", []any{"--providers.nomad=true"}, []string{"default/web"}},
+		{"explicit namespaces", "default", []any{"--providers.nomad.namespaces=apps,data"}, []string{"apps/api", "data/db"}},
+		{"self namespace", "apps", []any{"--providers.nomad.namespaces=${NOMAD_NAMESPACE}"}, []string{"apps/api"}},
+		{"v2 single namespace", "default", []any{"--providers.nomad.namespace=data"}, []string{"data/db"}},
+		{"unresolvable namespace is dropped", "default", []any{"--providers.nomad.namespaces=${NOMAD_META_ns}"}, []string{"default/web"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traefik := traefikTaskJob("traefik", tc.ns, map[string]any{"Config": map[string]any{"args": tc.args}})
+			if got := traefikCallIDs(t, traefik, backends...); !slices.Equal(got, tc.want) {
+				t.Fatalf("calls = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTraefikNomadTemplatedYAML(t *testing.T) {
+	cases := map[string]string{
+		"quoted action": `
+providers:
+  nomad:
+    exposedByDefault: false
+    endpoint:
+      address: "http://{{ env "attr.unique.network.ip-address" }}:4646"
+`,
+		"nomadVar token block": `
+providers:
+  nomad:
+    exposedByDefault: false
+    endpoint:
+      address: http://127.0.0.1:4646
+{{- with nomadVar "nomad/jobs/traefik" }}
+      token: "{{ .token }}"
+{{- end }}
+`,
+		"multi-line action": `
+providers:
+  nomad:
+    exposedByDefault: false
+    endpoint:
+      address: {{ env
+        "NOMAD_ADDR" }}
+`,
+	}
+	for name, tmpl := range cases {
+		t.Run(name, func(t *testing.T) {
+			tp := parseTraefikNomadYAML(tmpl)
+			if tp == nil || !tp.Enabled || tp.ExposedByDefault {
+				t.Fatalf("expected enabled provider with exposedByDefault=false, got %+v", tp)
+			}
+		})
+	}
+
+	tp := parseTraefikNomadYAML(`
+providers:
+  nomad:
+    namespaces:
+      - {{ env "NOMAD_NAMESPACE" }}
+      - {{ key "ns" }}
+      - static
+`)
+	if tp == nil || !slices.Equal(tp.Namespaces, []string{traefikSelfNamespace, "static"}) {
+		t.Fatalf("unexpected namespaces: %+v", tp)
+	}
+}
+
+func TestTraefikNomadCLIDetection(t *testing.T) {
+	cases := []struct {
+		name string
+		args []any
+		want *traefikNomadProvider
+	}{
+		{"sub-option enables provider", []any{"--providers.nomad.endpoint.address=http://127.0.0.1:4646"},
+			&traefikNomadProvider{Enabled: true, ExposedByDefault: true}},
+		{"space separated values", []any{"--providers.nomad.exposedByDefault", "false", "--providers.nomad.prefix", "edge"},
+			&traefikNomadProvider{Enabled: true, Prefix: "edge"}},
+		{"explicit disable wins", []any{"--providers.nomad.exposedByDefault=false", "--providers.nomad=false"}, nil},
+		{"unrelated flags", []any{"--providers.file.filename=/local/dyn.yml", "--entrypoints.web.address=:80"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := extractTaskTraefikNomadProvider(map[string]any{"Config": map[string]any{"args": tc.args}})
+			if (got == nil) != (tc.want == nil) || (got != nil && (got.Enabled != tc.want.Enabled ||
+				got.ExposedByDefault != tc.want.ExposedByDefault || got.Prefix != tc.want.Prefix)) {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTraefikNomadConfigFilePaths(t *testing.T) {
+	yamlTmpl := "providers:\n  nomad:\n    exposedByDefault: false\n"
+	cases := []struct {
+		name   string
+		config map[string]any
+		dest   string
+	}{
+		{"configFile in task dir", map[string]any{"args": []any{"--configFile=/local/static.yml"}}, "local/static.yml"},
+		{"configFile via NOMAD_TASK_DIR", map[string]any{"args": []any{"--configfile", "${NOMAD_TASK_DIR}/static.yml"}}, "${NOMAD_TASK_DIR}/static.yml"},
+		{"configFile through volume", map[string]any{
+			"volumes": []any{"local/static.yml:/etc/traefik/static.yml:ro"},
+			"args":    []any{"--configFile=/etc/traefik/static.yml"},
+		}, "local/static.yml"},
+		{"default location through volume", map[string]any{
+			"volumes": []any{"./local/static.yml:/etc/traefik/traefik.yml"},
+		}, "local/static.yml"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			task := map[string]any{
+				"Config":    tc.config,
+				"Templates": []any{map[string]any{"DestPath": tc.dest, "EmbeddedTmpl": yamlTmpl}},
+			}
+			tp := extractTaskTraefikNomadProvider(task)
+			if tp == nil || tp.ExposedByDefault {
+				t.Fatalf("expected config file to be detected, got %+v", tp)
+			}
+		})
+	}
+
+	stray := extractTaskTraefikNomadProvider(map[string]any{
+		"Templates": []any{map[string]any{"DestPath": "local/other.yml", "EmbeddedTmpl": yamlTmpl}},
+	})
+	if stray != nil {
+		t.Fatalf("expected unrelated template to be ignored, got %+v", stray)
+	}
+}
+
+func TestTraefikNomadCustomPrefix(t *testing.T) {
+	backends := []Job{
+		nomadServiceJob("edge-on", "default", "edge-on", "edge.enable=true"),
+		nomadServiceJob("traefik-on", "default", "traefik-on", "traefik.enable=true"),
+		nomadServiceJob("edge-off", "default", "edge-off", "edge.enable=false", "traefik.enable=true"),
+	}
+	optIn := traefikTaskJob("gw", "default", map[string]any{"Templates": []any{map[string]any{
+		"DestPath":     "local/traefik.yml",
+		"EmbeddedTmpl": "providers:\n  nomad:\n    prefix: edge\n    exposedByDefault: false\n",
+	}}})
+	if got, want := traefikCallIDs(t, optIn, backends...), []string{"default/edge-on"}; !slices.Equal(got, want) {
+		t.Fatalf("opt-in calls = %v, want %v", got, want)
+	}
+	optOut := traefikTaskJob("gw", "default", map[string]any{"Config": map[string]any{"args": []any{"--providers.nomad.prefix=edge"}}})
+	if got, want := traefikCallIDs(t, optOut, backends...), []string{"default/edge-on", "default/traefik-on"}; !slices.Equal(got, want) {
+		t.Fatalf("opt-out calls = %v, want %v", got, want)
+	}
+}

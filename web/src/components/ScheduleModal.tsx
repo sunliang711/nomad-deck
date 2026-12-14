@@ -27,7 +27,7 @@ export function ScheduleModal({
   const [version, setVersion] = useState('');
   const [durationSec, setDurationSec] = useState(1800);
   const [customMinutes, setCustomMinutes] = useState(10);
-  const [intervalSec, setIntervalSec] = useState(20);
+  const [intervalSec, setIntervalSec] = useState(60);
 
   const durationOptions = [
     { label: tr('5 分钟', '5 min'), value: 300 },

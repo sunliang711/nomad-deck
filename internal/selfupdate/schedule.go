@@ -30,7 +30,7 @@ const (
 
 	MinIntervalSeconds     = 5
 	MaxIntervalSeconds     = 3600
-	DefaultIntervalSeconds = 20
+	DefaultIntervalSeconds = 60
 )
 
 // Schedule persists an unattended scheduled upgrade.

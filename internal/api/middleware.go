@@ -235,13 +235,10 @@ func (a *API) originAllowed(origin string) bool {
 	if norm == "" {
 		return false
 	}
-	if a.AllowedOrigins[norm] {
-		return true
-	}
 	if a.IsAllowedOrigin != nil {
 		return a.IsAllowedOrigin(norm)
 	}
-	return false
+	return a.AllowedOrigins[norm]
 }
 
 // sameOrigin rejects state-changing requests whose Origin (or Referer) is not

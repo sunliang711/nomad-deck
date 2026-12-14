@@ -16,6 +16,7 @@ import (
 
 	"nomad-deck/internal/audit"
 	"nomad-deck/internal/auth"
+	"nomad-deck/internal/config"
 	"nomad-deck/internal/db"
 	"nomad-deck/internal/netx"
 	"nomad-deck/internal/release"
@@ -226,6 +227,57 @@ var settingDefs = map[string]settingDef{
 		}
 		return v, nil
 	}},
+	config.SettingPublicURL: {Default: "", Validate: func(raw json.RawMessage) (any, error) {
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("需为字符串")
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return "", nil
+		}
+		norm, err := config.NormalizePublicOrigin(v)
+		if err != nil {
+			return nil, errors.New("需为有效来源地址（例如 https://deck.example.com，不可含路径、通配符或非 HTTPS 外部地址）")
+		}
+		return norm, nil
+	}},
+	config.SettingOriginMode: {Default: config.OriginModeCompat, Validate: func(raw json.RawMessage) (any, error) {
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("需为字符串")
+		}
+		if v != config.OriginModeCompat && v != config.OriginModeStrict {
+			return nil, fmt.Errorf("来源校验模式需为 %s 或 %s", config.OriginModeCompat, config.OriginModeStrict)
+		}
+		return v, nil
+	}},
+	config.SettingAllowedOrigins: {Default: []string{}, Validate: func(raw json.RawMessage) (any, error) {
+		var list []string
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, errors.New("需为来源地址字符串数组")
+		}
+		if len(list) > 50 {
+			return nil, errors.New("额外允许来源最多支持 50 条")
+		}
+		seen := map[string]bool{}
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			norm, err := config.NormalizePublicOrigin(trimmed)
+			if err != nil {
+				return nil, fmt.Errorf("无效来源 %q（需为 https://host[:port]，不可含路径或通配符）", trimmed)
+			}
+			if !seen[norm] {
+				seen[norm] = true
+				out = append(out, norm)
+			}
+		}
+		return out, nil
+	}},
 }
 
 func (a *API) settingValues(ctx context.Context) map[string]any {
@@ -249,11 +301,20 @@ func (a *API) settingValues(ctx context.Context) map[string]any {
 			out[k] = out[netx.SettingUseForReleases]
 		}
 	}
+	if missing[config.SettingPublicURL] && a.StartupPublicURL != "" {
+		out[config.SettingPublicURL] = a.StartupPublicURL
+	}
+	if missing[config.SettingOriginMode] && a.StartupPublicURL != "" {
+		out[config.SettingOriginMode] = config.OriginModeStrict
+	}
 	return out
 }
 
 func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"settings": a.settingValues(r.Context())})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings":           a.settingValues(r.Context()),
+		"startup_public_url": a.StartupPublicURL,
+	})
 }
 
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +363,32 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	originUpdated := false
+	for _, k := range []string{config.SettingPublicURL, config.SettingOriginMode, config.SettingAllowedOrigins} {
+		if _, ok := vals[k]; ok {
+			originUpdated = true
+			break
+		}
+	}
+	if originUpdated {
+		cur := a.settingValues(r.Context())
+		effPub, _ := cur[config.SettingPublicURL].(string)
+		if v, ok := vals[config.SettingPublicURL].(string); ok {
+			effPub = v
+		}
+		effMode, _ := cur[config.SettingOriginMode].(string)
+		if v, ok := vals[config.SettingOriginMode].(string); ok {
+			effMode = v
+		}
+		effAllowed := settingStringSlice(cur[config.SettingAllowedOrigins])
+		if v, ok := vals[config.SettingAllowedOrigins].([]string); ok {
+			effAllowed = v
+		}
+		if effMode == config.OriginModeStrict && effPub == "" && len(effAllowed) == 0 {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "严格模式下必须至少配置一个主外部访问地址或额外允许来源")
+			return
+		}
+	}
 	err := a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
 		now := a.DB.NowString()
 		for k, v := range vals {
@@ -316,10 +403,36 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		a.writeErr(w, r, err)
 		return
 	}
+	if originUpdated && a.ReloadOrigins != nil {
+		if err := a.ReloadOrigins(r.Context()); err != nil {
+			a.Log.Error("reload origin policy", "err", err)
+		}
+	}
 	if _, ok := vals["cron.timezone"]; ok && a.Cron != nil {
 		a.Cron.Reschedule(r.Context())
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": a.settingValues(r.Context()), "restart_required": restart})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings":           a.settingValues(r.Context()),
+		"startup_public_url": a.StartupPublicURL,
+		"restart_required":   restart,
+	})
+}
+
+func settingStringSlice(v any) []string {
+	switch xs := v.(type) {
+	case []string:
+		return xs
+	case []any:
+		out := make([]string, 0, len(xs))
+		for _, item := range xs {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 // ---- System proxy ----

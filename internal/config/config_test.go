@@ -74,6 +74,8 @@ func TestValidation(t *testing.T) {
 		{"http public url rejected", func(c *Config) { c.Server.PublicURL = "http://deck.example.com" }, false},
 		{"http localhost allowed", func(c *Config) { c.Server.PublicURL = "http://localhost:8555" }, true},
 		{"public url with path rejected", func(c *Config) { c.Server.PublicURL = "https://deck.example.com/ui" }, false},
+		{"wildcard public url rejected", func(c *Config) { c.Server.PublicURL = "https://*.deck.example.com" }, false},
+		{"userinfo public url rejected", func(c *Config) { c.Server.PublicURL = "https://u:p@deck.example.com" }, false},
 		{"bad listen", func(c *Config) { c.Listen = "8555" }, false},
 	}
 	for _, tc := range cases {

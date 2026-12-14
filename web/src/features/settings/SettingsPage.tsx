@@ -6,6 +6,7 @@ import { Button, ErrorAlert, LoadingState, PageHeader, PasswordConfirmModal } fr
 import { useSettingsPage } from './useSettingsPage';
 import { EditorPreferencesCard } from './EditorPreferencesCard';
 import { MasterKeyCard } from './MasterKeyCard';
+import { OriginSecurityCard } from './OriginSecurityCard';
 import { ProxySettingsCard } from './ProxySettingsCard';
 import { SettingsGroupCard } from './SettingsGroupCard';
 import { SettingsSearchBar } from './SettingsSearchBar';
@@ -61,6 +62,8 @@ export function SettingsPage() {
               onSave={saveSMTP}
             />
           )}
+
+          <OriginSecurityCard v={v} />
 
           <MasterKeyCard v={v} />
         </>

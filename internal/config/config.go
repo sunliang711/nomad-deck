@@ -28,6 +28,16 @@ const (
 	TLSModeProxy = "proxy"
 )
 
+// Origin validation modes and system setting keys for management UI access.
+const (
+	OriginModeCompat = "compat"
+	OriginModeStrict = "strict"
+
+	SettingPublicURL      = "server.public_url"
+	SettingOriginMode     = "security.origin_mode"
+	SettingAllowedOrigins = "security.allowed_origins"
+)
+
 // Config is the complete startup configuration.
 type Config struct {
 	DataDir string       `toml:"data_dir"`
@@ -164,14 +174,28 @@ func (c *Config) Validate() error {
 
 // PublicOrigin returns the normalized scheme://host[:port] of server.public_url.
 func (c *Config) PublicOrigin() (string, error) {
-	u, err := url.Parse(c.Server.PublicURL)
+	return NormalizePublicOrigin(c.Server.PublicURL)
+}
+
+// NormalizePublicOrigin validates and normalizes an external origin string into
+// lowercase scheme://host[:port], rejecting paths, queries, fragments, and
+// non-HTTPS schemes (except localhost/loopback).
+func NormalizePublicOrigin(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
 	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("invalid server.public_url %q", c.Server.PublicURL)
+		return "", fmt.Errorf("invalid server.public_url %q", raw)
 	}
 	if u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("server.public_url must not contain a path, query or fragment")
 	}
-	switch u.Scheme {
+	if u.User != nil {
+		return "", errors.New("server.public_url must not contain userinfo")
+	}
+	if strings.Contains(u.Host, "*") {
+		return "", errors.New("origin must not contain wildcards")
+	}
+	switch strings.ToLower(u.Scheme) {
 	case "https":
 	case "http":
 		// Secure cookies only work over plain HTTP for localhost.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -63,6 +64,8 @@ type API struct {
 	Log               *slog.Logger
 	AllowedOrigins    map[string]bool
 	IsAllowedOrigin   func(origin string) bool
+	ReloadOrigins     func(ctx context.Context) error
+	StartupPublicURL  string
 	TrustedProxies    []netip.Prefix
 	HTTPS             bool // cookies and HSTS assume the browser uses HTTPS
 	Ready             *atomic.Bool

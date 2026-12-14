@@ -12,6 +12,15 @@ import { formatTimeZoneOffset, TIME_ZONE_OPTIONS } from '../../lib/timezones';
 import { useToast } from '../../components/Toast';
 import { useConfirm, type BeforeNavigateDetail } from '../../components/ConfirmDialog';
 import { buildSMTPPayload, buildSMTPSnap, defaultSMTPConfigState, hydrateSMTPConfigState, validateSMTPForm, type SMTPConfigState } from '../../lib/notify';
+import {
+  buildOriginConfigSnap,
+  collectConfiguredOrigins,
+  defaultOriginConfigState,
+  hydrateOriginConfig,
+  normalizeOriginComparison,
+  parseAllowedOriginsText,
+  type OriginConfigState,
+} from './originSecurity';
 import { listOperations } from '../../api/operations.ts';
 
 export const settingMeta = SETTING_ITEMS;
@@ -52,8 +61,12 @@ export function useSettingsPage() {
   const [testingProxy, setTestingProxy] = useState(false);
   const [clearingProxy, setClearingProxy] = useState(false);
   const [savingSMTP, setSavingSMTP] = useState(false);
+  const [savingOrigin, setSavingOrigin] = useState(false);
 
   const [settings, setSettings] = useState<Record<string, any>>({});
+  const [originConfig, setOriginConfig] = useState<OriginConfigState>(defaultOriginConfigState);
+  const [savedOriginSnap, setSavedOriginSnap] = useState('');
+  const [startupPublicURL, setStartupPublicURL] = useState('');
   const timeZoneOffsets = useMemo(() => {
     const now = new Date();
     return Object.fromEntries(TIME_ZONE_OPTIONS.map((zone) => [zone, formatTimeZoneOffset(zone, now)]));
@@ -159,6 +172,11 @@ export function useSettingsPage() {
       setSettings(nextSettings);
       setSavedSettingsSnap(buildSettingsSnap(nextSettings));
 
+      const nextOrigin = hydrateOriginConfig(sRes.settings);
+      setOriginConfig(nextOrigin);
+      setSavedOriginSnap(buildOriginConfigSnap(nextOrigin));
+      setStartupPublicURL(sRes.startup_public_url || '');
+
       const pv = pRes.proxy || {};
       const legacyReleases = Boolean(nextSettings['proxy.use_for_releases']);
       const nextProxy = {
@@ -202,9 +220,10 @@ export function useSettingsPage() {
   const settingsDirty = savedSettingsSnap !== '' && buildSettingsSnap(settings) !== savedSettingsSnap;
   const proxyDirty = savedProxySnap !== '' && buildProxySnap(proxy) !== savedProxySnap;
   const smtpDirty = savedSMTPSnap !== '' && buildSMTPSnap(smtp) !== savedSMTPSnap;
+  const originDirty = savedOriginSnap !== '' && buildOriginConfigSnap(originConfig) !== savedOriginSnap;
 
   useEffect(() => {
-    if (!settingsDirty && !proxyDirty && !smtpDirty) return;
+    if (!settingsDirty && !proxyDirty && !smtpDirty && !originDirty) return;
     const beforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
@@ -224,7 +243,52 @@ export function useSettingsPage() {
       window.removeEventListener('beforeunload', beforeUnload);
       window.removeEventListener('nomad-deck:before-navigate', beforeNavigate);
     };
-  }, [settingsDirty, proxyDirty, smtpDirty, askConfirm, tr]);
+  }, [settingsDirty, proxyDirty, smtpDirty, originDirty, askConfirm, tr]);
+
+  const saveOriginSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const allowedList = parseAllowedOriginsText(originConfig.allowed_origins_text);
+    const trimmedPublic = originConfig.public_url.trim();
+    if (originConfig.origin_mode === 'strict' && !trimmedPublic && allowedList.length === 0) {
+      toast.error(tr('严格模式下必须至少配置一个主外部访问地址或额外允许来源', 'Strict mode requires at least a Public URL or one allowed origin'));
+      return;
+    }
+    const browserOrigin = typeof window !== 'undefined' ? normalizeOriginComparison(window.location.origin) : '';
+    const configuredOrigins = collectConfiguredOrigins(originConfig);
+    if (originConfig.origin_mode === 'strict' && browserOrigin && !configuredOrigins.includes(browserOrigin)) {
+      const ok = await askConfirm(
+        tr(
+          `当前浏览器来源（${browserOrigin}）不在新配置的允许列表内。保存后当前页面将无法继续提交操作，需改用新配置的域名访问。确认继续保存吗？`,
+          `The current browser origin (${browserOrigin}) is not in the new allowlist. After saving, this tab will no longer be allowed to mutate settings and you will need to switch to a configured origin. Save anyway?`,
+        ),
+        {
+          title: tr('确认切换为严格来源模式', 'Confirm Strict Origin Lockout'),
+          confirmText: tr('确认保存', 'Save Anyway'),
+          danger: true,
+        },
+      );
+      if (!ok) return;
+    }
+    setErr('');
+    setSavingOrigin(true);
+    try {
+      const res = await putSettings({
+        'server.public_url': trimmedPublic,
+        'security.origin_mode': originConfig.origin_mode,
+        'security.allowed_origins': allowedList,
+      });
+      const nextOrigin = hydrateOriginConfig(res.settings);
+      setOriginConfig(nextOrigin);
+      setSavedOriginSnap(buildOriginConfigSnap(nextOrigin));
+      setStartupPublicURL(res.startup_public_url || '');
+      toast.success(tr('外部访问地址与来源策略已保存并立即生效', 'Public URL & Origin policy saved and applied immediately'));
+    } catch (ex: unknown) {
+      const msg = ex instanceof Error ? ex.message : '';
+      toast.error(msg || tr('保存来源策略失败', 'Failed to save origin policy'));
+    } finally {
+      setSavingOrigin(false);
+    }
+  };
 
   const saveSMTP = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -650,6 +714,12 @@ export function useSettingsPage() {
     setClearingProxy,
     savingSMTP,
     setSavingSMTP,
+    savingOrigin,
+    originConfig,
+    setOriginConfig,
+    startupPublicURL,
+    originDirty,
+    saveOriginSettings,
     settings,
     setSettings,
     savedSettingsSnap,

@@ -5,12 +5,12 @@ import { API } from './path.ts';
 
 /** All settings as stored key/value pairs. */
 export function getSettings() {
-  return apiGet<{ settings: Record<string, unknown> }>(`${API}/settings`);
+  return apiGet<{ settings: Record<string, unknown>; startup_public_url?: string }>(`${API}/settings`);
 }
 
 /** Saves the given keys; restart_required is set when one of them needs a restart. */
 export function putSettings(values: Record<string, unknown>) {
-  return apiPut<{ settings: Record<string, unknown>; restart_required: boolean }>(`${API}/settings`, values);
+  return apiPut<{ settings: Record<string, unknown>; startup_public_url?: string; restart_required: boolean }>(`${API}/settings`, values);
 }
 
 // ---- Control-plane proxy ----

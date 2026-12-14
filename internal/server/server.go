@@ -174,18 +174,32 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, erro
 		Proxy: proxy, Releases: releases, DataDir: cfg.DataDir, Backup: backupSvc.CronBackup, BackupTarget: backupSvc.CronBackupTarget,
 		ValidateBackupTarget: backupSvc.ValidateTarget, ValidateBackupSelection: mig.ValidateSelection, SelfUpdateCheck: selfUpdateSvc.CronCheck,
 		FirewallSync: fwSvc.SyncAllEnabled})
-	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Ops: engine, Notify: notifyDisp, Pool: pool,
-		Vault: vaultSvc, Nomad: nomadSvc, Consul: consulSvc, Cron: sched, Backup: backupSvc, Rotation: rotSvc, SelfUpdate: selfUpdateSvc}
-	origins, originChecker, err := NewOriginChecker(cfg)
+	originPolicy, err := NewOriginPolicy(ctx, cfg, d.Reader, log)
 	if err != nil {
 		d.Close()
 		return nil, err
 	}
+	mig.AfterImport = append(mig.AfterImport, func() {
+		if err := originPolicy.Reload(context.Background()); err != nil {
+			log.Error("reload origin policy after import", "err", err)
+		}
+	})
+	mig.AfterActivate = append(mig.AfterActivate, func() {
+		if err := originPolicy.Reload(context.Background()); err != nil {
+			log.Error("reload origin policy after activate", "err", err)
+		}
+	})
+	startupPublicURL := ""
+	if cfg.Server.PublicURL != "" {
+		startupPublicURL, _ = cfg.PublicOrigin()
+	}
+	app := &App{Config: cfg, Log: log, Keys: keys, DB: d, Audit: rec, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Ops: engine, Notify: notifyDisp, Pool: pool,
+		Vault: vaultSvc, Nomad: nomadSvc, Consul: consulSvc, Cron: sched, Backup: backupSvc, Rotation: rotSvc, SelfUpdate: selfUpdateSvc}
 	app.API = &api.API{DB: d, Auth: authSvc, Hosts: hostSvc, Firewall: fwSvc, Proxy: proxy, Notify: notifyMgr, Ops: engine, Releases: releases, DockerHub: dockerhub.NewClient(), Vault: vaultSvc, Nomad: nomadSvc, Consul: consulSvc,
 		Volumes:      &volume.Service{Audit: rec, Ops: engine, Nomad: nomadSvc},
 		Integrations: integrations, Jobs: jobSvc, Workbench: wb, Cron: sched, Migration: mig, Backup: backupSvc, Rotation: rotSvc,
 		WorkloadMigration: workloads,
-		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, AllowedOrigins: origins, IsAllowedOrigin: originChecker, TrustedProxies: trustedProxies(cfg),
+		SelfUpdate:        selfUpdateSvc, UI: ui.Handler(), Log: log, IsAllowedOrigin: originPolicy.Allow, ReloadOrigins: originPolicy.Reload, StartupPublicURL: startupPublicURL, TrustedProxies: trustedProxies(cfg),
 		HTTPS: cfg.TLS.Mode != config.TLSModeProxy || isHTTPS(cfg), Ready: &app.ready}
 	return app, nil
 }

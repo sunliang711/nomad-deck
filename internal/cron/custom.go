@@ -177,7 +177,7 @@ func (in *JobInput) apply(s *Scheduler, ctx context.Context, j *db.CronJob) erro
 				delete(cfg, "abnormal_interval")
 			} else {
 				if !SupportsAbnormalInterval(j.JobKey) {
-					return badRequest("仅健康巡检任务支持配置异常巡检间隔")
+					return badRequest("仅健康巡检与系统代理连通性检测任务支持配置异常巡检间隔")
 				}
 				normAbn, err := ValidateAbnormalInterval(abnStr, j.CronExpr, s.CurrentTime())
 				if err != nil {

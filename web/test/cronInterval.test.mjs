@@ -2,6 +2,8 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ABNORMAL_INTERVAL_CHIPS,
+  ABNORMAL_INTERVAL_JOBS,
+  HEALTH_REMINDER_JOBS,
   inferNormalCronIntervalSeconds,
   parseDurationSeconds,
   validateAbnormalIntervalDraft,
@@ -32,4 +34,8 @@ it('infers normal schedule intervals and enforces abnormal <= normal', () => {
   assert.notEqual(validateAbnormalIntervalDraft('30s', 'every_5_minutes', '*/5 * * * *', tr), '');
   assert.notEqual(validateAbnormalIntervalDraft('6m', 'every_5_minutes', '*/5 * * * *', tr), '');
   assert.ok(ABNORMAL_INTERVAL_CHIPS.some((c) => c.value === '1m'));
+  assert.ok(ABNORMAL_INTERVAL_CHIPS.some((c) => c.value === '2m'));
+  assert.ok(ABNORMAL_INTERVAL_JOBS.has('system_proxy_check'));
+  assert.ok(!HEALTH_REMINDER_JOBS.has('system_proxy_check'));
+  assert.equal(validateAbnormalIntervalDraft('2m', 'cron', '*/30 * * * *', tr), '');
 });

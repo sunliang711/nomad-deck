@@ -11,13 +11,7 @@ import { useToast } from '../../components/Toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { Drawer } from '../../components/Drawer';
 import { defaultBundleSelection, type BundleSelection } from '../../components/BundleSelection';
-import { defaultSafeKeepTarget } from './cronConstants';
-import { PLAN_PRESETS } from './cronConstants';
-import { RETENTION_JOBS } from './cronConstants';
-import { HEALTH_REMINDER_JOBS } from './cronConstants';
-import { parseIgnoreList } from './cronConstants';
-import { resolveScheduleType } from './cronConstants';
-import { validateAbnormalIntervalDraft } from './cronConstants';
+import { ABNORMAL_INTERVAL_JOBS, HEALTH_REMINDER_JOBS, PLAN_PRESETS, RETENTION_JOBS, defaultSafeKeepTarget, parseIgnoreList, resolveScheduleType, validateAbnormalIntervalDraft } from './cronConstants';
 
 /**
  * State of the scheduled tasks page: task list, the create / edit drawer,
@@ -370,14 +364,16 @@ export function useCronPage() {
         if (RETENTION_JOBS.has(editing.job_key)) {
           body.config = form.retention.trim() ? { retention: form.retention.trim() } : {};
         }
-        if (HEALTH_REMINDER_JOBS.has(editing.job_key)) {
-          const abnErr = validateAbnormalIntervalDraft(form.abnormal_interval, form.schedule_type, expr, tr);
+        if (ABNORMAL_INTERVAL_JOBS.has(editing.job_key) || HEALTH_REMINDER_JOBS.has(editing.job_key)) {
+          const abnErr = ABNORMAL_INTERVAL_JOBS.has(editing.job_key)
+            ? validateAbnormalIntervalDraft(form.abnormal_interval, form.schedule_type, expr, tr)
+            : '';
           if (abnErr) throw new Error(abnErr);
           const cfg: Record<string, any> = {};
-          if (form.reminder_interval && form.reminder_interval !== 'none') {
+          if (HEALTH_REMINDER_JOBS.has(editing.job_key) && form.reminder_interval && form.reminder_interval !== 'none') {
             cfg.reminder_interval = form.reminder_interval;
           }
-          if (form.abnormal_interval.trim()) {
+          if (ABNORMAL_INTERVAL_JOBS.has(editing.job_key) && form.abnormal_interval.trim()) {
             cfg.abnormal_interval = form.abnormal_interval.trim();
           }
           if (editing.job_key === 'job_health_check') {
@@ -610,6 +606,7 @@ export function useCronPage() {
 
   const isCleanupEditing = RETENTION_JOBS.has(editing?.job_key);
   const isHealthReminderEditing = HEALTH_REMINDER_JOBS.has(editing?.job_key);
+  const isAbnormalIntervalEditing = ABNORMAL_INTERVAL_JOBS.has(editing?.job_key);
   const isJobHealthEditing = editing?.job_key === 'job_health_check';
   const isBackupEditing = editing?.job_key === 'control_plane_backup';
   const needsBackupSelection = form.payload_type === 'safekeep_backup' && !form.cluster_id;
@@ -719,6 +716,7 @@ export function useCronPage() {
     saveDrConfig,
     isCleanupEditing,
     isHealthReminderEditing,
+    isAbnormalIntervalEditing,
     isJobHealthEditing,
     isBackupEditing,
     needsBackupSelection,

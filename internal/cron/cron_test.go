@@ -642,4 +642,26 @@ func TestAbnormalIntervalValidationAndScheduling(t *testing.T) {
 	if s.isAbnormal(health.ID) {
 		t.Fatal("expected abnormal flag to clear after recovery")
 	}
+
+	// 3. system_proxy_check seeds with default abnormal_interval=2m and supports updates/clearing.
+	proxyJob := jobByKey(t, s, "system_proxy_check")
+	if abnormalIntervalStr(proxyJob) != "2m" {
+		t.Fatalf("expected system_proxy_check default abnormal_interval=2m, got %q (%s)", abnormalIntervalStr(proxyJob), proxyJob.ConfigJSON)
+	}
+	if _, err := s.Update(ctx, admin, proxyJob.ID, JobInput{
+		Config: json.RawMessage(`{"abnormal_interval":"5m"}`),
+	}); err != nil {
+		t.Fatalf("expected system_proxy_check abnormal_interval update to succeed: %v", err)
+	}
+	if got := abnormalIntervalStr(jobByKey(t, s, "system_proxy_check")); got != "5m" {
+		t.Fatalf("expected updated abnormal_interval=5m, got %q", got)
+	}
+	if _, err := s.Update(ctx, admin, proxyJob.ID, JobInput{
+		Config: json.RawMessage(`{}`),
+	}); err != nil {
+		t.Fatalf("expected clearing system_proxy_check abnormal_interval to succeed: %v", err)
+	}
+	if got := abnormalIntervalStr(jobByKey(t, s, "system_proxy_check")); got != "" {
+		t.Fatalf("expected cleared abnormal_interval to be empty, got %q", got)
+	}
 }

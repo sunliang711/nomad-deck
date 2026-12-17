@@ -280,3 +280,80 @@ func TestUpdateClusterSettingsPreservesRenamedName(t *testing.T) {
 		t.Fatalf("settings were not saved: %+v", got)
 	}
 }
+
+func TestMigrationSystemProxyCheckAbnormalInterval(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "proxy_abn.db")
+	d, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := d.Now()
+	if err := InsertCronJob(ctx, d.Writer, &CronJob{
+		ID: "spc1", JobKey: "system_proxy_check", Name: "系统代理连通性检测",
+		ScheduleType: "cron", CronExpr: "*/30 * * * *", TimeoutSeconds: 300,
+		OverlapPolicy: "skip_if_running", MisfirePolicy: "skip", Enabled: true,
+		ConfigJSON: "{}", IsBuiltin: true, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 31`); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	// Unset config gets default abnormal_interval=2m on upgrade.
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetCronJobByKey(ctx, d.Reader, "system_proxy_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ConfigJSON != `{"abnormal_interval":"2m"}` {
+		t.Fatalf("expected default abnormal_interval=2m after migration 31, got %q", got.ConfigJSON)
+	}
+
+	// Custom value (e.g. 5m) must be preserved if migration runs again.
+	got.ConfigJSON = `{"abnormal_interval":"5m"}`
+	if err := UpdateCronJob(ctx, d.Writer, got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 31`); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = GetCronJobByKey(ctx, d.Reader, "system_proxy_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ConfigJSON != `{"abnormal_interval":"5m"}` {
+		t.Fatalf("expected custom abnormal_interval=5m preserved, got %q", got.ConfigJSON)
+	}
+
+	// If user disables abnormal_interval (clears to {}), reopening DB must not re-apply migration 31.
+	got.ConfigJSON = `{}`
+	if err := UpdateCronJob(ctx, d.Writer, got); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	got, err = GetCronJobByKey(ctx, d.Reader, "system_proxy_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ConfigJSON != `{}` {
+		t.Fatalf("expected cleared config preserved across reopen, got %q", got.ConfigJSON)
+	}
+}

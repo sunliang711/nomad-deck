@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestJobEditingAndCleanup(t *testing.T) {
@@ -210,6 +211,22 @@ func TestSystemProxyCheckJob(t *testing.T) {
 	if j.CronExpr != "*/30 * * * *" {
 		t.Fatalf("expected */30 * * * *, got %q", j.CronExpr)
 	}
+	var proxyCfg struct {
+		AbnormalInterval string `json:"abnormal_interval"`
+	}
+	if err := json.Unmarshal([]byte(j.ConfigJSON), &proxyCfg); err != nil || proxyCfg.AbnormalInterval != "2m" {
+		t.Fatalf("expected system_proxy_check default abnormal_interval=2m, got %q (%v)", j.ConfigJSON, err)
+	}
+
+	var nowUnix atomic.Int64
+	baseNow := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	nowUnix.Store(baseNow.Unix())
+	s.Now = func() time.Time { return time.Unix(nowUnix.Load(), 0).UTC() }
+
+	enabled := true
+	if _, err := s.Update(ctx, admin, j.ID, cron.JobInput{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Unconfigured proxy -> skipped.
 	run, err := s.Trigger(ctx, admin, j.ID)
@@ -266,7 +283,7 @@ func TestSystemProxyCheckJob(t *testing.T) {
 		t.Fatalf("expected success with 2/2 and exit ip, got %+v", r)
 	}
 
-	// One target failing -> failed.
+	// One target failing -> failed, switches next run to abnormal_interval (2m).
 	failTarget.Store(true)
 	run, err = s.Trigger(ctx, admin, j.ID)
 	if err != nil {
@@ -274,5 +291,24 @@ func TestSystemProxyCheckJob(t *testing.T) {
 	}
 	if r := waitRun(t, s, run.ID); r.Status != db.RunFailed || !strings.Contains(r.Summary, "TargetBad") {
 		t.Fatalf("expected failed mentioning TargetBad, got %+v", r)
+	}
+	jFail := jobByKey(t, s, "system_proxy_check")
+	if want := baseNow.Add(2 * time.Minute); !jFail.NextRunAt.Equal(want) {
+		t.Fatalf("expected abnormal next run at %s (+2m), got %s", want, jFail.NextRunAt)
+	}
+
+	// Recover -> success, reverts next run to normal */30 schedule.
+	failTarget.Store(false)
+	nowUnix.Store(baseNow.Add(2 * time.Minute).Unix())
+	run, err = s.Trigger(ctx, admin, j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := waitRun(t, s, run.ID); r.Status != db.RunSuccess {
+		t.Fatalf("expected recovery success, got %+v", r)
+	}
+	jRecover := jobByKey(t, s, "system_proxy_check")
+	if want := time.Date(2026, 12, 17, 10, 30, 0, 0, time.UTC); !jRecover.NextRunAt.Equal(want) {
+		t.Fatalf("expected recovered next run at %s, got %s", want, jRecover.NextRunAt)
 	}
 }

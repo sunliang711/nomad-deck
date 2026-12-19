@@ -39,6 +39,12 @@ describe('notify helpers', () => {
     assert.equal(state.rules.cron_health_alert, true);
     assert.equal(state.rules.job_health_alert, true);
     assert.equal(state.rules.disk_space_alert, true);
+    assert.equal(state.rules.system_proxy_check, true);
+
+    const legacyOff = hydrateSMTPConfigState({ rules: { system_proxy_check: 'off' } });
+    assert.equal(legacyOff.rules.system_proxy_check, false);
+    const legacyFail = hydrateSMTPConfigState({ rules: { system_proxy_check: 'failure' } });
+    assert.equal(legacyFail.rules.system_proxy_check, true);
   });
 
   it('builds SMTP update payload respecting clear_password and untouched secrets', () => {

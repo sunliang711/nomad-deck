@@ -406,7 +406,7 @@ export function SmtpSettingsTab({
                             {(
                               [
                                 { id: 'off', zh: '关闭', en: 'Off' },
-                                { id: 'failure', zh: '仅失败', en: 'On Failure' },
+                                { id: 'failure', zh: '异常与恢复', en: 'Fail & Recovery' },
                                 { id: 'always', zh: '每次通知', en: 'Always' },
                               ] as const
                             ).map((opt) => {

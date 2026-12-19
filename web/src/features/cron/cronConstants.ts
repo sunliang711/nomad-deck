@@ -195,7 +195,7 @@ export const RETENTION_JOBS = new Set(['cleanup_audit_logs', 'cleanup_operation_
 // Built-in health check jobs that support configurable ongoing alert reminders.
 export const HEALTH_REMINDER_JOBS = new Set(['cluster_health_check', 'job_health_check']);
 // Built-in jobs that support a faster polling interval while abnormal.
-export const ABNORMAL_INTERVAL_JOBS = new Set(['cluster_health_check', 'job_health_check', 'system_proxy_check']);
+export const ABNORMAL_INTERVAL_JOBS = new Set(['cluster_health_check', 'job_health_check', 'system_proxy_check', 'cert_expiry_check']);
 
 export function parseIgnoreList(raw: string): string[] {
   const parts = String(raw || '')

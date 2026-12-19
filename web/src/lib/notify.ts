@@ -11,7 +11,7 @@ export interface NotifyRules {
   disk_space_alert: boolean;
   cron_firewall_sync: NotifyMode;
   cron_vault_ops: NotifyMode;
-  system_proxy_check: NotifyMode;
+  system_proxy_check: boolean;
   ops_task: NotifyMode;
   destructive_action: boolean;
   secret_access: boolean;
@@ -46,7 +46,7 @@ export function defaultNotifyRules(): NotifyRules {
     disk_space_alert: true,
     cron_firewall_sync: 'failure',
     cron_vault_ops: 'failure',
-    system_proxy_check: 'failure',
+    system_proxy_check: true,
     ops_task: 'failure',
     destructive_action: true,
     secret_access: false,
@@ -93,6 +93,12 @@ export function hydrateSMTPConfigState(raw: any): SMTPConfigState {
     rules: {
       ...def.rules,
       ...(s.rules || {}),
+      system_proxy_check:
+        typeof s.rules?.system_proxy_check === 'boolean'
+          ? s.rules.system_proxy_check
+          : typeof s.rules?.system_proxy_check === 'string'
+            ? s.rules.system_proxy_check.trim().toLowerCase() !== 'off'
+            : def.rules.system_proxy_check,
     },
   };
 }
@@ -254,40 +260,40 @@ export const SMTP_RULE_GROUPS: RuleGroupMeta[] = [
         kind: 'bool',
         labelZh: '集群与节点证书临期预警',
         labelEn: 'Certificate Expiry Alerts',
-        descZh: '证书临期巡检发现 CA、客户端或节点证书剩余有效期低于告警阈值时发送预警',
-        descEn: 'Alert when CA, client, or node certificates approach the expiry threshold',
+        descZh: '证书临期巡检发现 CA、客户端或节点证书剩余有效期低于告警阈值时发送预警与恢复通知',
+        descEn: 'Alert and notify recovery when CA, client, or node certificates cross the expiry threshold',
       },
       {
         key: 'disk_space_alert',
         kind: 'bool',
         labelZh: '主机磁盘空间不足预警',
         labelEn: 'Host Disk Space Alerts',
-        descZh: '定时巡检发现任意物理磁盘挂载分区使用率达到告警阈值（系统设置中可调）时发送告警（内置冷却防刷屏）',
-        descEn: 'Alert when any physical host mount reaches the configured disk usage threshold (with cooldown)',
+        descZh: '定时巡检发现任意物理磁盘挂载分区使用率达到告警阈值（系统设置中可调）时发送预警与恢复通知（内置冷却防刷屏）',
+        descEn: 'Alert and notify recovery when any physical host mount reaches the configured disk usage threshold (with cooldown)',
+      },
+      {
+        key: 'system_proxy_check',
+        kind: 'bool',
+        labelZh: '系统代理定时连通性巡检',
+        labelEn: 'System Proxy Health Check',
+        descZh: '定时检测系统下载代理连通状态，异常时发送告警并在恢复正常后发送恢复通知（默认异常加速至每 2 分钟）',
+        descEn: 'Alert when scheduled system proxy connectivity checks fail and notify on recovery (defaults to 2m abnormal polling)',
       },
       {
         key: 'cron_firewall_sync',
         kind: 'mode',
         labelZh: '主机防火墙域名同步',
         labelEn: 'Host Firewall Domain Sync',
-        descZh: '定时解析域名白名单并同步各主机防火墙规则的执行结果',
-        descEn: 'Outcome of scheduled dynamic-DNS resolution and host firewall sync',
+        descZh: '定时解析域名白名单并同步各主机防火墙规则的执行结果；「异常与恢复」会在失败与首次恢复时通知',
+        descEn: 'Outcome of scheduled dynamic-DNS resolution and host firewall sync; "Failure & Recovery" notifies on failure and recovery',
       },
       {
         key: 'cron_vault_ops',
         kind: 'mode',
         labelZh: 'Vault Token 续租与自动解封巡检',
         labelEn: 'Vault Token Renew & Auto-Unseal',
-        descZh: 'Vault 运维 Token 续租结果与发现封锁节点触发自动解封时发送通知',
-        descEn: 'Outcome of Vault token renewal and auto-unseal triggers',
-      },
-      {
-        key: 'system_proxy_check',
-        kind: 'mode',
-        labelZh: '系统代理定时连通性巡检',
-        labelEn: 'System Proxy Health Check',
-        descZh: '定时检测系统下载代理访问 HashiCorp / GitHub 等上游目标的连通状态',
-        descEn: 'Outcome of scheduled connectivity checks through the configured system proxy',
+        descZh: 'Vault 运维 Token 续租结果与自动解封巡检；「异常与恢复」会在失败与首次恢复时通知',
+        descEn: 'Outcome of Vault token renewal and auto-unseal checks; "Failure & Recovery" notifies on failure and recovery',
       },
     ],
   },

@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { isReauthenticating, setCSRFToken, setUnauthorizedHandler } from './api';
 import { useToast } from '../components/Toast';
-import { getAuthStatus, logout, type AuthUser } from '../api/auth.ts';
+import { getAuthStatus, logout as logoutApi, type AuthUser } from '../api/auth.ts';
 
 export type { AuthUser };
 
@@ -133,7 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await logout();
+      await logoutApi();
     } catch {
       // ignore logout network errors
     } finally {

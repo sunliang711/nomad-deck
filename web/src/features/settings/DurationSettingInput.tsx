@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react';
+import { Select } from '../../components/ui';
 import {
   DURATION_UNITS,
   type DurationUnit,
@@ -45,24 +46,26 @@ export function DurationSettingInput({
             const digits = e.target.value.replace(/[^0-9]/g, '');
             onChange(digits ? `${digits}${unit}` : unit);
           }}
-          className="h-9 min-w-0 flex-1 rounded-lg border border-[#dce3ee] bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-900"
+          className="h-[38px] min-w-0 flex-1 rounded-lg border border-[#dce3ee] bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-900"
         />
-        <select
-          aria-label={isEn ? 'Time unit' : '时间单位'}
-          disabled={disabled}
-          value={unit}
-          onChange={(e) => {
-            const nextUnit = e.target.value as DurationUnit;
-            onChange(numText ? `${numText}${nextUnit}` : nextUnit);
-          }}
-          className="h-9 w-24 shrink-0 rounded-lg border border-[#dce3ee] bg-white px-2.5 text-sm text-slate-900 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-900"
-        >
-          {DURATION_UNITS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {isEn ? opt.labelEn : opt.labelZh}
-            </option>
-          ))}
-        </select>
+        <div className="w-24 shrink-0">
+          <Select
+            aria-label={isEn ? 'Time unit' : '时间单位'}
+            disabled={disabled}
+            value={unit}
+            onChange={(e) => {
+              const nextUnit = e.target.value as DurationUnit;
+              onChange(numText ? `${numText}${nextUnit}` : nextUnit);
+            }}
+            className="h-[38px]"
+          >
+            {DURATION_UNITS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {isEn ? opt.labelEn : opt.labelZh}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
     </div>
   );

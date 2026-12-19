@@ -7,7 +7,7 @@ import { copyText } from './clipboard';
 import { useI18n } from './i18n';
 import { formatActionLabel, formatTaskDuration, isTaskActiveStatus, isTaskFailureStatus } from './actionLabels';
 import { Drawer } from '../components/Drawer';
-import { Button, EmptyState, StatusBadge } from '../components/ui';
+import { Button, EmptyState, Select, StatusBadge } from '../components/ui';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useToast } from '../components/Toast';
 import { formatOperationLogs, type OperationLogChunk } from './operationLogs';
@@ -725,14 +725,16 @@ export function OpsDrawerProvider({ children }: { children: React.ReactNode }) {
                 </div>
               )}
               {target.kind === 'task' && logSources.size > 0 && (
-                <label className="flex items-center gap-2 bg-white px-6 py-2 text-xs dark:bg-slate-900">
-                  {tr('日志来源', 'Log source')}
-                  <select aria-label={tr('筛选日志主机', 'Filter log host')} value={logNodeFilter} onChange={(event) => setLogNodeFilter(event.target.value)} className="rounded border p-1 dark:bg-slate-900">
-                    <option value="">{tr('全部主机', 'All hosts')}</option>
-                    {[...logSources].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                  </select>
-                  <span>{tr('复制日志包含当前筛选的主机与步骤来源', 'Copied logs include host and step attribution for the current filter')}</span>
-                </label>
+                <div className="flex flex-wrap items-center gap-2 bg-white px-6 py-2 text-xs dark:bg-slate-900">
+                  <span className="shrink-0 text-slate-600 dark:text-slate-300">{tr('日志来源', 'Log source')}</span>
+                  <div className="w-44 shrink-0">
+                    <Select size="sm" aria-label={tr('筛选日志主机', 'Filter log host')} value={logNodeFilter} onChange={(event) => setLogNodeFilter(event.target.value)}>
+                      <option value="">{tr('全部主机', 'All hosts')}</option>
+                      {[...logSources].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                    </Select>
+                  </div>
+                  <span className="text-slate-500 dark:text-slate-400">{tr('复制日志包含当前筛选的主机与步骤来源', 'Copied logs include host and step attribution for the current filter')}</span>
+                </div>
               )}
               <pre
                 ref={logRef}

@@ -6,7 +6,7 @@ import { KVDataError, kvDataToRows, kvRowsToData, maskKVData, parseKVData, type 
 import { copyText } from '../../lib/clipboard';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, ErrorAlert, Input, SectionTabs } from '../../components/ui';
+import { Badge, Button, ErrorAlert, Input, SectionTabs, Select } from '../../components/ui';
 import { CodeEditor } from '../../components/CodeEditor';
 
 export interface VaultKVItem {
@@ -174,7 +174,7 @@ export function VaultKVSecretEditor({ item, mount, saving, onSave, onDelete, onC
           {rows.length === 0 && <p className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-slate-500 dark:border-slate-800">{tr('暂无字段', 'No fields')}</p>}
           {rows.map((row, index) => <div key={index} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
             {editing ? <div className="space-y-2">
-              <div className="flex flex-wrap gap-2"><input aria-label={tr(`字段名 ${index + 1}`, `Key ${index + 1}`)} placeholder={tr('例：password', 'e.g. password')} value={row.key} disabled={saving} onChange={(e) => updateRow(index, { key: e.target.value })} className={`${inputClass} flex-1 basis-28`} /><select aria-label={tr(`字段类型 ${index + 1}`, `Type ${index + 1}`)} disabled={saving} value={row.type} onChange={(e) => updateRow(index, { type: e.target.value as KVValueType })} className={`${inputClass} max-w-28`}>{['string', 'number', 'boolean', 'null', 'object', 'array'].map((type) => <option key={type}>{type}</option>)}</select><Button size="sm" variant="ghost" disabled={saving} aria-label={tr(`删除字段 ${index + 1}`, `Remove field ${index + 1}`)} onClick={() => setRows((prev) => prev.filter((_, i) => i !== index))}><Trash2 className="h-3.5 w-3.5" /></Button></div>
+              <div className="flex flex-wrap items-center gap-2"><input aria-label={tr(`字段名 ${index + 1}`, `Key ${index + 1}`)} placeholder={tr('例：password', 'e.g. password')} value={row.key} disabled={saving} onChange={(e) => updateRow(index, { key: e.target.value })} className={`${inputClass} flex-1 basis-28`} /><div className="w-28 shrink-0"><Select size="sm" aria-label={tr(`字段类型 ${index + 1}`, `Type ${index + 1}`)} disabled={saving} value={row.type} onChange={(e) => updateRow(index, { type: e.target.value as KVValueType })}>{['string', 'number', 'boolean', 'null', 'object', 'array'].map((type) => <option key={type} value={type}>{type}</option>)}</Select></div><Button size="sm" variant="ghost" disabled={saving} aria-label={tr(`删除字段 ${index + 1}`, `Remove field ${index + 1}`)} onClick={() => setRows((prev) => prev.filter((_, i) => i !== index))}><Trash2 className="h-3.5 w-3.5" /></Button></div>
               <div className="flex items-start gap-2"><textarea rows={row.type === 'object' || row.type === 'array' ? 4 : 2} aria-label={tr(`字段值 ${index + 1}`, `Value ${index + 1}`)} value={row.value} disabled={saving} onChange={(e) => updateRow(index, { value: e.target.value })} className={inputClass} />{row.type === 'string' && <Button size="sm" disabled={saving} aria-label={tr('生成随机强密码', 'Generate random password')} onClick={() => {
                 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_';
                 const bytes = crypto.getRandomValues(new Uint8Array(24));

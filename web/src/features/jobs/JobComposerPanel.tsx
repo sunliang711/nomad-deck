@@ -85,6 +85,7 @@ export function JobComposerPanel(props: JobComposerPanelProps) {
               clusterName={selectedCluster?.name}
               needsDeployment={needsDeployment}
               isAdmin={isAdmin}
+              defaultExpanded={false}
               onRefresh={() => void runLivePreflight()}
               onFixAction={handleFixAction}
             />

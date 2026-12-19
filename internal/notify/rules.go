@@ -3,6 +3,7 @@
 package notify
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -64,9 +65,9 @@ type NotifyRules struct {
 	JobHealthAlert   bool       `json:"job_health_alert"`
 	CertExpiryAlert  bool       `json:"cert_expiry_alert"`
 	DiskSpaceAlert   bool       `json:"disk_space_alert"`
+	SystemProxyCheck bool       `json:"system_proxy_check"`
 	CronFirewallSync NotifyMode `json:"cron_firewall_sync"`
 	CronVaultOps     NotifyMode `json:"cron_vault_ops"`
-	SystemProxyCheck NotifyMode `json:"system_proxy_check"`
 
 	// Async Operation Tasks
 	OpsTask NotifyMode `json:"ops_task"`
@@ -90,7 +91,7 @@ func DefaultNotifyRules() NotifyRules {
 		DiskSpaceAlert:     true,
 		CronFirewallSync:   NotifyFailure,
 		CronVaultOps:       NotifyFailure,
-		SystemProxyCheck:   NotifyFailure,
+		SystemProxyCheck:   true,
 		OpsTask:            NotifyFailure,
 		DestructiveAction:  true,
 		SecretAccess:       false,
@@ -111,7 +112,6 @@ func (r NotifyRules) modeFields() []struct {
 		{"backup_raft_snapshot", &r.BackupRaftSnapshot},
 		{"cron_firewall_sync", &r.CronFirewallSync},
 		{"cron_vault_ops", &r.CronVaultOps},
-		{"system_proxy_check", &r.SystemProxyCheck},
 		{"ops_task", &r.OpsTask},
 	}
 }
@@ -126,7 +126,6 @@ func (r NotifyRules) Normalize() NotifyRules {
 		{&r.BackupRaftSnapshot, NotifyFailure},
 		{&r.CronFirewallSync, NotifyFailure},
 		{&r.CronVaultOps, NotifyFailure},
-		{&r.SystemProxyCheck, NotifyFailure},
 		{&r.OpsTask, NotifyFailure},
 	} {
 		v := NotifyMode(strings.ToLower(strings.TrimSpace(string(*f.ptr))))
@@ -149,13 +148,58 @@ func (r NotifyRules) Validate() error {
 	return nil
 }
 
-// Allows reports whether eventKey with the given outcome should emit an email.
-func (r NotifyRules) Allows(eventKey string, succeeded bool) bool {
+// UnmarshalJSON accepts both the current boolean system_proxy_check value and
+// legacy NotifyMode strings ("off" / "failure" / "always").
+func (r *NotifyRules) UnmarshalJSON(data []byte) error {
+	type notifyRulesAlias NotifyRules
+	var aux struct {
+		notifyRulesAlias
+		SystemProxyCheck json.RawMessage `json:"system_proxy_check"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*r = NotifyRules(aux.notifyRulesAlias)
+	if len(aux.SystemProxyCheck) > 0 && string(aux.SystemProxyCheck) != "null" {
+		var b bool
+		if err := json.Unmarshal(aux.SystemProxyCheck, &b); err == nil {
+			r.SystemProxyCheck = b
+			return nil
+		}
+		var mode string
+		if err := json.Unmarshal(aux.SystemProxyCheck, &mode); err == nil {
+			r.SystemProxyCheck = strings.ToLower(strings.TrimSpace(mode)) != string(NotifyOff)
+			return nil
+		}
+		return fmt.Errorf("无效的 system_proxy_check 值：%s", string(aux.SystemProxyCheck))
+	}
+	return nil
+}
+
+// ModeFor returns the NotifyMode for outcome-based rules.
+func (r NotifyRules) ModeFor(eventKey string) (NotifyMode, bool) {
 	switch eventKey {
 	case EventBackupControlPlane:
-		return r.BackupControlPlane.ShouldNotify(succeeded)
+		return r.BackupControlPlane, true
 	case EventBackupRaftSnapshot:
-		return r.BackupRaftSnapshot.ShouldNotify(succeeded)
+		return r.BackupRaftSnapshot, true
+	case EventCronFirewallSync:
+		return r.CronFirewallSync, true
+	case EventCronVaultOps:
+		return r.CronVaultOps, true
+	case EventOpsTask:
+		return r.OpsTask, true
+	default:
+		return "", false
+	}
+}
+
+// Allows reports whether eventKey with the given outcome should emit an email.
+func (r NotifyRules) Allows(eventKey string, succeeded bool) bool {
+	if mode, ok := r.ModeFor(eventKey); ok {
+		return mode.ShouldNotify(succeeded)
+	}
+	switch eventKey {
 	case EventMigrationOps:
 		return r.MigrationOps
 	case EventCronHealthAlert:
@@ -166,14 +210,8 @@ func (r NotifyRules) Allows(eventKey string, succeeded bool) bool {
 		return r.CertExpiryAlert
 	case EventDiskSpaceAlert:
 		return r.DiskSpaceAlert
-	case EventCronFirewallSync:
-		return r.CronFirewallSync.ShouldNotify(succeeded)
-	case EventCronVaultOps:
-		return r.CronVaultOps.ShouldNotify(succeeded)
 	case EventSystemProxyCheck:
-		return r.SystemProxyCheck.ShouldNotify(succeeded)
-	case EventOpsTask:
-		return r.OpsTask.ShouldNotify(succeeded)
+		return r.SystemProxyCheck
 	case EventDestructiveAction:
 		return r.DestructiveAction
 	case EventSecretAccess:

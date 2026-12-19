@@ -26,6 +26,11 @@ type Event struct {
 	// background checks within Cooldown while keeping first-seen alerts fast.
 	DedupKey string
 	Cooldown time.Duration
+	// RecoveryKey links failures and subsequent successes so "failure" mode
+	// emits both failure alerts and a one-shot recovery notice.
+	RecoveryKey string
+	// IsRecovery marks an event as a transition back to healthy/success.
+	IsRecovery bool
 }
 
 // SendFunc delivers an email for an SMTPConfig. Replaced in tests.
@@ -40,10 +45,12 @@ type Dispatcher struct {
 	Send    SendFunc
 	Timeout time.Duration
 
-	wg      sync.WaitGroup
-	dedupMu sync.Mutex
-	sentAt  map[string]time.Time
-	nowFn   func() time.Time
+	wg             sync.WaitGroup
+	dedupMu        sync.Mutex
+	sentAt         map[string]time.Time
+	failMu         sync.Mutex
+	activeFailures map[string]bool
+	nowFn          func() time.Time
 }
 
 // NewDispatcher constructs a Dispatcher wired to Manager and Audit.
@@ -56,11 +63,44 @@ func NewDispatcher(appCtx context.Context, mgr *Manager, auditRec *audit.Recorde
 		Manager: mgr,
 		Audit:   auditRec,
 		Log:     log,
-		Send:    Send,
-		Timeout: 20 * time.Second,
-		sentAt:  map[string]time.Time{},
-		nowFn:   time.Now,
+		Send:           Send,
+		Timeout:        20 * time.Second,
+		sentAt:         map[string]time.Time{},
+		activeFailures: map[string]bool{},
+		nowFn:          time.Now,
 	}
+}
+
+// ObserveFailure tracks whether key is currently failing and returns true only
+// when it transitions from failing back to healthy.
+func (d *Dispatcher) ObserveFailure(key string, failed bool) bool {
+	if d == nil || key == "" {
+		return false
+	}
+	d.failMu.Lock()
+	defer d.failMu.Unlock()
+	if d.activeFailures == nil {
+		d.activeFailures = map[string]bool{}
+	}
+	if failed {
+		d.activeFailures[key] = true
+		return false
+	}
+	if d.activeFailures[key] {
+		delete(d.activeFailures, key)
+		return true
+	}
+	return false
+}
+
+// HasActiveFailure reports whether key is currently recorded as failing.
+func (d *Dispatcher) HasActiveFailure(key string) bool {
+	if d == nil || key == "" {
+		return false
+	}
+	d.failMu.Lock()
+	defer d.failMu.Unlock()
+	return d.activeFailures[key]
 }
 
 // ClearCooldown drops a dedup key (e.g. when a monitored condition recovers).
@@ -117,6 +157,32 @@ func (d *Dispatcher) deliver(ev Event) {
 	}
 	smtpReady := cfg.Enabled && len(cfg.To) > 0
 	ruleAllowed := cfg.Rules.Allows(ev.Key, ev.Succeeded)
+	if mode, isMode := cfg.Rules.ModeFor(ev.Key); isMode && ev.RecoveryKey != "" {
+		switch mode {
+		case NotifyOff:
+			d.ObserveFailure(ev.RecoveryKey, false)
+			ruleAllowed = false
+		case NotifyFailure:
+			if !ev.Succeeded {
+				d.ObserveFailure(ev.RecoveryKey, true)
+				ruleAllowed = true
+			} else if d.ObserveFailure(ev.RecoveryKey, false) {
+				ev.IsRecovery = true
+				ev.Subject = withRecoveryLabel(ev.Subject)
+				ruleAllowed = true
+			} else {
+				ruleAllowed = false
+			}
+		case NotifyAlways:
+			if !ev.Succeeded {
+				d.ObserveFailure(ev.RecoveryKey, true)
+			} else if d.ObserveFailure(ev.RecoveryKey, false) {
+				ev.IsRecovery = true
+				ev.Subject = withRecoveryLabel(ev.Subject)
+			}
+			ruleAllowed = true
+		}
+	}
 	willSend := smtpReady && ruleAllowed
 	if !willSend && !shouldPersistWithoutEmail(ev) {
 		return
@@ -221,7 +287,17 @@ func (d *Dispatcher) recordNotification(ev Event, recipients []string, rType, rN
 	})
 }
 
+func withRecoveryLabel(subject string) string {
+	if strings.Contains(subject, "恢复") {
+		return subject
+	}
+	return subject + "（已恢复）"
+}
+
 func shouldPersistWithoutEmail(ev Event) bool {
+	if ev.IsRecovery {
+		return true
+	}
 	switch ev.Key {
 	case EventCronHealthAlert, EventJobHealthAlert, EventCertExpiryAlert:
 		return true
@@ -234,13 +310,16 @@ func shouldPersistWithoutEmail(ev Event) bool {
 }
 
 func notificationSeverity(ev Event) string {
+	if ev.IsRecovery {
+		return "recovery"
+	}
 	switch ev.Key {
 	case EventCronHealthAlert, EventJobHealthAlert:
 		if ev.Succeeded {
 			return "recovery"
 		}
 		return "critical"
-	case EventCertExpiryAlert, EventDiskSpaceAlert:
+	case EventCertExpiryAlert, EventDiskSpaceAlert, EventSystemProxyCheck:
 		if ev.Succeeded {
 			return "recovery"
 		}

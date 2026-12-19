@@ -39,5 +39,6 @@ func (s *Service) notifyBackupResult(eventKey, title, objectName string, sizeByt
 		Body:         b.String(),
 		ResourceType: "backup",
 		ResourceName: objectName,
+		RecoveryKey:  "backup:" + eventKey + ":" + title,
 	})
 }

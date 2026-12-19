@@ -350,6 +350,7 @@ func (p *Platform) healthCheck(s *cron.Scheduler) cron.Handler {
 		}
 		if s.Notify != nil {
 			if len(diskAlerts) > 0 {
+				s.Notify.ObserveFailure("cron:disk_space", true)
 				s.Notify.Dispatch(notify.Event{
 					Key:          notify.EventDiskSpaceAlert,
 					Succeeded:    false,
@@ -362,6 +363,17 @@ func (p *Platform) healthCheck(s *cron.Scheduler) cron.Handler {
 				})
 			} else {
 				s.Notify.ClearCooldown("cron:disk_space")
+				if s.Notify.ObserveFailure("cron:disk_space", false) {
+					s.Notify.Dispatch(notify.Event{
+						Key:          notify.EventDiskSpaceAlert,
+						Succeeded:    true,
+						IsRecovery:   true,
+						Subject:      "主机磁盘空间预警已恢复",
+						Body:         fmt.Sprintf("当前所有在线主机的物理分区使用率均已低于告警阈值（%d%%）。", diskThreshold),
+						ResourceType: "node",
+						ResourceName: "disk_space_alert",
+					})
+				}
 			}
 		}
 		r.SetAbnormal(len(problems) > 0 || len(diskAlerts) > 0)
@@ -443,14 +455,27 @@ func (p *Platform) certCheck(s *cron.Scheduler) cron.Handler {
 			r.Logf("%s", line)
 			alertLines = append(alertLines, line)
 		}
+		r.SetAbnormal(len(alerts) > 0)
 		if len(alerts) == 0 {
 			if s.Notify != nil {
 				s.Notify.ClearCooldown("cron:cert_expiry")
+				if s.Notify.ObserveFailure("cron:cert_expiry", false) {
+					s.Notify.Dispatch(notify.Event{
+						Key:          notify.EventCertExpiryAlert,
+						Succeeded:    true,
+						IsRecovery:   true,
+						Subject:      "证书临期告警已恢复",
+						Body:         "当前所有集群与节点证书剩余有效期均已高于告警阈值。",
+						ResourceType: "certificate",
+						ResourceName: "cert_expiry_check",
+					})
+				}
 			}
 			return "没有临期证书", nil
 		}
 		summary := fmt.Sprintf("%d 张证书将在 %d 天内到期", len(alerts), db.IntSetting(ctx, s.DB.Reader, "cert.alert_days", DefaultCertAlertDays))
 		if s.Notify != nil {
+			s.Notify.ObserveFailure("cron:cert_expiry", true)
 			s.Notify.Dispatch(notify.Event{
 				Key:          notify.EventCertExpiryAlert,
 				Succeeded:    false,

@@ -64,6 +64,7 @@ func (s *Scheduler) notifyRunOutcome(j *db.CronJob, rec *db.CronRun, status, sum
 			ResourceType: "cron_job",
 			ResourceID:   j.ID,
 			ResourceName: j.Name,
+			RecoveryKey:  "cron:job:raft_snapshot_backup",
 		})
 	case "host_firewall_sync":
 		s.Notify.Dispatch(notify.Event{
@@ -74,9 +75,11 @@ func (s *Scheduler) notifyRunOutcome(j *db.CronJob, rec *db.CronRun, status, sum
 			ResourceType: "cron_job",
 			ResourceID:   j.ID,
 			ResourceName: j.Name,
+			RecoveryKey:  "cron:job:host_firewall_sync",
 		})
 	case "vault_token_renew", "vault_auto_unseal_watch":
-		if j.JobKey == "vault_auto_unseal_watch" && succeeded && strings.Contains(summary, "未发现需要解封") {
+		recKey := "cron:job:" + j.JobKey
+		if j.JobKey == "vault_auto_unseal_watch" && succeeded && strings.Contains(summary, "未发现需要解封") && !s.Notify.HasActiveFailure(recKey) {
 			return
 		}
 		s.Notify.Dispatch(notify.Event{
@@ -87,20 +90,35 @@ func (s *Scheduler) notifyRunOutcome(j *db.CronJob, rec *db.CronRun, status, sum
 			ResourceType: "cron_job",
 			ResourceID:   j.ID,
 			ResourceName: j.Name,
+			RecoveryKey:  recKey,
 		})
 	case "system_proxy_check":
 		if succeeded {
 			s.Notify.ClearCooldown("cron:proxy_check")
+			if s.Notify.ObserveFailure("cron:proxy_check", false) {
+				s.Notify.Dispatch(notify.Event{
+					Key:          notify.EventSystemProxyCheck,
+					Succeeded:    true,
+					IsRecovery:   true,
+					Subject:      "系统代理定时巡检已恢复",
+					Body:         buildBody(),
+					ResourceType: "cron_job",
+					ResourceID:   j.ID,
+					ResourceName: j.Name,
+				})
+			}
+			return
 		}
+		s.Notify.ObserveFailure("cron:proxy_check", true)
 		s.Notify.Dispatch(notify.Event{
 			Key:          notify.EventSystemProxyCheck,
-			Succeeded:    succeeded,
+			Succeeded:    false,
 			Subject:      "系统代理定时巡检" + outcomeLabel,
 			Body:         buildBody(),
 			ResourceType: "cron_job",
 			ResourceID:   j.ID,
 			ResourceName: j.Name,
-			DedupKey:     dedupIfFailed(succeeded, "cron:proxy_check"),
+			DedupKey:     "cron:proxy_check",
 			Cooldown:     time.Hour,
 		})
 	case "self_update_check":
@@ -140,6 +158,7 @@ func (s *Scheduler) notifyRunOutcome(j *db.CronJob, rec *db.CronRun, status, sum
 			}
 		}
 		if !succeeded {
+			s.Notify.ObserveFailure("cron:fail:"+j.ID, true)
 			s.Notify.Dispatch(notify.Event{
 				Key:          notify.EventCronHealthAlert,
 				Succeeded:    false,
@@ -151,15 +170,22 @@ func (s *Scheduler) notifyRunOutcome(j *db.CronJob, rec *db.CronRun, status, sum
 				DedupKey:     "cron:fail:" + j.ID,
 				Cooldown:     time.Hour,
 			})
+			return
+		}
+		s.Notify.ClearCooldown("cron:fail:" + j.ID)
+		if s.Notify.ObserveFailure("cron:fail:"+j.ID, false) {
+			s.Notify.Dispatch(notify.Event{
+				Key:          notify.EventCronHealthAlert,
+				Succeeded:    true,
+				IsRecovery:   true,
+				Subject:      fmt.Sprintf("定时任务已恢复：%s", j.Name),
+				Body:         buildBody(),
+				ResourceType: "cron_job",
+				ResourceID:   j.ID,
+				ResourceName: j.Name,
+			})
 		}
 	}
-}
-
-func dedupIfFailed(succeeded bool, key string) string {
-	if succeeded {
-		return ""
-	}
-	return key
 }
 
 func jsonUnmarshalPayload(raw string, dst *CustomPayload) error {

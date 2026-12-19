@@ -42,6 +42,10 @@ func (e *Engine) notifyCompletion(rec *db.OperationTask, status, errMsg string) 
 	if errMsg != "" {
 		fmt.Fprintf(&b, "错误信息：%s\n", errMsg)
 	}
+	recoveryKey := ""
+	if rec.TargetID != "" {
+		recoveryKey = "ops:" + rec.TargetType + ":" + rec.TargetID + ":" + rec.Action
+	}
 	e.Notify.Dispatch(notify.Event{
 		Key:          notify.EventOpsTask,
 		Succeeded:    succeeded,
@@ -50,5 +54,6 @@ func (e *Engine) notifyCompletion(rec *db.OperationTask, status, errMsg string) 
 		ResourceType: rec.TargetType,
 		ResourceID:   rec.TargetID,
 		ResourceName: rec.Action,
+		RecoveryKey:  recoveryKey,
 	})
 }

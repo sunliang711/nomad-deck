@@ -726,8 +726,8 @@ EOT
     labelEn: 'OpenResty Gateway + Lua WAF',
     tags: ['Docker', '网关', 'OpenResty', 'Vault'],
     tagsEn: ['Docker', 'Gateway', 'OpenResty', 'Vault'],
-    desc: '基于 openresty/openresty:alpine，内置 nomadService 动态上游、Lua 敏感路径封禁与 Vault 证书 SIGHUP 热加载',
-    descEn: 'OpenResty gateway with nomadService dynamic upstreams, Lua sensitive-path WAF protection, and Vault cert SIGHUP hot-reload',
+    desc: '基于 openresty/openresty:alpine，内置 nomadService 动态上游、Lua 敏感路径/404 封禁与 IP/路径白名单、Vault 证书 SIGHUP 热加载',
+    descEn: 'OpenResty gateway with nomadService dynamic upstreams, Lua sensitive-path/404 WAF protection with IP & path whitelists, and Vault cert SIGHUP hot-reload',
     requires: [
       { kind: 'driver', label: 'Docker 驱动', labelEn: 'Docker Driver' },
       { kind: 'port', label: '端口 80 / 443', labelEn: 'Ports 80 / 443' },
@@ -759,6 +759,7 @@ EOT
         optional: true,
       },
     ],
+    // eslint-disable-next-line no-restricted-syntax -- OpenResty WAF probe regex in HCL template, not a NomadDeck API call
     hcl: `job "openresty-gateway" {
   datacenters = ["dc1"]
   type        = "service"
@@ -807,6 +808,7 @@ EOT
           "local/gateway:/usr/local/openresty/nginx/conf/nomad:ro",
           "local/ban-rules.conf:/usr/local/openresty/nginx/conf/ban-rules.conf:ro",
           "local/ban-check.lua:/usr/local/openresty/nginx/conf/ban-check.lua:ro",
+          "local/ban-log.lua:/usr/local/openresty/nginx/conf/ban-log.lua:ro",
         ]
       }
 
@@ -843,6 +845,24 @@ EOT
         data          = <<-EOT
 lua_shared_dict waf_probe_counter 10m;
 lua_shared_dict waf_ban_ip 10m;
+lua_shared_dict waf_404_counter 10m;
+
+geo $waf_ip_whitelist {
+  default 0;
+  127.0.0.1 1;
+  ::1 1;
+  # 添加白名单 IP 或 CIDR，例如:
+  # 1.2.3.4 1;
+  # 10.1.1.0/24 1;
+}
+
+map $uri $waf_path_whitelist {
+  default 0;
+  /healthz 1;
+  # 添加白名单路径（精确匹配直接写路径；前缀/正则用 ~ 或 ~*），例如:
+  # /favicon.ico 1;
+  # ~^/api/sub2/ 1;
+}
 
 map $uri $sensitive_probe_path {
   default "";
@@ -851,6 +871,8 @@ map $uri $sensitive_probe_path {
   ~*^/wp-admin(?:/|$) wp-admin;
   ~*^/wp-login\\.php$ wp-login;
   ~*^/phpmyadmin(?:/|$) phpmyadmin;
+  ~*^/(?:jeecg(?:-boot)?/|api/)?jmreport/ jmreport;
+  ~*^/api/v1/auto_login$ auto-login;
 }
 EOT
       }
@@ -861,12 +883,15 @@ EOT
         change_signal = "SIGHUP"
         data          = <<-EOT
 local ip = ngx.var.remote_addr or ""
-if ip == "" or ip == "127.0.0.1" then
+if ip == "" or ngx.var.waf_ip_whitelist == "1" then
   return
 end
 local ban = ngx.shared.waf_ban_ip
 if ban and ban:get(ip) then
   return ngx.exit(444)
+end
+if ngx.var.waf_path_whitelist == "1" then
+  return
 end
 local hit = ngx.var.sensitive_probe_path
 if hit and hit ~= "" then
@@ -884,10 +909,58 @@ EOT
       }
 
       template {
+        destination   = "local/ban-log.lua"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
+        data          = <<-EOT
+local WINDOW = 600
+local LIMIT = 20
+local BAN_SECONDS = 7200
+
+-- 只统计主请求最终返回的 404，跳过白名单路径与白名单 IP。
+if ngx.is_subrequest or ngx.status ~= 404 or ngx.var.waf_path_whitelist == "1" then
+  return
+end
+local ip = ngx.var.remote_addr or ""
+if ip == "" or ngx.var.waf_ip_whitelist == "1" then
+  return
+end
+
+local counter = ngx.shared.waf_404_counter
+local ban = ngx.shared.waf_ban_ip
+if not counter or not ban then
+  ngx.log(ngx.ERR, "WAF shared dictionaries are missing")
+  return
+end
+if ban:get(ip) then
+  return
+end
+
+-- 计数窗口从首次 404 开始，不随后续请求延长。
+local n, err = counter:incr(ip, 1, 0, WINDOW)
+if not n then
+  ngx.log(ngx.ERR, "WAF 404 counter failed: ", err)
+  return
+end
+if n >= LIMIT then
+  local ok, ban_err = ban:add(ip, "too-many-404", BAN_SECONDS)
+  if ok then
+    counter:delete(ip)
+    ngx.log(ngx.WARN, "WAF banned ", ip, " reason=too-many-404 count=", n)
+  elseif ban_err ~= "exists" then
+    ngx.log(ngx.ERR, "WAF ban failed: ", ban_err)
+  end
+end
+EOT
+      }
+
+      template {
         destination   = "local/nginx.conf"
         change_mode   = "signal"
         change_signal = "SIGHUP"
         data          = <<-EOT
+error_log /dev/stderr warn;
+
 events {
   worker_connections 1024;
 }
@@ -899,8 +972,6 @@ http {
   sendfile      on;
   client_max_body_size 100M;
 
-  include /usr/local/openresty/nginx/conf/ban-rules.conf;
-
   map $http_upgrade $connection_upgrade {
     default upgrade;
     ""      close;
@@ -908,6 +979,10 @@ http {
 
   include /usr/local/openresty/nginx/conf/nomad/upstreams.conf;
   include /usr/local/openresty/nginx/conf/nomad/sites/*.conf;
+
+  include /usr/local/openresty/nginx/conf/ban-rules.conf;
+  server_rewrite_by_lua_file /usr/local/openresty/nginx/conf/ban-check.lua;
+  log_by_lua_file /usr/local/openresty/nginx/conf/ban-log.lua;
 }
 EOT
       }
@@ -937,7 +1012,7 @@ EOT
     listen 80;
     server_name _;
 
-    server_rewrite_by_lua_file /usr/local/openresty/nginx/conf/ban-check.lua;
+    # server_rewrite_by_lua_file /usr/local/openresty/nginx/conf/ban-check.lua;
 
     location = /healthz {
       access_log off;
@@ -958,7 +1033,7 @@ EOT
   #
   #   include /usr/local/openresty/nginx/conf/nomad/tls.conf;
   #
-  #   server_rewrite_by_lua_file /usr/local/openresty/nginx/conf/ban-check.lua;
+  #   # server_rewrite_by_lua_file /usr/local/openresty/nginx/conf/ban-check.lua;
   #
   #   location / {
   #     proxy_pass http://app_backend;

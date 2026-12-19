@@ -176,8 +176,16 @@ test('网关分文件模板的服务发现循环完整，目录挂载覆盖可�
     assert.match(files.get('local/gateway/sites/default.conf'), /include .*\/nomad\/tls\.conf;/);
     assert.match(files.get('local/gateway/sites/default.conf'), /include .*\/nomad\/proxy\.conf;/);
     if (id === 'openresty-gateway') {
-      assert.match(files.get('local/gateway/sites/default.conf'), /server_rewrite_by_lua_file/);
+      assert.match(main, /server_rewrite_by_lua_file \/usr\/local\/openresty\/nginx\/conf\/ban-check\.lua;/);
+      assert.match(main, /log_by_lua_file \/usr\/local\/openresty\/nginx\/conf\/ban-log\.lua;/);
       assert.ok(files.has('local/ban-check.lua'));
+      assert.ok(files.has('local/ban-log.lua'));
+      assert.match(files.get('local/ban-rules.conf'), /waf_404_counter/);
+      assert.match(files.get('local/ban-rules.conf'), /\$waf_ip_whitelist/);
+      assert.match(files.get('local/ban-rules.conf'), /\$waf_path_whitelist/);
+      assert.match(files.get('local/ban-check.lua'), /waf_ip_whitelist/);
+      assert.match(files.get('local/ban-check.lua'), /waf_path_whitelist/);
+      assert.match(files.get('local/ban-log.lua'), /waf_404_counter/);
     }
   }
 });

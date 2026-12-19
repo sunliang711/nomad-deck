@@ -31,6 +31,7 @@ export function JobPreflightPanel({
   onRefresh,
   onFixAction,
   defaultExpanded,
+  stickyWhenCollapsed = false,
 }: {
   checks: PreflightCheck[];
   loading: boolean;
@@ -43,6 +44,7 @@ export function JobPreflightPanel({
   onRefresh: () => void;
   onFixAction: (action: PreflightFixAction) => void;
   defaultExpanded?: boolean;
+  stickyWhenCollapsed?: boolean;
 }) {
   const { locale, tr } = useI18n();
   const [userExpanded, setUserExpanded] = useState<boolean | null>(defaultExpanded ?? null);
@@ -60,15 +62,22 @@ export function JobPreflightPanel({
     return null;
   }
 
+  const stickyCollapsed = stickyWhenCollapsed && !expanded;
   const borderTone =
     errCount > 0
-      ? 'border-rose-200/90 bg-rose-50/40 dark:border-rose-500/35 dark:bg-rose-950/20'
+      ? stickyCollapsed
+        ? 'border-rose-200/90 bg-rose-50/95 dark:border-rose-500/35 dark:bg-rose-950/95'
+        : 'border-rose-200/90 bg-rose-50/40 dark:border-rose-500/35 dark:bg-rose-950/20'
       : warnCount > 0
-        ? 'border-amber-200/90 bg-amber-50/40 dark:border-amber-500/35 dark:bg-amber-950/15'
-        : 'border-slate-200/90 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/40';
+        ? stickyCollapsed
+          ? 'border-amber-200/90 bg-amber-50/95 dark:border-amber-500/35 dark:bg-amber-950/95'
+          : 'border-amber-200/90 bg-amber-50/40 dark:border-amber-500/35 dark:bg-amber-950/15'
+        : stickyCollapsed
+          ? 'border-slate-200/90 bg-slate-50/95 dark:border-slate-800 dark:bg-slate-950/95'
+          : 'border-slate-200/90 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/40';
 
   return (
-    <div className={`rounded-xl border text-xs transition ${borderTone}`}>
+    <div className={`rounded-xl border text-xs transition ${stickyCollapsed ? 'sticky top-0 z-10 shadow-sm backdrop-blur-sm' : ''} ${borderTone}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
         <button
           type="button"

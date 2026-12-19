@@ -86,6 +86,7 @@ export function JobComposerPanel(props: JobComposerPanelProps) {
               needsDeployment={needsDeployment}
               isAdmin={isAdmin}
               defaultExpanded={false}
+              stickyWhenCollapsed
               onRefresh={() => void runLivePreflight()}
               onFixAction={handleFixAction}
             />

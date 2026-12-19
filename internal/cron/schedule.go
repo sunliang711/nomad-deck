@@ -170,7 +170,10 @@ func ParseDuration(raw string) (time.Duration, error) {
 // SupportsAbnormalInterval reports whether jobKey allows an abnormal-state
 // polling interval override.
 func SupportsAbnormalInterval(jobKey string) bool {
-	return jobKey == "cluster_health_check" || jobKey == "job_health_check" || jobKey == "system_proxy_check"
+	return jobKey == "cluster_health_check" ||
+		jobKey == "job_health_check" ||
+		jobKey == "system_proxy_check" ||
+		jobKey == "cert_expiry_check"
 }
 
 // MinNormalInterval computes the shortest gap between consecutive runs of

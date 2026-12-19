@@ -357,3 +357,39 @@ func TestMigrationSystemProxyCheckAbnormalInterval(t *testing.T) {
 		t.Fatalf("expected cleared config preserved across reopen, got %q", got.ConfigJSON)
 	}
 }
+
+func TestMigration32HealthCheckAbnormalIntervalDefault(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	d, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := d.Now()
+	for _, j := range []*CronJob{
+		{ID: NewID(), JobKey: "cluster_health_check", Name: "主机与集群健康巡检", ScheduleType: "cron", CronExpr: "*/5 * * * *", TimeoutSeconds: 300, OverlapPolicy: "skip_if_running", MisfirePolicy: "skip", Enabled: true, ConfigJSON: "{}", IsBuiltin: true, UpdatedAt: now},
+		{ID: NewID(), JobKey: "job_health_check", Name: "Job 中心健康巡检", ScheduleType: "every_10_minutes", CronExpr: "*/10 * * * *", TimeoutSeconds: 300, OverlapPolicy: "skip_if_running", MisfirePolicy: "skip", Enabled: true, ConfigJSON: `{"abnormal_interval":"5m"}`, IsBuiltin: true, UpdatedAt: now},
+	} {
+		if err := InsertCronJob(ctx, d.Writer, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Writer.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 32`); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+
+	d, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	c, err := GetCronJobByKey(ctx, d.Reader, "cluster_health_check")
+	if err != nil || c.ConfigJSON != `{"abnormal_interval":"2m"}` {
+		t.Fatalf("cluster_health_check expected default 2m, got %+v err=%v", c, err)
+	}
+	j, err := GetCronJobByKey(ctx, d.Reader, "job_health_check")
+	if err != nil || j.ConfigJSON != `{"abnormal_interval":"5m"}` {
+		t.Fatalf("job_health_check expected custom 5m preserved, got %+v err=%v", j, err)
+	}
+}

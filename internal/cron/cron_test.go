@@ -559,7 +559,7 @@ func TestAbnormalIntervalValidationAndScheduling(t *testing.T) {
 	disableAll(t, s)
 
 	health := jobByKey(t, s, "cluster_health_check")
-	other := jobByKey(t, s, "cert_expiry_check")
+	other := jobByKey(t, s, "cleanup_audit_logs")
 
 	// Non-health-check jobs reject abnormal_interval.
 	if _, err := s.Update(ctx, admin, other.ID, JobInput{

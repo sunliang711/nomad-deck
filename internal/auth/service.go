@@ -21,11 +21,11 @@ import (
 
 // Setting keys and defaults used by this package.
 const (
-	SettingSessionTTLHours   = "auth.session_ttl_hours"
-	SettingSessionIdleMinute = "auth.session_idle_minutes"
+	SettingSessionTTL  = "auth.session_ttl"
+	SettingSessionIdle = "auth.session_idle"
 
-	DefaultSessionTTLHours   = 12
-	DefaultSessionIdleMinute = 60
+	DefaultSessionTTL  = "30d"
+	DefaultSessionIdle = "1d"
 
 	// LockThreshold is the number of consecutive failures before lockout.
 	LockThreshold = 5
@@ -252,7 +252,7 @@ func (s *Service) Login(ctx context.Context, username, password, ip, userAgent s
 		return nil, err
 	}
 	csrf := s.CSRFToken(tok)
-	ttl := time.Duration(db.IntSetting(ctx, s.DB.Reader, SettingSessionTTLHours, DefaultSessionTTLHours)) * time.Hour
+	ttl := SessionDurationSetting(ctx, s.DB.Reader, SettingSessionTTL, DefaultSessionTTL)
 	sess := &db.Session{ID: db.NewID(), AdminID: a.ID, TokenHash: crypto.SHA256Hex(tok), CSRFTokenHash: crypto.SHA256Hex(csrf),
 		ClientIP: ip, UserAgent: truncate(userAgent, 256), CreatedAt: started, LastSeenAt: started, ExpiresAt: started.Add(ttl)}
 	err = s.DB.WithTx(ctx, func(tx *sql.Tx) error {
@@ -299,7 +299,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Principal, e
 		return nil, err
 	}
 	now := s.now()
-	idle := time.Duration(db.IntSetting(ctx, s.DB.Reader, SettingSessionIdleMinute, DefaultSessionIdleMinute)) * time.Minute
+	idle := SessionDurationSetting(ctx, s.DB.Reader, SettingSessionIdle, DefaultSessionIdle)
 	if !now.Before(sess.ExpiresAt) || now.Sub(sess.LastSeenAt) >= idle {
 		s.dropSessions(ctx, sess.ID)
 		return nil, ErrUnauthenticated
@@ -409,7 +409,7 @@ func (s *Service) RevokeSession(ctx context.Context, p *Principal, id, ip string
 // CleanupExpiredSessions removes expired sessions and notifies listeners.
 func (s *Service) CleanupExpiredSessions(ctx context.Context) error {
 	now := s.now()
-	idle := time.Duration(db.IntSetting(ctx, s.DB.Reader, SettingSessionIdleMinute, DefaultSessionIdleMinute)) * time.Minute
+	idle := SessionDurationSetting(ctx, s.DB.Reader, SettingSessionIdle, DefaultSessionIdle)
 	sessions, err := db.ListSessions(ctx, s.DB.Reader, "")
 	if err != nil {
 		return err

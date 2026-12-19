@@ -83,14 +83,32 @@ func optProductVersion(raw json.RawMessage) (any, error) {
 	return v, nil
 }
 
+func sessionDurationVal(minMinutes, maxMinutes int64, rangeMsg string) func(json.RawMessage) (any, error) {
+	return func(raw json.RawMessage) (any, error) {
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("需为时长字符串（例如 30d、24h、90m）")
+		}
+		norm, d, err := auth.ParseSessionDuration(v)
+		if err != nil {
+			return nil, err
+		}
+		mins := int64(d / time.Minute)
+		if mins < minMinutes || mins > maxMinutes {
+			return nil, errors.New(rangeMsg)
+		}
+		return norm, nil
+	}
+}
+
 var settingDefs = map[string]settingDef{
 	auth.SettingHostTerminalVerifyMinutes: {Default: auth.DefaultHostTerminalVerifyMinutes, Validate: intRange(1, auth.MaxHostTerminalVerifyMinutes)},
 
-	"ssh.timeout_sec":              {Default: 15, Validate: intRange(3, 120)},
-	"ssh.max_concurrency":          {Default: 10, Validate: intRange(1, 100), RestartToApply: true},
-	"release.transfer_rate_limit":  {Default: 0, Validate: intRange(0, 1<<30)},
-	"auth.session_ttl_hours":       {Default: 12, Validate: intRange(1, 168)},
-	"auth.session_idle_minutes":    {Default: 60, Validate: intRange(5, 1440)},
+	"ssh.timeout_sec":             {Default: 15, Validate: intRange(3, 120)},
+	"ssh.max_concurrency":         {Default: 10, Validate: intRange(1, 100), RestartToApply: true},
+	"release.transfer_rate_limit": {Default: 0, Validate: intRange(0, 1<<30)},
+	auth.SettingSessionTTL:        {Default: auth.DefaultSessionTTL, Validate: sessionDurationVal(auth.MinSessionTTLMinutes, auth.MaxSessionTTLMinutes, "需在 1 小时～400 天（9600 小时）之间")},
+	auth.SettingSessionIdle:       {Default: auth.DefaultSessionIdle, Validate: sessionDurationVal(auth.MinSessionIdleMinutes, auth.MaxSessionTTLMinutes, "需在 5 分钟～400 天之间")},
 	"audit.retention_days":         {Default: 90, Validate: intRange(7, 3650)},
 	"ops.retention_days":           {Default: 60, Validate: intRange(7, 3650)},
 	"release.cache_retention_days": {Default: release.DefaultCacheRetentionDays, Validate: intRange(7, 3650)},
@@ -360,6 +378,33 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if cfg == nil || cfg.Host == "" {
 			writeError(w, http.StatusBadRequest, "proxy_not_configured", "尚未配置系统代理，请先配置系统代理")
+			return
+		}
+	}
+	_, sessionTTLUpdated := vals[auth.SettingSessionTTL]
+	_, sessionIdleUpdated := vals[auth.SettingSessionIdle]
+	if sessionTTLUpdated || sessionIdleUpdated {
+		cur := a.settingValues(r.Context())
+		effTTL, _ := cur[auth.SettingSessionTTL].(string)
+		if v, ok := vals[auth.SettingSessionTTL].(string); ok {
+			effTTL = v
+		}
+		effIdle, _ := cur[auth.SettingSessionIdle].(string)
+		if v, ok := vals[auth.SettingSessionIdle].(string); ok {
+			effIdle = v
+		}
+		_, ttlDur, ttlErr := auth.ParseSessionDuration(effTTL)
+		if ttlErr != nil {
+			effTTL = auth.DefaultSessionTTL
+			_, ttlDur, _ = auth.ParseSessionDuration(effTTL)
+		}
+		_, idleDur, idleErr := auth.ParseSessionDuration(effIdle)
+		if idleErr != nil {
+			effIdle = auth.DefaultSessionIdle
+			_, idleDur, _ = auth.ParseSessionDuration(effIdle)
+		}
+		if idleDur > ttlDur {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "会话空闲超时不能大于会话绝对有效期")
 			return
 		}
 	}

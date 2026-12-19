@@ -388,12 +388,6 @@ export function useJobRuntime(props: JobRuntimePanelProps) {
     return () => stopStreams.forEach((stop) => stop());
   }, [clusterId, selectedAlloc?.ID, logTask, logType, logRevision]);
 
-  useEffect(() => {
-    if (allocTab === 'logs' && autoScrollLogs && allocLogRef.current) {
-      allocLogRef.current.scrollTop = allocLogRef.current.scrollHeight;
-    }
-  }, [allocLogs, autoScrollLogs, allocTab]);
-
   const handleLifecycle = async (action: 'start' | 'stop' | 'purge') => {
     const impact = action === 'stop' || action === 'purge' ? (getImpactWarning?.() || '') : '';
     if (action === 'stop') {

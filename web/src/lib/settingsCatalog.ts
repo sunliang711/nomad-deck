@@ -32,7 +32,7 @@ export interface SettingItemMeta {
   tip?: string;
   tipEn?: string;
   keywords?: string[];
-  type: 'number' | 'text' | 'bool' | 'textarea' | 'select';
+  type: 'number' | 'text' | 'bool' | 'textarea' | 'select' | 'duration';
   options?: string[];
 }
 
@@ -179,24 +179,24 @@ export const SETTING_ITEMS: SettingItemMeta[] = [
     type: 'number',
   },
   {
-    key: 'auth.session_ttl_hours',
+    key: 'auth.session_ttl',
     group: 'general',
-    label: '会话绝对有效期（小时）',
-    labelEn: 'Session Max TTL (hours)',
-    tip: '单次登录会话最长有效时间，到期必须重新登录。',
-    tipEn: 'Maximum lifetime of a login session before re-authentication is required.',
-    keywords: ['auth', 'session', 'ttl', 'login', 'expire', '会话', '登录有效期'],
-    type: 'number',
+    label: '会话绝对有效期',
+    labelEn: 'Session Max TTL',
+    tip: '单次登录会话最长有效时间（默认 30 天，范围 1 小时～400 天，对齐浏览器 Cookie 上限），到期必须重新登录；仅对新登录生效。',
+    tipEn: 'Maximum lifetime of a login session before re-authentication is required (default 30 days, range 1 hour to 400 days to match browser cookie limits). Applies to new logins.',
+    keywords: ['auth', 'session', 'ttl', 'login', 'expire', 'duration', '会话', '登录有效期', '绝对有效期'],
+    type: 'duration',
   },
   {
-    key: 'auth.session_idle_minutes',
+    key: 'auth.session_idle',
     group: 'general',
-    label: '会话空闲超时（分钟）',
-    labelEn: 'Session Idle Timeout (min)',
-    tip: '连续无操作超过该分钟数后会话自动失效。',
-    tipEn: 'Session expires after this many minutes of inactivity.',
-    keywords: ['auth', 'session', 'idle', 'timeout', '空闲超时'],
-    type: 'number',
+    label: '会话空闲超时',
+    labelEn: 'Session Idle Timeout',
+    tip: '连续无操作超过该时长后会话自动失效（默认 1 天，至少 5 分钟且不能大于会话绝对有效期）；实时生效。',
+    tipEn: 'Session expires after this period of inactivity (default 1 day, minimum 5 minutes, and at most Session Max TTL). Takes effect immediately.',
+    keywords: ['auth', 'session', 'idle', 'timeout', 'duration', '空闲超时'],
+    type: 'duration',
   },
   {
     key: 'auth.host_terminal_verify_minutes',

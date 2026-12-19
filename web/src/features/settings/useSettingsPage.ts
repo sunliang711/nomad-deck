@@ -8,6 +8,7 @@ import { loadEditorTabMode, saveEditorTabMode, subscribeEditorTabMode, type Edit
 import { loadVimPreference, saveVimPreference, subscribeVimPreference } from '../../lib/vimMode';
 import { useOpsDrawer } from '../../lib/opsDrawer';
 import { filterSettingsCatalog, SETTING_ITEMS, settingFocusId, SETTINGS_TAB_IDS, type SettingsTabId } from '../../lib/settingsCatalog';
+import { validateSessionDurations } from '../../lib/sessionDuration';
 import { formatTimeZoneOffset, TIME_ZONE_OPTIONS } from '../../lib/timezones';
 import { useToast } from '../../components/Toast';
 import { useConfirm, type BeforeNavigateDetail } from '../../components/ConfirmDialog';
@@ -333,6 +334,16 @@ export function useSettingsPage() {
           }
         } else {
           payload[m.key] = settings[m.key];
+        }
+      }
+      if ('auth.session_ttl' in payload || 'auth.session_idle' in payload) {
+        const errMsg = validateSessionDurations(
+          payload['auth.session_ttl'] ?? settings['auth.session_ttl'],
+          payload['auth.session_idle'] ?? settings['auth.session_idle'],
+          isEn,
+        );
+        if (errMsg) {
+          throw new Error(errMsg);
         }
       }
       const res = await putSettings(payload);

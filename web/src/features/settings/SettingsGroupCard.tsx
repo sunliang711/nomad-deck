@@ -1,6 +1,7 @@
 import { settingFocusId } from '../../lib/settingsCatalog';
 import { CodeEditor } from '../../components/CodeEditor';
 import { Button, Card, Input, Select, Switch, TermLabel } from '../../components/ui';
+import { DurationSettingInput } from './DurationSettingInput';
 import type { SettingsPageState } from './useSettingsPage';
 
 /** General, release and cluster default settings. */
@@ -51,6 +52,20 @@ export function SettingsGroupCard({ v }: { v: SettingsPageState }) {
                                   <option key={o} value={o} data-suffix={m.key === 'cron.timezone' ? timeZoneOffsets[o] : undefined}>{o}</option>
                                 ))}
                               </Select>
+                            </div>
+                          );
+                        }
+                        if (m.type === 'duration') {
+                          return (
+                            <div key={m.key} data-setting-focus={focusId} className={focusRing}>
+                              <DurationSettingInput
+                                id={`setting-${m.key}`}
+                                label={labelNode}
+                                value={String(settings[m.key] ?? '')}
+                                disabled={!isAdmin}
+                                isEn={isEn}
+                                onChange={(next) => setSettings({ ...settings, [m.key]: next })}
+                              />
                             </div>
                           );
                         }
